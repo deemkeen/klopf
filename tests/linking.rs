@@ -279,3 +279,25 @@ async fn links_survive_a_restart() {
     anna.shutdown().await;
     drop(tmp);
 }
+
+#[tokio::test]
+async fn a_knock_that_is_not_repeated_for_14_days_is_dropped() {
+    let (ben, anna, _l) = pair("Ben", "Anna").await;
+    let r = linking::link(anna.shared(), address(&ben)).await.unwrap();
+    assert_eq!(r.outcome, LinkOutcome::Knocked);
+    assert_eq!(state_of(&ben, &anna), Some(ContactState::PendingIn));
+
+    // A fresh knock stays.
+    assert_eq!(linking::drop_stale_knocks(ben.shared()).unwrap(), 0);
+    assert_eq!(state_of(&ben, &anna), Some(ContactState::PendingIn));
+
+    // As if 14 days passed without Anna knocking again.
+    let later = linking::after(std::time::Duration::from_secs(60));
+    assert_eq!(ben.shared().store.drop_stale_knocks(&later).unwrap(), 1);
+    assert_eq!(state_of(&ben, &anna), None);
+    assert_eq!(ben.shared().store.pending_knocks().unwrap(), 0);
+
+    // If Anna does knock again, it is a new knock.
+    linking::link(anna.shared(), address(&ben)).await.unwrap();
+    assert_eq!(state_of(&ben, &anna), Some(ContactState::PendingIn));
+}

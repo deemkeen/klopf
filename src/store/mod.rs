@@ -114,7 +114,13 @@ ALTER TABLE messages ADD COLUMN thread INTEGER;
 CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread, seq);
 "#;
 
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+/// Version 6: when a device last knocked at us, so a knock nobody repeats can be dropped.
+const SCHEMA_V6: &str = r#"
+ALTER TABLE contacts ADD COLUMN last_knock_at TEXT;
+UPDATE contacts SET last_knock_at = updated_at WHERE state = 'pending_in';
+"#;
+
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6];
 
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;

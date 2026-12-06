@@ -54,6 +54,12 @@ pub fn after(d: Duration) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+/// A time `d` ago, as the store writes it.
+pub fn before(d: Duration) -> String {
+    let t = Utc::now() - chrono::Duration::from_std(d).unwrap_or(chrono::TimeDelta::MAX);
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
 fn older_than(timestamp: &str, d: Duration) -> bool {
     match chrono::DateTime::parse_from_rfc3339(timestamp) {
         Ok(t) => Utc::now().signed_duration_since(t).to_std().is_ok_and(|age| age > d),
@@ -162,6 +168,7 @@ fn answer_knock(shared: &Shared, remote: EndpointId, knock: Knock) -> Result<Opt
         Some(ContactState::Declined) => reply(KnockState::Declined),
         Some(_) => {
             store.set_card(&id, &card)?;
+            store.knocked_again(&id)?;
             reply(KnockState::Pending)
         }
         None => {
@@ -390,10 +397,32 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
     }
 }
 
-/// Repeats our own knocks until they are answered, for up to 14 days.
+/// How often the knocks waiting here are checked for ones nobody repeats any more.
+const SWEEP_EVERY: Duration = Duration::from_secs(3600);
+
+/// Drops the knocks waiting here that were not repeated for 14 days: the other side has
+/// given up, and the knock would count toward the limit of 20 forever.
+pub fn drop_stale_knocks(shared: &Shared) -> Result<usize> {
+    let n = shared.store.drop_stale_knocks(&before(KNOCK_WINDOW))?;
+    if n > 0 {
+        tracing::info!(count = n, "dropped knocks that were not repeated for 14 days");
+        shared.bump();
+    }
+    Ok(n)
+}
+
+/// Repeats our own knocks until they are answered, for up to 14 days, and drops the knocks
+/// waiting here that nobody repeats.
 pub fn spawn_knocker(shared: Arc<Shared>) {
     tokio::spawn(async move {
+        let mut last_sweep: Option<std::time::Instant> = None;
         loop {
+            if last_sweep.is_none_or(|t| t.elapsed() > SWEEP_EVERY) {
+                if let Err(e) = drop_stale_knocks(&shared) {
+                    tracing::error!("dropping old knocks: {e:#}");
+                }
+                last_sweep = Some(std::time::Instant::now());
+            }
             match shared.store.due_knocks(&now()) {
                 Ok(due) => {
                     for contact in due {

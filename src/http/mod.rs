@@ -5,6 +5,8 @@
 //! 2. Reject every request whose Host is not klopf.localhost, localhost or 127.0.0.1 on our port.
 //! 4. Every /api call needs the bearer token. No CORS headers are sent.
 //! 5. The token never appears in logs.
+//! 6. Every response forbids framing and sniffing, sends no referrer and limits what a page
+//!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
 pub mod html;
@@ -17,7 +19,7 @@ use anyhow::{Context, Result};
 use axum::{
     Router,
     extract::{Request, State},
-    http::{StatusCode, header},
+    http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -116,7 +118,29 @@ pub fn router(shared: Arc<Shared>) -> Router {
     ui::routes()
         .nest("/api", api)
         .layer(middleware::from_fn_with_state(shared.clone(), host_check))
+        .layer(middleware::map_response(security_headers))
         .with_state(shared)
+}
+
+/// The Content-Security-Policy of every response: scripts, styles and requests only from
+/// this server, no framing, no `<base>`, and forms only to this server.
+pub const CSP: &str = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+/// Added to every response, pages, assets and API alike.
+async fn security_headers(mut resp: Response) -> Response {
+    let h = resp.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    let html = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if html {
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    resp
 }
 
 async fn host_check(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {

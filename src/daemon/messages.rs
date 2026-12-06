@@ -103,31 +103,44 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
     let (Some(deadline), true, true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from), reply_ok) else {
         return err(ErrorCode::BadRequest);
     };
-    // 2.
+    // 2. A known request gets its stored outcome and nothing else happens. It was handled
+    // already, so a deadline that passed, the rate limit or an agent hidden since must not
+    // turn a delivered message into a refused one for the sender.
+    match shared.store.seen_outcome(&device, &req.id) {
+        Ok(Some(outcome)) if outcome == "done" => {
+            tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
+            return Msg::Result(ResultMsg::done(&req.id));
+        }
+        Ok(Some(outcome)) => return internal(anyhow::anyhow!("unknown stored outcome {outcome:?}")),
+        Ok(None) => {}
+        Err(e) => return internal(e),
+    }
+    // 3.
     if req.action != MESSAGE_SEND {
         return err(ErrorCode::UnknownAction);
     }
-    // 3.
+    // 4.
     if deadline <= Utc::now() {
         return err(ErrorCode::DeadlinePassed);
     }
-    // 4.
+    // 5.
     if let Err(wait) = shared.rate.check(&device) {
         let mut e = ErrorMsg::new(ErrorCode::Busy, Some(id.clone()));
         e.retry_after = Some(wait);
         return Msg::Error(e);
     }
-    // 5. A hidden agent and a missing one get the same answer.
+    // 6. A hidden agent and a missing one get the same answer.
     match shared.store.agent(&req.to) {
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
         Ok(_) => return err(ErrorCode::NotFound),
         Err(e) => return internal(e),
     }
-    // 6.
+    // 7.
     if req.args.text.len() > MAX_TEXT {
         return err(ErrorCode::TooLarge);
     }
-    // 7 and 8, in one transaction.
+    // 8. Stored, and the outcome recorded, in one transaction. It checks the pair again, for
+    // two copies of one request that arrive at the same time.
     let stored = shared.store.store_incoming(
         &device,
         &req.id,

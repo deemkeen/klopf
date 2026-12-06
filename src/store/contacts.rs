@@ -182,11 +182,29 @@ impl Store {
     pub fn add_pending_in(&self, device_id: &str, card: &Card) -> Result<()> {
         let now = now();
         self.conn().execute(
-            "INSERT INTO contacts (device_id, name, device_label, card_version, state, linked_via, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 'pending_in', 'address', ?5, ?5)",
+            "INSERT INTO contacts (device_id, name, device_label, card_version, state, linked_via, created_at, updated_at, last_knock_at)
+             VALUES (?1, ?2, ?3, ?4, 'pending_in', 'address', ?5, ?5, ?5)",
             params![device_id, card.name, card.device, card.card_version, now],
         )?;
         Ok(())
+    }
+
+    /// Notes that a device whose knock is waiting here knocked again.
+    pub fn knocked_again(&self, device_id: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE contacts SET last_knock_at = ?2 WHERE device_id = ?1 AND state = 'pending_in'",
+            params![device_id, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Drops the knocks waiting here whose device last knocked before `before`. The knocking
+    /// side gives up after 14 days, so such a knock would wait forever. Returns how many.
+    pub fn drop_stale_knocks(&self, before: &str) -> Result<usize> {
+        Ok(self.conn().execute(
+            "DELETE FROM contacts WHERE state = 'pending_in' AND coalesce(last_knock_at, updated_at) < ?1",
+            [before],
+        )?)
     }
 
     /// Starts our own knock at a device, due at once. Keeps what we already know about them.
@@ -377,6 +395,31 @@ mod tests {
         assert_eq!(c.display_name(), "Ben");
         assert_eq!(c.next_knock_at, None);
         assert!(s.start_knock("bb", LinkedVia::Address, None).is_err(), "accepted stays accepted");
+    }
+
+    #[test]
+    fn knocks_not_repeated_for_14_days_are_dropped() {
+        let (_d, s) = store();
+        for id in ["old", "renewed", "fresh", "friend", "no"] {
+            s.add_pending_in(id, &card(id)).unwrap();
+        }
+        s.accept("friend", None).unwrap();
+        s.set_state("no", ContactState::Declined).unwrap();
+        s.conn()
+            .execute("UPDATE contacts SET last_knock_at = '2026-01-01T00:00:00Z', updated_at = '2026-01-01T00:00:00Z' WHERE device_id != 'fresh'", [])
+            .unwrap();
+        // Knocking again counts as a new knock.
+        s.knocked_again("renewed").unwrap();
+        s.knocked_again("friend").unwrap();
+
+        assert_eq!(s.drop_stale_knocks("2026-06-01T00:00:00Z").unwrap(), 1);
+        assert!(s.contact("old").unwrap().is_none(), "not repeated: dropped");
+        for id in ["renewed", "fresh"] {
+            assert_eq!(s.contact(id).unwrap().unwrap().state, ContactState::PendingIn, "{id}");
+        }
+        assert_eq!(s.contact("friend").unwrap().unwrap().state, ContactState::Accepted, "only knocks are dropped");
+        assert_eq!(s.contact("no").unwrap().unwrap().state, ContactState::Declined, "a declined knock stays declined");
+        assert_eq!(s.pending_knocks().unwrap(), 2);
     }
 
     #[test]

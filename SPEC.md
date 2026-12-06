@@ -163,18 +163,18 @@ Stage 1 implements a subset of the Klopf protocol, version 1. Eight rules:
 
 ### Handling a request
 
-The responder checks in this order and stops at the first failure:
+A request from a device that is not an accepted contact gets `unknown_contact`. For a contact, the responder checks in this order and stops at the first failure:
 
 1. The frame parses and has all fields, else `bad_request`.
-2. `do` is `message.send`, else `unknown_action`.
-3. `deadline` is in the future by the responder's clock, else `deadline_passed`.
-4. The contact has sent fewer than 60 requests in the last minute, else `busy`.
-5. `to` names an agent that exists and is visible to this contact, else `not_found`. A hidden agent and a missing agent produce the identical response.
-6. `args.text` is at most 16,384 bytes, else `too_large`.
-7. The pair of device ID and `id` is new. If it is known, the stored outcome is returned and nothing else happens.
+2. The pair of device ID and `id` is new. If it is known, the stored outcome is returned and nothing else happens. This comes before the other checks: the message was already delivered, so a retry must get `done` even if its deadline has passed since, the contact is over the rate limit, or the agent was hidden in the meantime. Otherwise the sender would mark a delivered message as refused.
+3. `do` is `message.send`, else `unknown_action`.
+4. `deadline` is in the future by the responder's clock, else `deadline_passed`.
+5. The contact has sent fewer than 60 requests in the last minute, else `busy`.
+6. `to` names an agent that exists and is visible to this contact, else `not_found`. A hidden agent and a missing agent produce the identical response.
+7. `args.text` is at most 16,384 bytes, else `too_large`.
 8. The message is stored in the inbox of `to`, the outcome is recorded under the pair, and `result` with `done` is sent.
 
-Steps 7 and 8 run in one database transaction. Outcomes are kept for 7 days.
+Step 8 runs in one database transaction and checks the pair again, for two copies of one request that arrive at the same time. Outcomes are kept for 7 days.
 
 A reply is a new request in the other direction with `args.replyTo` set to the original `id`.
 
@@ -240,6 +240,7 @@ A blocked device gets no answer: the stream is closed without a frame.
 - One pending knock per device ID.
 - At most 20 pending knocks in total. Device IDs are free to create, so the limit per ID is not enough. Further knocks get `busy`.
 - A setting `invite_only`, off by default. When on, a knock without a valid secret is dropped.
+- A knock waiting here whose device has not knocked again for 14 days is dropped, checked once an hour. The knocking side gives up after 14 days, so the knock would otherwise wait forever and count toward the 20. If the device knocks later, that is a new knock.
 
 ### Dialing
 
@@ -247,14 +248,16 @@ Stage 1 dials by device ID alone and relies on the address lookup and relays tha
 
 ### Security rules for the local web server
 
-All six are mandatory:
+All eight are mandatory:
 
 1. Bind to `127.0.0.1` and `::1` only.
 2. Reject every request whose `Host` header is not `klopf.localhost:7557`, `localhost:7557` or `127.0.0.1:7557`. This blocks DNS rebinding.
-3. A GET on a page never changes state. The pages `/i` and `/c` only render a confirmation. A small inline script reads the fragment and sends it by POST after the person clicks Confirm.
+3. A GET on a page never changes state. The pages `/i` and `/c` only render a confirmation. The page's script reads the fragment and sends it by POST after the person clicks Confirm.
 4. Every `/api` call needs `Authorization: Bearer <token>`. The token is 32 random bytes in `<data dir>/api-token` with mode 0600. Pages served to an allowed host carry it embedded. No CORS headers are sent. Because another site cannot send this header, rule 3 does not apply to the API: `GET /inbox` advances the agent's read cursor.
 5. Invite secrets and the API token never appear in logs.
 6. Text that came from another device is HTML-escaped and never interpreted.
+7. Every response, pages and assets included, carries `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. So no page may be framed by another site, and pages load scripts and styles only as files from this server: no inline scripts, event handlers or style attributes.
+8. Every HTML page carries `Cache-Control: no-store`, because it embeds the token.
 
 Known limit: any local user who can reach `127.0.0.1:7557` can load a page and read the token. Stage 1 assumes a single-user machine.
 
@@ -273,7 +276,7 @@ Seven tables:
 | Table | Columns | Notes |
 | --- | --- | --- |
 | `settings` | `key`, `value` | Own name, device label, card version, `invite_only` |
-| `contacts` | `device_id` (key), `name`, `device_label`, `card_version`, `nickname`, `state`, `linked_via`, `created_at`, `updated_at` | `state` is `pending_in`, `pending_out`, `accepted`, `declined` or `blocked`. `linked_via` is `invite` or `address` |
+| `contacts` | `device_id` (key), `name`, `device_label`, `card_version`, `nickname`, `state`, `linked_via`, `created_at`, `updated_at`, `last_knock_at` | `state` is `pending_in`, `pending_out`, `accepted`, `declined` or `blocked`. `linked_via` is `invite` or `address`. `last_knock_at` is when a `pending_in` device last knocked |
 | `agents` | `name` (key), `description`, `created_at` | A name matches `[a-z0-9][a-z0-9-]{0,31}` |
 | `visibility` | `agent`, `contact` | `contact` is a device ID or `*` for all contacts. No row means hidden |
 | `invites` | `secret_hash` (key), `created_at`, `expires_at`, `used_at`, `used_by` | Only the hash is stored |

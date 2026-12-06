@@ -326,3 +326,77 @@ async fn static_assets_and_token_meta() {
     assert!(html.contains(&format!(r#"<meta name="klopf-token" content="{}">"#, token(&ben))));
     assert!(html.contains(r#"<script src="/static/theme.js"></script>"#));
 }
+
+#[tokio::test]
+async fn every_response_carries_the_security_headers() {
+    let (ben, _anna, _l) = start_pair().await;
+    let port = ben.http_port();
+    let get = |path: &str, host: &str| {
+        klopf::client::local_http_client()
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header(reqwest::header::HOST, host.replace("{port}", &port.to_string()))
+            .send()
+    };
+    let ours = "klopf.localhost:{port}";
+    // The first-run form, then real pages, the landing pages, assets, a missing page, the API
+    // and a request for another host.
+    let mut checked = vec![];
+    for (path, host) in [("/", ours), ("/static/app.css", ours), ("/static/app.js", ours), ("/static/theme.js", ours)] {
+        checked.push((path.to_owned(), get(path, host).await.unwrap()));
+    }
+    set_up(&ben, "Ben", "Office Mac");
+    for (path, host) in [
+        ("/", ours),
+        ("/contacts", ours),
+        ("/agents", ours),
+        ("/activity", ours),
+        ("/i", ours),
+        ("/c", ours),
+        ("/no-such-page", ours),
+        ("/api/status", ours),
+        ("/", "evil.example"),
+    ] {
+        checked.push((format!("{path} via {host}"), get(path, host).await.unwrap()));
+    }
+    for (what, r) in &checked {
+        let h = r.headers();
+        let header = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+        assert_eq!(header("x-frame-options"), "DENY", "{what}");
+        assert_eq!(
+            header("content-security-policy"),
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "{what}"
+        );
+        assert_eq!(header("x-content-type-options"), "nosniff", "{what}");
+        assert_eq!(header("referrer-policy"), "no-referrer", "{what}");
+        // HTML pages carry the API token, so they are never cached.
+        if header("content-type").starts_with("text/html") {
+            assert_eq!(header("cache-control"), "no-store", "{what}");
+        } else {
+            assert_ne!(header("cache-control"), "no-store", "{what}: only pages");
+        }
+    }
+    let html_pages = checked.iter().filter(|(_, r)| {
+        r.headers().get("content-type").is_some_and(|v| v.to_str().unwrap_or("").starts_with("text/html"))
+    });
+    assert!(html_pages.count() >= 7, "the pages were HTML");
+}
+
+#[tokio::test]
+async fn pages_need_no_inline_script_or_style() {
+    // The CSP allows only files from this server: no inline scripts, handlers or styles.
+    let (ben, anna, _l) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &format!("/contacts/{}", anna.id())] {
+        let (_, html) = page(&ben, path).await;
+        assert!(!html.contains("<script>"), "{path}: inline script");
+        assert!(!html.contains("<style"), "{path}: style element");
+        assert!(!html.contains(" style="), "{path}: style attribute");
+        assert!(!html.contains(" onclick=") && !html.contains(" onload=") && !html.contains(" onsubmit="), "{path}: inline handler");
+        for script in html.split("<script").skip(1) {
+            assert!(script.trim_start().starts_with("src=\"/static/"), "{path}: script not from /static/");
+        }
+    }
+}

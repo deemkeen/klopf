@@ -278,6 +278,14 @@ impl Store {
         Ok(Stored::New(seq))
     }
 
+    /// The stored outcome of a request this contact sent before, if it is still kept.
+    pub fn seen_outcome(&self, contact: &str, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .optional()?)
+    }
+
     /// Forgets outcomes older than `before`. The messages themselves stay.
     pub fn prune_seen_requests(&self, before: &str) -> Result<usize> {
         Ok(self.conn().execute("DELETE FROM seen_requests WHERE created_at < ?1", [before])?)

@@ -210,6 +210,29 @@ async fn the_same_request_id_sent_twice_is_stored_once() {
 }
 
 #[tokio::test]
+async fn a_known_request_gets_its_outcome_before_the_other_checks() {
+    let (ben, anna, _l) = setup().await;
+    let conn = conn_as(&anna, &ben).await;
+    let r = request(&new_id(), "tax", "books", "delivered once");
+    assert!(matches!(ask(&conn, &r).await, Msg::Result(_)));
+
+    // Since then Ben hid the agent, and the retry comes after its deadline. It was delivered,
+    // so the answer is still done, not not_found or deadline_passed.
+    agents::set_visible(ben.shared(), "books", &anna.id().to_string(), false).unwrap();
+    let mut retry = r.clone();
+    retry.deadline = "2020-01-01T00:00:00Z".into();
+    assert!(matches!(ask(&conn, &retry).await, Msg::Result(_)), "the stored outcome");
+    assert_eq!(inbox_count(&ben, "books"), 1);
+
+    // A new request meets the checks as before.
+    assert_eq!(error_of(ask(&conn, &request(&new_id(), "tax", "books", "new")).await).code, ErrorCode::NotFound);
+    // A bad frame is still bad, known id or not.
+    let mut broken = r.clone();
+    broken.deadline = "tomorrow".into();
+    assert_eq!(error_of(ask(&conn, &broken).await).code, ErrorCode::BadRequest);
+}
+
+#[tokio::test]
 async fn the_answer_is_lost_and_the_retry_is_stored_once() {
     let (ben, anna, _l) = setup().await;
     let id = new_id();
