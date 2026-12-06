@@ -37,6 +37,10 @@ each agent, with the full path to `klopf` if it is not on your PATH:
 It offers four tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`.
 Agents without MCP use `klopf send` and `klopf inbox`.
 
+[skills/klopf](skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
+MCP tools, the CLI, linking, visibility and the errors. For Claude Code, copy the folder
+to `~/.claude/skills/klopf`.
+
 First-run setup (your name and the name of this computer) happens in the web UI.
 
 Data lives in the platform's data directory for Klopf, for example
