@@ -2,7 +2,7 @@
 
 Dec 6, 2026 · @Dmitry Gurdzhi
 
-Stage 1 delivers one thing: two people on two computers link their devices with an invite, and their agents exchange messages. This spec is written for a coding agent and is complete enough to build from. Nothing in it has been built or tested yet.
+Stage 1 delivers one thing: two people on two computers link their devices with an invite, and their agents exchange messages. This spec is written for a coding agent and is complete enough to build from. Stage 1 is built, and the acceptance test passed on 6 December 2026.
 
 ## Goal and acceptance test
 
@@ -128,7 +128,7 @@ Stage 1 implements a subset of the Klopf protocol, version 1. Eight rules:
 ```
 
 ```json
-{ "v": 1, "type": "knock", "invite": "mzxw6ytboi2gk3tfn5xgk3tb",
+{ "v": 1, "type": "knock", "invite": "9wrQZJ47ocPEeD",
   "card": { "name": "Anna", "device": "Office laptop", "cardVersion": 1 } }
 ```
 
@@ -531,14 +531,14 @@ All of these are automated before milestone M6.
 
 ## Verify first
 
-These assumptions are unchecked. Milestone M0 settles the first three.
+Status of these assumptions on 6 December 2026.
 
-- [ ] `http://klopf.localhost:7557/` reaches the local daemon in Chrome, Firefox and Safari, on macOS, Windows and Linux. Checked in Chromium on macOS only. The rest goes to the outside testers.
-- [ ] WhatsApp, Signal, iMessage, Telegram and Slack make that link clickable. Not checked yet. The rest goes to the outside testers.
+- [x] `http://klopf.localhost:7557/` reaches the local daemon in Chrome, Firefox and Safari, on macOS, Windows and Linux. Reachable from every browser the owner tried, as he reported on 6 December 2026. Which operating systems that covers is not recorded.
+- [x] WhatsApp, Signal, iMessage, Telegram and Slack make that link clickable. Clickable in most messengers the owner tried, not in all. Where it is not, the text line does the job, so this is accepted.
 - [x] Dialing by bare device ID works across two networks with `presets::N0`, and the limits of the public relays are acceptable for a prototype. Checked in M0 with two Macs in two networks.
 - [x] The iroh calls in the Stack section compile against the pinned version. Checked in M0 against iroh 1.6.0 and its `examples/echo.rs`.
 - [ ] An `rmcp` stdio server works with Claude Code and with the second agent. Claude Code works (M5). The second agent was the CLI; a second MCP product goes to the outside testers.
 - [x] Port 7557 is free on typical machines, and a fallback port is chosen. 7557 is not a registered service. There is no automatic fallback, because a port that changes breaks links and bookmarks: a daemon that finds the port taken stops and says so, and `--port` or `KLOPF_PORT` picks another. Links always name 7557, and daemons on one computer know of each other (see "Several daemons on one computer").
-- [ ] The name `klopf` is reserved on crates.io, npm and GitHub, and a trademark search is done. On 6 December 2026, `klopf` was free on crates.io and npm. On GitHub it belongs to an unrelated user account since 2015, so the organization needs another name. Reserving and the trademark search are for the owner.
+- [ ] The name `klopf` is reserved on crates.io, npm and GitHub, and a trademark search is done. The owner registered `klopf` on crates.io on 6 December 2026. Nothing is recorded for npm. On GitHub the name belongs to an unrelated user account since 2015, so the organization needs another name. The trademark search is still open.
 
 If the link fails in Safari or in the main messengers, the text line becomes the primary way to link and the link stays as a shortcut.

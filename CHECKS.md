@@ -478,6 +478,8 @@ Links write the device ID and the secret in base58 now. Links handed out before 
 
 ### 6. The acceptance test, two outside testers
 
+Result: passed on 6 December 2026, as the owner reported. The notes per criterion are not recorded in this file.
+
 Two people who have never used Klopf, on two computers in two different networks (for
 example home Wi-Fi and a phone hotspot). Give each a build of `klopf` and nothing else
 except one sentence: "Run `klopf daemon` and open the address it prints." You watch and
