@@ -1,0 +1,141 @@
+//! The local HTTP server: the JSON API under `/api` and, from M2, the web UI.
+//!
+//! Security rules from the spec that apply here:
+//! 1. Bind to 127.0.0.1 and ::1 only.
+//! 2. Reject every request whose Host is not klopf.localhost, localhost or 127.0.0.1 on our port.
+//! 4. Every /api call needs the bearer token. No CORS headers are sent.
+//! 5. The token never appears in logs.
+
+pub mod api;
+pub mod html;
+pub mod text;
+mod ui;
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
+
+use crate::daemon::Shared;
+
+/// The bound sockets, before serving starts.
+pub struct Listeners {
+    v4: TcpListener,
+    v6: Option<TcpListener>,
+    port: u16,
+}
+
+impl Listeners {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+/// Binds 127.0.0.1 and, if the machine has it, ::1. Port 0 picks a free port.
+pub async fn bind(port: u16) -> Result<Listeners> {
+    let v4 = TcpListener::bind(("127.0.0.1", port)).await.with_context(|| {
+        format!("port {port} on 127.0.0.1 is in use. Is another klopf daemon running?")
+    })?;
+    let port = v4.local_addr()?.port();
+    let v6 = match TcpListener::bind(("::1", port)).await {
+        Ok(l) => Some(l),
+        Err(e) => {
+            tracing::warn!("not listening on [::1]:{port}: {e}");
+            None
+        }
+    };
+    Ok(Listeners { v4, v6, port })
+}
+
+pub struct Server {
+    stop: watch::Sender<bool>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Server {
+    pub async fn shutdown(self) {
+        let _ = self.stop.send(true);
+        for t in self.tasks {
+            let _ = t.await;
+        }
+    }
+}
+
+pub fn serve(listeners: Listeners, shared: Arc<Shared>) -> Server {
+    let app = router(shared);
+    let (stop, rx) = watch::channel(false);
+    let mut tasks = vec![];
+    for listener in std::iter::once(listeners.v4).chain(listeners.v6) {
+        let app = app.clone();
+        let mut rx = rx.clone();
+        tasks.push(tokio::spawn(async move {
+            let shutdown = async move {
+                let _ = rx.wait_for(|stop| *stop).await;
+            };
+            if let Err(e) = axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
+                tracing::error!("http server: {e}");
+            }
+        }));
+    }
+    Server { stop, tasks }
+}
+
+/// The Host values a request may carry.
+pub fn allowed_hosts(port: u16) -> [String; 3] {
+    [format!("klopf.localhost:{port}"), format!("localhost:{port}"), format!("127.0.0.1:{port}")]
+}
+
+pub fn router(shared: Arc<Shared>) -> Router {
+    let api = Router::new()
+        .route("/status", get(api::status))
+        .route("/settings", get(api::get_settings).put(api::put_settings))
+        .route("/invites", post(api::create_invite))
+        .route("/link", post(api::link))
+        .route("/contacts", get(api::contacts))
+        .route("/contacts/{id}", axum::routing::patch(api::patch_contact).delete(api::delete_contact))
+        .route("/contacts/{id}/accept", post(api::accept))
+        .route("/contacts/{id}/decline", post(api::decline))
+        .route("/contacts/{id}/block", post(api::block))
+        .route("/contacts/{id}/agents", get(api::contact_agents))
+        .route("/agents", get(api::list_agents).post(api::add_agent))
+        .route("/agents/{name}", axum::routing::delete(api::delete_agent))
+        .route("/agents/{name}/visibility", axum::routing::put(api::put_visibility))
+        .route("/messages", post(api::post_message))
+        .route("/messages/{id}", get(api::get_message))
+        .route("/inbox", get(api::inbox))
+        .layer(middleware::from_fn_with_state(shared.clone(), require_token));
+
+    ui::routes()
+        .nest("/api", api)
+        .layer(middleware::from_fn_with_state(shared.clone(), host_check))
+        .with_state(shared)
+}
+
+async fn host_check(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {
+    let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    if !allowed_hosts(shared.http_port()).iter().any(|a| a == host) {
+        return (StatusCode::MISDIRECTED_REQUEST, "This server only answers to klopf.localhost.\n")
+            .into_response();
+    }
+    next.run(req).await
+}
+
+async fn require_token(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {
+    let token = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "));
+    match token {
+        Some(t) if shared.token_matches(t) => next.run(req).await,
+        _ => api::error(StatusCode::UNAUTHORIZED, "missing or wrong API token"),
+    }
+}

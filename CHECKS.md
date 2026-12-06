@@ -1,0 +1,518 @@
+# Milestone checks
+
+## M1 Skeleton
+
+Check from the spec: two daemons exchange `hello`, and `klopf status` prints the device ID.
+
+### 1. Automated
+
+    cargo test
+
+Pass: every test passes. The M1 tests are:
+
+- `tests/hello.rs`
+  - two daemons exchange `hello` in both directions
+  - the device ID survives a restart
+  - a peer without a common version gets `unsupported_version` and the connection is closed
+  - a first frame that is not `hello` gets `bad_request` and the connection is closed
+  - unknown types, non-JSON, oversized and truncated frames get errors
+  - 1,000 random and mutated frames never make the daemon panic
+- `tests/local_web.rs`
+  - a foreign `Host` is rejected
+  - the API rejects calls without the token or with a wrong one
+  - no CORS headers are sent
+  - files have mode 0600 and the directory 0700
+- Unit tests for framing, messages, the key and token files, and the store.
+
+### 2. `klopf status`, by hand
+
+    cargo build --release --bins --examples
+    ./target/release/klopf status
+
+Pass: it prints "Klopf has not been started on this computer yet."
+
+In a second terminal:
+
+    ./target/release/klopf daemon
+
+Pass: it prints "Klopf is running." and the address of the web UI. Then, in the first terminal:
+
+    ./target/release/klopf status
+
+Pass: it prints `Device ID` with 64 hex characters, and within a few seconds
+"Endpoint online. Others can reach this computer." Stop the daemon with Ctrl-C and start it
+again: the device ID stays the same. After Ctrl-C, `status` says the daemon is not running.
+
+### 3. Two daemons exchange hello over the real network
+
+With `klopf daemon` running, on the same machine or on another one in another network:
+
+    ./target/release/examples/hello <device ID from klopf status>
+
+Pass: it prints `hello from <short id>: software klopf/0.1.0, versions [1], ...`. The daemon's
+log prints `hello peer=<short id>`.
+
+`examples/hello` starts a second daemon in a temporary data directory, so it does not touch
+your own. `klopf link` replaces it in M2.
+
+### Notes
+
+- The daemon uses the real data directory, `~/Library/Application Support/klopf` on macOS.
+  To test without it, add `--data-dir /tmp/klopf-test` to both `daemon` and `status`.
+- The page at `http://klopf.localhost:7557/` is a placeholder until M2.
+
+## M2 Linking
+
+Check from the spec: linking by invite works in under a minute. Linking by address works
+after Open. A used invite is refused.
+
+### 1. Automated
+
+    cargo test
+
+New in M2:
+
+- `tests/linking.rs`
+  - link by invite
+  - a used invite, an expired one and a made-up one are each refused and become a knock
+  - link by address after Open (mutual consent)
+  - Decline stops the knocker
+  - Block gets no answer, not even with an invite
+  - an invite used while the inviter is offline links once the inviter is back
+  - `invite_only` drops address knocks
+  - at most 20 pending knocks: the 21st gets `busy`
+  - own address and missing setup are refused
+  - links survive a restart
+- `tests/web_ui.rs`
+  - first run, then an invite after Start, Create invite and Copy
+  - forms without the page token are refused
+  - a GET on `/i` and `/c` changes nothing
+  - the paste box answers with the four sentences (five since M6, with "The other person declined.")
+  - every Contacts action, with Block and Remove asking once
+  - a name and device label full of HTML arrive escaped on every page
+- Unit tests for the four link strings, secrets, invites, contact lookup by name or ID prefix,
+  and the schema migration from M1.
+
+### 2. By invite, two people, two computers
+
+Your daemon from M1 still runs the M1 build. Stop it with Ctrl-C and start the new one.
+Its data directory is migrated on start.
+
+Both run `./target/release/klopf daemon` and open `http://klopf.localhost:7557/`.
+
+1. Ben: enter a name, **Start**, **Create invite**, **Copy** next to the link.
+   Send the link through any messenger.
+2. Anna: open the link. If her Klopf is new, the first-run form comes first, then
+   "Link with device xxxxxxxx?". **Confirm**.
+3. Pass: Anna sees "You are linked with Ben." and "Choose what Ben can see". Within 3 seconds
+   Ben's Contacts page lists Anna, linked by invite, without a reload.
+   Time from Ben's Create invite to Anna's answer: under a minute.
+4. Someone else opens the same link and confirms. Pass: "This invite was already used or has
+   expired. You knocked instead." Ben sees them under Knocking.
+
+Without a browser link: `klopf invite` on one side, `klopf link 'klopf:...'` on the other.
+
+### 3. By address
+
+1. Anna copies the text line under "Your address" and sends it. Ben pastes it into
+   "Got a link?" and clicks **Link**. Pass: "You knocked. Waiting for an answer."
+2. Anna's Contacts tab shows a badge and the tab title "(1) Klopf" within 3 seconds.
+   Under Knocking: Ben's name, his computer name, the short ID, and Open, Decline, Block.
+3. Anna clicks **Open**. Pass: "You are linked with Ben." on her side. Ben's Contacts page
+   moves Anna from Waiting to Contacts within 3 seconds.
+
+Also try **Decline** (Ben's waiting knock disappears within seconds) and **Block** (it asks
+once; Ben keeps waiting and cannot tell).
+
+### Two daemons on one computer
+
+Give the second one its own data directory and port:
+
+    ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+An invite link from the first daemon points at port 7557, which is the inviter's own daemon
+on a shared machine. Open it on the second one by changing the port in the link to 7558, or
+paste the text line into the second one's Home page. (Since M6, the page on 7557 offers
+"Open with …" for the other daemon instead; see "Links between daemons on one computer".)
+
+## M3 Agents
+
+Check from the spec: a hidden agent is absent from the list the contact sees.
+
+### 1. Automated
+
+    cargo test
+
+New in M3, `tests/agents.rs`:
+
+- a hidden agent is absent from `agents.list`, from `GET /api/contacts/{id}/agents` and from
+  the contact page; shown, it appears; hidden again, it is gone
+- visible to all contacts, and to one contact only, with three daemons
+- a device that is not an accepted contact gets `unknown_contact`, even for an agent visible
+  to all; a knocker who was not let in is no different
+- an `agents` frame sent as a request is a `bad_request`
+- removing a contact forgets what it could see; a deleted agent's name starts hidden again
+- an unreachable contact gives "Ben's computer is not reachable right now."
+- the API: add, bad names, duplicate names, visibility by name or `*`, only linked contacts
+- the Agents page: add, the switches, All contacts on and off, Delete asks once
+- the contact page: "What Anna sees" switches, "What Anna shows you" after Refresh
+- an agent description full of HTML arrives escaped
+- linking again after the other side removed us
+
+Unit tests cover agent names, the visibility filter, and cleaning what another device sends.
+
+### 2. Two people, by hand
+
+Stop the M2 daemon with Ctrl-C and start the new build on both computers. Ben and Anna are
+already linked from M2.
+
+1. Ben: `klopf agent add books --description "Bookkeeping questions"` and
+   `klopf agent add secret`. Pass: both print "... It is hidden until you choose who sees it."
+2. Anna: open Contacts, click Ben. Pass: under "What Ben shows you" it says
+   "Ben shows you no agents yet."
+3. Ben: open Agents. Both agents say "Visible to nobody". Turn on the switch **Anna** under
+   `books`. Pass: "Saved" next to it, and the line reads "Visible to Anna".
+4. Anna: **Refresh**. Pass: `books` with "Bookkeeping questions". `secret` is not there.
+5. Ben: turn the switch off again. Anna: **Refresh**. Pass: `books` is gone.
+
+The same from the command line on Ben's side: `klopf agent show books --to Anna`,
+`klopf agent hide books --from Anna`, `--to-all`, `--from-all`. And on Anna's side:
+
+    curl -s -H "Authorization: Bearer $(cat ~/Library/Application\ Support/klopf/api-token)" \
+      http://127.0.0.1:7557/api/contacts/Ben/agents
+
+Also worth a look:
+
+- **All contacts** on: every contact switch is checked and greyed out. Off again: visible to
+  nobody, not back to the old choices.
+- The name field turns red while you type a name like `Bad_Name`.
+- **Connect an agent** under each agent: the MCP configuration and two commands, each with
+  Copy. `klopf send` and `klopf inbox` arrive in M4 and M5, so they do not work yet.
+- Ben's daemon stopped: Anna's Refresh says "Ben's computer is not reachable right now."
+  after up to 10 seconds.
+
+### One change to M2
+
+Linking with someone who is already a contact used to answer "You are linked with Ben."
+without asking Ben. If Ben had removed Anna, that was a dead end. Now Klopf knocks once more:
+still linked, nothing changes; Ben removed her, Anna knocks again (with the invite, if she
+used one).
+
+## M4 Messages
+
+Check from the spec: a message sent while the peer is offline arrives after it comes back,
+once.
+
+### 1. Automated
+
+    cargo test
+
+New in M4, `tests/messages.rs`:
+
+- a message sent while the peer is stopped arrives after it starts again, exactly once
+- a message and a reply, through `POST /api/messages` and `GET /api/inbox`
+- a hidden agent and a missing agent get the same `not_found`; the sender shows
+  "Ben has no agent with that name that you can see."
+- the responder's checks in order: `unknown_action`, `deadline_passed`, `bad_request`,
+  `too_large` (16,384 bytes pass, 16,385 do not), `unknown_contact`
+- the same request `id` sent twice is stored once
+- fault injection: the answer is lost after Ben stored the message; the retry with the same
+  `id` gets `done`, and the inbox holds one entry
+- a message past its deadline ends as `expired`
+- the 61st request in a minute gets `busy` with `retryAfter`
+- `POST /api/messages` refuses an unknown agent, a bad receiver, an empty or too long text,
+  and a contact that is not linked
+- an inbox call with `wait` returns when a message arrives; fetched messages stop counting
+  as unread; the cursor survives a restart
+- the Activity page: sentences, labels, the rejected reason, filters, and the full text
+  escaped with its line breaks
+
+Unit tests cover the store (once per contact and `id`, cursor, unread count, outbox states,
+expiry, filters), backoff, the rate limit, request IDs, and the spec's `request` and `result`.
+
+### 2. By hand, on one computer
+
+`klopf send` and `klopf inbox` come in M5, so this check sends with curl. Start Ben and Anna
+as in M3, link them, and give them agents:
+
+    ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+    ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+    export KLOPF_DATA_DIR=/tmp/klopf-ben KLOPF_PORT=7557
+    ./target/release/klopf agent add books
+    ./target/release/klopf agent show books --to Anna
+    KLOPF_DATA_DIR=/tmp/klopf-anna KLOPF_PORT=7558 ./target/release/klopf agent add tax
+
+1. Stop Ben's daemon with Ctrl-C.
+2. Anna sends:
+
+       curl -s -H "Authorization: Bearer $(cat /tmp/klopf-anna/api-token)" \
+         -H 'Content-Type: application/json' \
+         -d '{"from":"tax","to":"ben/books","text":"Sent while you were offline."}' \
+         http://127.0.0.1:7558/api/messages
+
+   Pass: `"state":"queued"` and `"reason":"Waiting. Ben's computer is offline."`. Anna's
+   Activity page (`http://klopf.localhost:7558/activity`) shows "tax sent a message to
+   ben/books" with the same sentence.
+3. Wait a minute. Start Ben's daemon again with the same command.
+4. Pass: within a few seconds Anna's Activity page says **Delivered**, without a reload.
+   Ben's Activity tab shows a badge and "(1) Klopf", and the row "books received a message
+   from anna/tax" with "Waiting for books to read it". A click shows the full text.
+5. Ben's agent reads it:
+
+       curl -s -H "Authorization: Bearer $(cat /tmp/klopf-ben/api-token)" \
+         'http://127.0.0.1:7557/api/inbox?agent=books&after=0'
+
+   Pass: exactly one message, `"from":"anna/tax"`. Ben's page now says "Read by books" and
+   the badge is gone.
+
+Also worth a try:
+
+- A reply: `-d '{"from":"books","to":"anna/tax","text":"Yes.","replyTo":"<id>"}'` to
+  `http://127.0.0.1:7557/api/messages` with Ben's token. Anna's inbox shows `replyTo`.
+- An inbox call that waits: add `&wait=30` and send from the other side meanwhile. It
+  answers as soon as the message arrives.
+- A message to a hidden agent: Activity shows "Not delivered" with "Ben has no agent with
+  that name that you can see."
+
+### Choices where the spec is silent
+
+- `POST /api/messages` waits up to 2 seconds for the first try, so it usually answers
+  `done` right away. After that it answers `queued`.
+- Retries go 1, 2, 4 seconds and so on up to 5 minutes. A contact that connects to us, and
+  our own endpoint coming back online, make its queued messages due at once.
+- `GET /api/inbox` without `after` continues from what the agent fetched last, at most 100
+  messages per call. With `after` it reads from there. Either way the highest `seq` returned
+  counts as fetched.
+- A queued message to a contact that was removed or blocked since ends as rejected.
+- The responder checks in the spec's order, so the stored outcome (step 7) comes after
+  the deadline and visibility checks. A retry of a message that was already stored, sent
+  after its agent was hidden, gets `not_found`.
+
+## M5 Agent access
+
+Check from the spec: Claude Code and a second agent exchange a message and a reply.
+
+### 1. Automated
+
+    cargo test
+
+New in M5, `tests/agent_access.rs`, running the real `klopf` binary:
+
+- `klopf send` and `klopf inbox`: a message, one JSON line per message, nothing twice, a
+  reply with `--reply-to`, a refusal with the reason and a failing exit code
+- `klopf send` while the peer is offline: "Waiting. Ben's computer is offline. Klopf keeps
+  trying for 24 hours."
+- `klopf inbox --wait` returns as soon as a message arrives
+- two MCP servers over stdio, spoken to with JSON-RPC as Claude Code does: the four tools,
+  the warning in the description of `klopf_inbox`, the agent registered hidden on first
+  start, contacts with their agents, a message and a reply, no replay after a restart, and
+  refusals as tool errors with the reason
+- `klopf mcp` without a running daemon answers each tool with how to start it
+- `klopf mcp` refuses an agent name that does not fit the pattern
+
+### 2. Claude Code and a second agent, on one computer
+
+Anna's agent is Claude Code over MCP. Ben's agent is the CLI: you play it in a terminal.
+
+1. Start the two daemons from M4 (`/tmp/klopf-ben` on 7557, `/tmp/klopf-anna` on 7558),
+   linked, with `books` visible to Anna.
+2. Connect Claude Code as Anna's agent `tax`. In the folder where you run Claude Code:
+
+       claude mcp add klopf -- "$PWD/target/release/klopf" --data-dir /tmp/klopf-anna --port 7558 mcp --agent tax
+
+   Use the full path to the binary. The Agents page on `http://klopf.localhost:7558/agents`
+   shows the same as JSON under "Connect an agent", once `tax` exists.
+3. Start Claude Code and run `/mcp`. Pass: `klopf` is connected with four tools. Anna's
+   Agents page now lists `tax`, "Visible to nobody".
+
+   **Show `tax` to Ben now**, or Ben cannot answer: turn on the switch for Ben on
+   `http://klopf.localhost:7558/agents`, or run
+
+       KLOPF_DATA_DIR=/tmp/klopf-anna KLOPF_PORT=7558 ./target/release/klopf agent show tax --to ben
+4. Ask Claude Code: "Use klopf to list my contacts, then ask ben/books whether he has the
+   November receipts." Pass: it calls `klopf_contacts`, sees `ben/books`, and
+   `klopf_request` answers `done`.
+5. Ben's agent reads and replies, in a terminal:
+
+       export KLOPF_DATA_DIR=/tmp/klopf-ben KLOPF_PORT=7557
+       ./target/release/klopf inbox --agent books
+
+   Pass: one JSON line from `anna/tax`. Copy its `id` and answer, all on one line:
+
+       ./target/release/klopf send --from books --reply-to 01M96C6NX20NA819NH6Y2VQES1 anna/tax "Yes, 14 receipts."
+
+   with your own `id` in place of the example. Pass: "Delivered to anna/tax." If it says
+   "anna has no agent with that name that you can see.", `tax` is still hidden from Ben
+   (step 3). A refused message is not tried again: show it, then send again.
+6. Ask Claude Code: "Check your klopf inbox." Pass: it calls `klopf_inbox` and reports Ben's
+   reply, with `replyTo` set to its own message.
+
+Both Activity pages show the two messages. Anna's tab showed the badge until Claude Code
+read the reply.
+
+To remove the server from Claude Code afterwards: `claude mcp remove klopf`.
+
+A second MCP agent instead of the CLI works the same way: any MCP client with
+`["--data-dir", "/tmp/klopf-ben", "--port", "7557", "mcp", "--agent", "books"]`.
+
+### Choices where the spec is silent
+
+- `klopf send` joins several words into one text, so quotes are optional. `--reply-to`
+  answers a message. A refused message exits with code 1.
+- `klopf_contacts` lists each linked contact with `contact` (what goes before the slash),
+  the agents as `to` values with descriptions, and a `note` when the contact is offline.
+- Tool failures, like an unknown contact, come back as MCP tool errors carrying the same
+  sentence as the web UI, so the agent can tell its user.
+- `klopf mcp` starts even when the daemon is not running, and each tool then says how to
+  start it. Logs go to stderr; stdout carries only the protocol.
+
+## M6 Acceptance
+
+Check from the spec: the acceptance test passes with two outside testers. The reply from
+step 7 shows in one conversation with Anna's message, on both sides.
+
+New in M6: conversations (SPEC, "Activity"): the activity list shows one row per
+conversation, and the detail page shows the whole conversation. Also fixes from a review
+of the code against the SPEC:
+
+- **Home updates by itself** (SPEC, "Home" and "Live updates"). It used to stay as it
+  was until you clicked elsewhere, so at step 4 Ben did not see that Anna had used his
+  invite. Now the invite lines go away and "You are linked with Anna." appears with the
+  button "Choose what Anna can see". A reload keeps a new invite and the answer to "Link".
+- **No full device ID in Activity.** A message with a device that is no longer a contact
+  showed its 64-character ID in the sentence. Now it shows the first 8 characters.
+- **"Only accept invites" drops every knock without a secret.** Before, someone already
+  knocking still got an answer. Their knock stays in the list, and you can still open the
+  door yourself.
+- **The empty Agents list says what to do:** "No agents yet. Add one below."
+
+### 1. Automated
+
+    cargo test
+
+New in M6:
+
+- `store::messages`: a conversation over five messages in both directions, the same from
+  each of them. A `replyTo` from another contact, from another agent, in the same direction
+  or naming nothing links nothing. A window of at most N lines around the open message.
+- `store::messages`: one activity row per conversation with its count, and conversations
+  found for messages stored before this version.
+- `tests/messages.rs`: one row for a message and its reply on the activity list, opening
+  the newest message. The two as one conversation on both sides, the start
+  of each text escaped and marked when cut, "Reply to" as a link, and a `replyTo` from
+  another of Ben's agents linking nothing.
+- `tests/web_ui.rs`: Home reloads by itself, marks a new invite, and says who used it.
+- `tests/linking.rs`: with "Only accept invites", a knock that was already waiting gets no
+  answer.
+- `daemon::messages`: a device that is no longer a contact shows as 8 characters.
+- `tests/web_ui.rs`: daemons on one computer see each other, never themselves, under their
+  new name after setup; the landing page offers the other one and knows its own invite;
+  a stopped daemon and a stale file leave the list. Links name port 7557.
+
+### 2. The conversation, on one computer
+
+Rebuild and restart the two daemons from M5. The data stays: on start, the store finds
+the conversations among the messages it already has.
+
+    cargo build --release
+
+1. On Anna's Activity page (`http://klopf.localhost:7558/activity`). Pass: one row
+   "tax and ben/books · 2 messages", with "tax received a message from ben/books" and
+   "Yes, 14 receipts." below it. A message without a reply has a row of its own.
+2. Click that row. Pass: Ben's reply opens. Under the text, a "Conversation" card with two
+   lines, oldest first: your question, as a link, and the reply, marked "This message".
+   "Reply to" is a link to your question.
+3. Do the same on Ben's side (`http://klopf.localhost:7557/activity`). Pass: one row
+   "books and anna/tax · 2 messages", and the same two messages from Ben's side: "books
+   received a message from anna/tax" and "books sent a message to anna/tax".
+4. Open a message that nobody answered. Pass: no "Conversation" card.
+
+### 3. Home updates by itself, on one computer
+
+1. Stop the two daemons and start them with fresh data directories, for example
+   `/tmp/klopf-ben2` on 7557 and `/tmp/klopf-anna2` on 7558. Set up both.
+2. On Ben's Home, click "Create invite". Copy the text line. Do not click anything else.
+3. In a terminal, as Anna:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna2 --port 7558 link 'klopf:…'
+
+   Pass: within 3 seconds, without a click, Ben's invite card shows "You are linked with
+   Anna." and "Choose what Anna can see", and the invite lines are gone.
+
+### 4. Links between daemons on one computer
+
+Links always name port 7557. Daemons on one computer know of each other, so a link that
+lands on the wrong one offers the right one.
+
+1. Rebuild (`cargo build --release`) and restart both daemons: Ben on 7557, Anna on 7558.
+   Pass: `ls ~/Library/Caches/klopf/running` shows `7557.json` and `7558.json`.
+2. On Ben's Home, click "Create invite" and open the link in the browser. Pass: it opens
+   on 7557, says "This is your own invite.", has no Confirm, and offers
+   "Open with Anna · …".
+3. Click that button. Pass: Anna's page on 7558 asks "Link with device …?" with Confirm.
+   Confirm links the two.
+4. Create an invite on Anna's Home (7558) and open its link. Pass: it opens on Ben's 7557,
+   which asks "Link with device …?", and below "Not you? Open it with another Klopf on this
+   computer:" with Anna's button.
+5. Stop Anna's daemon with Ctrl-C. Pass: `7558.json` is gone, and Ben's landing pages offer
+   no other daemon.
+
+### 5. Shorter links and the colors switch
+
+Links write the device ID and the secret in base58 now. Links handed out before still work.
+
+1. Rebuild and restart both daemons. Create an invite on Ben's Home. Pass: the link is
+   about 88 characters, `http://klopf.localhost:7557/i#` followed by about 44 letters and
+   digits, a dot and about 14 more. The text line starts with `klopf:` and is about 64.
+2. Open it with Anna and confirm. Pass: "Link with device …?" shows the same 8 characters
+   as Ben's contact page, and the two are linked.
+3. An invite created before this change, if one is still open, or an address in the earlier
+   form (`klopf:` and 64 hex characters, from `klopf status`) pasted into "Link". Pass: it
+   is accepted as before.
+4. Click the round button at the right of the top bar. Pass: each click goes Auto, Light,
+   Dark, Auto; the icon changes, and hovering shows what is on and what a click does.
+5. Choose Dark, then reload and open another page. Pass: it stays dark, with no light
+   flash. Choose Auto: the colors follow the Mac's setting again (System Settings,
+   Appearance).
+
+### 6. The acceptance test, two outside testers
+
+Two people who have never used Klopf, on two computers in two different networks (for
+example home Wi-Fi and a phone hotspot). Give each a build of `klopf` and nothing else
+except one sentence: "Run `klopf daemon` and open the address it prints." You watch and
+take notes; do not help unless they are stuck for two minutes, and write down where.
+
+The script is in SPEC.md, "Goal and acceptance test". What to note for each pass criterion:
+
+| Criterion | How to check |
+| --- | --- |
+| Steps 3 and 4 in under one minute, without instructions | Time from Ben clicking "Create invite" to both UIs showing the other person |
+| No account, not reachable from the internet | Nobody signs up anywhere. `lsof -nP -iTCP:7557 -sTCP:LISTEN` shows only `127.0.0.1` and `[::1]` |
+| Cutting the network in step 6 delivers exactly once | Turn off Ben's Wi-Fi before Anna's agent sends. Anna's Activity shows "Waiting. Ben's computer is offline." Turn it on again. Ben's inbox has the message once, and Anna's label turns to "Delivered" |
+| A hidden agent never appears to Anna | Ben adds a second agent and leaves it hidden. It is not in Anna's contact page, not in `klopf_contacts`, and a message to it ends "Not delivered" with "Ben has no agent with that name that you can see." |
+| The conversation | After step 8, both Activity pages show Anna's message and Ben's reply as one row, "· 2 messages", and in one conversation on the detail page |
+
+Step 6 uses Claude Code over MCP, as in M5. Step 7 uses a different product over MCP if
+possible: that settles "Verify first" in the SPEC for the second agent.
+
+Also for "Verify first", note for each tester:
+
+- the browser and operating system, and whether the link opened the landing page
+- the messenger the invite went through, and whether the link was clickable there
+
+Write down every place a tester hesitated, every sentence they read aloud twice, and every
+error. Those are the fixes for M6.
+
+### Settled in the SPEC
+
+The review also found five places where the code was right and the SPEC unclear or in
+conflict with itself. The SPEC now says:
+
+- The contact page shows the short device ID with Copy for the full one.
+- "No page displays a full device ID" is about the page. Page addresses may carry it.
+- "A GET never changes state" is about pages. The API needs the token, which another site
+  cannot send, so `GET /inbox` may advance the read cursor.
+- A frame that cannot be read gets `bad_request` from any device, because its type is
+  unknown.
+- "Link" answers with five sentences, including "The other person declined."

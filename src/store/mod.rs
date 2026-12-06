@@ -1,0 +1,244 @@
+//! The SQLite store: one file, `klopf.sqlite`, in the data directory.
+
+mod agents;
+mod contacts;
+mod invites;
+mod messages;
+
+use std::{path::Path, sync::Mutex};
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+
+pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
+pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
+pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
+pub use invites::invite_key;
+
+/// Version 1: the seven tables of the spec's data model.
+const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+    device_id    TEXT PRIMARY KEY,
+    name         TEXT,
+    device_label TEXT,
+    card_version INTEGER,
+    nickname     TEXT,
+    state        TEXT NOT NULL
+                 CHECK (state IN ('pending_in', 'pending_out', 'accepted', 'declined', 'blocked')),
+    linked_via   TEXT CHECK (linked_via IN ('invite', 'address')),
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agents (
+    name        TEXT PRIMARY KEY,
+    description TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS visibility (
+    agent   TEXT NOT NULL REFERENCES agents (name) ON DELETE CASCADE,
+    contact TEXT NOT NULL,
+    PRIMARY KEY (agent, contact)
+);
+
+CREATE TABLE IF NOT EXISTS invites (
+    secret_hash TEXT PRIMARY KEY,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT,
+    used_by     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          TEXT NOT NULL,
+    direction   TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+    contact     TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    to_agent    TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    reply_to    TEXT,
+    state       TEXT NOT NULL,
+    deadline    TEXT NOT NULL,
+    next_try_at TEXT,
+    created_at  TEXT NOT NULL,
+    done_at     TEXT,
+    UNIQUE (direction, contact, id)
+);
+
+CREATE TABLE IF NOT EXISTS seen_requests (
+    contact    TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    outcome    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (contact, request_id)
+);
+"#;
+
+/// Version 2: what the knocking side needs to repeat a knock until it is answered.
+/// `invite` keeps the secret of an invite we are using, until the knock is answered.
+const SCHEMA_V2: &str = r#"
+ALTER TABLE contacts ADD COLUMN invite TEXT;
+ALTER TABLE contacts ADD COLUMN next_knock_at TEXT;
+ALTER TABLE contacts ADD COLUMN knock_tries INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS contacts_state ON contacts (state);
+"#;
+
+/// Version 3: what the outbox needs to retry and to explain a refusal, and indexes for the
+/// outbox, the inbox and the activity page.
+const SCHEMA_V3: &str = r#"
+ALTER TABLE messages ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN error TEXT;
+CREATE INDEX IF NOT EXISTS messages_outbox ON messages (direction, state, next_try_at);
+CREATE INDEX IF NOT EXISTS messages_inbox ON messages (direction, to_agent, seq);
+CREATE INDEX IF NOT EXISTS seen_requests_age ON seen_requests (created_at);
+"#;
+
+/// Version 4: finding the replies to a message. Shipped with the first conversation view;
+/// version 5 replaces it.
+const SCHEMA_V4: &str = r#"
+CREATE INDEX IF NOT EXISTS messages_reply ON messages (contact, reply_to);
+"#;
+
+/// Version 5: conversations. `thread` is the `seq` of the first message of a conversation.
+/// Messages stored before are filled in by [`messages::fill_threads`].
+const SCHEMA_V5: &str = r#"
+DROP INDEX IF EXISTS messages_reply;
+ALTER TABLE messages ADD COLUMN thread INTEGER;
+CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread, seq);
+"#;
+
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+    let current: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql).with_context(|| format!("schema version {}", i + 1))?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Keys in the `settings` table.
+pub mod keys {
+    pub const NAME: &str = "name";
+    pub const DEVICE_LABEL: &str = "device_label";
+    pub const CARD_VERSION: &str = "card_version";
+    pub const INVITE_ONLY: &str = "invite_only";
+}
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
+
+impl Store {
+    /// Opens the store at `path`, creating it with mode 0600 if it does not exist.
+    pub fn open(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            crate::daemon::files::create_private(path, b"")?;
+        }
+        let mut conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        migrate(&mut conn).context("updating the schema")?;
+        messages::fill_threads(&conn).context("finding conversations")?;
+        Ok(Store { conn: Mutex::new(conn) })
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        // A panic while holding the lock leaves SQLite itself consistent, so keep going.
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn flag(&self, key: &str) -> Result<bool> {
+        Ok(self.setting(key)?.as_deref() == Some("1"))
+    }
+
+    pub fn set_flag(&self, key: &str, on: bool) -> Result<()> {
+        self.set_setting(key, if on { "1" } else { "0" })
+    }
+
+    /// How many of our agents a contact can see.
+    pub fn agents_visible_to(&self, device_id: &str) -> Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(DISTINCT agent) FROM visibility WHERE contact = ?1 OR contact = '*'",
+            [device_id],
+            |r| r.get(0),
+        )?;
+        Ok(n as u64)
+    }
+
+    /// People knocking at us who have not been answered yet.
+    pub fn pending_knocks(&self) -> Result<u64> {
+        self.count_contacts(ContactState::PendingIn)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("klopf.sqlite")).unwrap();
+        assert_eq!(store.setting(keys::NAME).unwrap(), None);
+        store.set_setting(keys::NAME, "Ben").unwrap();
+        store.set_setting(keys::NAME, "Anna").unwrap();
+        assert_eq!(store.setting(keys::NAME).unwrap().as_deref(), Some("Anna"));
+        assert_eq!(store.pending_knocks().unwrap(), 0);
+    }
+
+    #[test]
+    fn migrates_a_version_1_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute(
+                "INSERT INTO contacts (device_id, state, created_at, updated_at) VALUES ('x', 'accepted', 'a', 'a')",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.count_contacts(ContactState::Accepted).unwrap(), 1);
+        let version: i64 = store.conn().query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version as usize, MIGRATIONS.len());
+        // Opening again changes nothing.
+        drop(store);
+        Store::open(&path).unwrap();
+    }
+
+    #[test]
+    fn reopening_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        Store::open(&path).unwrap().set_setting(keys::NAME, "Ben").unwrap();
+        assert_eq!(Store::open(&path).unwrap().setting(keys::NAME).unwrap().as_deref(), Some("Ben"));
+    }
+}

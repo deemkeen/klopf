@@ -1,0 +1,279 @@
+//! M5: the CLI commands `send` and `inbox`, and the MCP server over stdio. Both run as the
+//! real `klopf` binary against test daemons.
+
+mod common;
+
+use std::{process::Stdio, time::Duration};
+
+use common::*;
+use iroh::address_lookup::memory::MemoryLookup;
+use klopf::{daemon::agents, mcp::UNTRUSTED_WARNING, store::ALL};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
+};
+
+const KLOPF: &str = env!("CARGO_BIN_EXE_klopf");
+
+/// Ben with `books`, visible to Anna. Anna with `tax`, visible to everyone.
+async fn setup() -> (TestDaemon, TestDaemon, MemoryLookup) {
+    let (ben, anna, lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    agents::add(ben.shared(), "books", "Bookkeeping questions").unwrap().unwrap();
+    agents::set_visible(ben.shared(), "books", &anna.id().to_string(), true).unwrap();
+    agents::add(anna.shared(), "tax", "").unwrap().unwrap();
+    agents::set_visibility(anna.shared(), "tax", &[ALL.into()]).unwrap();
+    (ben, anna, lookup)
+}
+
+fn klopf(d: &TestDaemon) -> Command {
+    let mut c = Command::new(KLOPF);
+    c.arg("--data-dir").arg(d.dir.path()).arg("--port").arg(d.http_port().to_string());
+    c.env_remove("KLOPF_DATA_DIR").env_remove("KLOPF_PORT");
+    c
+}
+
+async fn run(d: &TestDaemon, args: &[&str]) -> (bool, String, String) {
+    let out = klopf(d).args(args).output().await.unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+// ---------- CLI ----------
+
+#[tokio::test]
+async fn cli_send_and_inbox() {
+    let (ben, anna, _l) = setup().await;
+
+    let (ok, out, err) = run(&anna, &["send", "--from", "tax", "ben/books", "Do you have", "the receipts?"]).await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with("Delivered to ben/books."), "{out}");
+    let id = out.lines().find_map(|l| l.strip_prefix("ID ")).unwrap().to_owned();
+
+    let (ok, out, err) = run(&ben, &["inbox", "--agent", "books"]).await;
+    assert!(ok, "{err}");
+    let lines: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.len(), 1, "one JSON line per message");
+    assert_eq!(lines[0]["text"], "Do you have the receipts?");
+    assert_eq!(lines[0]["from"], "anna/tax");
+    assert_eq!(lines[0]["id"], id);
+
+    // Nothing new: no output.
+    let (ok, out, _) = run(&ben, &["inbox", "--agent", "books"]).await;
+    assert!(ok);
+    assert_eq!(out, "");
+
+    // A reply.
+    let (ok, _, err) = run(&ben, &["send", "--from", "books", "--reply-to", &id, "anna/tax", "Yes, 14."]).await;
+    assert!(ok, "{err}");
+    let (_, out, _) = run(&anna, &["inbox", "--agent", "tax", "--wait", "5"]).await;
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(reply["replyTo"], id);
+    assert_eq!(reply["from"], "ben/books");
+
+    // Refused: the reason from the table, and a failing exit code.
+    let (ok, _, err) = run(&anna, &["send", "--from", "tax", "ben/secret", "hi"]).await;
+    assert!(!ok);
+    assert!(err.contains("Not delivered: Ben has no agent with that name that you can see."), "{err}");
+    let (ok, _, err) = run(&anna, &["send", "--from", "nobody", "ben/books", "hi"]).await;
+    assert!(!ok);
+    assert!(err.contains("You have no agent with that name."), "{err}");
+}
+
+#[tokio::test]
+async fn cli_send_while_the_peer_is_offline() {
+    let (ben, anna, _l) = setup().await;
+    let _dir = stop(ben).await;
+    let (ok, out, err) = run(&anna, &["send", "--from", "tax", "ben/books", "hello?"]).await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with("Waiting. Ben's computer is offline. Klopf keeps trying for 24 hours."), "{out}");
+}
+
+#[tokio::test]
+async fn cli_inbox_waits() {
+    let (ben, anna, _l) = setup().await;
+    let reader = tokio::spawn({
+        let mut c = klopf(&ben);
+        async move { c.args(["inbox", "--agent", "books", "--wait", "30"]).output().await.unwrap() }
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let started = std::time::Instant::now();
+    klopf::daemon::messages::send(anna.shared(), "tax", "ben/books", "now", None, None).unwrap().unwrap();
+    let out = reader.await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""text":"now""#));
+}
+
+// ---------- MCP ----------
+
+/// An MCP client over the stdio of `klopf mcp`, speaking newline-delimited JSON-RPC.
+struct Mcp {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: Lines<BufReader<ChildStdout>>,
+    next_id: u64,
+}
+
+impl Mcp {
+    async fn start(d: &TestDaemon, agent: &str) -> Mcp {
+        let mut child = klopf(d)
+            .args(["mcp", "--agent", agent])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut mcp = Mcp { child, stdin, stdout, next_id: 1 };
+        let init = mcp
+            .call(
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } }),
+            )
+            .await;
+        assert_eq!(init["result"]["serverInfo"]["name"], "klopf", "{init}");
+        mcp.notify("notifications/initialized").await;
+        mcp
+    }
+
+    async fn send_line(&mut self, v: &Value) {
+        let mut line = serde_json::to_vec(v).unwrap();
+        line.push(b'\n');
+        self.stdin.write_all(&line).await.unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    async fn notify(&mut self, method: &str) {
+        self.send_line(&json!({ "jsonrpc": "2.0", "method": method })).await;
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send_line(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })).await;
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(90), self.stdout.next_line())
+                .await
+                .expect("an answer in time")
+                .unwrap()
+                .expect("the server is still running");
+            let v: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("stdout carries only JSON-RPC: {line}"));
+            if v["id"] == id {
+                return v;
+            }
+        }
+    }
+
+    /// Calls a tool and returns its JSON answer, or the refusal text as `Err`.
+    async fn tool(&mut self, name: &str, args: Value) -> Result<Value, String> {
+        let r = self.call("tools/call", json!({ "name": name, "arguments": args })).await;
+        let result = &r["result"];
+        let text = result["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+        if result["isError"] == true { Err(text) } else { Ok(serde_json::from_str(&text).unwrap()) }
+    }
+
+    async fn stop(mut self) {
+        drop(self.stdin);
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
+        let _ = self.child.kill().await;
+    }
+}
+
+#[tokio::test]
+async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
+    let (ben, anna, _l) = setup().await;
+    agents::delete(anna.shared(), "tax").unwrap();
+
+    // Anna's agent starts: `tax` is registered, hidden.
+    let mut tax = Mcp::start(&anna, "tax").await;
+    let tools = tax.call("tools/list", json!({})).await;
+    let mut names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["klopf_contacts", "klopf_inbox", "klopf_request", "klopf_status"]);
+    let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();
+    let description = inbox_tool["description"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(description.contains(UNTRUSTED_WARNING));
+    let registered = anna.shared().store.agent("tax").unwrap().expect("registered on first start");
+    assert!(registered.visible_to.is_empty(), "registered hidden");
+    agents::set_visibility(anna.shared(), "tax", &[ALL.into()]).unwrap();
+
+    // Contacts, with the agents each one shows.
+    let contacts = tax.tool("klopf_contacts", json!({})).await.unwrap();
+    assert_eq!(contacts[0]["contact"], "ben");
+    assert_eq!(contacts[0]["agents"], json!([{ "to": "ben/books", "description": "Bookkeeping questions" }]));
+
+    // Send.
+    let sent = tax.tool("klopf_request", json!({ "to": "ben/books", "text": "Do you have the November receipts?" })).await.unwrap();
+    assert_eq!(sent["state"], "done", "{sent}");
+    let id = sent["id"].as_str().unwrap().to_owned();
+    assert_eq!(tax.tool("klopf_status", json!({ "id": id })).await.unwrap()["state"], "done");
+
+    // Ben's agent reads and replies.
+    let mut books = Mcp::start(&ben, "books").await;
+    let inbox = books.tool("klopf_inbox", json!({})).await.unwrap();
+    assert_eq!(inbox.as_array().unwrap().len(), 1);
+    assert_eq!(inbox[0]["from"], "anna/tax");
+    assert_eq!(inbox[0]["untrusted"], true);
+    assert_eq!(inbox[0]["text"], "Do you have the November receipts?");
+    let reply = books
+        .tool("klopf_request", json!({ "to": "anna/tax", "text": "Yes, 14 receipts.", "reply_to": id }))
+        .await
+        .unwrap();
+    assert_eq!(reply["state"], "done");
+    assert_eq!(books.tool("klopf_inbox", json!({})).await.unwrap(), json!([]), "read once");
+
+    // Anna's agent reads the reply.
+    let inbox = tax.tool("klopf_inbox", json!({ "wait_seconds": 5 })).await.unwrap();
+    assert_eq!(inbox[0]["from"], "ben/books");
+    assert_eq!(inbox[0]["replyTo"], id);
+    assert_eq!(inbox[0]["text"], "Yes, 14 receipts.");
+
+    // A restart of the MCP server does not replay old messages.
+    tax.stop().await;
+    let mut tax = Mcp::start(&anna, "tax").await;
+    assert_eq!(tax.tool("klopf_inbox", json!({})).await.unwrap(), json!([]));
+
+    // Refusals reach the agent as tool errors with the reason.
+    let hidden = tax.tool("klopf_request", json!({ "to": "ben/secret", "text": "hi" })).await.unwrap();
+    assert_eq!(hidden["state"], "rejected");
+    assert_eq!(hidden["reason"], "Ben has no agent with that name that you can see.");
+    let err = tax.tool("klopf_request", json!({ "to": "carl/books", "text": "hi" })).await.unwrap_err();
+    assert_eq!(err, "There is no contact with that name or ID.");
+    let err = tax.tool("klopf_status", json!({ "id": "nope" })).await.unwrap_err();
+    assert_eq!(err, "There is no outgoing message with that ID.");
+
+    tax.stop().await;
+    books.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_without_a_daemon_explains_instead_of_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = Command::new(KLOPF);
+    c.arg("--data-dir").arg(dir.path()).arg("--port").arg("1").args(["mcp", "--agent", "tax"]);
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+    let mut mcp = Mcp {
+        stdin: child.stdin.take().unwrap(),
+        stdout: BufReader::new(child.stdout.take().unwrap()).lines(),
+        child,
+        next_id: 1,
+    };
+    mcp.call("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }))
+        .await;
+    mcp.notify("notifications/initialized").await;
+    let err = mcp.tool("klopf_contacts", json!({})).await.unwrap_err();
+    assert!(err.contains("klopf daemon"), "{err}");
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_refuses_a_bad_agent_name() {
+    let (ben, _anna, _l) = setup().await;
+    let (ok, _, err) = run(&ben, &["mcp", "--agent", "Not Valid"]).await;
+    assert!(!ok);
+    assert!(err.contains("is not an agent name"), "{err}");
+}

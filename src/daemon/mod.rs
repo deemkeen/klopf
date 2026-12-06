@@ -1,0 +1,248 @@
+//! The daemon: the only process that touches the device key, the store and the network.
+
+pub mod agents;
+pub mod files;
+pub mod linking;
+pub mod messages;
+pub mod peer;
+mod responder;
+pub mod running;
+pub mod settings;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+
+use anyhow::{Context, Result};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, RelayMode, Watcher,
+    address_lookup::memory::MemoryLookup,
+    endpoint::presets,
+    protocol::Router,
+};
+
+use crate::{proto::ALPN, store::Store};
+use peer::{PeerConn, PeerError};
+
+/// How the endpoint finds other devices.
+#[derive(Debug, Clone)]
+pub enum Network {
+    /// Address lookup and relays from `presets::N0`. The normal case.
+    Public,
+    /// No relays, no public lookup: devices are found in this shared table. For tests.
+    Local(MemoryLookup),
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    /// Port of the local HTTP server. 0 picks a free one, for tests.
+    pub http_port: u16,
+    pub network: Network,
+    /// Where the daemons of this user announce themselves to each other
+    /// ([`running::default_dir`]). `None` keeps this daemon to itself, as in tests.
+    pub running_dir: Option<PathBuf>,
+}
+
+/// State shared by the endpoint handlers and the HTTP server.
+pub struct Shared {
+    pub endpoint: Endpoint,
+    pub store: Store,
+    pub data_dir: PathBuf,
+    running_dir: Option<PathBuf>,
+    token: String,
+    http_port: AtomicU64,
+    online: AtomicBool,
+    rev: AtomicU64,
+    knock_locks: linking::KnockLocks,
+    knock_wakeup: tokio::sync::Notify,
+    outbox_locks: linking::KnockLocks,
+    outbox_wakeup: tokio::sync::Notify,
+    /// Grows with every change to an outgoing message's state.
+    outbox_changed: tokio::sync::watch::Sender<u64>,
+    /// The `seq` of the newest incoming message, for inbox calls that wait.
+    pub inbox_seq: tokio::sync::watch::Sender<i64>,
+    rate: messages::RateLimiter,
+}
+
+impl Shared {
+    pub fn id(&self) -> EndpointId {
+        self.endpoint.id()
+    }
+
+    /// Whether the endpoint is connected to its home relay, so others can reach it.
+    pub fn online(&self) -> bool {
+        self.online.load(Ordering::Relaxed)
+    }
+
+    fn set_online(&self, online: bool) {
+        if self.online.swap(online, Ordering::Relaxed) != online {
+            tracing::info!(online, "endpoint state changed");
+            self.bump();
+            // Back online: what waits in the outbox may get through now.
+            if online && self.store.retry_now(None).unwrap_or(0) > 0 {
+                self.outbox_wakeup.notify_one();
+            }
+        }
+    }
+
+    /// A counter that grows with every change. It starts at the start time in milliseconds,
+    /// so a restarted daemon never repeats a value a page has already seen.
+    pub fn rev(&self) -> u64 {
+        self.rev.load(Ordering::Relaxed)
+    }
+
+    pub fn bump(&self) {
+        self.rev.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The API token, for embedding in pages served to an allowed host. Never log it.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// Constant-time check of a bearer token.
+    pub fn token_matches(&self, candidate: &str) -> bool {
+        let (a, b) = (self.token.as_bytes(), candidate.as_bytes());
+        a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    }
+
+    pub fn http_port(&self) -> u16 {
+        self.http_port.load(Ordering::Relaxed) as u16
+    }
+
+    /// A contact just reached us, so it is online: try its queued messages now.
+    pub(crate) fn contact_is_back(&self, device_id: &str) {
+        if self.store.retry_now(Some(device_id)).unwrap_or(0) > 0 {
+            self.outbox_wakeup.notify_one();
+        }
+    }
+
+    /// Makes the outbox look at its queue now.
+    pub fn wake_outbox(&self) {
+        self.outbox_wakeup.notify_one();
+    }
+
+    /// Listens for changes to outgoing messages.
+    pub fn outbox_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.outbox_changed.subscribe()
+    }
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the token.
+        f.debug_struct("Shared").field("id", &self.id().fmt_short().to_string()).finish_non_exhaustive()
+    }
+}
+
+pub struct Daemon {
+    shared: Arc<Shared>,
+    router: Router,
+    http: crate::http::Server,
+}
+
+impl Daemon {
+    pub async fn start(cfg: Config) -> Result<Daemon> {
+        files::prepare_dir(&cfg.data_dir)?;
+        let key = files::load_or_create_key(&cfg.data_dir)?;
+        let token = files::load_or_create_token(&cfg.data_dir)?;
+        let store = Store::open(&cfg.data_dir.join(files::STORE))?;
+
+        // Bind the HTTP port first: if another daemon runs, fail before touching the network.
+        let listeners = crate::http::bind(cfg.http_port).await?;
+
+        let builder = match &cfg.network {
+            Network::Public => Endpoint::builder(presets::N0),
+            Network::Local(lookup) => Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .address_lookup(lookup.clone()),
+        };
+        let endpoint = builder.secret_key(key).bind().await.context("binding the iroh endpoint")?;
+        if let Network::Local(lookup) = &cfg.network {
+            lookup.add_endpoint_info(endpoint.addr());
+        }
+
+        let start_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        let shared = Arc::new(Shared {
+            endpoint: endpoint.clone(),
+            store,
+            data_dir: cfg.data_dir.clone(),
+            running_dir: cfg.running_dir.clone(),
+            token,
+            http_port: AtomicU64::new(listeners.port() as u64),
+            online: AtomicBool::new(false),
+            rev: AtomicU64::new(start_ms),
+            knock_locks: Default::default(),
+            knock_wakeup: Default::default(),
+            outbox_locks: Default::default(),
+            outbox_wakeup: Default::default(),
+            outbox_changed: tokio::sync::watch::Sender::new(0),
+            inbox_seq: tokio::sync::watch::Sender::new(0),
+            rate: Default::default(),
+        });
+
+        let router = Router::builder(endpoint)
+            .accept(ALPN, responder::Responder::new(shared.clone()))
+            .spawn();
+        spawn_online_watch(shared.clone());
+        linking::spawn_knocker(shared.clone());
+        messages::spawn_outbox(shared.clone());
+        let http = crate::http::serve(listeners, shared.clone());
+        if let Err(e) = running::announce(&shared) {
+            tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");
+        }
+
+        tracing::info!(device = %shared.id().fmt_short(), port = shared.http_port(), "daemon started");
+        Ok(Daemon { shared, router, http })
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.shared.id()
+    }
+
+    /// The full address of the endpoint, with its current direct addresses.
+    pub fn addr(&self) -> EndpointAddr {
+        self.shared.endpoint.addr()
+    }
+
+    pub fn http_port(&self) -> u16 {
+        self.shared.http_port()
+    }
+
+    pub fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    /// Opens a connection to another device and exchanges `hello`.
+    pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
+        PeerConn::open(&self.shared.endpoint, remote).await
+    }
+
+    pub async fn shutdown(self) {
+        running::withdraw(&self.shared);
+        self.http.shutdown().await;
+        if let Err(e) = self.router.shutdown().await {
+            tracing::warn!("shutting down the endpoint: {e}");
+        }
+    }
+}
+
+/// Keeps `Shared::online` in step with the connection to the home relay.
+fn spawn_online_watch(shared: Arc<Shared>) {
+    let endpoint = shared.endpoint.clone();
+    tokio::spawn(async move {
+        let mut status = endpoint.home_relay_status();
+        loop {
+            shared.set_online(status.get().iter().any(|s| s.is_connected()));
+            tokio::select! {
+                r = status.updated() => if r.is_err() { break },
+                _ = endpoint.closed() => break,
+            }
+        }
+    });
+}

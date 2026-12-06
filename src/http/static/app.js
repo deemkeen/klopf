@@ -1,0 +1,411 @@
+// Klopf web UI script. Pages and forms work without it; it adds Copy buttons, answers forms
+// in place, live updates and the landing pages, which need it because a link's fragment
+// never reaches the server. All visible strings come from the page, not from this file.
+(() => {
+  'use strict';
+
+  document.documentElement.classList.add('js');
+  const token = document.querySelector('meta[name="klopf-token"]')?.content || '';
+  const brand = document.title.replace(/^\(\d+\) /, '');
+
+  const api = (path, init = {}) =>
+    fetch('/api' + path, {
+      ...init,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    });
+
+  // ---------- Copy ----------
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {}
+      ta.remove();
+      return ok;
+    }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-copy]');
+    if (!b) return;
+    if (!(await copyText(b.dataset.copy))) return;
+    b.dataset.label ??= b.textContent;
+    b.textContent = b.dataset.copied || b.dataset.label;
+    clearTimeout(b._klopfTimer);
+    b._klopfTimer = setTimeout(() => (b.textContent = b.dataset.label), 2000);
+  });
+
+  // ---------- forms answer in place ----------
+
+  document.addEventListener('submit', async (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement) || f.method.toLowerCase() !== 'post') return;
+    e.preventDefault();
+    const body = new URLSearchParams(new FormData(f));
+    f.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    try {
+      const r = await fetch(f.action, { method: 'POST', body });
+      swap(await r.text());
+    } catch {
+      f.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target.matches?.('[data-autosubmit]')) e.target.form.requestSubmit();
+  });
+
+  function swap(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const main = doc.getElementById('main');
+    if (!main) {
+      document.body.textContent = doc.body.textContent;
+      return;
+    }
+    document.getElementById('main').replaceWith(main);
+    const bar = doc.getElementById('topbar');
+    const oldBar = document.getElementById('topbar');
+    if (bar && oldBar) oldBar.replaceWith(bar);
+    else if (bar) document.body.prepend(bar);
+    else if (oldBar) oldBar.remove();
+    document.title = doc.title;
+    const url = main.dataset.url;
+    if (url && url !== location.pathname + location.search) history.replaceState(null, '', url);
+    // The page is current now: take the next rev as the baseline instead of reloading.
+    rev = null;
+    const answer = main.querySelector('.ask, .feedback, #invite-card [data-copy]');
+    // A switch keeps the focus, so the keyboard can go on to the next one.
+    const toggle = answer?.closest('form')?.querySelector('input[type="checkbox"]');
+    if (toggle) toggle.focus();
+    else if (answer) {
+      if (!answer.matches('button')) answer.setAttribute('tabindex', '-1');
+      answer.focus();
+    }
+    init();
+  }
+
+  // ---------- live updates ----------
+
+  let rev = null;
+  // Knocks waiting for an answer, as the page last saw them. A new one makes the knocker knock.
+  let knocks = null;
+
+  function knock() {
+    const k = document.getElementById('knocker');
+    if (!k) return;
+    k.classList.remove('knock');
+    void k.getBoundingClientRect();
+    k.classList.add('knock');
+  }
+
+  function setDot(online) {
+    const dot = document.getElementById('dot');
+    if (!dot) return;
+    const sentence = online ? dot.dataset.textOnline : dot.dataset.textOffline;
+    dot.className = 'dot ' + (online ? 'online' : 'offline');
+    dot.setAttribute('aria-label', sentence);
+    const tip = dot.querySelector('.tip');
+    if (tip) tip.textContent = sentence;
+  }
+
+  function setBadge(id, n) {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.textContent = String(n);
+    b.hidden = n === 0;
+  }
+
+  // Someone is typing or answering a question: do not pull the page from under them.
+  function busy(main) {
+    const a = document.activeElement;
+    const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
+    return typing || main.querySelector('.ask');
+  }
+
+  // Parts that only the answer to a form shows, like a new invite, are empty in a reload.
+  // Keep them, unless the reload names the invite as used.
+  function keepAnswers(main, fresh) {
+    for (const old of main.querySelectorAll('[data-keep][id]')) {
+      const slot = fresh.querySelector('#' + CSS.escape(old.id));
+      if (!slot || !slot.hasAttribute('data-keep') || slot.childElementCount > 0) continue;
+      const used = (slot.dataset.used || '').split(' ');
+      if (old.dataset.invite && used.includes(old.dataset.invite)) continue;
+      slot.replaceWith(old);
+    }
+  }
+
+  async function refresh() {
+    const main = document.getElementById('main');
+    if (!main || !main.hasAttribute('data-live')) return true;
+    if (busy(main)) return false;
+    const r = await fetch(location.pathname + location.search);
+    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const fresh = doc.getElementById('main');
+    if (!fresh || busy(main)) return false;
+    keepAnswers(main, fresh);
+    main.replaceWith(fresh);
+    init();
+    return true;
+  }
+
+  async function poll() {
+    let s;
+    try {
+      const r = await api('/status');
+      if (!r.ok) return;
+      s = await r.json();
+    } catch {
+      setDot(false);
+      return;
+    }
+    setDot(s.online);
+    setBadge('badge-contacts', s.pendingKnocks);
+    if (knocks === null) {
+      // Knock once on the first look if someone is already waiting.
+      const seen = Number(sessionStorage.getItem('klopf-knocks') || 0);
+      if (s.pendingKnocks > seen) knock();
+    } else if (s.pendingKnocks > knocks) {
+      knock();
+    }
+    knocks = s.pendingKnocks;
+    sessionStorage.setItem('klopf-knocks', String(knocks));
+    setBadge('badge-activity', s.unread);
+    const n = s.pendingKnocks + s.unread;
+    document.title = (n > 0 ? `(${n}) ` : '') + brand;
+    if (rev !== null && s.rev !== rev && !(await refresh())) return;
+    rev = s.rev;
+  }
+
+  // ---------- landing pages ----------
+
+  function para(text, cls) {
+    const p = document.createElement('p');
+    p.className = cls;
+    p.setAttribute('role', 'status');
+    p.textContent = text;
+    return p;
+  }
+
+  // Base58 (Bitcoin alphabet) to bytes as hex; null when the text is not base58 of n bytes.
+  const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  function base58Hex(text, n) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(text)) return null;
+    let v = 0n;
+    for (const c of text) v = v * 58n + BigInt(B58.indexOf(c));
+    const zeros = text.match(/^1*/)[0].length;
+    let hex = v === 0n ? '' : v.toString(16);
+    if (hex.length % 2) hex = '0' + hex;
+    hex = '00'.repeat(zeros) + hex;
+    return hex.length === n * 2 ? hex : null;
+  }
+
+  // A device ID: base58, or 64 hex characters as in earlier links. Gives it as hex.
+  function deviceHex(text) {
+    if (/^[0-9a-fA-F]{64}$/.test(text)) return text.toLowerCase();
+    return text.length >= 43 && text.length <= 44 ? base58Hex(text, 32) : null;
+  }
+
+  // An invite secret: base58 of 10 bytes, or 26 base32 characters as in earlier links.
+  function secretOk(text) {
+    return /^[a-zA-Z2-7]{26}$/.test(text) || base58Hex(text, 10) !== null;
+  }
+
+  function initLanding() {
+    const box = document.getElementById('landing');
+    if (!box) return;
+    const ok = document.getElementById('landing-ok');
+    const bad = document.getElementById('landing-bad');
+    let frag = location.hash.slice(1);
+    try {
+      frag = decodeURIComponent(frag);
+    } catch {}
+    frag = frag.trim();
+    const invite = location.pathname !== '/c';
+    const [idPart, secret, ...rest] = frag.split('.');
+    const id = deviceHex(idPart);
+    const valid = !!id && rest.length === 0 && invite === (secret !== undefined) && (!invite || secretOk(secret));
+    ok.hidden = !valid;
+    bad.hidden = valid;
+    if (!valid) return;
+
+    const result = document.getElementById('landing-result');
+    result.replaceChildren();
+
+    // Other daemons on this computer: the same link, on their port.
+    const others = document.getElementById('landing-others');
+    const buttons = others.querySelectorAll('a[data-port]');
+    for (const a of buttons) a.href = `http://klopf.localhost:${a.dataset.port}${location.pathname}${location.hash}`;
+    const own = id === others.dataset.own;
+    document.getElementById('landing-actions').hidden = own;
+    if (own) {
+      document.getElementById('landing-q').textContent = invite ? others.dataset.ownInvite : others.dataset.ownAddress;
+      document.getElementById('landing-note').textContent = '';
+      document.getElementById('landing-others-q').textContent = buttons.length ? others.dataset.pick : others.dataset.send;
+      others.hidden = false;
+      return;
+    }
+    document.getElementById('landing-q').textContent = box.dataset.question.replace('{id}', id.slice(0, 8));
+    document.getElementById('landing-note').textContent = invite ? box.dataset.invite : box.dataset.address;
+    document.getElementById('landing-others-q').textContent = others.dataset.notYou;
+    others.hidden = buttons.length === 0;
+    const confirm = document.getElementById('landing-confirm');
+    confirm.disabled = false;
+    confirm.onclick = async () => {
+      confirm.disabled = true;
+      const p = para(box.dataset.working, 'feedback');
+      result.replaceChildren(p);
+      try {
+        const r = await api('/link', { method: 'POST', body: JSON.stringify({ target: 'klopf:' + frag }) });
+        const j = await r.json();
+        if (!r.ok) {
+          p.textContent = j.error;
+          p.className = 'feedback bad';
+          confirm.disabled = false;
+          return;
+        }
+        p.textContent = j.message;
+        p.className = 'feedback ' + (j.outcome === 'linked' || j.outcome === 'knocked' ? 'ok' : 'bad');
+        if (j.outcome === 'linked') {
+          const a = document.createElement('a');
+          a.className = 'button';
+          a.href = '/contacts/' + encodeURIComponent(j.deviceId);
+          a.textContent = box.dataset.choose.replace('{name}', j.name);
+          const wrap = document.createElement('p');
+          wrap.append(a);
+          result.append(wrap);
+        }
+        rev = null;
+      } catch {
+        p.textContent = box.dataset.error;
+        p.className = 'feedback bad';
+        confirm.disabled = false;
+      }
+    };
+  }
+
+  window.addEventListener('hashchange', initLanding);
+
+  // ---------- what a contact shows us ----------
+
+  // The last answer per contact, so a live reload shows it at once instead of "Asking…".
+  const remoteCache = new Map();
+
+  function renderRemote(box, answer) {
+    const list = document.getElementById('remote-agents');
+    if (!list) return;
+    if (!answer.ok) {
+      list.replaceChildren(para(answer.error, 'feedback bad'));
+      return;
+    }
+    if (answer.agents.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'hint';
+      p.textContent = box.dataset.empty;
+      list.replaceChildren(p);
+      return;
+    }
+    const ul = document.createElement('ul');
+    ul.className = 'rows';
+    for (const a of answer.agents) {
+      const li = document.createElement('li');
+      li.className = 'row';
+      const div = document.createElement('div');
+      div.className = 'grow';
+      const name = document.createElement('strong');
+      name.textContent = a.name;
+      const desc = document.createElement('span');
+      desc.className = 'muted';
+      desc.textContent = a.description;
+      div.append(name, document.createElement('br'), desc);
+      li.append(div);
+      ul.append(li);
+    }
+    list.replaceChildren(ul);
+  }
+
+  async function initRemote() {
+    const box = document.getElementById('what-they-show');
+    if (!box || box.hasAttribute('data-loaded')) return;
+    const id = box.dataset.contact;
+    if (remoteCache.has(id)) renderRemote(box, remoteCache.get(id));
+    else document.getElementById('remote-agents').replaceChildren(para(box.dataset.loading, 'hint'));
+    let answer;
+    try {
+      const r = await api('/contacts/' + encodeURIComponent(id) + '/agents');
+      const j = await r.json();
+      answer = r.ok ? { ok: true, agents: j } : { ok: false, error: j.error || box.dataset.error };
+    } catch {
+      answer = { ok: false, error: box.dataset.error };
+    }
+    remoteCache.set(id, answer);
+    // The page may have been replaced while we waited: render into the current one.
+    const now = document.getElementById('what-they-show');
+    if (now && now.dataset.contact === id && !now.hasAttribute('data-loaded')) renderRemote(now, answer);
+  }
+
+  // ---------- colors ----------
+
+  const THEMES = ['auto', 'light', 'dark'];
+
+  function theme() {
+    try {
+      const t = localStorage.getItem('klopf-theme');
+      return THEMES.includes(t) ? t : 'auto';
+    } catch {
+      return 'auto';
+    }
+  }
+
+  // The top bar is replaced after a form, so the button is set up again each time.
+  function paintTheme() {
+    const t = theme();
+    if (t === 'auto') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = t;
+    const b = document.getElementById('theme');
+    if (!b) return;
+    b.dataset.mode = t;
+    const label = b.dataset['text' + t[0].toUpperCase() + t.slice(1)];
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.hidden = false;
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('#theme')) return;
+    const next = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
+    try {
+      if (next === 'auto') localStorage.removeItem('klopf-theme');
+      else localStorage.setItem('klopf-theme', next);
+    } catch {}
+    paintTheme();
+  });
+
+  // Another tab changed it.
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'klopf-theme') paintTheme();
+  });
+
+  // ---------- start ----------
+
+  function init() {
+    paintTheme();
+    initLanding();
+    initRemote();
+  }
+
+  init();
+  poll();
+  setInterval(poll, 3000);
+})();

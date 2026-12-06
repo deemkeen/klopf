@@ -1,0 +1,169 @@
+//! A thin client for the local API, used by the CLI and, from M5, the MCP server.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use crate::{
+    daemon::files,
+    http::api::{self, InboxItem, LinkAnswer, OutgoingView},
+    proto::msg::AgentInfo,
+    store::{Agent, Contact},
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("Klopf has not been started on this computer yet. Run `klopf daemon` first.")]
+    NotStarted,
+    #[error("The Klopf daemon is not running. Start it with `klopf daemon`.")]
+    NotRunning,
+    #[error("{0}")]
+    Api(String),
+    #[error("{0:#}")]
+    Other(#[from] anyhow::Error),
+}
+
+/// An HTTP client for 127.0.0.1, without proxies.
+pub fn local_http_client() -> reqwest::Client {
+    // iroh builds reqwest with rustls but without a crypto provider, and reqwest wants one
+    // when a client is built, even for plain HTTP. ring is the provider iroh itself uses.
+    // It is deprecated in this rustls release for lacking post-quantum algorithms, which
+    // does not matter here: this client never speaks TLS.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder().no_proxy().build().expect("building an HTTP client")
+}
+
+/// An invite as the API returns it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteView {
+    pub url: String,
+    pub text: String,
+    pub expires_at: String,
+}
+
+pub struct Client {
+    base: String,
+    token: String,
+    http: reqwest::Client,
+}
+
+impl Client {
+    pub fn new(data_dir: &Path, port: u16) -> Result<Self, ClientError> {
+        let token = files::read_token(data_dir)?.ok_or(ClientError::NotStarted)?;
+        Ok(Client { base: format!("http://127.0.0.1:{port}/api"), token, http: local_http_client() })
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let req = self.http.get(format!("{}{path}", self.base));
+        self.send(req).await
+    }
+
+    pub async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
+        let req = self.http.post(format!("{}{path}", self.base)).json(body);
+        self.send(req).await
+    }
+
+    pub async fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
+        let req = self.http.put(format!("{}{path}", self.base)).json(body);
+        self.send(req).await
+    }
+
+    async fn send<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T, ClientError> {
+        let resp = req.bearer_auth(&self.token).send().await.map_err(|e| {
+            if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) }
+        })?;
+        if resp.status().is_success() {
+            return resp.json().await.map_err(|e| ClientError::Other(e.into()));
+        }
+        let status = resp.status();
+        match resp.json::<api::ApiError>().await {
+            Ok(e) => Err(ClientError::Api(e.error)),
+            Err(_) => Err(ClientError::Api(format!("the daemon answered {status}"))),
+        }
+    }
+
+    pub async fn status(&self) -> Result<api::Status, ClientError> {
+        self.get("/status").await
+    }
+
+    pub async fn invite(&self) -> Result<InviteView, ClientError> {
+        self.post("/invites", &serde_json::json!({})).await
+    }
+
+    pub async fn link(&self, target: &str) -> Result<LinkAnswer, ClientError> {
+        self.post("/link", &serde_json::json!({ "target": target })).await
+    }
+
+    pub async fn contacts(&self) -> Result<Vec<Contact>, ClientError> {
+        self.get("/contacts").await
+    }
+
+    /// The agents a contact shows us, asked over the network.
+    pub async fn contact_agents(&self, contact: &str) -> Result<Vec<AgentInfo>, ClientError> {
+        self.get(&format!("/contacts/{}/agents", percent_encode(contact))).await
+    }
+
+    pub async fn agents(&self) -> Result<Vec<Agent>, ClientError> {
+        self.get("/agents").await
+    }
+
+    pub async fn add_agent(&self, name: &str, description: &str) -> Result<Agent, ClientError> {
+        self.post("/agents", &serde_json::json!({ "name": name, "description": description })).await
+    }
+
+    /// Adds an agent if it does not exist yet. Returns true if it was added.
+    pub async fn ensure_agent(&self, name: &str) -> Result<bool, ClientError> {
+        if self.agents().await?.iter().any(|a| a.name == name) {
+            return Ok(false);
+        }
+        match self.add_agent(name, "").await {
+            Ok(_) => Ok(true),
+            // Someone else added it in between.
+            Err(ClientError::Api(_)) if self.agents().await?.iter().any(|a| a.name == name) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn send_message(
+        &self,
+        from: &str,
+        to: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Result<OutgoingView, ClientError> {
+        self.post("/messages", &serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to }))
+            .await
+    }
+
+    pub async fn message(&self, id: &str) -> Result<OutgoingView, ClientError> {
+        self.get(&format!("/messages/{}", percent_encode(id))).await
+    }
+
+    /// New messages for an agent since it last fetched, waiting up to `wait` seconds.
+    pub async fn inbox(&self, agent: &str, wait: u64) -> Result<Vec<InboxItem>, ClientError> {
+        self.get(&format!("/inbox?agent={}&wait={wait}", percent_encode(agent))).await
+    }
+
+    /// Replaces who sees an agent: contact references, or `*`.
+    pub async fn set_visibility(&self, agent: &str, contacts: &[String]) -> Result<Agent, ClientError> {
+        self.put(&format!("/agents/{}/visibility", percent_encode(agent)), &serde_json::json!({ "contacts": contacts }))
+            .await
+    }
+
+    /// `accept`, `decline` or `block`.
+    pub async fn decide(&self, contact: &str, decision: &str) -> Result<serde_json::Value, ClientError> {
+        let path = format!("/contacts/{}/{decision}", percent_encode(contact));
+        self.post(&path, &serde_json::json!({})).await
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}

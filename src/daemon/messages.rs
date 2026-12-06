@@ -1,0 +1,435 @@
+//! `message.send`: the responder's checks, the sender's outbox, and the inbox.
+//!
+//! The responder checks a request in the spec's order and stops at the first failure. The
+//! outbox sends every queued message with the same `id` until a `result` or a final `error`
+//! arrives, or the deadline passes. The responder stores each pair of device ID and `id`
+//! once, so a retry after a lost answer never makes a second inbox entry.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use chrono::Utc;
+use iroh::EndpointId;
+
+use super::{
+    Shared,
+    linking::after,
+    peer::{PeerConn, PeerError},
+};
+use crate::{
+    proto::{
+        link::parse_device_id,
+        msg::{ErrorCode, ErrorMsg, MESSAGE_SEND, Msg, Request, RequestArgs, ResultMsg, Retry, new_id, now},
+    },
+    store::{Contact, ContactState, Lookup, Message, OutState, Stored, find_in, valid_agent_name},
+};
+
+/// The longest message text, in bytes.
+pub const MAX_TEXT: usize = 16_384;
+/// The deadline of a message unless the sender sets one.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(24 * 3600);
+/// Requests per contact per minute.
+pub const RATE_LIMIT: usize = 60;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+/// Outcomes are kept this long; a retry after that would be stored again.
+pub const SEEN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
+pub const RETRY_CAP: Duration = Duration::from_secs(300);
+const SEND_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// 1, 2, 4 seconds and so on, capped at 5 minutes.
+pub fn backoff(tries: u32) -> Duration {
+    Duration::from_secs(1u64 << tries.saturating_sub(1).min(9)).min(RETRY_CAP)
+}
+
+/// Requests per contact in the last minute.
+#[derive(Default)]
+pub struct RateLimiter(Mutex<HashMap<String, VecDeque<Instant>>>);
+
+impl RateLimiter {
+    /// Counts a request. `Err` holds the seconds until the contact may send again.
+    fn check(&self, contact: &str) -> Result<(), u64> {
+        let now = Instant::now();
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let window = map.entry(contact.to_owned()).or_default();
+        while window.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
+            window.pop_front();
+        }
+        if window.len() >= RATE_LIMIT {
+            let oldest = *window.front().expect("full");
+            return Err((RATE_WINDOW - now.duration_since(oldest)).as_secs() + 1);
+        }
+        window.push_back(now);
+        Ok(())
+    }
+}
+
+/// The time format of the store, for a deadline from another device.
+fn normalize_time(s: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| t.with_timezone(&Utc))
+}
+
+fn fmt_time(t: chrono::DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= Request::MAX_ID && id.bytes().all(|b| b.is_ascii_graphic())
+}
+
+// ---------- the responder ----------
+
+/// Answers a `request` from `remote`.
+pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg {
+    let device = remote.to_string();
+    let id = req.id.clone();
+    let err = |code: ErrorCode| Msg::Error(ErrorMsg::new(code, Some(id.clone())));
+    let internal = |e: anyhow::Error| {
+        tracing::error!("handling a request: {e:#}");
+        err(ErrorCode::Internal)
+    };
+
+    match shared.store.contact(&device) {
+        Ok(Some(c)) if c.state == ContactState::Accepted => {}
+        Ok(_) => return err(ErrorCode::UnknownContact),
+        Err(e) => return internal(e),
+    }
+    // 1. The frame parsed; now every field must make sense.
+    let deadline = normalize_time(&req.deadline);
+    let reply_ok = req.args.reply_to.as_deref().is_none_or(valid_id);
+    let (Some(deadline), true, true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from), reply_ok) else {
+        return err(ErrorCode::BadRequest);
+    };
+    // 2.
+    if req.action != MESSAGE_SEND {
+        return err(ErrorCode::UnknownAction);
+    }
+    // 3.
+    if deadline <= Utc::now() {
+        return err(ErrorCode::DeadlinePassed);
+    }
+    // 4.
+    if let Err(wait) = shared.rate.check(&device) {
+        let mut e = ErrorMsg::new(ErrorCode::Busy, Some(id.clone()));
+        e.retry_after = Some(wait);
+        return Msg::Error(e);
+    }
+    // 5. A hidden agent and a missing one get the same answer.
+    match shared.store.agent(&req.to) {
+        Ok(Some(a)) if a.visible_to_contact(&device) => {}
+        Ok(_) => return err(ErrorCode::NotFound),
+        Err(e) => return internal(e),
+    }
+    // 6.
+    if req.args.text.len() > MAX_TEXT {
+        return err(ErrorCode::TooLarge);
+    }
+    // 7 and 8, in one transaction.
+    let stored = shared.store.store_incoming(
+        &device,
+        &req.id,
+        &req.from,
+        &req.to,
+        &req.args.text,
+        req.args.reply_to.as_deref(),
+        &fmt_time(deadline),
+    );
+    match stored {
+        Ok(Stored::New(seq)) => {
+            tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
+            shared.bump();
+            shared.inbox_seq.send_replace(seq);
+            Msg::Result(ResultMsg::done(&req.id))
+        }
+        Ok(Stored::Known) => {
+            tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
+            Msg::Result(ResultMsg::done(&req.id))
+        }
+        Err(e) => internal(e),
+    }
+}
+
+// ---------- sending ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendError {
+    #[error("You have no agent with that name.")]
+    NoSuchAgent,
+    #[error("Write the receiver as contact/agent, for example ben/books.")]
+    BadTarget,
+    #[error("There is no contact with that name or ID.")]
+    NoSuchContact,
+    #[error("More than one contact fits. Use more characters of the device ID.")]
+    Ambiguous,
+    #[error("You can only send messages to linked contacts.")]
+    NotLinked,
+    #[error("The message is empty.")]
+    Empty,
+    #[error("The message is too long. Use at most 16,384 bytes.")]
+    TooLong,
+    #[error("replyTo is not a message ID.")]
+    BadReplyTo,
+}
+
+/// Queues a message from an own agent to `contact/agent`, and wakes the outbox.
+pub fn send(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    deadline: Option<Duration>,
+) -> Result<Result<Message, SendError>> {
+    if shared.store.agent(from)?.is_none() {
+        return Ok(Err(SendError::NoSuchAgent));
+    }
+    let Some((contact_ref, agent)) = to.trim().rsplit_once('/') else {
+        return Ok(Err(SendError::BadTarget));
+    };
+    if !valid_agent_name(agent) || contact_ref.trim().is_empty() {
+        return Ok(Err(SendError::BadTarget));
+    }
+    let contact = match shared.store.find_contact(contact_ref)? {
+        Lookup::Found(c) if c.state == ContactState::Accepted => c,
+        Lookup::Found(_) => return Ok(Err(SendError::NotLinked)),
+        Lookup::NotFound => return Ok(Err(SendError::NoSuchContact)),
+        Lookup::Ambiguous => return Ok(Err(SendError::Ambiguous)),
+    };
+    if text.trim().is_empty() {
+        return Ok(Err(SendError::Empty));
+    }
+    if text.len() > MAX_TEXT {
+        return Ok(Err(SendError::TooLong));
+    }
+    let reply_to = reply_to.map(str::trim).filter(|r| !r.is_empty());
+    if reply_to.is_some_and(|r| !valid_id(r)) {
+        return Ok(Err(SendError::BadReplyTo));
+    }
+    let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
+    let m = shared.store.queue_message(&new_id(), &contact.device_id, from, agent, text, reply_to, &deadline)?;
+    tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, "message queued");
+    shared.bump();
+    shared.outbox_wakeup.notify_one();
+    Ok(Ok(m))
+}
+
+/// Waits up to `limit` for a queued message to leave `queued`, so a caller can often answer
+/// "done" right away. Returns the message as it is then.
+pub async fn wait_for_outcome(shared: &Shared, seq: i64, limit: Duration) -> Result<Option<Message>> {
+    let mut changes = shared.outbox_changed.subscribe();
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        let m = shared.store.message(seq)?;
+        if m.as_ref().is_none_or(|m| m.state != OutState::Queued.as_str()) {
+            return Ok(m);
+        }
+        if tokio::time::timeout_at(deadline, changes.changed()).await.is_err() {
+            return Ok(m);
+        }
+    }
+}
+
+fn changed(shared: &Shared) {
+    shared.bump();
+    shared.outbox_changed.send_modify(|n| *n += 1);
+}
+
+/// Repeats queued messages until each one is answered or its deadline passes.
+pub fn spawn_outbox(shared: Arc<Shared>) {
+    tokio::spawn(async move {
+        let mut last_prune: Option<Instant> = None;
+        loop {
+            if let Err(e) = outbox_round(&shared, &mut last_prune) {
+                tracing::error!("outbox: {e:#}");
+            }
+            let wait = match shared.store.next_outbox_event() {
+                Ok(Some(t)) => normalize_time(&t)
+                    .map(|t| (t - Utc::now()).to_std().unwrap_or_default())
+                    .unwrap_or(Duration::from_secs(30)),
+                _ => Duration::from_secs(30),
+            }
+            .clamp(Duration::from_millis(500), Duration::from_secs(30));
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = shared.outbox_wakeup.notified() => {}
+                _ = shared.endpoint.closed() => break,
+            }
+        }
+    });
+}
+
+fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Result<()> {
+    let now = now();
+    if shared.store.expire_messages(&now)? > 0 {
+        changed(shared);
+    }
+    if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+        let before = fmt_time(Utc::now() - chrono::Duration::from_std(SEEN_TTL)?);
+        shared.store.prune_seen_requests(&before)?;
+        *last_prune = Some(Instant::now());
+    }
+    let mut by_contact: HashMap<String, Vec<Message>> = HashMap::new();
+    for m in shared.store.due_messages(&now)? {
+        by_contact.entry(m.contact.clone()).or_default().push(m);
+    }
+    for (contact, messages) in by_contact {
+        // One delivery per contact at a time; a busy one is picked up next round.
+        let Ok(guard) = shared.outbox_locks.get(&contact).try_lock_owned() else { continue };
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Err(e) = deliver(&shared, &contact, messages).await {
+                tracing::error!("outbox: {e:#}");
+            }
+            drop(guard);
+        });
+    }
+    Ok(())
+}
+
+/// Sends one contact's due messages over one connection.
+async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) -> Result<()> {
+    let store = &shared.store;
+    let device = match (store.contact(contact)?, parse_device_id(contact)) {
+        (Some(c), Some(device)) if c.state == ContactState::Accepted => device,
+        _ => {
+            // Removed or blocked since the message was queued.
+            for m in &messages {
+                store.finish_message(m.seq, OutState::Rejected, Some(ErrorCode::UnknownContact.as_str()))?;
+            }
+            changed(shared);
+            return Ok(());
+        }
+    };
+    let retry_all = |from: usize| -> Result<()> {
+        for m in &messages[from..] {
+            store.retry_message(m.seq, &after(backoff(m.tries + 1)), m.tries + 1)?;
+        }
+        Ok(())
+    };
+    let peer = match tokio::time::timeout(SEND_TIMEOUT, PeerConn::open(&shared.endpoint, device)).await {
+        Ok(Ok(peer)) => peer,
+        Ok(Err(PeerError::Rejected(e))) if e.retry != Retry::Later => {
+            // No common version: no message to this device can work.
+            for m in &messages {
+                store.finish_message(m.seq, OutState::Rejected, Some(e.code.as_str()))?;
+            }
+            changed(shared);
+            return Ok(());
+        }
+        other => {
+            if let Ok(Err(e)) = other {
+                tracing::debug!(peer = %device.fmt_short(), "outbox: {e}");
+            }
+            retry_all(0)?;
+            return Ok(());
+        }
+    };
+
+    for (i, m) in messages.iter().enumerate() {
+        if normalize_time(&m.deadline).is_some_and(|d| d <= Utc::now()) {
+            store.finish_message(m.seq, OutState::Expired, None)?;
+            changed(shared);
+            continue;
+        }
+        let request = Msg::Request(Request {
+            id: m.id.clone(),
+            from: m.from_agent.clone(),
+            to: m.to_agent.clone(),
+            action: MESSAGE_SEND.into(),
+            args: RequestArgs { text: m.text.clone(), reply_to: m.reply_to.clone() },
+            deadline: m.deadline.clone(),
+        });
+        let tries = m.tries + 1;
+        match tokio::time::timeout(SEND_TIMEOUT, peer.exchange(&request)).await {
+            Ok(Ok(Msg::Result(r))) if r.id == m.id => {
+                store.finish_message(m.seq, OutState::Done, None)?;
+                tracing::info!(peer = %device.fmt_short(), seq = m.seq, "message delivered");
+                changed(shared);
+            }
+            Ok(Err(PeerError::Rejected(e))) if e.code == ErrorCode::Busy => {
+                let wait = e.retry_after.map_or(backoff(tries), Duration::from_secs).min(RETRY_CAP);
+                // The rest would be busy too.
+                for later in &messages[i..] {
+                    store.retry_message(later.seq, &after(wait), later.tries + 1)?;
+                }
+                break;
+            }
+            Ok(Err(PeerError::Rejected(e))) if e.retry == Retry::Later => {
+                store.retry_message(m.seq, &after(backoff(tries)), tries)?;
+            }
+            Ok(Err(PeerError::Rejected(e))) => {
+                tracing::info!(peer = %device.fmt_short(), seq = m.seq, code = e.code.as_str(), "message rejected");
+                store.finish_message(m.seq, OutState::Rejected, Some(e.code.as_str()))?;
+                changed(shared);
+            }
+            other => {
+                // Unreachable, a broken stream, or an answer that makes no sense: the same
+                // frame goes again later, and the rest wait for the next connection.
+                if let Ok(Err(e)) = &other {
+                    tracing::debug!(peer = %device.fmt_short(), "outbox: {e}");
+                }
+                retry_all(i)?;
+                break;
+            }
+        }
+    }
+    peer.close();
+    Ok(())
+}
+
+// ---------- names ----------
+
+/// How an agent refers to a contact in `contact/agent`: the lowercase nickname or name if
+/// that finds exactly this contact, else the shortest unique prefix of the device ID.
+/// A device that is no longer a contact shows as its first 8 characters, never in full.
+pub fn contact_handle(all: &[Contact], device_id: &str) -> String {
+    let Some(c) = all.iter().find(|c| c.device_id == device_id) else {
+        return device_id[..8.min(device_id.len())].to_owned();
+    };
+    let name = c.display_name().to_lowercase();
+    if !name.contains('/') && matches!(find_in(all, &name), Lookup::Found(f) if f.device_id == device_id) {
+        return name;
+    }
+    for len in [8, 12, 16, 64] {
+        let prefix = &device_id[..len.min(device_id.len())];
+        if matches!(find_in(all, prefix), Lookup::Found(f) if f.device_id == device_id) {
+            return prefix.to_owned();
+        }
+    }
+    device_id.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_that_is_no_longer_a_contact_shows_short() {
+        let id = "3f9a2c1e".to_owned() + &"0".repeat(56);
+        assert_eq!(contact_handle(&[], &id), "3f9a2c1e");
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_five_minutes() {
+        assert_eq!(backoff(1), Duration::from_secs(1));
+        assert_eq!(backoff(2), Duration::from_secs(2));
+        assert_eq!(backoff(4), Duration::from_secs(8));
+        assert_eq!(backoff(9), Duration::from_secs(256));
+        assert_eq!(backoff(10), RETRY_CAP);
+        assert_eq!(backoff(1000), RETRY_CAP);
+    }
+
+    #[test]
+    fn rate_limit() {
+        let r = RateLimiter::default();
+        for _ in 0..RATE_LIMIT {
+            r.check("anna").unwrap();
+        }
+        let wait = r.check("anna").unwrap_err();
+        assert!((1..=60).contains(&wait));
+        r.check("ben").unwrap();
+    }
+}

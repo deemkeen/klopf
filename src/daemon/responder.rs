@@ -1,0 +1,117 @@
+//! The responding side of the protocol: one handler per incoming connection.
+//!
+//! The first exchange on every connection is `hello`. After it, every bidirectional stream
+//! carries one request frame and one response frame.
+
+use std::{sync::Arc, time::Duration};
+
+use iroh::{
+    EndpointId,
+    endpoint::{Connection, RecvStream, SendStream},
+    protocol::{AcceptError, ProtocolHandler},
+};
+
+use super::{Shared, agents, linking, messages};
+use crate::proto::{
+    frame::{FrameError, read_frame, write_frame},
+    msg::{ErrorCode, ErrorMsg, Hello, Msg, decode, encode},
+};
+
+pub(crate) struct Responder {
+    shared: Arc<Shared>,
+}
+
+impl Responder {
+    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+        Responder { shared }
+    }
+}
+
+impl std::fmt::Debug for Responder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Responder").finish_non_exhaustive()
+    }
+}
+
+impl ProtocolHandler for Responder {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        // The only trusted identity of the peer. An ID inside a frame is never used for this.
+        let remote = connection.remote_id();
+
+        let Ok((send, mut recv)) = connection.accept_bi().await else {
+            return Ok(());
+        };
+        let refusal = match read_request(&mut recv).await {
+            Ok(Msg::Hello(h)) if h.common_version().is_some() => None,
+            Ok(Msg::Hello(_)) => Some(ErrorMsg::new(ErrorCode::UnsupportedVersion, None)),
+            Ok(_) => Some(ErrorMsg::new(ErrorCode::BadRequest, None)),
+            Err(e) => Some(e),
+        };
+        match refusal {
+            None => {
+                respond(send, recv, &Msg::Hello(Hello::response())).await;
+                tracing::info!(peer = %remote.fmt_short(), "hello");
+                self.shared.contact_is_back(&remote.to_string());
+            }
+            Some(err) => {
+                let reason = err.code.as_str().to_owned();
+                let send = respond(send, recv, &Msg::Error(err)).await;
+                // Give the answer a moment to arrive before the connection goes away.
+                let _ = tokio::time::timeout(Duration::from_secs(5), send.stopped()).await;
+                connection.close(1u32.into(), reason.as_bytes());
+                tracing::info!(peer = %remote.fmt_short(), %reason, "connection refused at hello");
+                return Ok(());
+            }
+        }
+
+        while let Ok((send, recv)) = connection.accept_bi().await {
+            let shared = self.shared.clone();
+            tokio::spawn(handle_stream(shared, remote, send, recv));
+        }
+        Ok(())
+    }
+}
+
+/// One exchange after `hello`.
+///
+/// `hello` and `knock` are open to any device. Every other request needs an accepted contact,
+/// which its handler checks first.
+async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendStream, mut recv: RecvStream) {
+    let reply = match read_request(&mut recv).await {
+        Ok(Msg::Hello(_)) => Msg::Hello(Hello::response()),
+        Ok(Msg::Knock(knock)) => match linking::handle_knock(&shared, remote, knock) {
+            Some(reply) => reply,
+            None => {
+                // Blocked, or invite_only: close the stream without a frame.
+                let _ = send.finish();
+                let _ = recv.stop(0u32.into());
+                return;
+            }
+        },
+        Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
+        Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
+        // Answers are never requests.
+        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_)) => Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None)),
+        Err(e) => Msg::Error(e),
+    };
+    respond(send, recv, &reply).await;
+}
+
+/// Reads one request frame, or returns the error to answer with.
+async fn read_request(recv: &mut RecvStream) -> Result<Msg, ErrorMsg> {
+    match read_frame(recv).await {
+        Ok(body) => decode(&body).map_err(|bad| ErrorMsg::new(ErrorCode::BadRequest, bad.id)),
+        Err(FrameError::TooLarge(_)) => Err(ErrorMsg::new(ErrorCode::TooLarge, None)),
+        Err(FrameError::Truncated | FrameError::Io(_)) => Err(ErrorMsg::new(ErrorCode::BadRequest, None)),
+    }
+}
+
+/// Writes the one response frame, finishes our side and stops reading theirs.
+async fn respond(mut send: SendStream, mut recv: RecvStream, reply: &Msg) -> SendStream {
+    if let Err(e) = write_frame(&mut send, &encode(reply)).await {
+        tracing::debug!("writing a response: {e}");
+    }
+    let _ = send.finish();
+    let _ = recv.stop(0u32.into());
+    send
+}

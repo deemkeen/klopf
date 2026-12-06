@@ -1,0 +1,14 @@
+//! Klopf: link two computers with an invite and let their agents exchange messages.
+//!
+//! The binary in `main.rs` is a thin clap entry point. Everything else lives here so the
+//! integration tests in `tests/` can start several daemons in one process.
+
+pub mod client;
+pub mod daemon;
+pub mod http;
+pub mod mcp;
+pub mod proto;
+pub mod store;
+
+/// The fixed port of the local HTTP server.
+pub const DEFAULT_PORT: u16 = 7557;

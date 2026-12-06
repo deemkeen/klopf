@@ -1,0 +1,553 @@
+//! The JSON API under `/api`. Every call needs `Authorization: Bearer <token>`.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+
+use super::text;
+use crate::{
+    daemon::{
+        Shared,
+        agents::{self, AddError, FetchError},
+        messages::{self, SendError, contact_handle},
+        linking::{self, LinkError, LinkOutcome, LinkResult},
+        settings::{self, SettingsUpdate},
+    },
+    proto::link::{parse_device_id, parse_target},
+    proto::msg::{AgentInfo, ErrorCode},
+    store::{ALL, Contact, ContactState, Lookup, Message, keys},
+};
+
+/// `GET /api/status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub device_id: String,
+    /// Own name, unset until the first-run setup.
+    pub name: Option<String>,
+    pub device_label: Option<String>,
+    /// Connected to the home relay: others can reach this computer.
+    pub online: bool,
+    pub pending_knocks: u64,
+    pub unread: u64,
+    pub rev: u64,
+}
+
+pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
+    let store = &shared.store;
+    Ok(Status {
+        device_id: shared.id().to_string(),
+        name: store.setting(keys::NAME)?,
+        device_label: store.setting(keys::DEVICE_LABEL)?,
+        online: shared.online(),
+        pending_knocks: store.pending_knocks()?,
+        unread: store.unread()?,
+        rev: shared.rev(),
+    })
+}
+
+pub async fn status(State(shared): State<Arc<Shared>>) -> Response {
+    match read_status(&shared) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+// ---------- settings ----------
+
+pub async fn get_settings(State(shared): State<Arc<Shared>>) -> Response {
+    match settings::read(&shared) {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+pub async fn put_settings(State(shared): State<Arc<Shared>>, Json(update): Json<SettingsUpdate>) -> Response {
+    match settings::apply(&shared, update) {
+        Ok(Ok(s)) => Json(s).into_response(),
+        Ok(Err(invalid)) => error(StatusCode::BAD_REQUEST, &invalid.to_string()),
+        Err(e) => internal(e),
+    }
+}
+
+// ---------- invites and links ----------
+
+pub async fn create_invite(State(shared): State<Arc<Shared>>) -> Response {
+    match linking::create_invite(&shared) {
+        Ok(invite) => (StatusCode::CREATED, Json(invite)).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LinkRequest {
+    pub target: String,
+}
+
+/// The answer to `POST /api/link` and to accepting a knock.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkAnswer {
+    pub outcome: String,
+    /// The contact's state, absent if they declined.
+    pub state: Option<ContactState>,
+    pub device_id: String,
+    /// What to call the contact: nickname, name or short ID.
+    pub name: String,
+    /// The sentence to show a person.
+    pub message: String,
+}
+
+pub fn link_answer(device_id: &str, r: &LinkResult) -> LinkAnswer {
+    let name = r.contact.as_ref().map(Contact::display_name).unwrap_or_default();
+    LinkAnswer {
+        outcome: serde_json::to_value(r.outcome).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+        state: r.contact.as_ref().map(|c| c.state),
+        device_id: device_id.to_owned(),
+        name: name.clone(),
+        message: match r.outcome {
+            LinkOutcome::Linked => text::linked_with(&name),
+            LinkOutcome::Knocked => text::KNOCKED.into(),
+            LinkOutcome::InviteRefused => text::INVITE_REFUSED.into(),
+            LinkOutcome::Declined => text::DECLINED.into(),
+        },
+    }
+}
+
+pub fn link_error(e: LinkError) -> Response {
+    match e {
+        LinkError::Internal(e) => internal(e),
+        LinkError::NotSetUp => error(StatusCode::CONFLICT, text::SETUP_FIRST),
+        other => error(StatusCode::CONFLICT, &other.to_string()),
+    }
+}
+
+pub async fn link(State(shared): State<Arc<Shared>>, Json(req): Json<LinkRequest>) -> Response {
+    let Some(target) = parse_target(&req.target) else {
+        return error(StatusCode::BAD_REQUEST, text::NOT_A_LINK);
+    };
+    let device_id = target.device.to_string();
+    match linking::link(&shared, target).await {
+        Ok(r) => Json(link_answer(&device_id, &r)).into_response(),
+        Err(e) => link_error(e),
+    }
+}
+
+// ---------- contacts ----------
+
+pub async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
+    match shared.store.contacts() {
+        Ok(all) => Json(all).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Finds the contact named in the path, or answers 404 or 409.
+fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
+    match shared.store.find_contact(reference) {
+        Ok(Lookup::Found(c)) => Ok(*c),
+        Ok(Lookup::NotFound) => Err(error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT)),
+        Ok(Lookup::Ambiguous) => Err(error(StatusCode::CONFLICT, text::AMBIGUOUS_CONTACT)),
+        Err(e) => Err(internal(e)),
+    }
+}
+
+pub async fn accept(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    let contact = match lookup(&shared, &reference) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    if !matches!(contact.state, ContactState::PendingIn | ContactState::Declined | ContactState::Accepted) {
+        return error(StatusCode::CONFLICT, text::NO_KNOCK_TO_ANSWER);
+    }
+    let Some(device) = parse_device_id(&contact.device_id) else {
+        return error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT);
+    };
+    match linking::open(&shared, device).await {
+        Ok(r) => Json(link_answer(&contact.device_id, &r)).into_response(),
+        Err(e) => link_error(e),
+    }
+}
+
+pub async fn decline(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    let contact = match lookup(&shared, &reference) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    if contact.state != ContactState::PendingIn {
+        return error(StatusCode::CONFLICT, text::NO_KNOCK_TO_ANSWER);
+    }
+    set_state(&shared, contact, ContactState::Declined)
+}
+
+pub async fn block(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    match lookup(&shared, &reference) {
+        Ok(c) => set_state(&shared, c, ContactState::Blocked),
+        Err(resp) => resp,
+    }
+}
+
+fn set_state(shared: &Shared, contact: Contact, state: ContactState) -> Response {
+    match shared.store.set_state(&contact.device_id, state) {
+        Ok(_) => {
+            shared.bump();
+            contact_json(shared, &contact.device_id)
+        }
+        Err(e) => internal(e),
+    }
+}
+
+fn contact_json(shared: &Shared, device_id: &str) -> Response {
+    match shared.store.contact(device_id) {
+        Ok(Some(c)) => Json(c).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ContactUpdate {
+    /// Empty or null removes the nickname.
+    pub nickname: Option<String>,
+}
+
+pub async fn patch_contact(
+    State(shared): State<Arc<Shared>>,
+    Path(reference): Path<String>,
+    Json(update): Json<ContactUpdate>,
+) -> Response {
+    let contact = match lookup(&shared, &reference) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    match set_nickname(&shared, &contact.device_id, update.nickname.as_deref()) {
+        Ok(Ok(())) => contact_json(&shared, &contact.device_id),
+        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, msg),
+        Err(e) => internal(e),
+    }
+}
+
+/// Shared by the API and the web UI.
+pub fn set_nickname(shared: &Shared, device_id: &str, nickname: Option<&str>) -> anyhow::Result<Result<(), &'static str>> {
+    let nick: Option<String> = nickname
+        .map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned())
+        .filter(|n| !n.is_empty());
+    if nick.as_ref().is_some_and(|n| n.chars().count() > settings::MAX_LEN) {
+        return Ok(Err(text::NICKNAME_TOO_LONG));
+    }
+    shared.store.set_nickname(device_id, nick.as_deref())?;
+    shared.bump();
+    Ok(Ok(()))
+}
+
+pub async fn delete_contact(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    let contact = match lookup(&shared, &reference) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    match shared.store.delete_contact(&contact.device_id) {
+        Ok(_) => {
+            shared.bump();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => internal(e),
+    }
+}
+
+/// `GET /api/contacts/{id}/agents`: asks the contact over the network.
+pub async fn contact_agents(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    let contact = match lookup(&shared, &reference) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    match fetch_contact_agents(&shared, &contact).await {
+        Ok(list) => Json(list).into_response(),
+        Err((status, msg)) => error(status, &msg),
+    }
+}
+
+/// Shared by the API and the web UI: the list, or the status and sentence to show instead.
+pub async fn fetch_contact_agents(
+    shared: &Arc<Shared>,
+    contact: &Contact,
+) -> Result<Vec<AgentInfo>, (StatusCode, String)> {
+    let name = contact.display_name();
+    let Some(device) = parse_device_id(&contact.device_id) else {
+        return Err((StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT.into()));
+    };
+    match agents::fetch(shared, device).await {
+        Ok(list) => Ok(list),
+        Err(FetchError::NotAContact) => Err((StatusCode::CONFLICT, text::NOT_LINKED.into())),
+        Err(FetchError::Unreachable) => Err((StatusCode::BAD_GATEWAY, text::not_reachable(&name))),
+        Err(FetchError::Rejected(code)) => Err((StatusCode::BAD_GATEWAY, text::reason(code, &name))),
+        Err(FetchError::Internal(e)) => {
+            tracing::error!("api: {e}");
+            Err((StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL.into()))
+        }
+    }
+}
+
+// ---------- own agents ----------
+
+pub async fn list_agents(State(shared): State<Arc<Shared>>) -> Response {
+    match shared.store.agents() {
+        Ok(all) => Json(all).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NewAgent {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+pub async fn add_agent(State(shared): State<Arc<Shared>>, Json(new): Json<NewAgent>) -> Response {
+    match agents::add(&shared, &new.name, &new.description) {
+        Ok(Ok(agent)) => (StatusCode::CREATED, Json(agent)).into_response(),
+        Ok(Err(e @ AddError::BadName)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(e @ AddError::Taken)) => error(StatusCode::CONFLICT, &e.to_string()),
+        Err(e) => internal(e),
+    }
+}
+
+pub async fn delete_agent(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
+    match agents::delete(&shared, &name) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Visibility {
+    /// Contacts by device ID, nickname, unique name or ID prefix, or `*` for all contacts.
+    pub contacts: Vec<String>,
+}
+
+/// `PUT /api/agents/{name}/visibility`: replaces the list.
+pub async fn put_visibility(
+    State(shared): State<Arc<Shared>>,
+    Path(name): Path<String>,
+    Json(v): Json<Visibility>,
+) -> Response {
+    match shared.store.agent(&name) {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => return internal(e),
+    }
+    let mut ids = Vec::with_capacity(v.contacts.len());
+    for reference in &v.contacts {
+        if reference.trim() == ALL {
+            ids.push(ALL.to_owned());
+            continue;
+        }
+        match lookup(&shared, reference) {
+            Ok(c) if c.state == ContactState::Accepted => ids.push(c.device_id),
+            Ok(_) => return error(StatusCode::CONFLICT, text::ONLY_LINKED),
+            Err(resp) => return resp,
+        }
+    }
+    if let Err(e) = agents::set_visibility(&shared, &name, &ids) {
+        return internal(e);
+    }
+    match shared.store.agent(&name) {
+        Ok(Some(a)) => Json(a).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => internal(e),
+    }
+}
+
+// ---------- messages ----------
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewMessage {
+    pub from: String,
+    /// `contact/agent`, for example `ben/books`.
+    pub to: String,
+    pub text: String,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+}
+
+/// An outgoing message as the API shows it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingView {
+    pub id: String,
+    /// `queued`, `done`, `rejected` or `expired`.
+    pub state: String,
+    pub from: String,
+    pub to: String,
+    pub reply_to: Option<String>,
+    pub created_at: String,
+    pub deadline: String,
+    pub done_at: Option<String>,
+    /// The error code of a rejected message.
+    pub error: Option<String>,
+    /// The sentence for a person: why it was rejected, or what it waits for.
+    pub reason: Option<String>,
+}
+
+pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingView> {
+    let contacts = shared.store.contacts()?;
+    let name = contacts.iter().find(|c| c.device_id == m.contact).map(Contact::display_name).unwrap_or_else(|| {
+        crate::http::html::short(&m.contact).to_owned()
+    });
+    let reason = match m.state.as_str() {
+        "rejected" => {
+            let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
+                .unwrap_or(ErrorCode::Unknown);
+            Some(text::reason(code, &name))
+        }
+        "queued" => Some(text::waiting_offline(&name)),
+        "expired" => Some(text::GAVE_UP.into()),
+        _ => None,
+    };
+    Ok(OutgoingView {
+        id: m.id.clone(),
+        state: m.state.clone(),
+        from: m.from_agent.clone(),
+        to: format!("{}/{}", contact_handle(&contacts, &m.contact), m.to_agent),
+        reply_to: m.reply_to.clone(),
+        created_at: m.created_at.clone(),
+        deadline: m.deadline.clone(),
+        done_at: m.done_at.clone(),
+        error: m.error.clone(),
+        reason,
+    })
+}
+
+/// How long `POST /messages` waits for the first try before it answers `queued`.
+const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<NewMessage>) -> Response {
+    let queued = messages::send(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), None);
+    let m = match queued {
+        Ok(Ok(m)) => m,
+        Ok(Err(e @ (SendError::NoSuchAgent | SendError::NoSuchContact))) => return error(StatusCode::NOT_FOUND, &e.to_string()),
+        Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => return error(StatusCode::CONFLICT, &e.to_string()),
+        Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Err(e) => return internal(e),
+    };
+    let m = match messages::wait_for_outcome(&shared, m.seq, FIRST_TRY_WAIT).await {
+        Ok(Some(now)) => now,
+        Ok(None) => m,
+        Err(e) => return internal(e),
+    };
+    match outgoing_view(&shared, &m) {
+        Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+pub async fn get_message(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    match shared.store.outgoing(&id) {
+        Ok(Some(m)) => match outgoing_view(&shared, &m) {
+            Ok(v) => Json(v).into_response(),
+            Err(e) => internal(e),
+        },
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_MESSAGE),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InboxQuery {
+    pub agent: String,
+    /// The cursor: messages with a higher `seq`. Default: what the agent fetched last.
+    pub after: Option<i64>,
+    /// Seconds to wait when there is nothing new, at most 60.
+    #[serde(default)]
+    pub wait: u64,
+}
+
+/// One inbox item, as the spec shows it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub seq: i64,
+    pub id: String,
+    /// `contact/agent` of the sender.
+    pub from: String,
+    pub reply_to: Option<String>,
+    pub received_at: String,
+    /// Always true: the text comes from another person's agent.
+    pub untrusted: bool,
+    pub text: String,
+}
+
+/// The most items one inbox call returns.
+const INBOX_LIMIT: u32 = 100;
+pub const MAX_WAIT: u64 = 60;
+
+/// Shared by the API and the MCP server: new messages for an agent, waiting up to `wait`.
+/// Records what was fetched, so the web UI stops counting it as unread.
+pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: u64) -> anyhow::Result<Vec<InboxItem>> {
+    let mut arrivals = shared.inbox_seq.subscribe();
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(wait.min(MAX_WAIT));
+    let after = match after {
+        Some(a) => a,
+        None => shared.store.inbox_cursor(agent)?,
+    };
+    let found = loop {
+        let found = shared.store.inbox(agent, after, INBOX_LIMIT)?;
+        if !found.is_empty() || tokio::time::timeout_at(until, arrivals.changed()).await.is_err() {
+            break found;
+        }
+    };
+    if let Some(last) = found.last()
+        && shared.store.advance_inbox_cursor(agent, last.seq)?
+    {
+        shared.bump();
+    }
+    let contacts = shared.store.contacts()?;
+    Ok(found
+        .into_iter()
+        .map(|m| InboxItem {
+            seq: m.seq,
+            from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
+            id: m.id,
+            reply_to: m.reply_to,
+            received_at: m.created_at,
+            untrusted: true,
+            text: m.text,
+        })
+        .collect())
+}
+
+pub async fn inbox(State(shared): State<Arc<Shared>>, Query(q): Query<InboxQuery>) -> Response {
+    match shared.store.agent(&q.agent) {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => return internal(e),
+    }
+    match read_inbox(&shared, &q.agent, q.after, q.wait).await {
+        Ok(items) => Json(items).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+// ---------- errors ----------
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: String,
+}
+
+pub fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(ApiError { error: message.into() })).into_response()
+}
+
+fn internal(e: anyhow::Error) -> Response {
+    tracing::error!("api: {e:#}");
+    error(StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL)
+}

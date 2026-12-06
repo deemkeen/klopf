@@ -1,0 +1,1428 @@
+//! The web UI: server-rendered pages and the form actions behind them.
+//!
+//! Every form posts to a page route with the page token as a hidden field, and the answer is
+//! the page again, with feedback next to the control that caused it. The script turns this
+//! into an in-place update; without the script, the browser shows the answered page.
+
+use std::{collections::HashMap, sync::Arc};
+
+use axum::{
+    Form, Router,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+
+use super::{
+    api::{self, read_status},
+    html::{Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch},
+    text,
+};
+use crate::{
+    DEFAULT_PORT,
+    daemon::{
+        Shared, agents, files, messages,
+        linking::{self, Invite, LinkError, LinkOutcome},
+        running,
+        settings::{self, SettingsUpdate},
+    },
+    proto::link::{address_link, address_text, parse_device_id, parse_target},
+    proto::msg::{AgentInfo, ErrorCode},
+    store::{ALL, ActivityFilter, Agent, Contact, ContactState, LinkedVia, Message},
+};
+
+type Fields = Form<HashMap<String, String>>;
+
+const CSS: &str = include_str!("static/app.css");
+const JS: &str = include_str!("static/app.js");
+const THEME_JS: &str = include_str!("static/theme.js");
+
+pub fn routes() -> Router<Arc<Shared>> {
+    Router::new()
+        .route("/", get(home))
+        .route("/setup", post(setup))
+        .route("/invite", post(invite))
+        .route("/link", post(link))
+        .route("/settings/invite-only", post(invite_only))
+        .route("/i", get(landing))
+        .route("/c", get(landing))
+        .route("/contacts", get(contacts))
+        .route("/contacts/{id}", get(contact))
+        .route("/contacts/{id}/{action}", post(contact_action))
+        .route("/agents", get(agents))
+        .route("/agents/add", post(add_agent))
+        .route("/agents/{name}/visibility", post(agent_visibility))
+        .route("/agents/{name}/delete", post(delete_agent))
+        .route("/activity", get(activity))
+        .route("/activity/{seq}", get(activity_item))
+        .route("/static/app.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
+        .route("/static/app.js", get(|| async { asset("text/javascript; charset=utf-8", JS) }))
+        .route("/static/theme.js", get(|| async { asset("text/javascript; charset=utf-8", THEME_JS) }))
+}
+
+fn asset(content_type: &'static str, body: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+}
+
+// ---------- rendering ----------
+
+fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
+    let result = page.and_then(|p| Ok((read_status(shared)?, p)));
+    match result {
+        Ok((status, page)) => Html(layout(&status, shared.token(), &page)).into_response(),
+        Err(e) => {
+            tracing::error!("page: {e:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Html(format!("<p>{}</p>", esc(text::INTERNAL)))).into_response()
+        }
+    }
+}
+
+fn token_ok(shared: &Shared, fields: &HashMap<String, String>) -> bool {
+    fields.get("token").is_some_and(|t| shared.token_matches(t))
+}
+
+fn stale() -> Response {
+    (StatusCode::FORBIDDEN, Html(format!("<!doctype html><meta charset=\"utf-8\"><p>{}</p>", esc(text::STALE_PAGE))))
+        .into_response()
+}
+
+fn date(timestamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
+        .unwrap_or_default()
+}
+
+fn ago(timestamp: &str) -> String {
+    let secs = chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| chrono::Utc::now().signed_duration_since(t).num_seconds().max(0))
+        .unwrap_or(0);
+    text::ago(secs)
+}
+
+// ---------- first run ----------
+
+fn setup_page(token: &str, next: &str, error: Option<&str>, typed: Option<(&str, &str)>) -> Page {
+    let (name, label) = typed.map_or((String::new(), settings::default_device_label()), |(n, l)| (n.to_owned(), l.to_owned()));
+    let error = error.map(|e| feedback(e, false)).unwrap_or_default();
+    Page {
+        nav: Nav::None,
+        kind: "setup",
+        url: next.to_owned(),
+        live: false,
+        top_bar: false,
+        body: format!(
+            r#"<section class="card setup">
+<h1>{title}</h1>
+<form method="post" action="/setup">
+<input type="hidden" name="token" value="{token}">
+<input type="hidden" name="next" value="{next}">
+<label for="name">{q_name}</label>
+<input id="name" name="name" value="{name}" maxlength="64" required autofocus autocomplete="name">
+<label for="device_label">{q_device}</label>
+<input id="device_label" name="device_label" value="{label}" maxlength="64">
+<button>{start}</button>
+{error}
+</form>
+</section>"#,
+            title = esc(text::SETUP_TITLE),
+            token = esc(token),
+            next = esc(next),
+            q_name = esc(text::SETUP_NAME),
+            q_device = esc(text::SETUP_DEVICE),
+            name = esc(&name),
+            label = esc(&label),
+            start = esc(text::SETUP_START),
+        ),
+    }
+}
+
+async fn setup(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
+    let next = match get("next") {
+        "/i" => "/i",
+        "/c" => "/c",
+        _ => "/",
+    };
+    let update = SettingsUpdate {
+        name: Some(get("name").to_owned()),
+        device_label: Some(get("device_label").to_owned()),
+        invite_only: None,
+    };
+    match settings::apply(&shared, update) {
+        Ok(Ok(_)) if next == "/" => render(&shared, home_page(&shared, HomeView::default())),
+        Ok(Ok(_)) => render(&shared, Ok(landing_for(&shared, next).await)),
+        Ok(Err(invalid)) => {
+            let typed = Some((get("name"), get("device_label")));
+            render(&shared, Ok(setup_page(shared.token(), next, Some(&invalid.to_string()), typed)))
+        }
+        Err(e) => render(&shared, Err(e)),
+    }
+}
+
+// ---------- home ----------
+
+/// The sentence after "Link", whether it is good news, and the contact (ID, name) to go on with.
+type LinkFeedback = (String, bool, Option<(String, String)>);
+
+#[derive(Default)]
+struct HomeView {
+    invite: Option<Invite>,
+    link: Option<LinkFeedback>,
+    invite_only_saved: bool,
+}
+
+async fn home(State(shared): State<Arc<Shared>>) -> Response {
+    render(&shared, home_page(&shared, HomeView::default()))
+}
+
+/// How long Home says "You are linked with …" after an invite was used.
+const RECENT_INVITE_MINUTES: i64 = 10;
+
+fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
+    if !linking::is_set_up(shared)? {
+        return Ok(setup_page(shared.token(), "/", None, None));
+    }
+    let token = shared.token();
+    let id = shared.id();
+
+    // Invites used in the last minutes: who is linked now. The live reload shows this on
+    // the inviter's Home page while it still shows the invite.
+    let since = (chrono::Utc::now() - chrono::Duration::minutes(RECENT_INVITE_MINUTES))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let used = shared.store.invites_used_since(&since)?;
+    let mut linked_news = String::new();
+    for (_, device_id) in &used {
+        if let Some(c) = shared.store.contact(device_id)?.filter(|c| c.state == ContactState::Accepted) {
+            let name = c.display_name();
+            linked_news.push_str(&format!(
+                r#"{}<p><a class="button" href="/contacts/{}">{}</a></p>"#,
+                feedback(&text::linked_with(&name), true),
+                esc(&c.device_id),
+                esc(&text::choose_what_they_see(&name)),
+            ));
+        }
+    }
+    // The invite itself only comes with the answer to Create invite. A live reload keeps it
+    // (`data-keep`) until the reloaded page names it as used.
+    let invite = match &view.invite {
+        Some(i) => format!(
+            r#"<div id="invite-lines" data-keep data-invite="{key}">{link}{line}<p class="hint">{valid}<br>{send}</p></div>"#,
+            key = esc(&i.key),
+            link = copy_line(text::INVITE_LINK_LABEL, &i.url),
+            line = copy_line(text::INVITE_TEXT_LABEL, &i.text),
+            valid = esc(text::INVITE_VALID),
+            send = esc(text::INVITE_SEND),
+        ),
+        None => format!(
+            r#"<div id="invite-lines" data-keep data-used="{}"></div>"#,
+            esc(&used.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(" "))
+        ),
+    };
+    let invite = if view.invite.as_ref().is_some_and(|i| used.iter().any(|(k, _)| *k == i.key)) {
+        String::new()
+    } else {
+        invite
+    };
+    let link_answer = match &view.link {
+        Some((message, ok, contact)) => {
+            let next = contact
+                .as_ref()
+                .map(|(id, name)| {
+                    format!(
+                        r#"<p><a class="button" href="/contacts/{}">{}</a></p>"#,
+                        esc(id),
+                        esc(&text::choose_what_they_see(name))
+                    )
+                })
+                .unwrap_or_default();
+            format!("{}{next}", feedback(message, *ok))
+        }
+        None => String::new(),
+    };
+    let invite_only = settings::read(shared)?.invite_only;
+    let saved = if view.invite_only_saved { feedback(text::SAVED, true) } else { String::new() };
+    let no_contacts = if shared.store.count_contacts(ContactState::Accepted)? == 0 {
+        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_CONTACTS_YET))
+    } else {
+        String::new()
+    };
+
+    Ok(Page {
+        nav: Nav::Home,
+        kind: "home",
+        url: "/".into(),
+        live: true,
+        top_bar: true,
+        body: format!(
+            r#"<section class="card hero" id="invite-card">
+<h2>{invite_title}</h2>
+<p class="lead">{invite_lead}</p>
+{create}
+{invite}
+<div id="linked-news">{linked_news}</div>
+</section>
+<section class="card" id="link-card">
+<h2>{link_title}</h2>
+{link_form}
+<div id="link-answer" data-keep>{link_answer}</div>
+</section>
+<section class="card" id="address-card">
+<h2>{address_title}</h2>
+{address_link}{address_text}
+<p class="hint">{knock}<br>{decide}</p>
+{invite_only_form}
+</section>
+{no_contacts}"#,
+            invite_title = esc(text::INVITE_TITLE),
+            invite_lead = esc(text::INVITE_LEAD),
+            create = button_form("/invite", token, text::INVITE_CREATE, "", &[]),
+            link_title = esc(text::LINK_TITLE),
+            link_form = paste_form(token),
+            address_title = esc(text::ADDRESS_TITLE),
+            address_link = copy_line(text::ADDRESS_LINK_LABEL, &address_link(id)),
+            address_text = copy_line(text::ADDRESS_TEXT_LABEL, &address_text(id)),
+            knock = esc(text::ADDRESS_KNOCK),
+            decide = esc(text::ADDRESS_DECIDE),
+            invite_only_form = form(
+                "/settings/invite-only",
+                token,
+                &format!(
+                    r#"<label class="check"><input type="checkbox" name="invite_only" value="1"{checked} data-autosubmit> {label}</label> <button class="small nojs">{save}</button>{saved}"#,
+                    checked = if invite_only { " checked" } else { "" },
+                    label = esc(text::INVITE_ONLY),
+                    save = esc(text::SAVE),
+                )
+            ),
+        ),
+    })
+}
+
+fn paste_form(token: &str) -> String {
+    form(
+        "/link",
+        token,
+        &format!(
+            r#"<label for="target">{label}</label><div class="inline"><input id="target" name="target" autocomplete="off" spellcheck="false" required> <button>{button}</button></div>"#,
+            label = esc(text::LINK_INPUT),
+            button = esc(text::LINK_BUTTON),
+        ),
+    )
+}
+
+async fn invite(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let page = linking::create_invite(&shared)
+        .and_then(|invite| home_page(&shared, HomeView { invite: Some(invite), ..Default::default() }));
+    render(&shared, page)
+}
+
+async fn link(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let answer = link_sentence(&shared, f.get("target").map(String::as_str).unwrap_or("")).await;
+    render(&shared, home_page(&shared, HomeView { link: Some(answer), ..Default::default() }))
+}
+
+/// The sentence for a link attempt: one of the four from the spec, or why it could not start.
+async fn link_sentence(shared: &Arc<Shared>, target: &str) -> LinkFeedback {
+    let Some(target) = parse_target(target) else {
+        return (text::NOT_A_LINK.into(), false, None);
+    };
+    match linking::link(shared, target).await {
+        Ok(r) => {
+            let name = r.contact.as_ref().map(Contact::display_name).unwrap_or_default();
+            let id = r.contact.as_ref().map(|c| c.device_id.clone()).unwrap_or_default();
+            match r.outcome {
+                LinkOutcome::Linked => (text::linked_with(&name), true, Some((id, name))),
+                LinkOutcome::Knocked => (text::KNOCKED.into(), true, None),
+                LinkOutcome::InviteRefused => (text::INVITE_REFUSED.into(), false, None),
+                LinkOutcome::Declined => (text::DECLINED.into(), false, None),
+            }
+        }
+        Err(LinkError::Internal(e)) => {
+            tracing::error!("link: {e:#}");
+            (text::INTERNAL.into(), false, None)
+        }
+        Err(LinkError::NotSetUp) => (text::SETUP_FIRST.into(), false, None),
+        Err(e) => (e.to_string(), false, None),
+    }
+}
+
+async fn invite_only(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let update = SettingsUpdate { invite_only: Some(f.contains_key("invite_only")), ..Default::default() };
+    let page = settings::apply(&shared, update)
+        .and_then(|_| home_page(&shared, HomeView { invite_only_saved: true, ..Default::default() }));
+    render(&shared, page)
+}
+
+// ---------- landing ----------
+
+async fn landing(State(shared): State<Arc<Shared>>, uri: axum::http::Uri) -> Response {
+    let path = if uri.path() == "/c" { "/c" } else { "/i" };
+    let page = match linking::is_set_up(&shared) {
+        Ok(true) => Ok(landing_for(&shared, path).await),
+        Ok(false) => Ok(setup_page(shared.token(), path, None, None)),
+        Err(e) => Err(e),
+    };
+    render(&shared, page)
+}
+
+/// The landing page, with the other daemons running on this computer.
+async fn landing_for(shared: &Arc<Shared>, path: &str) -> Page {
+    // Checking the other daemons' ports may wait a moment for each.
+    let others = {
+        let shared = shared.clone();
+        tokio::task::spawn_blocking(move || running::others(&shared)).await.unwrap_or_default()
+    };
+    landing_page(shared.token(), path, &shared.id().to_string(), &others)
+}
+
+/// The landing page renders only a shell: the link's fragment never reaches the server,
+/// so the script reads it and fills in the question.
+fn landing_page(token: &str, path: &str, own_id: &str, others: &[running::Running]) -> Page {
+    let buttons: String = others
+        .iter()
+        .map(|r| format!(r#"<a class="button secondary" data-port="{}">{}</a> "#, r.port, esc(&text::open_with(&r.label()))))
+        .collect();
+    Page {
+        nav: Nav::None,
+        kind: "landing",
+        url: path.to_owned(),
+        live: false,
+        top_bar: true,
+        body: format!(
+            r#"<section class="card" id="landing" data-question="{q}" data-invite="{inv}" data-address="{addr}" data-working="{working}" data-choose="{choose}" data-error="{error}">
+<h1>{title}</h1>
+<div id="landing-ok" hidden>
+<p id="landing-q" class="big"></p>
+<p id="landing-note"></p>
+<div class="actions" id="landing-actions"><button id="landing-confirm">{confirm}</button> <a class="button secondary" href="/">{cancel}</a></div>
+<div id="landing-result"></div>
+<div id="landing-others" data-own="{own_id}" data-own-invite="{own_invite}" data-own-address="{own_address}" data-pick="{pick}" data-not-you="{not_you}" data-send="{send}" hidden>
+<p id="landing-others-q"></p>
+<div class="actions">{buttons}</div>
+</div>
+</div>
+<div id="landing-bad" hidden>
+<p>{incomplete}</p>
+{paste}
+</div>
+<noscript><p>{needs_script}</p></noscript>
+</section>"#,
+            own_id = esc(own_id),
+            own_invite = esc(text::LANDING_OWN_INVITE),
+            own_address = esc(text::LANDING_OWN_ADDRESS),
+            pick = esc(text::LANDING_PICK_OTHER),
+            not_you = esc(text::LANDING_NOT_YOU),
+            send = esc(text::LANDING_SEND_IT),
+            q = esc(text::LANDING_QUESTION),
+            inv = esc(text::LANDING_INVITE),
+            addr = esc(text::LANDING_ADDRESS),
+            working = esc(text::LANDING_WORKING),
+            choose = esc(&text::choose_what_they_see("{name}")),
+            error = esc(text::INTERNAL),
+            paste = paste_form(token),
+            title = esc(text::LANDING_TITLE),
+            confirm = esc(text::LANDING_CONFIRM),
+            cancel = esc(text::LANDING_CANCEL),
+            incomplete = esc(text::LANDING_INCOMPLETE),
+            needs_script = esc(text::LANDING_NEEDS_SCRIPT),
+        ),
+    }
+}
+
+// ---------- contacts ----------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Knocking,
+    Waiting,
+    Linked,
+}
+
+#[derive(Default)]
+struct ContactsView {
+    notice: Option<(Section, String, bool)>,
+    /// The device whose Block asks for confirmation.
+    ask_block: Option<String>,
+}
+
+async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
+    render(&shared, contacts_page(&shared, ContactsView::default()))
+}
+
+fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
+    let token = shared.token();
+    let all = shared.store.contacts()?;
+    let notice_for = |s: Section| match &view.notice {
+        Some((section, msg, ok)) if *section == s => feedback(msg, *ok),
+        _ => String::new(),
+    };
+
+    let knocking: String = all
+        .iter()
+        .filter(|c| c.state == ContactState::PendingIn)
+        .map(|c| {
+            let action = |a: &str| format!("/contacts/{}/{a}", c.device_id);
+            let ask = if view.ask_block.as_deref() == Some(&c.device_id) {
+                block_question(token, &action("block"), &c.display_name(), "contacts", "/contacts")
+            } else {
+                String::new()
+            };
+            format!(
+                r#"<li class="row" id="c-{id}">{avatar}<div class="grow"><strong>{name}</strong> <span class="muted">{label}</span><br><span class="muted">{idline} {when}</span></div>
+<div class="actions">{open}{decline}{block}</div>{ask}</li>"#,
+                id = esc(&c.device_id),
+                avatar = avatar(&c.display_name(), "knocking"),
+                name = esc(&c.display_name()),
+                label = esc(c.device_label.as_deref().unwrap_or("")),
+                idline = id_line(&c.device_id),
+                when = esc(&text::knocked_at_you(&ago(&c.created_at))),
+                open = button_form(&action("open"), token, text::OPEN, "", &[]),
+                decline = button_form(&action("decline"), token, text::DECLINE, "secondary", &[]),
+                block = button_form(&action("block"), token, text::BLOCK, "secondary", &[("step", "ask"), ("page", "contacts")]),
+            )
+        })
+        .collect();
+
+    let waiting: String = all
+        .iter()
+        .filter(|c| c.state == ContactState::PendingOut)
+        .map(|c| {
+            format!(
+                r#"<li class="row"><div class="grow">{sentence}</div><div class="actions">{cancel}</div></li>"#,
+                sentence = esc(&text::you_knocked_at(&c.display_name(), &ago(&c.created_at))),
+                cancel = button_form(&format!("/contacts/{}/cancel", c.device_id), token, text::CANCEL, "secondary", &[]),
+            )
+        })
+        .collect();
+
+    let mut linked = String::new();
+    for c in all.iter().filter(|c| c.state == ContactState::Accepted) {
+        let label = c.device_label.as_deref().unwrap_or("");
+        let via = text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at));
+        let sees = capitalized(&text::sees_agents(shared.store.agents_visible_to(&c.device_id)?));
+        linked.push_str(&format!(
+            r#"<li class="row"><a class="rowlink" href="/contacts/{id}">{avatar}<span class="rowtext"><strong>{name}</strong> <span class="muted">{label}</span><br><span class="muted">{via}. {sees}</span></span></a></li>"#,
+            id = esc(&c.device_id),
+            avatar = avatar(&c.display_name(), ""),
+            name = esc(&c.display_name()),
+            label = esc(label),
+            via = esc(&via),
+            sees = esc(&sees),
+        ));
+    }
+
+    let section = |s: Section, title: &str, rows: &str| -> String {
+        let notice = notice_for(s);
+        if rows.is_empty() && notice.is_empty() {
+            return String::new();
+        }
+        let list = if rows.is_empty() { String::new() } else { format!(r#"<ul class="rows">{rows}</ul>"#) };
+        format!(r#"<section class="card"><h2>{}</h2>{notice}{list}</section>"#, esc(title))
+    };
+    let mut body = format!(r#"<h1 class="visually-hidden">{}</h1>"#, esc(text::CONTACTS_TITLE));
+    body.push_str(&section(Section::Knocking, text::KNOCKING_TITLE, &knocking));
+    body.push_str(&section(Section::Waiting, text::WAITING_TITLE, &waiting));
+    body.push_str(&section(Section::Linked, text::CONTACTS_TITLE, &linked));
+    if knocking.is_empty() && waiting.is_empty() && linked.is_empty() {
+        body.push_str(&format!(r#"<p class="empty">{}</p>"#, esc(text::NOBODY_YET)));
+    }
+    Ok(Page { nav: Nav::Contacts, kind: "contacts", url: "/contacts".into(), live: true, top_bar: true, body })
+}
+
+/// "sees 1 of your agents" as the start of a sentence.
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn block_question(token: &str, action: &str, name: &str, page: &str, cancel_href: &str) -> String {
+    format!(
+        r#"<div class="ask" role="alert"><p>{q}</p><div class="actions">{yes} <a class="button secondary" href="{cancel_href}">{cancel}</a></div></div>"#,
+        q = esc(&text::ask_block(name)),
+        yes = button_form(action, token, text::BLOCK, "danger", &[("step", "do"), ("page", page)]),
+        cancel_href = esc(cancel_href),
+        cancel = esc(text::CANCEL),
+    )
+}
+
+// ---------- one contact ----------
+
+#[derive(Default)]
+struct ContactView {
+    renamed: Option<(String, bool)>,
+    ask: Option<Ask>,
+    /// The own agent whose switch was just saved.
+    saved: Option<String>,
+    /// What the contact shows us, when the server just asked. Otherwise the script asks.
+    remote: Option<Result<Vec<AgentInfo>, String>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Block,
+    Remove,
+}
+
+async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    render(&shared, contact_page(&shared, &id, ContactView::default()))
+}
+
+fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
+    let token = shared.token();
+    let url = format!("/contacts/{id}");
+    let Some(c) = shared.store.contact(id)? else {
+        return Ok(Page {
+            nav: Nav::Contacts,
+            kind: "contact",
+            url,
+            live: false,
+            top_bar: true,
+            body: format!(
+                r#"<section class="card"><p>{}</p><p><a href="/contacts">{}</a></p></section>"#,
+                esc(text::CONTACT_GONE),
+                esc(text::BACK_TO_CONTACTS)
+            ),
+        });
+    };
+    let name = c.display_name();
+    let subtitle = match (&c.nickname, &c.name) {
+        (Some(_), Some(n)) if !n.is_empty() => format!("{} · {}", n, c.device_label.as_deref().unwrap_or("")),
+        _ => c.device_label.clone().unwrap_or_default(),
+    };
+    let state_line = match c.state {
+        ContactState::Accepted => text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at)),
+        ContactState::PendingIn => text::STATE_PENDING_IN.into(),
+        ContactState::PendingOut => text::STATE_PENDING_OUT.into(),
+        ContactState::Declined => text::STATE_DECLINED.into(),
+        ContactState::Blocked => text::STATE_BLOCKED.into(),
+    };
+    let action = |a: &str| format!("/contacts/{}/{a}", c.device_id);
+    let renamed = view.renamed.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    let ask = match view.ask {
+        Some(Ask::Block) => block_question(token, &action("block"), &name, "contact", &url),
+        Some(Ask::Remove) => format!(
+            r#"<div class="ask" role="alert"><p>{q}</p><div class="actions">{yes} <a class="button secondary" href="{url}">{cancel}</a></div></div>"#,
+            q = esc(&text::ask_remove(&name)),
+            yes = button_form(&action("remove"), token, text::REMOVE, "danger", &[("step", "do")]),
+            url = esc(&url),
+            cancel = esc(text::CANCEL),
+        ),
+        None => String::new(),
+    };
+    let agent_sections = if c.state == ContactState::Accepted {
+        what_they_see(shared, &c, view.saved.as_deref())? + &what_they_show(token, &c, view.remote.as_ref())
+    } else {
+        String::new()
+    };
+    let block_button = if c.state == ContactState::Blocked {
+        String::new()
+    } else {
+        button_form(&action("block"), token, text::BLOCK, "secondary", &[("step", "ask"), ("page", "contact")])
+    };
+
+    Ok(Page {
+        nav: Nav::Contacts,
+        kind: "contact",
+        url,
+        live: true,
+        top_bar: true,
+        body: format!(
+            r#"<section class="card">
+<div class="person">{avatar}<div><h1>{name}</h1>
+<p class="muted">{subtitle}</p></div></div>
+<p class="idline">{idline}</p>
+<p>{state_line}</p>
+</section>
+{agent_sections}
+<section class="plain">
+<h2>{rename}</h2>
+{rename_form}
+{renamed}
+</section>
+<section class="plain">
+<div class="actions">{block_button}{remove}</div>
+{ask}
+</section>"#,
+            avatar = avatar(&name, if c.state == ContactState::PendingIn { "large knocking" } else { "large" }),
+            name = esc(&name),
+            subtitle = esc(&subtitle),
+            idline = id_line(&c.device_id),
+            state_line = esc(&state_line),
+            rename = esc(text::RENAME),
+            rename_form = form(
+                &action("rename"),
+                token,
+                &format!(
+                    r#"<label for="nickname">{label}</label><div class="inline"><input id="nickname" name="nickname" value="{value}" maxlength="64" placeholder="{placeholder}"> <button>{save}</button></div>"#,
+                    label = esc(text::NICKNAME),
+                    value = esc(c.nickname.as_deref().unwrap_or("")),
+                    placeholder = esc(c.name.as_deref().unwrap_or("")),
+                    save = esc(text::SAVE),
+                )
+            ),
+            remove = button_form(&action("remove"), token, text::REMOVE, "secondary", &[("step", "ask")]),
+        ),
+    })
+}
+
+/// Every own agent with a switch for this contact.
+fn what_they_see(shared: &Shared, c: &Contact, saved: Option<&str>) -> anyhow::Result<String> {
+    let token = shared.token();
+    let name = c.display_name();
+    let all = shared.store.agents()?;
+    let rows = if all.is_empty() {
+        format!(r#"<p class="hint">{}</p>"#, esc(text::NO_OWN_AGENTS))
+    } else {
+        let mut rows = String::from(r#"<ul class="switches">"#);
+        for a in &all {
+            let everyone = a.visible_to_all();
+            let label = if everyone { format!("{} ({})", a.name, text::ALL_CONTACTS) } else { a.name.clone() };
+            rows.push_str(&format!(
+                "<li>{}</li>",
+                switch(
+                    &format!("/agents/{}/visibility", a.name),
+                    token,
+                    &[("contact", &c.device_id), ("back", "contact")],
+                    &label,
+                    a.visible_to_contact(&c.device_id),
+                    everyone,
+                    saved == Some(a.name.as_str()),
+                )
+            ));
+        }
+        rows.push_str("</ul>");
+        rows
+    };
+    Ok(format!(
+        r#"<section class="card" id="what-they-see"><h2>{}</h2>{rows}</section>"#,
+        esc(&text::what_they_see(&name))
+    ))
+}
+
+/// The contact's agents that we may see. Rendered here after Refresh; otherwise the script
+/// fills it from `GET /api/contacts/{id}/agents`, so the page never waits for the network.
+fn what_they_show(token: &str, c: &Contact, remote: Option<&Result<Vec<AgentInfo>, String>>) -> String {
+    let name = c.display_name();
+    let (loaded, list) = match remote {
+        Some(Ok(agents)) => (true, remote_agents_html(agents, &name)),
+        Some(Err(msg)) => (true, format!(r#"<p class="feedback bad" role="status">{}</p>"#, esc(msg))),
+        None => (false, String::new()),
+    };
+    format!(
+        r#"<section class="card" id="what-they-show" data-contact="{id}" data-empty="{empty}" data-loading="{loading}" data-error="{error}"{loaded}>
+<h2>{title}</h2>
+<div id="remote-agents" aria-live="polite">{list}</div>
+{refresh}
+</section>"#,
+        id = esc(&c.device_id),
+        empty = esc(&text::shows_nothing(&name)),
+        loading = esc(text::LOADING),
+        error = esc(&text::not_reachable(&name)),
+        loaded = if loaded { " data-loaded" } else { "" },
+        title = esc(&text::what_they_show(&name)),
+        refresh = button_form(&format!("/contacts/{}/refresh", c.device_id), token, text::REFRESH, "secondary small", &[]),
+    )
+}
+
+fn remote_agents_html(agents: &[AgentInfo], name: &str) -> String {
+    if agents.is_empty() {
+        return format!(r#"<p class="hint">{}</p>"#, esc(&text::shows_nothing(name)));
+    }
+    let rows: String = agents
+        .iter()
+        .map(|a| format!(r#"<li class="row"><div class="grow"><strong>{}</strong><br><span class="muted">{}</span></div></li>"#, esc(&a.name), esc(&a.description)))
+        .collect();
+    format!(r#"<ul class="rows">{rows}</ul>"#)
+}
+
+async fn contact_action(
+    State(shared): State<Arc<Shared>>,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Fields,
+) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let page = match handle_contact_action(&shared, &id, &action, &f).await {
+        Ok(page) => page,
+        Err(e) => Err(e),
+    };
+    render(&shared, page)
+}
+
+async fn handle_contact_action(
+    shared: &Arc<Shared>,
+    id: &str,
+    action: &str,
+    f: &HashMap<String, String>,
+) -> anyhow::Result<anyhow::Result<Page>> {
+    let store = &shared.store;
+    let step_do = f.get("step").map(String::as_str) == Some("do");
+    let from_contact_page = f.get("page").map(String::as_str) == Some("contact");
+    let Some(c) = store.contact(id)? else {
+        return Ok(contacts_page(shared, ContactsView::default()));
+    };
+    let name = c.display_name();
+    let notice = |s: Section, m: String, ok: bool| ContactsView { notice: Some((s, m, ok)), ..Default::default() };
+
+    Ok(match action {
+        "open" => {
+            let Some(device) = parse_device_id(&c.device_id) else {
+                return Ok(contacts_page(shared, ContactsView::default()));
+            };
+            let view = match linking::open(shared, device).await {
+                Ok(r) if r.outcome == LinkOutcome::Linked => {
+                    let name = r.contact.as_ref().map(Contact::display_name).unwrap_or(name);
+                    notice(Section::Linked, text::linked_with(&name), true)
+                }
+                Ok(_) => notice(Section::Waiting, text::KNOCKED.into(), true),
+                Err(e) => notice(Section::Knocking, e.to_string(), false),
+            };
+            contacts_page(shared, view)
+        }
+        "decline" if c.state == ContactState::PendingIn => {
+            store.set_state(id, ContactState::Declined)?;
+            shared.bump();
+            contacts_page(shared, notice(Section::Knocking, text::declined_knock(&name), true))
+        }
+        "cancel" if c.state == ContactState::PendingOut => {
+            store.delete_contact(id)?;
+            shared.bump();
+            contacts_page(shared, notice(Section::Waiting, text::cancelled_knock(&name), true))
+        }
+        "block" if !step_do => {
+            if from_contact_page {
+                contact_page(shared, id, ContactView { ask: Some(Ask::Block), ..Default::default() })
+            } else {
+                contacts_page(shared, ContactsView { ask_block: Some(id.to_owned()), ..Default::default() })
+            }
+        }
+        "block" => {
+            store.set_state(id, ContactState::Blocked)?;
+            shared.bump();
+            let section = if c.state == ContactState::Accepted { Section::Linked } else { Section::Knocking };
+            contacts_page(shared, notice(section, text::blocked(&name), true))
+        }
+        "remove" if !step_do => contact_page(shared, id, ContactView { ask: Some(Ask::Remove), ..Default::default() }),
+        "remove" => {
+            store.delete_contact(id)?;
+            shared.bump();
+            contacts_page(shared, notice(Section::Linked, text::removed(&name), true))
+        }
+        "refresh" if c.state == ContactState::Accepted => {
+            let remote = api::fetch_contact_agents(shared, &c).await.map_err(|(_, msg)| msg);
+            contact_page(shared, id, ContactView { remote: Some(remote), ..Default::default() })
+        }
+        "rename" => {
+            let result = api::set_nickname(shared, id, f.get("nickname").map(String::as_str))?;
+            let renamed = match result {
+                Ok(()) => (text::SAVED.to_owned(), true),
+                Err(msg) => (msg.to_owned(), false),
+            };
+            contact_page(shared, id, ContactView { renamed: Some(renamed), ..Default::default() })
+        }
+        _ => contacts_page(shared, ContactsView::default()),
+    })
+}
+
+// ---------- agents ----------
+
+#[derive(Default)]
+struct AgentsView {
+    /// The answer to Add agent, and what was typed if it failed.
+    added: Option<(String, bool)>,
+    typed: Option<(String, String)>,
+    /// The switch that was just saved: agent and contact (or `*`).
+    saved: Option<(String, String)>,
+    ask_delete: Option<String>,
+    deleted: Option<String>,
+}
+
+async fn agents(State(shared): State<Arc<Shared>>) -> Response {
+    render(&shared, agents_page(&shared, AgentsView::default()))
+}
+
+/// "Visible to Ben and Anna", counting only linked contacts.
+fn visibility_sentence(agent: &Agent, linked: &[Contact]) -> String {
+    let names: Vec<String> =
+        linked.iter().filter(|c| agent.visible_to.contains(&c.device_id)).map(Contact::display_name).collect();
+    text::visible_to(agent.visible_to_all(), &names)
+}
+
+fn linked_contacts(shared: &Shared) -> anyhow::Result<Vec<Contact>> {
+    Ok(shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted).collect())
+}
+
+fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
+    let token = shared.token();
+    let linked = linked_contacts(shared)?;
+    let all = shared.store.agents()?;
+    let connect = ConnectCommands::new(shared);
+    let mut body = format!(r#"<h1 class="visually-hidden">{}</h1>"#, esc(text::AGENTS_TITLE));
+    if let Some(name) = &view.deleted {
+        body.push_str(&format!(r#"<section class="card">{}</section>"#, feedback(&text::agent_deleted(name), true)));
+    }
+    if all.is_empty() {
+        body.push_str(&format!(r#"<p class="empty">{}</p>"#, esc(text::NO_AGENTS)));
+    }
+    for a in &all {
+        let action = format!("/agents/{}/visibility", a.name);
+        let saved = |contact: &str| view.saved.as_ref().is_some_and(|(n, c)| *n == a.name && c == contact);
+        let everyone = a.visible_to_all();
+        let mut switches = switch(&action, token, &[("contact", ALL)], text::ALL_CONTACTS, everyone, false, saved(ALL));
+        if linked.is_empty() {
+            switches.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW)));
+        } else {
+            switches.push_str(r#"<ul class="switches">"#);
+            for c in &linked {
+                let on = a.visible_to_contact(&c.device_id);
+                let label = c.display_name();
+                let row = switch(&action, token, &[("contact", &c.device_id)], &label, on, everyone, saved(&c.device_id));
+                switches.push_str(&format!("<li>{row}</li>"));
+            }
+            switches.push_str("</ul>");
+        }
+        let ask = if view.ask_delete.as_deref() == Some(&a.name) {
+            format!(
+                r#"<div class="ask" role="alert"><p>{q}</p><div class="actions">{yes} <a class="button secondary" href="/agents">{cancel}</a></div></div>"#,
+                q = esc(&text::ask_delete_agent(&a.name)),
+                yes = button_form(&format!("/agents/{}/delete", a.name), token, text::DELETE, "danger", &[("step", "do")]),
+                cancel = esc(text::CANCEL),
+            )
+        } else {
+            String::new()
+        };
+        let description = if a.description.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<p class="muted">{}</p>"#, esc(&a.description))
+        };
+        body.push_str(&format!(
+            r#"<section class="card agent" id="agent-{name}">
+<h2>{name}</h2>
+{description}
+<p class="visibility"><strong>{sentence}</strong></p>
+{switches}
+<details class="connect"><summary>{connect_title}</summary>{connect}</details>
+<div class="actions">{delete}</div>
+{ask}
+</section>"#,
+            name = esc(&a.name),
+            sentence = esc(&visibility_sentence(a, &linked)),
+            connect_title = esc(text::CONNECT_TITLE),
+            connect = connect.render(&a.name),
+            delete = button_form(&format!("/agents/{}/delete", a.name), token, text::DELETE, "secondary", &[("step", "ask")]),
+        ));
+    }
+
+    let (typed_name, typed_description) = view.typed.clone().unwrap_or_default();
+    let added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    body.push_str(&format!(
+        r#"<section class="card" id="add-agent">
+<h2>{title}</h2>
+{form}
+{added}
+</section>
+<p class="hint">{before}<code>{code}</code>{after}</p>"#,
+        title = esc(text::ADD_AGENT_TITLE),
+        form = form(
+            "/agents/add",
+            token,
+            &format!(
+                r#"<label for="agent-name">{name_label}</label>
+<input id="agent-name" name="name" value="{name}" required maxlength="32" pattern="[a-z0-9][a-z0-9\-]{{0,31}}" placeholder="books" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="agent-name-rule">
+<p class="hint rule" id="agent-name-rule">{rule}</p>
+<label for="agent-description">{description_label}</label>
+<input id="agent-description" name="description" value="{description}" maxlength="200">
+<p><button>{button}</button></p>"#,
+                name_label = esc(text::AGENT_NAME),
+                name = esc(&typed_name),
+                rule = esc(text::AGENT_NAME_RULE),
+                description_label = esc(text::AGENT_DESCRIPTION),
+                description = esc(&typed_description),
+                button = esc(text::ADD_AGENT_BUTTON),
+            )
+        ),
+        before = esc(text::AGENTS_HINT_BEFORE),
+        code = esc(text::AGENTS_HINT_CODE),
+        after = esc(text::AGENTS_HINT_AFTER),
+    ));
+    Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: true, top_bar: true, body })
+}
+
+/// The commands that connect an agent to this daemon, with `--data-dir` and `--port` when
+/// they differ from the defaults.
+struct ConnectCommands {
+    program: String,
+    global: Vec<String>,
+}
+
+impl ConnectCommands {
+    fn new(shared: &Shared) -> Self {
+        let mut global = vec![];
+        if files::default_data_dir().ok().as_deref() != Some(shared.data_dir.as_path()) {
+            global.push("--data-dir".to_owned());
+            global.push(shared.data_dir.display().to_string());
+        }
+        if shared.http_port() != DEFAULT_PORT {
+            global.push("--port".to_owned());
+            global.push(shared.http_port().to_string());
+        }
+        ConnectCommands { program: program(), global }
+    }
+
+    fn args(&self, rest: &[&str]) -> Vec<String> {
+        self.global.iter().cloned().chain(rest.iter().map(|s| s.to_string())).collect()
+    }
+
+    fn shell(&self, rest: &[&str]) -> String {
+        std::iter::once(self.program.clone()).chain(self.args(rest)).map(|a| sh_quote(&a)).collect::<Vec<_>>().join(" ")
+    }
+
+    fn render(&self, agent: &str) -> String {
+        let config = serde_json::json!({
+            "mcpServers": { "klopf": { "command": self.program, "args": self.args(&["mcp", "--agent", agent]) } }
+        });
+        let config = serde_json::to_string_pretty(&config).unwrap_or_default();
+        let send = self.shell(&["send", "--from", agent, "<contact>/<agent>", "<text>"]);
+        let inbox = self.shell(&["inbox", "--agent", agent]);
+        format!(
+            "{}{}{}",
+            copy_block(text::MCP_CONFIG_LABEL, &config),
+            copy_block(text::CLI_SEND_LABEL, &send),
+            copy_block(text::CLI_INBOX_LABEL, &inbox)
+        )
+    }
+}
+
+/// `klopf` if that name on the PATH is this binary, else the full path of this binary.
+fn program() -> String {
+    let Ok(me) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
+        return "klopf".into();
+    };
+    let on_path = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("klopf").canonicalize().ok().as_ref() == Some(&me)))
+        .unwrap_or(false);
+    if on_path { "klopf".into() } else { me.display().to_string() }
+}
+
+/// Quotes an argument for a POSIX shell, if it needs it. `<...>` placeholders stay bare.
+fn sh_quote(a: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+    if !a.is_empty() && (a.chars().all(plain) || (a.starts_with('<') && a.ends_with('>'))) {
+        a.to_owned()
+    } else {
+        format!("'{}'", a.replace('\'', r"'\''"))
+    }
+}
+
+async fn add_agent(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
+    let view = match agents::add(&shared, get("name"), get("description")) {
+        Ok(Ok(a)) => AgentsView { added: Some((text::agent_added(&a.name), true)), ..Default::default() },
+        Ok(Err(e)) => AgentsView {
+            added: Some((e.to_string(), false)),
+            typed: Some((get("name").to_owned(), get("description").to_owned())),
+            ..Default::default()
+        },
+        Err(e) => return render(&shared, Err(e)),
+    };
+    render(&shared, agents_page(&shared, view))
+}
+
+/// One switch: an agent shown to or hidden from one contact, or all contacts.
+/// `back=contact` answers with that contact's page instead of the Agents page.
+async fn agent_visibility(State(shared): State<Arc<Shared>>, Path(name): Path<String>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let contact = f.get("contact").cloned().unwrap_or_default();
+    let visible = f.contains_key("visible");
+    let back_to_contact = f.get("back").map(String::as_str) == Some("contact");
+    let page = save_switch(&shared, &name, &contact, visible).and_then(|known| {
+        let saved = known.then(|| (name.clone(), contact.clone()));
+        if back_to_contact {
+            let saved = saved.map(|(agent, _)| agent);
+            contact_page(&shared, &contact, ContactView { saved, ..Default::default() })
+        } else {
+            agents_page(&shared, AgentsView { saved, ..Default::default() })
+        }
+    });
+    render(&shared, page)
+}
+
+/// Returns false, and changes nothing, for an unknown agent or a contact that is not linked.
+fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: bool) -> anyhow::Result<bool> {
+    if shared.store.agent(agent)?.is_none() {
+        return Ok(false);
+    }
+    if contact == ALL {
+        // All contacts on replaces the single choices; off hides the agent from everyone.
+        let list = if visible { vec![ALL.to_owned()] } else { vec![] };
+        agents::set_visibility(shared, agent, &list)?;
+        return Ok(true);
+    }
+    match shared.store.contact(contact)? {
+        Some(c) if c.state == ContactState::Accepted => {
+            agents::set_visible(shared, agent, contact, visible)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+async fn delete_agent(State(shared): State<Arc<Shared>>, Path(name): Path<String>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let view = if f.get("step").map(String::as_str) == Some("do") {
+        match agents::delete(&shared, &name) {
+            Ok(true) => AgentsView { deleted: Some(name), ..Default::default() },
+            Ok(false) => AgentsView::default(),
+            Err(e) => return render(&shared, Err(e)),
+        }
+    } else {
+        AgentsView { ask_delete: Some(name), ..Default::default() }
+    };
+    render(&shared, agents_page(&shared, view))
+}
+
+// ---------- activity ----------
+
+const ACTIVITY_PAGE_SIZE: u32 = 50;
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct ActivityQuery {
+    agent: Option<String>,
+    contact: Option<String>,
+    page: Option<u32>,
+}
+
+impl ActivityQuery {
+    fn filter(&self) -> ActivityFilter {
+        let some = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+        ActivityFilter { agent: some(&self.agent), contact: some(&self.contact) }
+    }
+
+    fn page(&self) -> u32 {
+        self.page.unwrap_or(1).clamp(1, 100_000)
+    }
+}
+
+/// `/activity?agent=..&contact=..&page=..`, leaving out what is empty.
+fn activity_url(filter: &ActivityFilter, page: u32) -> String {
+    let mut parts = vec![];
+    if let Some(a) = &filter.agent {
+        parts.push(format!("agent={}", url_encode(a)));
+    }
+    if let Some(c) = &filter.contact {
+        parts.push(format!("contact={}", url_encode(c)));
+    }
+    if page > 1 {
+        parts.push(format!("page={page}"));
+    }
+    if parts.is_empty() { "/activity".into() } else { format!("/activity?{}", parts.join("&")) }
+}
+
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Names, labels and sentences for messages, from one read of the contacts.
+struct MessageWords {
+    contacts: Vec<Contact>,
+}
+
+impl MessageWords {
+    fn new(shared: &Shared) -> anyhow::Result<Self> {
+        Ok(MessageWords { contacts: shared.store.contacts()? })
+    }
+
+    fn name(&self, device_id: &str) -> String {
+        self.contacts
+            .iter()
+            .find(|c| c.device_id == device_id)
+            .map(Contact::display_name)
+            .unwrap_or_else(|| super::html::short(device_id).to_owned())
+    }
+
+    /// `ben/books`: the other side's agent.
+    fn remote(&self, m: &Message) -> String {
+        let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
+        format!("{}/{agent}", messages::contact_handle(&self.contacts, &m.contact))
+    }
+
+    fn sentence(&self, m: &Message) -> String {
+        if m.direction.is_in() {
+            text::received_sentence(&m.to_agent, &self.remote(m))
+        } else {
+            text::sent_sentence(&m.from_agent, &self.remote(m))
+        }
+    }
+
+    /// The state label, its CSS class, and the reason below it for a rejected message.
+    fn label(&self, shared: &Shared, m: &Message) -> anyhow::Result<(String, &'static str, Option<String>)> {
+        if m.direction.is_in() {
+            return Ok(if m.seq > shared.store.inbox_cursor(&m.to_agent)? {
+                (text::waiting_for_agent(&m.to_agent), "waiting", None)
+            } else {
+                (text::read_by(&m.to_agent), "done", None)
+            });
+        }
+        Ok(match m.state.as_str() {
+            "queued" => (text::waiting_offline(&self.name(&m.contact)), "waiting", None),
+            "done" => (text::DELIVERED.into(), "done", None),
+            "expired" => (text::GAVE_UP.into(), "bad", None),
+            _ => {
+                let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
+                    .unwrap_or(ErrorCode::Unknown);
+                (text::NOT_DELIVERED.into(), "bad", Some(text::reason(code, &self.name(&m.contact))))
+            }
+        })
+    }
+}
+
+fn when(timestamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y, %H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
+async fn activity(State(shared): State<Arc<Shared>>, Query(q): Query<ActivityQuery>) -> Response {
+    render(&shared, activity_page(&shared, &q))
+}
+
+fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
+    let filter = q.filter();
+    let page = q.page();
+    let (list, more) = shared.store.activity(&filter, (page - 1) * ACTIVITY_PAGE_SIZE, ACTIVITY_PAGE_SIZE)?;
+    let words = MessageWords::new(shared)?;
+
+    let mut rows = String::new();
+    for row in &list {
+        let m = &row.latest;
+        let (label, class, reason) = words.label(shared, m)?;
+        let reason = reason.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
+        let (title, sentence) = if row.count > 1 {
+            let own = if m.direction.is_in() { &m.to_agent } else { &m.from_agent };
+            (
+                format!(
+                    r#"<span class="line"><strong>{}</strong> <span class="count">{}</span></span>"#,
+                    esc(&text::conversation_title(own, &words.remote(m))),
+                    esc(&text::messages_count(row.count))
+                ),
+                format!(r#"<span class="line muted">{}</span>"#, esc(&words.sentence(m))),
+            )
+        } else {
+            (String::new(), format!(r#"<span class="line"><strong>{}</strong></span>"#, esc(&words.sentence(m))))
+        };
+        rows.push_str(&format!(
+            r#"<li class="row"><a class="rowlink" href="/activity/{seq}">{dir}<span class="rowtext">{title}{sentence}<span class="snippet">{snippet}</span><span class="line muted small">{ago}</span></span></a><span class="state {class}">{label}</span>{reason}</li>"#,
+            dir = direction(m.direction.is_in()),
+            seq = m.seq,
+            snippet = esc(&snippet(&m.text)),
+            ago = esc(&ago(&m.created_at)),
+            label = esc(&label),
+        ));
+    }
+
+    // Filters: own agents, and contacts that are linked or appear in the list.
+    let option = |value: &str, label: &str, selected: bool| {
+        format!(r#"<option value="{}"{}>{}</option>"#, esc(value), if selected { " selected" } else { "" }, esc(label))
+    };
+    let mut agent_options = option("", text::FILTER_ANY_AGENT, filter.agent.is_none());
+    for a in shared.store.agents()? {
+        agent_options.push_str(&option(&a.name, &a.name, filter.agent.as_deref() == Some(&a.name)));
+    }
+    let mut contact_options = option("", text::FILTER_ANY_CONTACT, filter.contact.is_none());
+    for c in words.contacts.iter().filter(|c| c.state == ContactState::Accepted || filter.contact.as_deref() == Some(&c.device_id)) {
+        contact_options.push_str(&option(&c.device_id, &c.display_name(), filter.contact.as_deref() == Some(&c.device_id)));
+    }
+    let filters = format!(
+        r#"<form method="get" action="/activity" class="filters">
+<label for="f-agent">{agent_label}</label><select id="f-agent" name="agent" data-autosubmit>{agent_options}</select>
+<label for="f-contact">{contact_label}</label><select id="f-contact" name="contact" data-autosubmit>{contact_options}</select>
+<button class="small nojs">{filter}</button>
+</form>"#,
+        agent_label = esc(text::FILTER_AGENT),
+        contact_label = esc(text::FILTER_CONTACT),
+        filter = esc(text::FILTER),
+    );
+
+    let filtered = filter.agent.is_some() || filter.contact.is_some();
+    let content = if !rows.is_empty() {
+        format!(r#"<ul class="rows">{rows}</ul>"#)
+    } else if page > 1 {
+        format!(r#"<p class="empty"><a href="{}">{}</a></p>"#, esc(&activity_url(&filter, 1)), esc(text::NEWER))
+    } else if filtered {
+        format!(
+            r#"<p class="empty">{} <a href="/activity">{}</a></p>"#,
+            esc(text::NO_MATCHING_MESSAGES),
+            esc(text::SHOW_ALL)
+        )
+    } else {
+        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_MESSAGES))
+    };
+    let mut paging = String::new();
+    if page > 1 && !rows.is_empty() {
+        paging.push_str(&format!(r#"<a href="{}">{}</a>"#, esc(&activity_url(&filter, page - 1)), esc(text::NEWER)));
+    }
+    if more {
+        paging.push_str(&format!(r#"<a href="{}">{}</a>"#, esc(&activity_url(&filter, page + 1)), esc(text::OLDER)));
+    }
+    let paging = if paging.is_empty() { String::new() } else { format!(r#"<nav class="paging">{paging}</nav>"#) };
+    let show_filters = filtered || shared.store.count_messages()? > 0;
+
+    Ok(Page {
+        nav: Nav::Activity,
+        kind: "activity",
+        url: activity_url(&filter, page),
+        live: true,
+        top_bar: true,
+        body: format!(
+            r#"<section class="card"><h1>{title}</h1>{filters}{content}{paging}</section>"#,
+            title = esc(text::ACTIVITY_TITLE),
+            filters = if show_filters { filters } else { String::new() },
+        ),
+    })
+}
+
+async fn activity_item(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
+    render(&shared, activity_item_page(&shared, seq))
+}
+
+/// The most lines in a conversation on the detail page.
+const CONVERSATION_LINES: usize = 100;
+/// The start of a message in a conversation line, in characters.
+const SNIPPET_CHARS: usize = 120;
+
+/// The first line of a text, cut at [`SNIPPET_CHARS`] characters. Escape before showing.
+fn snippet(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    let mut out: String = line.chars().filter(|c| !c.is_control()).take(SNIPPET_CHARS).collect();
+    if line.chars().count() > SNIPPET_CHARS || text.trim_end().contains('\n') {
+        out.push('…');
+    }
+    out
+}
+
+fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
+    let url = format!("/activity/{seq}");
+    let back = format!(r#"<p class="back"><a href="/activity">{}</a></p>"#, esc(text::BACK_TO_ACTIVITY));
+    let Some(m) = shared.store.message(seq)? else {
+        return Ok(Page {
+            nav: Nav::Activity,
+            kind: "message",
+            url,
+            live: false,
+            top_bar: true,
+            body: format!(r#"<section class="card"><p>{}</p>{back}</section>"#, esc(text::MESSAGE_GONE)),
+        });
+    };
+    let words = MessageWords::new(shared)?;
+    let (label, class, reason) = words.label(shared, &m)?;
+    let reason = reason.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
+    let remote = words.remote(&m);
+    let (from, to) = if m.direction.is_in() { (remote, m.to_agent.clone()) } else { (m.from_agent.clone(), remote) };
+    let mut fields = vec![(text::FIELD_FROM, esc(&from)), (text::FIELD_TO, esc(&to))];
+    if m.direction.is_in() {
+        fields.push((text::FIELD_RECEIVED, esc(&when(&m.created_at))));
+    } else {
+        fields.push((text::FIELD_SENT, esc(&when(&m.created_at))));
+        if m.state == "done"
+            && let Some(done) = &m.done_at
+        {
+            fields.push((text::FIELD_DONE, esc(&when(done))));
+        }
+        fields.push((text::FIELD_DEADLINE, esc(&when(&m.deadline))));
+    }
+    let conversation = shared.store.conversation(&m, CONVERSATION_LINES)?;
+    if let Some(r) = &m.reply_to {
+        let shown = match shared.store.answered_by(&m)? {
+            Some(p) => format!(r#"<a href="/activity/{}"><code>{}</code></a>"#, p.seq, esc(r)),
+            None => format!("<code>{}</code>", esc(r)),
+        };
+        fields.push((text::FIELD_REPLY_TO, shown));
+    }
+    fields.push((text::FIELD_REQUEST_ID, format!("<code>{}</code>", esc(&m.id))));
+    let fields: String = fields.iter().map(|(k, v)| format!("<dt>{}</dt><dd>{v}</dd>", esc(k))).collect();
+    let note = if m.direction.is_in() { format!(r#"<p class="hint">{}</p>"#, esc(text::UNTRUSTED_NOTE)) } else { String::new() };
+    let conversation = if conversation.len() > 1 {
+        // A chat: own agents on the right, the other side on the left.
+        let mut rows = String::new();
+        for c in &conversation {
+            let (label, class, _) = words.label(shared, c)?;
+            let here = c.seq == m.seq;
+            let side = if c.direction.is_in() { "in" } else { "out" };
+            let who = if c.direction.is_in() { words.remote(c) } else { c.from_agent.clone() };
+            let this = if here { format!(r#"<span class="this">{}</span>"#, esc(text::THIS_MESSAGE)) } else { String::new() };
+            let inner = format!(
+                r#"<span class="visually-hidden">{sentence}: </span><span class="body">{snippet}</span>"#,
+                sentence = esc(&words.sentence(c)),
+                snippet = esc(&snippet(&c.text)),
+            );
+            let body = if here {
+                format!(r#"<div aria-current="true">{inner}</div>"#)
+            } else {
+                format!(r#"<a href="/activity/{}">{inner}</a>"#, c.seq)
+            };
+            rows.push_str(&format!(
+                r#"<li class="bubble {side}{current}">{body}<span class="meta">{this}<span>{who}</span><span>{ago}</span><span class="state {class}">{label}</span></span></li>"#,
+                current = if here { " current" } else { "" },
+                who = esc(&who),
+                ago = esc(&ago(&c.created_at)),
+                label = esc(&label),
+            ));
+        }
+        format!(
+            r#"<section class="card"><h2>{title}</h2><ol class="chat conversation">{rows}</ol></section>"#,
+            title = esc(text::CONVERSATION)
+        )
+    } else {
+        String::new()
+    };
+
+    Ok(Page {
+        nav: Nav::Activity,
+        kind: "message",
+        url,
+        live: true,
+        top_bar: true,
+        body: format!(
+            r#"<section class="card">
+<h1>{sentence}</h1>
+<p><span class="state {class}">{label}</span></p>
+{reason}
+<pre class="message-text {side}">{text}</pre>
+{note}
+<dl class="fields">{fields}</dl>
+{back}
+</section>
+{conversation}"#,
+            sentence = esc(&words.sentence(&m)),
+            side = if m.direction.is_in() { "in" } else { "out" },
+            label = esc(&label),
+            text = esc(&m.text),
+        ),
+    })
+}

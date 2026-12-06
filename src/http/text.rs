@@ -1,0 +1,324 @@
+//! Every English string of the web UI and the API, in one place so a translation can follow.
+//! Functions take values that may come from another device; callers escape the result.
+
+// ---------- top bar ----------
+
+pub const BRAND: &str = "Klopf";
+pub const NAV_HOME: &str = "Home";
+pub const NAV_CONTACTS: &str = "Contacts";
+pub const NAV_AGENTS: &str = "Agents";
+pub const NAV_ACTIVITY: &str = "Activity";
+// The colors switch in the top bar. Each says what is on now and what a click does.
+pub const THEME_AUTO: &str = "Colors follow this computer. Switch to light.";
+pub const THEME_LIGHT: &str = "Colors: light. Switch to dark.";
+pub const THEME_DARK: &str = "Colors: dark. Switch to follow this computer.";
+
+pub const ONLINE: &str = "Online. Others can reach this computer.";
+pub const OFFLINE: &str = "Offline. Messages wait in the outbox.";
+pub const PEOPLE_KNOCKING: &str = "people knocking";
+pub const UNREAD_MESSAGES: &str = "messages no agent has fetched";
+
+// ---------- first run ----------
+
+pub const SETUP_TITLE: &str = "Welcome to Klopf";
+pub const SETUP_NAME: &str = "What should others call you?";
+pub const SETUP_DEVICE: &str = "Name of this computer";
+pub const SETUP_START: &str = "Start";
+pub const SETUP_FIRST: &str = "Finish the setup first: open the Home page and enter your name.";
+
+// ---------- home ----------
+
+pub const INVITE_TITLE: &str = "Invite someone";
+pub const INVITE_CREATE: &str = "Create invite";
+pub const INVITE_VALID: &str = "Valid for 24 hours. Works once.";
+pub const INVITE_SEND: &str = "Send it through any messenger.";
+pub const INVITE_LINK_LABEL: &str = "Invite link";
+pub const INVITE_TEXT_LABEL: &str = "Invite as a text line";
+pub const LINK_TITLE: &str = "Got a link?";
+pub const LINK_INPUT: &str = "Paste a link or a text line";
+pub const LINK_BUTTON: &str = "Link";
+pub const ADDRESS_TITLE: &str = "Your address";
+pub const ADDRESS_LINK_LABEL: &str = "Address link";
+pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
+pub const ADDRESS_KNOCK: &str = "Anyone with this address can knock.";
+pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
+pub const INVITE_ONLY: &str = "Only accept invites";
+pub const INVITE_LEAD: &str = "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
+pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
+pub const COPY: &str = "Copy";
+pub const COPIED: &str = "Copied";
+pub const SAVE: &str = "Save";
+pub const SAVED: &str = "Saved";
+
+pub fn choose_what_they_see(name: &str) -> String {
+    format!("Choose what {name} can see")
+}
+
+// ---------- results of linking ----------
+
+pub fn linked_with(name: &str) -> String {
+    format!("You are linked with {name}.")
+}
+pub const KNOCKED: &str = "You knocked. Waiting for an answer.";
+pub const INVITE_REFUSED: &str = "This invite was already used or has expired. You knocked instead.";
+pub const NOT_A_LINK: &str = "This is not a Klopf link.";
+pub const DECLINED: &str = "The other person declined.";
+
+// ---------- landing ----------
+
+pub const LANDING_TITLE: &str = "Link with another computer";
+/// `{id}` is replaced by the script with the short device ID.
+pub const LANDING_QUESTION: &str = "Link with device {id}?";
+pub const LANDING_INVITE: &str = "This is a one-time invite.";
+pub const LANDING_ADDRESS: &str = "You will knock. The other person decides.";
+pub const LANDING_CONFIRM: &str = "Confirm";
+pub const LANDING_CANCEL: &str = "Cancel";
+pub const LANDING_INCOMPLETE: &str = "This link is incomplete.";
+pub const LANDING_WORKING: &str = "Linking…";
+pub const LANDING_OWN_INVITE: &str = "This is your own invite.";
+pub const LANDING_OWN_ADDRESS: &str = "This is your own address.";
+pub const LANDING_PICK_OTHER: &str = "Open it with another Klopf on this computer:";
+pub const LANDING_NOT_YOU: &str = "Not you? Open it with another Klopf on this computer:";
+pub const LANDING_SEND_IT: &str = "Send it to the other person.";
+pub fn open_with(label: &str) -> String {
+    format!("Open with {label}")
+}
+pub const LANDING_NEEDS_SCRIPT: &str =
+    "This page needs JavaScript to read the link. Copy the link and paste it on the Home page instead.";
+
+// ---------- contacts ----------
+
+pub const CONTACTS_TITLE: &str = "Contacts";
+pub const KNOCKING_TITLE: &str = "Knocking";
+pub const WAITING_TITLE: &str = "Waiting";
+pub const OPEN: &str = "Open";
+pub const DECLINE: &str = "Decline";
+pub const BLOCK: &str = "Block";
+pub const CANCEL: &str = "Cancel";
+pub const REMOVE: &str = "Remove";
+pub const RENAME: &str = "Rename";
+pub const NICKNAME: &str = "Nickname";
+pub const NOBODY_YET: &str = "Nobody here yet. Create an invite on the Home page.";
+
+pub fn you_knocked_at(name: &str, ago: &str) -> String {
+    format!("You knocked at {name} {ago}.")
+}
+pub fn knocked_at_you(ago: &str) -> String {
+    format!("Knocked {ago}.")
+}
+pub fn linked_by_sentence(via_invite: bool, date: &str) -> String {
+    if via_invite { format!("Linked by invite on {date}") } else { format!("Linked by address on {date}") }
+}
+pub fn sees_agents(n: u64) -> String {
+    if n == 1 { "sees 1 of your agents".into() } else { format!("sees {n} of your agents") }
+}
+pub fn declined_knock(name: &str) -> String {
+    format!("You declined {name}.")
+}
+pub fn blocked(name: &str) -> String {
+    format!("You blocked {name}.")
+}
+pub fn cancelled_knock(name: &str) -> String {
+    format!("You stopped knocking at {name}.")
+}
+pub fn removed(name: &str) -> String {
+    format!("You removed {name}.")
+}
+pub fn ask_block(name: &str) -> String {
+    format!("Block {name}? Their computer gets no answer from yours anymore.")
+}
+pub fn ask_remove(name: &str) -> String {
+    format!("Remove {name}? You can link again later.")
+}
+pub const STATE_PENDING_IN: &str = "Knocking at you. Answer on the Contacts page.";
+pub const STATE_PENDING_OUT: &str = "You knocked. Waiting for an answer.";
+pub const STATE_DECLINED: &str = "You declined this knock.";
+pub const STATE_BLOCKED: &str = "You blocked this computer.";
+pub const CONTACT_GONE: &str = "This contact does not exist anymore.";
+pub const BACK_TO_CONTACTS: &str = "Back to Contacts";
+
+// ---------- agents ----------
+
+pub const AGENTS_TITLE: &str = "Agents";
+pub const NO_AGENTS: &str = "No agents yet. Add one below.";
+pub const AGENTS_HINT_BEFORE: &str = "Agents that start with ";
+pub const AGENTS_HINT_CODE: &str = "klopf mcp --agent <name>";
+pub const AGENTS_HINT_AFTER: &str = " appear here by themselves, hidden.";
+pub const ADD_AGENT_TITLE: &str = "Add agent";
+pub const AGENT_NAME: &str = "Name";
+pub const AGENT_NAME_RULE: &str = "Lowercase letters, digits and dashes, up to 32 characters.";
+pub const AGENT_DESCRIPTION: &str = "Description, optional";
+pub const ADD_AGENT_BUTTON: &str = "Add agent";
+pub const ALL_CONTACTS: &str = "All contacts";
+pub const DELETE: &str = "Delete";
+pub const NO_CONTACTS_TO_SHOW: &str = "Link with someone first. Then you can choose who sees this agent.";
+pub const CONNECT_TITLE: &str = "Connect an agent";
+pub const MCP_CONFIG_LABEL: &str = "MCP configuration";
+pub const CLI_SEND_LABEL: &str = "Send a message";
+pub const CLI_INBOX_LABEL: &str = "Read new messages";
+pub const NO_SUCH_AGENT: &str = "You have no agent with that name.";
+pub const ONLY_LINKED: &str = "You can only show agents to linked contacts.";
+
+pub fn agent_added(name: &str) -> String {
+    format!("Added {name}. It is hidden until you choose who sees it.")
+}
+pub fn agent_deleted(name: &str) -> String {
+    format!("Deleted {name}.")
+}
+pub fn ask_delete_agent(name: &str) -> String {
+    format!("Delete {name}? Your contacts will no longer see it or reach it.")
+}
+
+/// "Visible to nobody", "Visible to everyone" or "Visible to Ben and Anna".
+pub fn visible_to(all: bool, names: &[String]) -> String {
+    if all {
+        return "Visible to everyone".into();
+    }
+    match names {
+        [] => "Visible to nobody".into(),
+        [one] => format!("Visible to {one}"),
+        [rest @ .., last] => format!("Visible to {} and {last}", rest.join(", ")),
+    }
+}
+
+/// For `klopf agent hide --from` when the agent is visible to all contacts.
+pub fn hide_from_one_of_all(agent: &str) -> String {
+    format!(
+        "{agent} is visible to all contacts. Hide it with `klopf agent hide {agent} --from-all`, \
+         then show it to each contact who should see it."
+    )
+}
+
+// ---------- one contact's agents ----------
+
+pub fn what_they_see(name: &str) -> String {
+    format!("What {name} sees")
+}
+pub fn what_they_show(name: &str) -> String {
+    format!("What {name} shows you")
+}
+pub const REFRESH: &str = "Refresh";
+pub const LOADING: &str = "Asking…";
+pub const NO_OWN_AGENTS: &str = "You have no agents yet. Add one on the Agents page.";
+pub fn shows_nothing(name: &str) -> String {
+    format!("{name} shows you no agents yet.")
+}
+pub fn not_reachable(name: &str) -> String {
+    format!("{name}'s computer is not reachable right now.")
+}
+pub const NOT_LINKED: &str = "You are not linked with this contact.";
+
+/// Why another device refused a request, from the fixed table. Never text from that device.
+pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
+    use crate::proto::msg::ErrorCode::*;
+    match code {
+        UnsupportedVersion => format!("{name} needs to update Klopf."),
+        UnknownContact => format!("{name}'s computer does not know you. Link again."),
+        NotFound => format!("{name} has no agent with that name that you can see."),
+        UnknownAction => format!("{name}'s Klopf cannot do this yet."),
+        DeadlinePassed => "The message arrived too late.".into(),
+        TooLarge => "The message is too long.".into(),
+        BadRequest | Unknown => format!("{name}'s computer could not read the message. This is a bug in Klopf."),
+        Busy | Internal => not_reachable(name),
+    }
+}
+
+// ---------- activity ----------
+
+pub const ACTIVITY_TITLE: &str = "Activity";
+pub const NO_MESSAGES: &str = "No messages yet. Ask your agent to send one.";
+pub const NO_MATCHING_MESSAGES: &str = "No messages match these filters.";
+pub const SHOW_ALL: &str = "Show all messages";
+pub const FILTER_AGENT: &str = "Agent";
+pub const FILTER_CONTACT: &str = "Contact";
+pub const FILTER_ANY_AGENT: &str = "All agents";
+pub const FILTER_ANY_CONTACT: &str = "All contacts";
+pub const FILTER: &str = "Filter";
+pub const NEWER: &str = "Newer";
+pub const OLDER: &str = "Older";
+pub const DELIVERED: &str = "Delivered";
+pub const NOT_DELIVERED: &str = "Not delivered";
+pub const GAVE_UP: &str = "Gave up after 24 hours";
+pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
+pub const MESSAGE_GONE: &str = "This message does not exist.";
+pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
+pub const FIELD_FROM: &str = "From";
+pub const FIELD_TO: &str = "To";
+pub const FIELD_SENT: &str = "Sent";
+pub const FIELD_RECEIVED: &str = "Received";
+pub const FIELD_DONE: &str = "Delivered at";
+pub const FIELD_DEADLINE: &str = "Deadline";
+pub const FIELD_REPLY_TO: &str = "Reply to";
+pub const FIELD_REQUEST_ID: &str = "Request ID";
+pub const UNTRUSTED_NOTE: &str = "This text comes from another person's agent.";
+pub const CONVERSATION: &str = "Conversation";
+pub const THIS_MESSAGE: &str = "This message";
+pub fn conversation_title(own_agent: &str, remote: &str) -> String {
+    format!("{own_agent} and {remote}")
+}
+pub fn messages_count(count: u32) -> String {
+    format!("{count} messages")
+}
+
+pub const KEEPS_TRYING: &str = "Klopf keeps trying for 24 hours.";
+pub fn to_whom(to: &str) -> String {
+    format!("to {to}")
+}
+
+pub fn sent_sentence(from_agent: &str, to: &str) -> String {
+    format!("{from_agent} sent a message to {to}")
+}
+pub fn received_sentence(to_agent: &str, from: &str) -> String {
+    format!("{to_agent} received a message from {from}")
+}
+pub fn waiting_offline(name: &str) -> String {
+    format!("Waiting. {name}'s computer is offline.")
+}
+pub fn waiting_for_agent(agent: &str) -> String {
+    format!("Waiting for {agent} to read it")
+}
+pub fn read_by(agent: &str) -> String {
+    format!("Read by {agent}")
+}
+
+// ---------- errors ----------
+
+pub const NO_SUCH_CONTACT: &str = "There is no contact with that name or ID.";
+pub const AMBIGUOUS_CONTACT: &str = "More than one contact fits. Use more characters of the device ID.";
+pub const NO_KNOCK_TO_ANSWER: &str = "There is no knock to answer.";
+pub const NICKNAME_TOO_LONG: &str = "The nickname is too long. Use at most 64 characters.";
+pub const STALE_PAGE: &str = "This page is out of date. Reload it and try again.";
+pub const INTERNAL: &str = "Something went wrong inside Klopf. The daemon log has details.";
+
+// ---------- times ----------
+
+pub fn ago(seconds: i64) -> String {
+    match seconds {
+        s if s < 60 => "just now".into(),
+        s if s < 120 => "1 minute ago".into(),
+        s if s < 3600 => format!("{} minutes ago", s / 60),
+        s if s < 7200 => "1 hour ago".into(),
+        s if s < 86_400 => format!("{} hours ago", s / 3600),
+        s if s < 172_800 => "yesterday".into(),
+        s => format!("{} days ago", s / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plural_forms() {
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(300), "5 minutes ago");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+        assert_eq!(sees_agents(2), "sees 2 of your agents");
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(visible_to(false, &[]), "Visible to nobody");
+        assert_eq!(visible_to(true, &n(&["Ben"])), "Visible to everyone");
+        assert_eq!(visible_to(false, &n(&["Ben"])), "Visible to Ben");
+        assert_eq!(visible_to(false, &n(&["Ben", "Anna"])), "Visible to Ben and Anna");
+        assert_eq!(visible_to(false, &n(&["Ben", "Anna", "Carl"])), "Visible to Ben, Anna and Carl");
+    }
+}

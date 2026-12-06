@@ -1,0 +1,245 @@
+//! Helpers for tests with several daemons in one process. No internet needed: the
+//! daemons find each other through a shared in-memory address table.
+
+#![allow(dead_code)]
+
+use iroh::{
+    Endpoint, EndpointId, RelayMode, address_lookup::memory::MemoryLookup, endpoint::Connection,
+    endpoint::presets,
+};
+use klopf::{
+    daemon::{Config, Daemon, Network},
+    proto::{
+        ALPN,
+        frame::read_frame,
+        msg::{Msg, decode},
+    },
+};
+use tempfile::TempDir;
+
+pub struct TestDaemon {
+    pub daemon: Daemon,
+    pub dir: TempDir,
+}
+
+impl std::ops::Deref for TestDaemon {
+    type Target = Daemon;
+    fn deref(&self) -> &Daemon {
+        &self.daemon
+    }
+}
+
+impl TestDaemon {
+    pub async fn shutdown(self) {
+        self.daemon.shutdown().await;
+    }
+}
+
+/// The tests run in parallel and each starts several daemons, each with sockets, a network
+/// monitor and SQLite files. That passes macOS's default soft limit of 256 open files, so
+/// raise the soft limit to the hard limit (capped at 10,240, which macOS accepts) once.
+fn raise_open_files_limit() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        #[cfg(unix)]
+        unsafe {
+            let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 {
+                let want = lim.rlim_max.min(10_240);
+                if lim.rlim_cur < want {
+                    lim.rlim_cur = want;
+                    libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+                }
+            }
+        }
+    });
+}
+
+pub async fn start(lookup: &MemoryLookup) -> TestDaemon {
+    start_in(lookup, None).await
+}
+
+/// A daemon that announces itself in `running_dir`, like the daemons on one computer.
+pub async fn start_in(lookup: &MemoryLookup, running_dir: Option<std::path::PathBuf>) -> TestDaemon {
+    raise_open_files_limit();
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(Config {
+        data_dir: dir.path().to_path_buf(),
+        http_port: 0,
+        network: Network::Local(lookup.clone()),
+        running_dir,
+    })
+    .await
+    .unwrap();
+    TestDaemon { daemon, dir }
+}
+
+pub async fn start_pair() -> (TestDaemon, TestDaemon, MemoryLookup) {
+    let lookup = MemoryLookup::new();
+    let a = start(&lookup).await;
+    let b = start(&lookup).await;
+    (a, b, lookup)
+}
+
+/// A bare iroh endpoint that speaks raw bytes, to send what a well-behaved daemon never would.
+pub async fn raw_endpoint(lookup: &MemoryLookup) -> Endpoint {
+    raise_open_files_limit();
+    let ep = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .address_lookup(lookup.clone())
+        .bind()
+        .await
+        .unwrap();
+    lookup.add_endpoint_info(ep.addr());
+    ep
+}
+
+pub async fn raw_connect(ep: &Endpoint, to: EndpointId) -> Connection {
+    ep.connect(to, ALPN).await.unwrap()
+}
+
+/// Length-prefixes `body` as a frame.
+pub fn framed(body: &[u8]) -> Vec<u8> {
+    let mut v = (body.len() as u32).to_be_bytes().to_vec();
+    v.extend_from_slice(body);
+    v
+}
+
+/// Writes raw bytes on a new stream and reads the answer, if any.
+/// `None` means the daemon closed the stream without an answer.
+pub async fn raw_exchange(conn: &Connection, bytes: &[u8]) -> Option<Msg> {
+    let (mut send, mut recv) = conn.open_bi().await.ok()?;
+    // The daemon may stop reading early, for example after a too large header: ignore that.
+    let _ = send.write_all(bytes).await;
+    let _ = send.finish();
+    let body = read_frame(&mut recv).await.ok()?;
+    Some(decode(&body).expect("the daemon only sends valid frames"))
+}
+
+// ---------- M2 helpers ----------
+
+use klopf::{
+    daemon::settings::{self, SettingsUpdate},
+    store::{Contact, ContactState},
+};
+
+/// Completes first-run setup with a name and a device label.
+pub fn set_up(d: &TestDaemon, name: &str, device: &str) {
+    let update = SettingsUpdate { name: Some(name.into()), device_label: Some(device.into()), invite_only: None };
+    settings::apply(d.shared(), update).unwrap().unwrap();
+}
+
+pub fn contact_of(d: &TestDaemon, other: &TestDaemon) -> Option<Contact> {
+    d.shared().store.contact(&other.id().to_string()).unwrap()
+}
+
+pub fn state_of(d: &TestDaemon, other: &TestDaemon) -> Option<ContactState> {
+    contact_of(d, other).map(|c| c.state)
+}
+
+/// Waits up to `secs` seconds for a condition that background work makes true.
+pub async fn eventually(secs: u64, mut cond: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < deadline {
+        if cond() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    cond()
+}
+
+/// GET a page as a browser on klopf.localhost would.
+pub async fn page(d: &TestDaemon, path: &str) -> (reqwest::StatusCode, String) {
+    let port = d.http_port();
+    let r = klopf::client::local_http_client()
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .header(reqwest::header::HOST, format!("klopf.localhost:{port}"))
+        .send()
+        .await
+        .unwrap();
+    (r.status(), r.text().await.unwrap())
+}
+
+/// POST a form as a browser on klopf.localhost would.
+pub async fn post_form(d: &TestDaemon, path: &str, fields: &[(&str, &str)]) -> (reqwest::StatusCode, String) {
+    let port = d.http_port();
+    let r = klopf::client::local_http_client()
+        .post(format!("http://127.0.0.1:{port}{path}"))
+        .header(reqwest::header::HOST, format!("klopf.localhost:{port}"))
+        .form(fields)
+        .send()
+        .await
+        .unwrap();
+    (r.status(), r.text().await.unwrap())
+}
+
+// ---------- M3 helpers ----------
+
+/// Links `b` with `a` through an invite from `a`.
+pub async fn link_by_invite(a: &TestDaemon, b: &TestDaemon) {
+    use klopf::{daemon::linking, proto::link::parse_target};
+    let invite = linking::create_invite(a.shared()).unwrap();
+    let r = linking::link(b.shared(), parse_target(&invite.text).unwrap()).await.unwrap();
+    assert_eq!(r.outcome, linking::LinkOutcome::Linked);
+}
+
+pub fn api_token(d: &TestDaemon) -> String {
+    std::fs::read_to_string(d.dir.path().join("api-token")).unwrap().trim().to_owned()
+}
+
+/// Calls the local API with the token. Returns the status and the JSON body (null if empty).
+pub async fn api(
+    d: &TestDaemon,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> (reqwest::StatusCode, serde_json::Value) {
+    let port = d.http_port();
+    let mut req = klopf::client::local_http_client()
+        .request(method, format!("http://127.0.0.1:{port}/api{path}"))
+        .bearer_auth(api_token(d));
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let r = req.send().await.unwrap();
+    let status = r.status();
+    let text = r.text().await.unwrap();
+    (status, if text.is_empty() { serde_json::Value::Null } else { serde_json::from_str(&text).unwrap() })
+}
+
+// ---------- M4 helpers ----------
+
+/// Stops a daemon and starts it again on the same data directory: the same device.
+pub async fn restart(d: TestDaemon, lookup: &MemoryLookup) -> TestDaemon {
+    let TestDaemon { daemon, dir } = d;
+    daemon.shutdown().await;
+    let daemon = Daemon::start(Config {
+        data_dir: dir.path().to_path_buf(),
+        http_port: 0,
+        network: Network::Local(lookup.clone()),
+        running_dir: None,
+    })
+    .await
+    .unwrap();
+    TestDaemon { daemon, dir }
+}
+
+/// Stops a daemon but keeps its data directory, for a later [`start_again`].
+pub async fn stop(d: TestDaemon) -> TempDir {
+    let TestDaemon { daemon, dir } = d;
+    daemon.shutdown().await;
+    dir
+}
+
+pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
+    let daemon = Daemon::start(Config {
+        data_dir: dir.path().to_path_buf(),
+        http_port: 0,
+        network: Network::Local(lookup.clone()),
+        running_dir: None,
+    })
+    .await
+    .unwrap();
+    TestDaemon { daemon, dir }
+}

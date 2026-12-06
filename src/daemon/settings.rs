@@ -1,0 +1,94 @@
+//! Own name, device label and the invite_only switch. The first save completes first-run setup.
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::Shared;
+use crate::store::keys;
+
+pub const MAX_LEN: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub name: Option<String>,
+    pub device_label: Option<String>,
+    pub invite_only: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsUpdate {
+    pub name: Option<String>,
+    pub device_label: Option<String>,
+    pub invite_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Invalid {
+    #[error("Enter a name.")]
+    NameMissing,
+    #[error("The name is too long. Use at most 64 characters.")]
+    NameTooLong,
+    #[error("The computer name is too long. Use at most 64 characters.")]
+    LabelTooLong,
+}
+
+pub fn read(shared: &Shared) -> Result<Settings> {
+    let s = &shared.store;
+    Ok(Settings {
+        name: s.setting(keys::NAME)?,
+        device_label: s.setting(keys::DEVICE_LABEL)?,
+        invite_only: s.flag(keys::INVITE_ONLY)?,
+    })
+}
+
+fn clean(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned()
+}
+
+/// Applies an update. Changing the name or the device label raises the card version.
+pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Result<Settings, Invalid>> {
+    let s = &shared.store;
+    let current = read(shared)?;
+    let name = match update.name.as_deref().map(clean) {
+        Some(n) if n.is_empty() => return Ok(Err(Invalid::NameMissing)),
+        Some(n) if n.chars().count() > MAX_LEN => return Ok(Err(Invalid::NameTooLong)),
+        Some(n) => Some(n),
+        None if current.name.is_none() => return Ok(Err(Invalid::NameMissing)),
+        None => None,
+    };
+    let label = match update.device_label.as_deref().map(clean) {
+        Some(l) if l.chars().count() > MAX_LEN => return Ok(Err(Invalid::LabelTooLong)),
+        other => other,
+    };
+
+    let mut card_changed = false;
+    if let Some(n) = name.filter(|n| current.name.as_ref() != Some(n)) {
+        s.set_setting(keys::NAME, &n)?;
+        card_changed = true;
+    }
+    if let Some(l) = label.filter(|l| current.device_label.as_ref() != Some(l)) {
+        s.set_setting(keys::DEVICE_LABEL, &l)?;
+        card_changed = true;
+    }
+    if card_changed {
+        let v: u32 = s.setting(keys::CARD_VERSION)?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        s.set_setting(keys::CARD_VERSION, &(v + 1).to_string())?;
+    }
+    if let Some(on) = update.invite_only {
+        s.set_flag(keys::INVITE_ONLY, on)?;
+    }
+    shared.bump();
+    if card_changed && let Err(e) = super::running::announce(shared) {
+        tracing::warn!("cannot tell other daemons on this computer about the new name: {e:#}");
+    }
+    Ok(Ok(read(shared)?))
+}
+
+/// A default for "Name of this computer": the host name without `.local`.
+pub fn default_device_label() -> String {
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    let host = host.strip_suffix(".local").unwrap_or(&host);
+    clean(host).chars().take(MAX_LEN).collect()
+}

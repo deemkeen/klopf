@@ -1,0 +1,552 @@
+//! Messages: the outbox, the inbox, and what each contact has already sent us.
+//!
+//! One table holds both directions. `seq` is the local key and the inbox cursor. An incoming
+//! message is stored once per pair of contact and request `id`, together with the outcome in
+//! `seen_requests`, in one transaction.
+
+use anyhow::Result;
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+
+use super::Store;
+use crate::proto::msg::now;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    In,
+    Out,
+}
+
+/// States of an outgoing message. Incoming messages are stored as `received`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutState {
+    Queued,
+    Done,
+    Rejected,
+    Expired,
+}
+
+impl OutState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OutState::Queued => "queued",
+            OutState::Done => "done",
+            OutState::Rejected => "rejected",
+            OutState::Expired => "expired",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub seq: i64,
+    pub id: String,
+    pub direction: Direction,
+    /// The other device.
+    pub contact: String,
+    pub from_agent: String,
+    pub to_agent: String,
+    /// For incoming messages: text from another device. Escape before showing.
+    pub text: String,
+    pub reply_to: Option<String>,
+    /// `queued`, `done`, `rejected` or `expired` going out; `received` coming in.
+    pub state: String,
+    pub deadline: String,
+    pub next_try_at: Option<String>,
+    pub created_at: String,
+    pub done_at: Option<String>,
+    pub tries: u32,
+    /// The error code that rejected an outgoing message.
+    pub error: Option<String>,
+}
+
+const COLUMNS: &str =
+    "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error";
+
+fn from_row(r: &Row) -> rusqlite::Result<Message> {
+    let direction: String = r.get(2)?;
+    Ok(Message {
+        seq: r.get(0)?,
+        id: r.get(1)?,
+        direction: if direction == "in" { Direction::In } else { Direction::Out },
+        contact: r.get(3)?,
+        from_agent: r.get(4)?,
+        to_agent: r.get(5)?,
+        text: r.get(6)?,
+        reply_to: r.get(7)?,
+        state: r.get(8)?,
+        deadline: r.get(9)?,
+        next_try_at: r.get(10)?,
+        created_at: r.get(11)?,
+        done_at: r.get(12)?,
+        tries: r.get::<_, i64>(13)? as u32,
+        error: r.get(14)?,
+    })
+}
+
+/// What an incoming request did to the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// New: stored in the inbox, with this `seq`.
+    New(i64),
+    /// Seen before: nothing changed. The stored outcome.
+    Known,
+}
+
+/// The filters of the activity page.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityFilter {
+    /// An own agent: messages it sent or received.
+    pub agent: Option<String>,
+    /// A contact's device ID.
+    pub contact: Option<String>,
+}
+
+/// Sets `thread` for one stored message: the thread of the message it answers, or its own
+/// `seq`. A message answers another only with the same contact, between the same two
+/// agents, in the other direction. `reply_to` comes from another device for incoming
+/// messages, so nothing else counts.
+fn set_thread(conn: &rusqlite::Connection, seq: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE messages AS m SET thread = COALESCE(
+            (SELECT p.thread FROM messages AS p
+             WHERE p.direction <> m.direction AND p.contact = m.contact AND p.id = m.reply_to
+               AND p.from_agent = m.to_agent AND p.to_agent = m.from_agent AND p.seq < m.seq),
+            m.seq)
+         WHERE m.seq = ?1",
+        [seq],
+    )?;
+    Ok(())
+}
+
+/// Fills in `thread` for messages stored before conversations existed, oldest first, so a
+/// message's parent always has its thread already.
+pub(super) fn fill_threads(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let seqs: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT seq FROM messages WHERE thread IS NULL ORDER BY seq")?;
+        stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    for seq in seqs {
+        set_thread(conn, seq)?;
+    }
+    Ok(())
+}
+
+/// One row of the activity page: the newest message of a conversation, and how many it has.
+#[derive(Debug, Clone)]
+pub struct ActivityRow {
+    pub latest: Message,
+    pub count: u32,
+}
+
+fn cursor_key(agent: &str) -> String {
+    format!("inbox_cursor:{agent}")
+}
+
+impl Store {
+    // ---------- outgoing ----------
+
+    /// Queues an outgoing message, to be tried at once.
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_message(
+        &self,
+        id: &str,
+        contact: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        deadline: &str,
+    ) -> Result<Message> {
+        let now = now();
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at)
+             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?8)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+        )?;
+        let seq = conn.last_insert_rowid();
+        set_thread(&conn, seq)?;
+        Ok(conn.query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row)?)
+    }
+
+    pub fn outgoing(&self, id: &str) -> Result<Option<Message>> {
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND id = ?1"), [id], from_row)
+            .optional()?)
+    }
+
+    pub fn message(&self, seq: i64) -> Result<Option<Message>> {
+        Ok(self.conn().query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row).optional()?)
+    }
+
+    /// Queued messages whose next try is due, oldest first.
+    pub fn due_messages(&self, now: &str) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND state = 'queued' AND next_try_at <= ?1 ORDER BY seq"
+        ))?;
+        let rows = stmt.query_map([now], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The earliest moment the outbox has something to do: a next try or a deadline.
+    pub fn next_outbox_event(&self) -> Result<Option<String>> {
+        Ok(self.conn().query_row(
+            "SELECT min(min(next_try_at, deadline)) FROM messages WHERE direction = 'out' AND state = 'queued'",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Ends every queued message whose deadline has passed. Returns how many.
+    pub fn expire_messages(&self, now: &str) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET state = 'expired', done_at = ?1, next_try_at = NULL
+             WHERE direction = 'out' AND state = 'queued' AND deadline <= ?1",
+            [now],
+        )?)
+    }
+
+    /// Moves a queued message to `done`, `rejected` or `expired`.
+    pub fn finish_message(&self, seq: i64, state: OutState, error: Option<&str>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE messages SET state = ?2, error = ?3, done_at = ?4, next_try_at = NULL WHERE seq = ?1 AND state = 'queued'",
+            params![seq, state.as_str(), error, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn retry_message(&self, seq: i64, next_try_at: &str, tries: u32) -> Result<()> {
+        self.conn().execute(
+            "UPDATE messages SET next_try_at = ?2, tries = ?3 WHERE seq = ?1 AND state = 'queued'",
+            params![seq, next_try_at, tries],
+        )?;
+        Ok(())
+    }
+
+    /// Makes every queued message to a contact due now, for example because it just
+    /// connected to us. Returns how many.
+    pub fn retry_now(&self, contact: Option<&str>) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET next_try_at = ?1
+             WHERE direction = 'out' AND state = 'queued' AND (?2 IS NULL OR contact = ?2) AND next_try_at > ?1",
+            params![now(), contact],
+        )?)
+    }
+
+    // ---------- incoming ----------
+
+    /// Stores an incoming request once per pair of contact and `id`, and records the
+    /// outcome under the pair, in one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_incoming(
+        &self,
+        contact: &str,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        deadline: &str,
+    ) -> Result<Stored> {
+        let now = now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: Option<String> = tx
+            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .optional()?;
+        if known.is_some() {
+            return Ok(Stored::Known);
+        }
+        tx.execute(
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+        )?;
+        let seq = tx.last_insert_rowid();
+        set_thread(&tx, seq)?;
+        tx.execute(
+            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)",
+            params![contact, id, now],
+        )?;
+        tx.commit()?;
+        Ok(Stored::New(seq))
+    }
+
+    /// Forgets outcomes older than `before`. The messages themselves stay.
+    pub fn prune_seen_requests(&self, before: &str) -> Result<usize> {
+        Ok(self.conn().execute("DELETE FROM seen_requests WHERE created_at < ?1", [before])?)
+    }
+
+    /// Incoming messages for one agent after `after`, oldest first.
+    pub fn inbox(&self, agent: &str, after: i64, limit: u32) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3"
+        ))?;
+        let rows = stmt.query_map(params![agent, after, limit], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// The highest `seq` an agent has fetched.
+    pub fn inbox_cursor(&self, agent: &str) -> Result<i64> {
+        Ok(self.setting(&cursor_key(agent))?.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+
+    /// Records that an agent fetched up to `seq`. The cursor never goes back.
+    pub fn advance_inbox_cursor(&self, agent: &str, seq: i64) -> Result<bool> {
+        if seq <= self.inbox_cursor(agent)? {
+            return Ok(false);
+        }
+        self.set_setting(&cursor_key(agent), &seq.to_string())?;
+        Ok(true)
+    }
+
+    /// Incoming messages no agent has fetched yet.
+    pub fn unread(&self) -> Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.seq > coalesce(
+                (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'inbox_cursor:' || m.to_agent), 0)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n as u64)
+    }
+
+    // ---------- activity ----------
+
+    /// Conversations in both directions, the one with the newest message first, and whether
+    /// there are more. A conversation is between one own agent and one contact's agent, so
+    /// the filters keep or drop whole conversations.
+    pub fn activity(&self, filter: &ActivityFilter, offset: u32, limit: u32) -> Result<(Vec<ActivityRow>, bool)> {
+        let conn = self.conn();
+        let columns = COLUMNS.split(", ").map(|c| format!("m.{c}")).collect::<Vec<_>>().join(", ");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {columns}, t.n FROM messages AS m
+             JOIN (SELECT MAX(seq) AS last, COUNT(*) AS n FROM messages
+                   WHERE (?1 IS NULL OR (direction = 'out' AND from_agent = ?1) OR (direction = 'in' AND to_agent = ?1))
+                     AND (?2 IS NULL OR contact = ?2)
+                   GROUP BY thread) AS t ON m.seq = t.last
+             ORDER BY m.seq DESC LIMIT ?3 OFFSET ?4"
+        ))?;
+        let mut rows = stmt
+            .query_map(params![filter.agent, filter.contact, limit + 1, offset], |r| {
+                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(15)? as u32 })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        Ok((rows, more))
+    }
+
+    // ---------- conversation ----------
+
+    /// The message `m` answers, by the rule of [`set_thread`].
+    pub fn answered_by(&self, m: &Message) -> Result<Option<Message>> {
+        let Some(reply_to) = &m.reply_to else { return Ok(None) };
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages
+                     WHERE direction = ?1 AND contact = ?2 AND id = ?3 AND from_agent = ?4 AND to_agent = ?5 AND seq < ?6"
+                ),
+                params![m.direction.other().as_str(), m.contact, reply_to, m.to_agent, m.from_agent, m.seq],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// The conversation `m` belongs to, oldest first: at most `limit` messages around `m`.
+    /// A message without replies is a conversation of one.
+    pub fn conversation(&self, m: &Message, limit: usize) -> Result<Vec<Message>> {
+        let half = (limit / 2) as i64;
+        let conn = self.conn();
+        let thread: i64 = conn.query_row("SELECT COALESCE(thread, seq) FROM messages WHERE seq = ?1", [m.seq], |r| r.get(0))?;
+        let mut before = conn
+            .prepare(&format!("SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"))?
+            .query_map(params![thread, m.seq, limit as i64], from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let after = conn
+            .prepare(&format!("SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3"))?
+            .query_map(params![thread, m.seq, limit as i64], from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Half the lines before the open message, unless there are fewer after it.
+        let room_before = (limit as i64 - 1 - (after.len() as i64).min(half)).max(0) as usize;
+        before.truncate(room_before);
+        before.reverse();
+        let room_after = limit.saturating_sub(before.len() + 1);
+        let mut all = before;
+        all.push(m.clone());
+        all.extend(after.into_iter().take(room_after));
+        Ok(all)
+    }
+
+    pub fn count_messages(&self) -> Result<u64> {
+        let n: i64 = self.conn().query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+        Ok(n as u64)
+    }
+}
+
+impl Direction {
+    pub fn is_in(self) -> bool {
+        self == Direction::In
+    }
+
+    pub fn other(self) -> Direction {
+        match self {
+            Direction::In => Direction::Out,
+            Direction::Out => Direction::In,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Direction::In => "in",
+            Direction::Out => "out",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("klopf.sqlite")).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn incoming_is_stored_once_per_contact_and_id() {
+        let (_d, s) = store();
+        let first = s.store_incoming("anna", "01A", "tax", "books", "hi", None, "2099-01-01T00:00:00Z").unwrap();
+        assert!(matches!(first, Stored::New(_)));
+        let again = s.store_incoming("anna", "01A", "tax", "books", "hi", None, "2099-01-01T00:00:00Z").unwrap();
+        assert_eq!(again, Stored::Known);
+        // Another contact may use the same id.
+        let other = s.store_incoming("carl", "01A", "x", "books", "hey", None, "2099-01-01T00:00:00Z").unwrap();
+        assert!(matches!(other, Stored::New(_)));
+        assert_eq!(s.inbox("books", 0, 100).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn cursor_and_unread() {
+        let (_d, s) = store();
+        for (i, agent) in ["books", "books", "tax"].iter().enumerate() {
+            s.store_incoming("anna", &format!("id{i}"), "x", agent, "t", None, "2099-01-01T00:00:00Z").unwrap();
+        }
+        assert_eq!(s.unread().unwrap(), 3);
+        let books = s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap();
+        assert_eq!(books.len(), 2);
+        assert!(s.advance_inbox_cursor("books", books.last().unwrap().seq).unwrap());
+        assert!(!s.advance_inbox_cursor("books", 1).unwrap(), "the cursor never goes back");
+        assert_eq!(s.unread().unwrap(), 1);
+        assert!(s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn outbox_lifecycle() {
+        let (_d, s) = store();
+        let m = s.queue_message("01B", "ben", "tax", "books", "hi", None, "2099-01-01T00:00:00Z").unwrap();
+        assert_eq!(m.state, "queued");
+        assert_eq!(s.due_messages(&now()).unwrap().len(), 1);
+        s.retry_message(m.seq, "2098-01-01T00:00:00Z", 1).unwrap();
+        assert!(s.due_messages(&now()).unwrap().is_empty());
+        assert_eq!(s.next_outbox_event().unwrap().as_deref(), Some("2098-01-01T00:00:00Z"));
+        assert_eq!(s.retry_now(Some("ben")).unwrap(), 1);
+        assert_eq!(s.due_messages(&now()).unwrap().len(), 1);
+        s.finish_message(m.seq, OutState::Done, None).unwrap();
+        assert_eq!(s.outgoing("01B").unwrap().unwrap().state, "done");
+        // A finished message stays finished.
+        s.finish_message(m.seq, OutState::Rejected, Some("not_found")).unwrap();
+        assert_eq!(s.outgoing("01B").unwrap().unwrap().state, "done");
+    }
+
+    #[test]
+    fn deadlines_expire() {
+        let (_d, s) = store();
+        s.queue_message("01C", "ben", "tax", "books", "hi", None, "2000-01-01T00:00:00Z").unwrap();
+        assert_eq!(s.expire_messages(&now()).unwrap(), 1);
+        let m = s.outgoing("01C").unwrap().unwrap();
+        assert_eq!(m.state, "expired");
+        assert!(m.done_at.is_some());
+    }
+
+    #[test]
+    fn threads_are_filled_in_for_old_messages() {
+        let (_d, s) = store();
+        let far = "2099-01-01T00:00:00Z";
+        s.queue_message("01Q", "ben", "tax", "books", "receipts?", None, far).unwrap();
+        s.store_incoming("ben", "01R", "books", "tax", "yes", Some("01Q"), far).unwrap();
+        // As stored before version 4.
+        s.conn().execute("UPDATE messages SET thread = NULL", []).unwrap();
+        fill_threads(&s.conn()).unwrap();
+        let rows = s.activity(&ActivityFilter::default(), 0, 50).unwrap().0;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].count, 2);
+    }
+
+    #[test]
+    fn activity_filters() {
+        let (_d, s) = store();
+        s.queue_message("o1", "ben", "tax", "books", "a", None, "2099-01-01T00:00:00Z").unwrap();
+        s.store_incoming("ben", "i1", "books", "tax", "b", None, "2099-01-01T00:00:00Z").unwrap();
+        s.store_incoming("carl", "i2", "x", "notes", "c", None, "2099-01-01T00:00:00Z").unwrap();
+        let (all, more) = s.activity(&ActivityFilter::default(), 0, 2).unwrap();
+        assert_eq!(all.iter().map(|r| r.latest.id.as_str()).collect::<Vec<_>>(), ["i2", "i1"], "newest first");
+        assert!(more);
+        let tax = ActivityFilter { agent: Some("tax".into()), contact: None };
+        assert_eq!(s.activity(&tax, 0, 50).unwrap().0.len(), 2);
+        let carl = ActivityFilter { agent: None, contact: Some("carl".into()) };
+        assert_eq!(s.activity(&carl, 0, 50).unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn conversation_links_only_the_same_contact_and_agents() {
+        let (_d, s) = store();
+        let far = "2099-01-01T00:00:00Z";
+        // tax asks ben/books, books answers, tax answers again, books answers twice.
+        let q = s.queue_message("01Q", "ben", "tax", "books", "receipts?", None, far).unwrap();
+        s.store_incoming("ben", "01R", "books", "tax", "yes", Some("01Q"), far).unwrap();
+        let r = s.inbox("tax", 0, 10).unwrap()[0].clone();
+        let q2 = s.queue_message("01S", "ben", "tax", "books", "send them", Some("01R"), far).unwrap();
+        s.store_incoming("ben", "01T", "books", "tax", "sent", Some("01S"), far).unwrap();
+        s.store_incoming("ben", "01U", "books", "tax", "and one more", Some("01S"), far).unwrap();
+        // Not part of it: another contact, another agent, the same direction, an unknown ID.
+        s.store_incoming("carl", "01V", "books", "tax", "me too", Some("01Q"), far).unwrap();
+        s.store_incoming("ben", "01W", "legal", "tax", "and me", Some("01Q"), far).unwrap();
+        s.queue_message("01X", "ben", "tax", "books", "follow-up", Some("01Q"), far).unwrap();
+        s.store_incoming("ben", "01Y", "books", "tax", "?", Some("01ZZZ"), far).unwrap();
+
+        let ids = |m: &Message| s.conversation(m, 100).unwrap().into_iter().map(|x| x.id).collect::<Vec<_>>();
+        let whole = ["01Q", "01R", "01S", "01T", "01U"];
+        assert_eq!(ids(&q), whole);
+        assert_eq!(ids(&r), whole);
+        assert_eq!(ids(&q2), whole);
+        assert_eq!(s.answered_by(&r).unwrap().unwrap().id, "01Q");
+
+        let lonely = s.inbox("tax", 0, 50).unwrap().into_iter().find(|m| m.id == "01Y").unwrap();
+        assert!(s.answered_by(&lonely).unwrap().is_none());
+        assert_eq!(ids(&lonely), ["01Y"]);
+
+        // The activity list: one row per conversation, newest first, with its count.
+        let rows = s.activity(&ActivityFilter::default(), 0, 50).unwrap().0;
+        let rows: Vec<_> = rows.iter().map(|r| (r.latest.id.as_str(), r.count)).collect();
+        assert_eq!(rows, [("01Y", 1), ("01X", 1), ("01W", 1), ("01V", 1), ("01U", 5)]);
+        let carl = ActivityFilter { agent: None, contact: Some("carl".into()) };
+        assert_eq!(s.activity(&carl, 0, 50).unwrap().0.len(), 1);
+
+        // A window of 3 around the open message.
+        let window = s.conversation(&q2, 3).unwrap().into_iter().map(|x| x.id).collect::<Vec<_>>();
+        assert_eq!(window, ["01R", "01S", "01T"]);
+        let window = s.conversation(&q, 3).unwrap().into_iter().map(|x| x.id).collect::<Vec<_>>();
+        assert_eq!(window, ["01Q", "01R", "01S"]);
+    }
+}
