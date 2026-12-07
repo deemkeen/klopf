@@ -1,6 +1,11 @@
 //! The requesting side: a connection to another device, opened with `hello`.
 
-use iroh::{Endpoint, EndpointId, endpoint::Connection};
+use std::time::Duration;
+
+use iroh::{
+    Endpoint, EndpointId,
+    endpoint::{Connection, RecvStream, SendStream},
+};
 
 use crate::proto::{
     ALPN,
@@ -58,8 +63,66 @@ impl PeerConn {
         }
     }
 
+    /// Opens the exchange of a `documents.read`: writes the request, keeps our side open and
+    /// reads the answer frame. After a `result` the raw bytes and our acknowledgement follow on
+    /// the returned stream.
+    pub async fn start_read(&self, request: &Msg) -> Result<(Msg, ReadStream), PeerError> {
+        let broken = |e: &dyn std::fmt::Display| PeerError::Unreachable(e.to_string());
+        let (mut send, mut recv) = self.conn.open_bi().await.map_err(|e| broken(&e))?;
+        write_frame(&mut send, &encode(request)).await.map_err(|e| broken(&e))?;
+        let body = match read_frame(&mut recv).await {
+            Ok(body) => body,
+            Err(FrameError::TooLarge(n)) => return Err(PeerError::Protocol(format!("answer of {n} bytes"))),
+            Err(e) => return Err(broken(&e)),
+        };
+        let msg = decode(&body).map_err(|_| PeerError::Protocol("unreadable answer".into()))?;
+        Ok((msg, ReadStream { send, recv }))
+    }
+
     pub fn close(&self) {
         self.conn.close(0u32.into(), b"bye");
+    }
+}
+
+/// The open stream of a `documents.read`.
+pub struct ReadStream {
+    send: SendStream,
+    recv: RecvStream,
+}
+
+/// How long the raw bytes of one read may take.
+pub const BYTES_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long we wait for the serving side to finish after our acknowledgement.
+const ACK_TIMEOUT: Duration = Duration::from_secs(30);
+
+impl ReadStream {
+    /// Reads exactly `n` raw bytes.
+    pub async fn bytes(&mut self, n: usize) -> Result<Vec<u8>, PeerError> {
+        let mut buf = vec![0u8; n];
+        match tokio::time::timeout(BYTES_TIMEOUT, self.recv.read_exact(&mut buf)).await {
+            Ok(Ok(())) => Ok(buf),
+            Ok(Err(e)) => Err(PeerError::Unreachable(e.to_string())),
+            Err(_) => Err(PeerError::Unreachable("the bytes did not arrive in time".into())),
+        }
+    }
+
+    /// Writes our last frame, finishes and waits until the other side has finished too, so the
+    /// frame is not lost when the connection closes.
+    pub async fn finish_with(mut self, msg: &Msg) -> Result<(), PeerError> {
+        let broken = |e: &dyn std::fmt::Display| PeerError::Unreachable(e.to_string());
+        write_frame(&mut self.send, &encode(msg)).await.map_err(|e| broken(&e))?;
+        self.send.finish().map_err(|e| broken(&e))?;
+        match tokio::time::timeout(ACK_TIMEOUT, self.recv.read_to_end(0)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(broken(&e)),
+            Err(_) => Err(PeerError::Unreachable("the acknowledgement was not taken in time".into())),
+        }
+    }
+
+    /// Ends the exchange without an acknowledgement.
+    pub fn abandon(mut self) {
+        let _ = self.send.finish();
+        let _ = self.recv.stop(0u32.into());
     }
 }
 

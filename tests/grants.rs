@@ -3,20 +3,12 @@
 
 mod common;
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::time::Duration;
 
 use common::*;
-use iroh::{Endpoint, RelayMode, address_lookup::memory::MemoryLookup, endpoint::presets};
+use iroh::address_lookup::memory::MemoryLookup;
 use klopf::{
     daemon::{agents, grants},
-    proto::{
-        ALPN,
-        frame::{read_frame, write_frame},
-        msg::{Hello, Msg, decode, encode},
-    },
     store::{ContactState, Grant, GrantDirection, GrantState, LinkedVia},
 };
 use reqwest::{Method, StatusCode};
@@ -286,41 +278,6 @@ async fn the_new_api_paths_need_the_token() {
         let r = http.request(method.clone(), format!("http://127.0.0.1:{port}{path}")).send().await.unwrap();
         assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
     }
-}
-
-/// A device that speaks Stage 1: its `hello` lists no features. It answers every `hello` and
-/// records the type of every other frame it gets.
-async fn stage_1_peer(lookup: &MemoryLookup) -> (Endpoint, Arc<Mutex<Vec<String>>>) {
-    let ep = Endpoint::builder(presets::Minimal)
-        .relay_mode(RelayMode::Disabled)
-        .address_lookup(lookup.clone())
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await
-        .unwrap();
-    lookup.add_endpoint_info(ep.addr());
-    let seen = Arc::new(Mutex::new(vec![]));
-    let (server, log) = (ep.clone(), seen.clone());
-    tokio::spawn(async move {
-        while let Some(incoming) = server.accept().await {
-            let Ok(conn) = incoming.await else { continue };
-            let log = log.clone();
-            tokio::spawn(async move {
-                while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-                    let Ok(body) = read_frame(&mut recv).await else { continue };
-                    let msg = decode(&body).unwrap();
-                    if let Msg::Hello(_) = msg {
-                        let hello = Hello { features: vec![], software: "klopf/0.1.0".into(), ..Hello::response() };
-                        let _ = write_frame(&mut send, &encode(&Msg::Hello(hello))).await;
-                    } else {
-                        log.lock().unwrap().push(msg.type_name().to_owned());
-                    }
-                    let _ = send.finish();
-                }
-            });
-        }
-    });
-    (ep, seen)
 }
 
 #[tokio::test]

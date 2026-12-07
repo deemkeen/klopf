@@ -2,6 +2,7 @@
 
 mod agents;
 mod contacts;
+mod documents;
 mod grants;
 mod invites;
 mod messages;
@@ -13,6 +14,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
+pub use documents::{
+    ERROR_PREFIX, Event, EventKind, NewEvent, NewReceipt, RECEIPT_PREFIX, Receipt, ReceiptDirection, StoredRead,
+};
 pub use grants::{
     Exception, ExceptionMode, Grant, GrantDirection, GrantState, MAX_ACTIVE, MAX_EXCEPTIONS, NewGrant, Received,
     ReceivedGrant,

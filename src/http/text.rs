@@ -221,6 +221,11 @@ pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
         TooLarge => "The message is too long.".into(),
         BadRequest | Unknown => format!("{name}'s computer could not read the message. This is a bug in Klopf."),
         Busy | Internal => not_reachable(name),
+        // SPEC-STAGE2, "Activity": the reasons of a fetch.
+        NoGrant => format!("{name} does not share this folder with you."),
+        GrantExpired => format!("{name}'s share has ended. Ask {name} to extend it."),
+        Denied => format!("{name} declined."),
+        Changed => "The file changed while it was fetched. Try again.".into(),
     }
 }
 

@@ -11,7 +11,11 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 
-use super::{Shared, agents, grants, linking, messages};
+use super::{
+    Shared, agents,
+    documents::{self, Reply},
+    grants, linking, messages,
+};
 use crate::proto::{
     frame::{FrameError, read_frame, write_frame},
     msg::{ErrorCode, ErrorMsg, Hello, Msg, decode, encode},
@@ -94,7 +98,25 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
             }
         },
         Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
-        Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
+        Ok(Msg::Request(req)) => {
+            // The store and the file system block: not on the runtime's threads.
+            let worker = shared.clone();
+            let reply = tokio::task::spawn_blocking(move || messages::handle_request(&worker, remote, req)).await;
+            match reply {
+                Ok(Reply::Frame(msg)) => msg,
+                Ok(Reply::Read(served)) => {
+                    documents::send_served(&shared, remote, served, &mut send, &mut recv).await;
+                    let _ = send.finish();
+                    let _ = recv.stop(0u32.into());
+                    return;
+                }
+                Err(e) => {
+                    tracing::error!("handling a request: {e}");
+                    Msg::Error(ErrorMsg::new(ErrorCode::Internal, None))
+                }
+            }
+        }
+        Ok(Msg::ReceiptAck(ack)) => documents::handle_ack(&shared, remote, ack),
         Ok(Msg::GrantOffer(offer)) => grants::handle_offer(&shared, remote, offer),
         Ok(Msg::GrantRevoke(revoke)) => grants::handle_revoke(&shared, remote, revoke),
         Ok(Msg::GrantsList(_)) => grants::handle_list(&shared, remote),

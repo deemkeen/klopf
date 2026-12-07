@@ -771,3 +771,174 @@ share reached Anna's daemon 5 ms after Ben's click, by the logs.
   stays listed for 30 days, as the spec says.
 - **`klopf unshare`** on a share that has already ended says "… is no longer shared." again.
   `klopf extend` also makes an ended share active again.
+
+## M9 Serving
+
+Check from SPEC-STAGE2: a test client gets a file byte for byte. Every escape attempt of the
+test list gets `not_found`.
+
+New in M9:
+
+- **Finding the file** (`src/daemon/serve.rs`): the shared folder is opened as a
+  `cap_std::fs::Dir`, and every access goes through it. Each segment is looked up by reading
+  its parent folder and comparing names byte for byte, so another letter case or another
+  Unicode form never matches. Links are never followed, not even inside the folder. After
+  opening, the handle is compared with the entry it was opened from, so a link put in its
+  place in the meantime does not count. "Not shared" exceptions answer `not_found`.
+- **`documents.list`:** one folder per request, sorted by name in byte order, pages of at
+  most 500 entries or 49,152 bytes, with `next`. Links, hidden entries and names that break
+  the rules are left out. `ask` marks entries at or below an "Ask me first" exception.
+- **`documents.read`:** the whole file is read into memory, at most 10 MiB, then come the
+  SHA-256 and a receipt signed with `klopf-receipt-1`. Receipt and outcome are stored in one
+  transaction. On the same stream follow the `result`, the raw bytes and the requester's
+  acknowledgement (`klopf-ack-1`, at most 30 seconds). At most two reads per contact at the
+  same time, a third gets `busy` with `retryAfter` 2.
+- **Repeats:** the same `id` after a served read gets the same receipt and the same bytes,
+  after a change of the file `changed`, after an error the same error.
+- **New error codes:** `no_grant`, `grant_expired` (both `after_new_grant`), `denied` and
+  `changed` (`never`), with the sentences from the table in "Activity".
+- **Events:** every list and every refusal (`no_grant`, `grant_expired`, `not_found`,
+  `too_large`) is recorded on the serving side. The same event within 10 minutes raises a
+  counter. Events are kept for 90 days.
+- **The requesting side** (`src/daemon/documents.rs`): it never sends a path that breaks the
+  rules, drops names from a list that break them, checks size, checksum and receipt against
+  the request, signs the acknowledgement and keeps the receipt. It sends a document request
+  only to a device whose `hello` lists `grants`.
+- **`receipt.ack` as its own exchange** is answered with `result`.
+- **Test client:** `examples/serve-check.rs`, for the check by hand below.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 250 tests pass, the 219 up to M8 included.
+New:
+
+- Unit tests, `src/daemon/serve.rs` (written before the code): `..`, an absolute path,
+  backslashes, a segment with a dot in front, a dot file, `//` and a trailing `/`; links
+  out of the folder (absolute, relative, through a linked folder) and links inside it (to a
+  file, a folder, a hidden file); another letter case and another Unicode form of an exception
+  and of a file; the wrong kind; a shared folder replaced by a link. Each gets nothing. Also:
+  what a list shows and leaves out, pages after a name, the stop at 500 entries, and 10 MiB
+  read against 10 MiB plus one byte.
+- Unit tests, `src/store/documents.rs`: the event counter and its 10 minutes, the 90 days, a
+  read stored once, the first acknowledgement counts.
+- Unit tests, `src/proto/msg.rs`: the spec's examples for list, read, result, `receipt.ack`;
+  `message.send` keeps its Stage 1 form; the four new codes and their `retry`.
+- `tests/documents.rs`, two daemons:
+  - every file arrives byte for byte; both sides keep the receipt and Ben's has Anna's
+    acknowledgement; Ben's side records the lists
+  - every escape attempt of the test list gets `not_found`, for a read and for a list; no
+    list shows a link, a hidden entry or the dot file; Anna's side never sends such a path
+  - 10 MiB are served, one byte more gets `too_large`
+  - an "Ask me first" file answers `status` `needs_approval` (approvals come in M11)
+  - the same `id` gives the same receipt, after a change `changed`, and a new `id` the new
+    file; an error stays the answer to its `id`
+  - a grant for `tax` used by another agent, through another agent of Ben's, or with an
+    unknown ID gets `no_grant`; the same refusal raises its counter
+  - an expired grant gets `grant_expired`, after the sweep `no_grant`; Share again works;
+    End now gets `no_grant`
+  - a list pages through 1,203 files: every name once, in byte order
+  - a Stage 1 peer gets no document request
+  - a third read at the same time gets `busy` with `retryAfter` 2
+  - a stream cut in the middle of the bytes: the repeat with the same `id` delivers the file
+    once, with one receipt
+  - an acknowledgement as its own exchange: a forged one is refused, the right one is kept
+  - 1,000 mutated document frames from a contact do not make Ben's daemon panic
+- `tests/hello.rs`: the fuzz test also mutates `documents.list`, `documents.read` and
+  `receipt.ack`
+
+### 2. By hand: a test client reads Ben's folder
+
+This uses Ben on 7557 from M8 with his agent `books`. Anna is not needed. The test client is
+a third, temporary Klopf device named "Tester" that links with Ben by invite. Allow 5
+minutes.
+
+1. Stop Ben's daemon with Ctrl-C. Build and start it again:
+
+       cargo build --release --bins --example serve-check
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+
+2. In a second terminal, create an invite on Ben:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 invite
+
+   Copy the line that starts with `klopf:`.
+
+3. Start the test client, with the line from step 2 in quotes. `~/Desktop/klopf-m9` must not
+   exist yet: the client makes the test folder there.
+
+       ./target/release/examples/serve-check ~/Desktop/klopf-m9 "klopf:…"
+
+   Pass: within half a minute it prints "Linked with Ben." and "Waiting up to 5 minutes for
+   the share …".
+
+4. In the second terminal, share the test folder with the client (the client prints the same
+   command with the full path):
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m9/receipts --as m9 --with Tester/check --hide skip --hide Café --no-end
+
+   Pass: it prints "Shared. …" and "1 file is left out because of its name." (that is
+   `.env`).
+
+5. Look at the client's terminal.
+
+   Pass: within seconds it prints "The share arrived", then a list of lines that all start
+   with `PASS`: 6 for the files (the list and 5 files byte for byte, up to 2.5 MB), 44 for
+   the escape attempts (a read and a list each, among them `..`, `/etc/passwd`, the path of
+   the secret beside the folder, backslashes, links out and in, `Skip/…` and `SKIP/…`, which
+   the Mac's file system would find on its own, and `Café` written with a separate accent),
+   and 2 more. The last two lines are "52 passed, 0 failed." and "PASS: every file arrived
+   byte for byte, and every escape attempt got not_found."
+
+6. Optional, the receipts on Ben's side:
+
+       sqlite3 "file:/tmp/klopf-ben/klopf.sqlite?mode=ro" "SELECT count(*), sum(ack IS NOT NULL) FROM receipts WHERE direction = 'issued'"
+
+   Pass: `5|5`: five files served, each confirmed by the client.
+
+7. Clean up. End the share and remove Tester: on Ben's
+   `http://klopf.localhost:7557/contacts` click **Tester**, then **Remove** and **Remove**
+   again. That also deletes the share. Then delete the test folder:
+
+       rm -rf ~/Desktop/klopf-m9
+
+   I ran these steps myself on 7560 with my own data directory, over the public network:
+   52 passed, 0 failed, and Ben's side had 5 receipts, all confirmed.
+
+### Choices where the spec is silent
+
+- **An expired grant.** Step 1 of the document steps asks for state `active`, step 2 checks
+  the end by the clock. Read word for word, an expired grant gets `grant_expired` only until
+  Ben's daemon marks it `expired`, which happens within a minute. After that it gets
+  `no_grant`, like an ended one. This is how it is built. If `grant_expired` should stay the
+  answer for an expired grant, step 1 has to say so.
+- **Approvals come with M11.** Until then a read at or below an "Ask me first" exception
+  answers `status` `needs_approval` and stores nothing, so a repeat asks again.
+- **Stored outcomes:** a read stores its outcome, `receipt:<id>` or `error:<code>`, so a
+  repeat with the same `id` never runs again. A list stores nothing, as the spec says.
+  `message.send` stores only "done", as in Stage 1. `busy` is never stored.
+- **A repeated served read** finds the file again with the grant's folder and its current
+  "Not shared" exceptions, whatever the grant's state is now. If that fails, or the bytes
+  differ, the answer is `changed`.
+- **`after`** is compared with the names byte for byte; the serving side does not check it
+  further. The requesting side sends only a name that passes the rules.
+- **`next`** is set only when entries are left. A folder of exactly 500 entries ends with
+  `null`. The 49,152 bytes are measured with the longest possible `next`.
+- **The third read** gets `busy` after the checks of the grant and the file, so a request
+  without a valid grant still gets `no_grant`. A read keeps its place until its
+  acknowledgement arrives or 30 seconds pass. `busy` is not an event.
+- **Events:** the path is kept only if it passes the rules. Merging counts on the row of the
+  first event within 10 minutes. A read and a list refused for the same path share a row.
+  Showing events in Activity comes with the file rows of Activity in M10.
+- **Acknowledgements:** an acknowledgement as its own exchange is answered now; sending one
+  again for 24 hours comes with the receipts in M11. A forged one gets `bad_request`, one
+  for a request without a receipt `not_found`.
+- **The requester's checks on a receipt:** every field of the body is compared with the
+  request: `request`, `grant`, `server`, `client`, `from`, `to`, `do`, `path`, `size`,
+  `sha256`. In a list it also drops a name twice, an unknown `kind`, and a `modified` that
+  is no time; a folder has no size.
+- **A name that is not UTF-8** is not shared and not listed.
+- **The raw bytes** may take up to 120 seconds on the requesting side.
+- **`request.args`** is now read according to its `do`. The frame of `message.send` stays
+  exactly as in Stage 1, `"replyTo": null` included.

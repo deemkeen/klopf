@@ -58,7 +58,8 @@ fn request(id: &str, from: &str, to: &str, text: &str) -> Request {
         from: from.into(),
         to: to.into(),
         action: MESSAGE_SEND.into(),
-        args: RequestArgs { text: text.into(), reply_to: None },
+        grant: None,
+        args: RequestArgs { text: text.into(), reply_to: None }.into(),
         deadline: klopf::daemon::linking::after(Duration::from_secs(3600)),
     }
 }
@@ -447,7 +448,7 @@ async fn a_message_and_its_reply_show_as_one_conversation_on_both_sides() {
     // A replyTo from another of Ben's agents names Anna's message, and links nothing.
     let conn = conn_as(&ben, &anna).await;
     let mut stray = request(&new_id(), "legal", "tax", "Me too.");
-    stray.args.reply_to = Some(m.id.clone());
+    stray.args["replyTo"] = m.id.clone().into();
     assert!(matches!(ask(&conn, &stray).await, Msg::Result(_)));
 
     let anna_seq = |id: &str| {

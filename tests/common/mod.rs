@@ -242,3 +242,50 @@ pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
     .unwrap();
     TestDaemon { daemon, dir }
 }
+
+// ---------- M8 helpers ----------
+
+use std::sync::{Arc, Mutex};
+
+use klopf::proto::{
+    frame::write_frame,
+    msg::{Hello, encode},
+};
+
+/// A device that speaks Stage 1: its `hello` lists no features. It answers every `hello` and
+/// records the type of every other frame it gets.
+pub async fn stage_1_peer(lookup: &MemoryLookup) -> (Endpoint, Arc<Mutex<Vec<String>>>) {
+    let ep = {
+        raise_open_files_limit();
+        Endpoint::builder(presets::Minimal)
+    }
+    .relay_mode(RelayMode::Disabled)
+    .address_lookup(lookup.clone())
+    .alpns(vec![ALPN.to_vec()])
+    .bind()
+    .await
+    .unwrap();
+    lookup.add_endpoint_info(ep.addr());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let (server, log) = (ep.clone(), seen.clone());
+    tokio::spawn(async move {
+        while let Some(incoming) = server.accept().await {
+            let Ok(conn) = incoming.await else { continue };
+            let log = log.clone();
+            tokio::spawn(async move {
+                while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+                    let Ok(body) = read_frame(&mut recv).await else { continue };
+                    let msg = decode(&body).unwrap();
+                    if let Msg::Hello(_) = msg {
+                        let hello = Hello { features: vec![], software: "klopf/0.1.0".into(), ..Hello::response() };
+                        let _ = write_frame(&mut send, &encode(&Msg::Hello(hello))).await;
+                    } else {
+                        log.lock().unwrap().push(msg.type_name().to_owned());
+                    }
+                    let _ = send.finish();
+                }
+            });
+        }
+    });
+    (ep, seen)
+}

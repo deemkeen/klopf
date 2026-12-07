@@ -15,11 +15,19 @@ use anyhow::Result;
 use chrono::Utc;
 use iroh::EndpointId;
 
-use super::{Shared, linking::after, peer::PeerError};
+use super::{
+    Shared,
+    documents::{self, Reply},
+    linking::after,
+    peer::PeerError,
+};
 use crate::{
     proto::{
         link::parse_device_id,
-        msg::{ErrorCode, ErrorMsg, MESSAGE_SEND, Msg, Request, RequestArgs, ResultMsg, Retry, new_id, now},
+        msg::{
+            DOCUMENTS_LIST, DOCUMENTS_READ, ErrorCode, ErrorMsg, MESSAGE_SEND, Msg, Request, RequestArgs, ResultMsg,
+            Retry, new_id, now,
+        },
     },
     store::{Contact, ContactState, Lookup, Message, OutState, Stored, find_in, valid_agent_name},
 };
@@ -64,7 +72,7 @@ impl RateLimiter {
 }
 
 /// The time format of the store, for a deadline from another device.
-fn normalize_time(s: &str) -> Option<chrono::DateTime<Utc>> {
+pub(crate) fn normalize_time(s: &str) -> Option<chrono::DateTime<Utc>> {
     chrono::DateTime::parse_from_rfc3339(s).ok().map(|t| t.with_timezone(&Utc))
 }
 
@@ -72,17 +80,19 @@ fn fmt_time(t: chrono::DateTime<Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= Request::MAX_ID && id.bytes().all(|b| b.is_ascii_graphic())
 }
 
 // ---------- the responder ----------
 
-/// Answers a `request` from `remote`.
-pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg {
+/// Answers a `request` from `remote`: the checks of SPEC-STAGE2, "Handling a request", in
+/// order. After the six common steps `message.send` goes on here, the document actions in
+/// [`documents`].
+pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Reply {
     let device = remote.to_string();
     let id = req.id.clone();
-    let err = |code: ErrorCode| Msg::Error(ErrorMsg::new(code, Some(id.clone())));
+    let err = |code: ErrorCode| Reply::Frame(Msg::Error(ErrorMsg::new(code, Some(id.clone()))));
     let internal = |e: anyhow::Error| {
         tracing::error!("handling a request: {e:#}");
         err(ErrorCode::Internal)
@@ -93,26 +103,33 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
         Ok(_) => return err(ErrorCode::UnknownContact),
         Err(e) => return internal(e),
     }
-    // 1. The frame parsed; now every field must make sense.
+    // 1. The frame parsed; now every field must make sense, with the fields of its `do`.
     let deadline = normalize_time(&req.deadline);
-    let reply_ok = req.args.reply_to.as_deref().is_none_or(valid_id);
-    let (Some(deadline), true, true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from), reply_ok)
-    else {
+    let (Some(deadline), true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from)) else {
         return err(ErrorCode::BadRequest);
     };
+    let fields = match req.action.as_str() {
+        MESSAGE_SEND => req.message_args().is_some_and(|a| a.reply_to.as_deref().is_none_or(valid_id)),
+        DOCUMENTS_LIST => req.grant.as_deref().is_some_and(valid_id) && req.list_args().is_some(),
+        DOCUMENTS_READ => req.grant.as_deref().is_some_and(valid_id) && req.read_args().is_some(),
+        _ => true,
+    };
+    if !fields {
+        return err(ErrorCode::BadRequest);
+    }
     // 2.
-    if req.action != MESSAGE_SEND {
+    if ![MESSAGE_SEND, DOCUMENTS_LIST, DOCUMENTS_READ].contains(&req.action.as_str()) {
         return err(ErrorCode::UnknownAction);
     }
     // 3. A known request gets its stored outcome and nothing else happens. It was handled
     // already, so a deadline that passed, the rate limit or an agent hidden since must not
-    // turn a delivered message into a refused one for the sender.
+    // turn a delivered message into a refused one for the sender. A list is not stored.
     match shared.store.seen_outcome(&device, &req.id) {
         Ok(Some(outcome)) if outcome == "done" => {
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
-            return Msg::Result(ResultMsg::done(&req.id));
+            return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
         }
-        Ok(Some(outcome)) => return internal(anyhow::anyhow!("unknown stored outcome {outcome:?}")),
+        Ok(Some(outcome)) => return documents::repeat(shared, remote, &req, &outcome),
         Ok(None) => {}
         Err(e) => return internal(e),
     }
@@ -124,7 +141,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
     if let Err(wait) = shared.rate.check(&device) {
         let mut e = ErrorMsg::new(ErrorCode::Busy, Some(id.clone()));
         e.retry_after = Some(wait);
-        return Msg::Error(e);
+        return Reply::Frame(Msg::Error(e));
     }
     // 6. A hidden agent and a missing one get the same answer.
     match shared.store.agent(&req.to) {
@@ -132,8 +149,14 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
         Ok(_) => return err(ErrorCode::NotFound),
         Err(e) => return internal(e),
     }
+    match req.action.as_str() {
+        DOCUMENTS_LIST => return Reply::Frame(documents::serve_list(shared, remote, &req)),
+        DOCUMENTS_READ => return documents::serve_read(shared, remote, &req),
+        _ => {}
+    }
+    let args = req.message_args().expect("checked in step 1");
     // 7.
-    if req.args.text.len() > MAX_TEXT {
+    if args.text.len() > MAX_TEXT {
         return err(ErrorCode::TooLarge);
     }
     // 8. Stored, and the outcome recorded, in one transaction. It checks the pair again, for
@@ -143,8 +166,8 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
         &req.id,
         &req.from,
         &req.to,
-        &req.args.text,
-        req.args.reply_to.as_deref(),
+        &args.text,
+        args.reply_to.as_deref(),
         &fmt_time(deadline),
     );
     match stored {
@@ -152,11 +175,11 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
             tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
             shared.bump();
             shared.inbox_seq.send_replace(seq);
-            Msg::Result(ResultMsg::done(&req.id))
+            Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
         Ok(Stored::Known) => {
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
-            Msg::Result(ResultMsg::done(&req.id))
+            Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
         Err(e) => internal(e),
     }
@@ -279,6 +302,7 @@ fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Resul
     if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
         let before = fmt_time(Utc::now() - chrono::Duration::from_std(SEEN_TTL)?);
         shared.store.prune_seen_requests(&before)?;
+        documents::prune_events(shared)?;
         *last_prune = Some(Instant::now());
     }
     let mut by_contact: HashMap<String, Vec<Message>> = HashMap::new();
@@ -349,7 +373,8 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
             from: m.from_agent.clone(),
             to: m.to_agent.clone(),
             action: MESSAGE_SEND.into(),
-            args: RequestArgs { text: m.text.clone(), reply_to: m.reply_to.clone() },
+            grant: None,
+            args: RequestArgs { text: m.text.clone(), reply_to: m.reply_to.clone() }.into(),
             deadline: m.deadline.clone(),
         });
         let tries = m.tries + 1;

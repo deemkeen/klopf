@@ -1,6 +1,7 @@
 //! The daemon: the only process that touches the device key, the store and the network.
 
 pub mod agents;
+pub mod documents;
 pub mod files;
 pub mod grants;
 pub mod linking;
@@ -8,6 +9,7 @@ pub mod messages;
 pub mod peer;
 mod responder;
 pub mod running;
+pub mod serve;
 pub mod settings;
 
 use std::{
@@ -71,6 +73,8 @@ pub struct Shared {
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
     /// The time of the last `grants.list` per contact.
     pulls: grants::Pulls,
+    /// The reads running per contact.
+    reads: documents::ReadSlots,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -232,6 +236,7 @@ impl Daemon {
             rate: Default::default(),
             peer_features: Default::default(),
             pulls: Default::default(),
+            reads: Default::default(),
             me: me.clone(),
         });
 

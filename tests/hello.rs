@@ -227,6 +227,9 @@ async fn fuzz_frames_never_panic_the_daemon() {
         br#"{"v":1,"type":"grant.revoke","id":"g-01JF2Z8K3M5N7P9Q1R3S5T7V9X","version":3}"#.to_vec(),
         br#"{"v":1,"type":"grants.list"}"#.to_vec(),
         br#"{"v":1,"type":"grants","now":"2026-12-07T10:00:00Z","grants":[{"body":"e30=","sig":"ed25519:"}]}"#.to_vec(),
+        br#"{"v":1,"type":"request","id":"01JF32B","from":"tax","to":"books","do":"documents.list","grant":"g-01JF2Z8K3M5N7P9Q1R3S5T7V9X","args":{"path":"2026/11","after":null},"deadline":"2026-12-07T10:02:00Z"}"#.to_vec(),
+        br#"{"v":1,"type":"request","id":"01JF33C","from":"tax","to":"books","do":"documents.read","grant":"g-01JF2Z8K3M5N7P9Q1R3S5T7V9X","args":{"path":"2026/11/invoice-114.pdf"},"deadline":"2026-12-08T10:01:00Z"}"#.to_vec(),
+        br#"{"v":1,"type":"receipt.ack","id":"01JF33C","sig":"ed25519:7be3"}"#.to_vec(),
     ];
 
     for i in 0..1000u32 {

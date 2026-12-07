@@ -677,7 +677,7 @@ fn store_received(shared: &Shared, contact: &str, body: &GrantBody, signed: &Sig
 // ---------- the responder ----------
 
 /// Checks that `remote` is an accepted contact and within the rate limit.
-fn admit(shared: &Shared, remote: EndpointId, id: Option<&str>) -> Option<Msg> {
+pub(crate) fn admit(shared: &Shared, remote: EndpointId, id: Option<&str>) -> Option<Msg> {
     let err = |code| Msg::Error(ErrorMsg::new(code, id.map(str::to_owned)));
     match shared.store.contact(&remote.to_string()) {
         Ok(Some(c)) if c.state == ContactState::Accepted => {}
