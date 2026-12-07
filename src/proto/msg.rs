@@ -45,6 +45,14 @@ pub enum Msg {
     Grants(Grants),
     #[serde(rename = "receipt.ack")]
     ReceiptAck(ReceiptAck),
+    #[serde(rename = "grant.ask")]
+    GrantAsk(GrantAsk),
+    #[serde(rename = "pin.start")]
+    PinStart(PinStart),
+    #[serde(rename = "pin.reply")]
+    PinReply(PinReply),
+    #[serde(rename = "pin.confirm")]
+    PinConfirm(PinConfirm),
 }
 
 impl Msg {
@@ -64,6 +72,10 @@ impl Msg {
             Msg::GrantsList(_) => "grants.list",
             Msg::Grants(_) => "grants",
             Msg::ReceiptAck(_) => "receipt.ack",
+            Msg::GrantAsk(_) => "grant.ask",
+            Msg::PinStart(_) => "pin.start",
+            Msg::PinReply(_) => "pin.reply",
+            Msg::PinConfirm(_) => "pin.confirm",
         }
     }
 }
@@ -145,6 +157,8 @@ pub enum KnockState {
     Accepted,
     Pending,
     Declined,
+    /// Stage 2: the invite needs a PIN. The knocking device runs the PIN check next.
+    Pin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +176,45 @@ impl KnockReply {
         KnockReply { state, now: now(), card }
     }
 }
+
+/// Asks a contact's agent for a folder. Its `id` makes a retry harmless, as for a request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantAsk {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl GrantAsk {
+    /// The longest note, in bytes.
+    pub const MAX_NOTE: usize = 280;
+}
+
+/// Step 1 of the PIN check: A's SPAKE2 message as hex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinStart {
+    pub msg: String,
+}
+
+/// Step 2: B's SPAKE2 message and B's confirmation, as hex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinReply {
+    pub msg: String,
+    pub confirm: String,
+    #[serde(default)]
+    pub now: String,
+}
+
+/// Step 4: A's confirmation, as hex. Answered with a `result` whose `id` is `pin`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinConfirm {
+    pub confirm: String,
+}
+
+/// The `id` of the `result` that answers `pin.confirm`.
+pub const PIN_RESULT_ID: &str = "pin";
 
 /// Asks a contact which of its agents we may see.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -582,6 +635,27 @@ mod tests {
         assert_eq!(v["versions"], serde_json::json!([1]));
         assert_eq!(v["software"], SOFTWARE);
         assert!(v.get("now").is_none());
+    }
+
+    #[test]
+    fn pin_and_ask_frames_from_spec_parse() {
+        let Msg::PinStart(s) = decode(br#"{ "v": 1, "type": "pin.start", "msg": "41c3" }"#).unwrap() else { panic!() };
+        assert_eq!(s.msg, "41c3");
+        let body =
+            br#"{ "v": 1, "type": "pin.reply", "msg": "42a9", "confirm": "e07b", "now": "2026-12-07T10:00:01Z" }"#;
+        let Msg::PinReply(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!((r.msg.as_str(), r.confirm.as_str()), ("42a9", "e07b"));
+        let Msg::PinConfirm(c) = decode(br#"{ "v": 1, "type": "pin.confirm", "confirm": "19fd" }"#).unwrap() else {
+            panic!()
+        };
+        assert_eq!(c.confirm, "19fd");
+        let body = br#"{ "v": 1, "type": "grant.ask", "id": "01JF31A", "from": "tax", "to": "books",
+            "note": "The receipts for November 2026, please." }"#;
+        let Msg::GrantAsk(a) = decode(body).unwrap() else { panic!() };
+        assert_eq!((a.id.as_str(), a.from.as_str(), a.to.as_str()), ("01JF31A", "tax", "books"));
+        let reply: Value =
+            serde_json::from_slice(&encode(&Msg::KnockReply(KnockReply::new(KnockState::Pin, None)))).unwrap();
+        assert_eq!(reply["state"], "pin");
     }
 
     #[test]

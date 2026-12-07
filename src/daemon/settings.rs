@@ -23,6 +23,9 @@ pub struct Settings {
     /// Whether `config.json` names a scanner. The command itself is never shown.
     #[serde(default)]
     pub scanner: bool,
+    /// Share folders only with contacts verified with a PIN.
+    #[serde(default)]
+    pub verified_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -33,6 +36,7 @@ pub struct SettingsUpdate {
     pub invite_only: Option<bool>,
     pub inbox_dir: Option<String>,
     pub inbox_quota_mb: Option<u64>,
+    pub verified_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -58,6 +62,7 @@ pub fn read(shared: &Shared) -> Result<Settings> {
         inbox_dir: inbox_dir(s).to_string_lossy().into_owned(),
         inbox_quota_mb: super::fetches::quota_bytes(shared) / (1024 * 1024),
         scanner: shared.scanner.is_some(),
+        verified_only: s.flag(keys::VERIFIED_ONLY)?,
     })
 }
 
@@ -104,6 +109,9 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     }
     if let Some(on) = update.invite_only {
         s.set_flag(keys::INVITE_ONLY, on)?;
+    }
+    if let Some(on) = update.verified_only {
+        s.set_flag(keys::VERIFIED_ONLY, on)?;
     }
     if let Some(dir) = inbox {
         s.set_setting(keys::INBOX_DIR, dir)?;

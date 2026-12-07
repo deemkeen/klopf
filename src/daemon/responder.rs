@@ -12,9 +12,9 @@ use iroh::{
 };
 
 use super::{
-    Shared, agents,
+    Shared, agents, asks,
     documents::{self, Reply},
-    grants, linking, messages,
+    grants, linking, messages, pin,
 };
 use crate::proto::{
     frame::{FrameError, read_frame, write_frame},
@@ -120,10 +120,19 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         Ok(Msg::GrantOffer(offer)) => grants::handle_offer(&shared, remote, offer),
         Ok(Msg::GrantRevoke(revoke)) => grants::handle_revoke(&shared, remote, revoke),
         Ok(Msg::GrantsList(_)) => grants::handle_list(&shared, remote),
+        Ok(Msg::PinStart(start)) => pin::handle_start(&shared, remote, start),
+        Ok(Msg::PinConfirm(confirm)) => pin::handle_confirm(&shared, remote, confirm),
+        Ok(Msg::GrantAsk(ask)) => asks::handle_ask(&shared, remote, ask),
         // Answers are never requests.
-        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_) | Msg::Status(_) | Msg::Grants(_)) => {
-            Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None))
-        }
+        Ok(
+            Msg::Error(_)
+            | Msg::KnockReply(_)
+            | Msg::Agents(_)
+            | Msg::Result(_)
+            | Msg::Status(_)
+            | Msg::Grants(_)
+            | Msg::PinReply(_),
+        ) => Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None)),
         Err(e) => Msg::Error(e),
     };
     respond(send, recv, &reply).await;

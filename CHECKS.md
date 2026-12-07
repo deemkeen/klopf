@@ -1368,3 +1368,283 @@ receipt page showed both lines.
 - **`GET /status`** gains `approvals` now; `held`, `asks` and `endingGrants` come with M12.
 - **Approvals are not rows in Activity**: the table in "Activity" does not list them, and
   the allowed read appears there as a served file.
+
+## M12 Asking, holding, PIN
+
+Check from SPEC-STAGE2: a held message leaves only after Send. An invite with a PIN links
+only with the right digits, and three wrong tries end it. A share that ends within 3 days
+shows on Home.
+
+New in M12:
+
+- **The PIN check** (`src/proto/pin.rs`, `src/daemon/pin.rs`): SPAKE2 with `Ed25519Group`,
+  the six digits as the password, both device IDs as identities, A first; then
+  confirmations with HMAC-SHA256 that name both devices. B, the side that created the PIN,
+  answers `pin.start` and `pin.confirm`; A, the side whose person types it, starts.
+- **Invites with a PIN:** "Create invite with PIN" on Home, `klopf invite --pin`,
+  `POST /invites` with `{"pin": true}`. The knock with such an invite reserves it for that
+  device for 10 minutes and answers `pin`; the person then types the digits. Three wrong
+  tries end the invite, and Ben's Home says "Someone tried a wrong PIN three times. …". A
+  device without the PIN check is declined, and Ben's Home tells him it needs to update.
+- **A PIN for a contact:** "Verify with a PIN" on the contact page, `klopf pin <contact>`;
+  the other side types it under "Enter a PIN" or runs `klopf verify <contact> --pin
+  <digits>`. Both sides then show a check mark and "Verified with a PIN on …".
+- **`verified_only`:** with it on, sharing with an unverified contact answers "Verify Anna
+  first." (`PUT /settings` with `{"verifiedOnly": true}`).
+- **Asking for a folder** (`grant.ask`, `src/daemon/asks.rs`): `POST /asks`, `klopf ask`,
+  the MCP tool `klopf_ask_share`, the button "Ask for a folder" and the checkbox "Ask Anna
+  for a folder in return" on the share page. It travels like a message. On the other side
+  it shows on Home and on the contact page with "Share a folder" and "Dismiss"; sharing
+  with that agent marks it answered.
+- **The hold switch** "Ask me before anything is sent to Ben" on the contact page: messages
+  and asks of own agents wait as `held` under "Waiting for you" with **Send** and
+  **Discard**, and in Activity. Lists and reads still go out, but only with names Ben's
+  side listed; anything else ends `not_listed` without a frame. Agents hidden from Ben
+  cannot send to him at all (`agent_hidden`). `klopf held`, `klopf release`, `klopf discard`.
+- **The reminder:** a share that ends within 3 days shows under "Waiting for you" with
+  "Extend by 30 days" and "Let it end".
+- **API:** `GET /asks`, `POST /asks`, `POST /asks/{seq}/dismiss`, `GET /held`,
+  `POST /messages/{seq}/send|discard`, `POST /asks/{seq}/send|discard`,
+  `POST /contacts/{id}/pin`, `POST /contacts/{id}/verify`. `GET /status` gains `held`,
+  `asks` and `endingGrants`; `GET /requests/{id}` also knows asks. `POST /link` can answer
+  `pin_needed`.
+- **Store:** migration v8 adds the PIN columns to `invites`, `verified_at` and
+  `hold_outgoing` to `contacts`, `reminder_dismissed` to `grants`, and the tables `pins` and
+  `asks`.
+- **Skill:** `klopf_ask_share`, the state `held`, PIN invites, `klopf held`.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 335 tests pass, the 297 up to M11
+included. Two older tests changed: the MCP tool list has eight tools now, and the answer to
+an unknown ID reads "There is no outgoing message, fetch or ask with that ID." New:
+
+- Unit tests, `src/proto/pin.rs`: the right PIN gives both sides the same key and the
+  confirmations pass; a wrong PIN, a wrong confirmation, swapped device IDs, and a device
+  in the middle with its own key each fail; malformed messages; the digits and their
+  spacing; the key never shows in debug output.
+- Unit tests, `src/store/pins.rs` and `src/store/asks.rs`: an invite PIN is open only to
+  the device that reserved it; three wrong tries end it; the right one links and verifies;
+  a PIN invite is never used without the check; a contact PIN replaces the old one, ends
+  after three tries, needs an accepted contact and goes with the contact; an outdated knock
+  is noted. Asks: one open per pair of agents, at most five per contact, a repeat, dismiss,
+  answer, and a held ask with Send and Discard.
+- `tests/pin.rs`, three daemons:
+  - an invite with a PIN links with the right digits (typed with a space too) after one
+    wrong try, both sides verified, Home keeps the PIN field after a reload; the used
+    invite does not link a third device
+  - three wrong tries end the invite; even the right digits do not open it afterwards;
+    Ben's Home says so
+  - a contact PIN through the API: no PIN yet, a wrong one with "2 tries left", five digits
+    refused, the right one verifies both sides, used once; three wrong tries end it
+  - Mallory puts her own device into the invite, reserves Ben's invite for herself, and
+    passes Anna's `pin.start` and `pin.confirm` on to Ben: Anna types Ben's PIN and gets
+    "not right", nobody is linked or verified
+  - `verified_only` refuses a share with "Verify Anna first." until the PIN check
+  - a device without the PIN check is declined, Ben's Home notes it, the invite stays open
+- `tests/asks.rs`, two daemons:
+  - an ask arrives, shows escaped on Ben's Home, counts in `/status`; a second one is
+    rejected with "Ben has an open ask from you already. …"; Dismiss
+  - an ask followed by a share is answered, and the share reaches Anna
+  - an ask to a hidden agent gets the same answer as one to a missing agent; a note of 281
+    bytes is refused
+  - a held message leaves only after Send, shows on Home and in Activity; Discard ends it
+    `rejected` with "You discarded it."; turning the switch off releases nothing
+  - a held ask leaves only after Send
+  - a hidden agent cannot send or ask with the switch on
+  - with the switch on, three paths Ben never listed end `not_listed`, Ben's side sees none
+    of their names and serves nothing; a listed path deeper down works
+  - the reminder for a share ending in 2 days and in 1 day, Let it end, Extend by 30 days
+  - the new API paths need the token; a hostile note and message text are escaped on five
+    pages; 1,000 mutated `grant.ask` and PIN frames never panic the daemon
+- `tests/agent_access.rs`: `klopf_ask_share` over MCP, `klopf_status` with `kind` `ask`,
+  and `held` with its sentence from `klopf_request` and `klopf_status`.
+
+### 2. By hand
+
+This uses Ben on 7557 and Anna on 7558 with the agents `books` and `tax`, as in M8 to M11,
+and a new third device, Carl, on 7559 for the PIN invite. Allow 15 minutes.
+
+**Start**
+
+1. Stop both daemons with Ctrl-C. Build, then start each daemon in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-carl --port 7559 daemon
+
+2. Open `http://klopf.localhost:7559/` and finish Carl's setup: name `Carl`, computer
+   `Laptop`.
+
+**A. An invite with a PIN: three wrong tries end it**
+
+3. In a fourth terminal, Ben creates an invite with a PIN:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 invite --pin
+
+   Pass: the two invite lines, "Valid for 24 hours. Works once.", and a line
+   "PIN: 123 456. Tell it by phone. Do not send it in the same chat." with six digits.
+
+4. Carl uses the text line (the one that starts with `klopf:`) and types a wrong PIN three
+   times. Use `000000`; if Ben's PIN happens to be 000 000, use `111111`:
+
+       ./target/release/klopf --data-dir /tmp/klopf-carl --port 7559 link "klopf:…"
+
+   Pass: "This invite needs a PIN.", then after each try "That PIN is not right. 2 tries
+   left.", "That PIN is not right. 1 try left." and "This invite has ended. Ask for a new
+   one." The command ends with exit code 1 (`echo $?`).
+
+5. Open Ben's `http://klopf.localhost:7557/` and wait up to a minute (reload once).
+
+   Pass: under the invite card: "Someone tried a wrong PIN three times. Create a new invite
+   and hand it over another way." `klopf contacts` on Carl's side lists nobody, and Ben's
+   contacts do not list Carl.
+
+**B. The right digits link and verify, in the web UI**
+
+6. On Ben's Home click **Create invite with PIN**. Pass: the invite with "PIN: … Tell it by
+   phone. Do not send it in the same chat." Copy the text line with **Copy**.
+
+7. On Carl's `http://klopf.localhost:7559/` paste it under "Got a link?" and click **Link**.
+
+   Pass: "This invite needs a PIN." with a field "PIN" and **Check**. Reload the page: the
+   field is still there.
+
+8. Type one wrong PIN and click **Check**. Pass: "That PIN is not right. 2 tries left."
+   Type the right six digits (with or without the space) and click **Check**.
+
+   Pass: "You are linked with Ben." On Carl's Contacts page Ben has a check mark; Ben's
+   contact page on Carl's side says "Verified with a PIN on 7 December 2026" (today's
+   date). Ben's side shows the same for Carl.
+
+**C. A held message leaves only after Send**
+
+9. Make sure Anna's `tax` is visible to Ben (the switch lets only such agents send):
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent show tax --to ben
+
+10. On Anna's `http://klopf.localhost:7558/contacts`, open Ben and tick **Ask me before
+    anything is sent to Ben**. Pass: it saves; the line below reads "Messages from your
+    agents wait until you click Send."
+
+11. Anna's agent sends:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 send --from tax ben/books "Do you have the November receipts?"
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 inbox --agent books
+
+    Pass: the first prints "Waiting for your OK"; the second prints nothing: Ben got
+    nothing.
+
+12. Open Anna's Home `http://klopf.localhost:7558/`.
+
+    Pass: "Waiting for you" shows "tax wants to send a message to ben/books" with the full
+    text and **Send** and **Discard**; the Home link has a badge. In Activity the message
+    reads "Waiting for your OK".
+
+13. Click **Send**, then run the inbox command of step 11 again.
+
+    Pass: "Sent." and the card is empty; Ben's inbox prints the message as one JSON line.
+
+14. The same for an ask, in the terminal:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ask --from tax ben/books "A folder for the 2026 receipts, please."
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 held
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 discard a1
+
+    with the number `held` printed (`a` and a number). Pass: "Waiting for your OK", then
+    "a1  tax wants to ask ben/books for a folder" with the note below, then "You discarded
+    it."
+
+15. Untick **Ask me before anything is sent to Ben** on Anna's contact page for Ben.
+
+**D. An ask arrives, and a share that ends soon**
+
+16. Anna's agent asks again, now without the switch:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ask --from tax ben/books "A folder for the 2026 receipts, please."
+
+    Pass: "Asked. The other person decides." On Ben's Home: "Anna's agent tax asks books for
+    a folder." with the note, **Share a folder** and **Dismiss**.
+
+17. Ben shares a folder with Anna for two days:
+
+        mkdir -p ~/Desktop/klopf-m12/notes && echo "Notes" > ~/Desktop/klopf-m12/notes/a.txt
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m12/notes --as notes --with Anna/tax --days 2
+
+    Pass: "Shared. …" and on Ben's Home, under "Waiting for you": "The folder notes for Anna
+    ends in 2 days." with the date and **Extend by 30 days** and **Let it end**. The ask of
+    step 16 is gone: the share answered it.
+
+18. Click **Extend by 30 days**. Pass: the row goes; `klopf shares` on Ben's side shows
+    `notes` until a date 30 days from today.
+
+19. Optional, verify Anna with a PIN:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 pin anna
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 verify ben --pin 123456
+
+    with the digits the first printed. Pass: "PIN: … Tell it by phone." and "Ben is
+    verified."; both contact pages show the check mark.
+
+20. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare notes --with Anna
+        rm -r ~/Desktop/klopf-m12
+
+    Stop Carl's daemon with Ctrl-C and remove `/tmp/klopf-carl`.
+
+I ran A, C and D myself on 7560 and 7561 with my own data directories, over the public
+network, and B in the browser pane with the PIN typed through the web form: three wrong
+tries ended the invite and Ben's Home said so within a minute; the next invite linked with
+the right digits and both sides showed "verified"; the held message reached Ben only after
+`klopf release`; the ask showed on Ben's Home and the 2-day share showed its reminder.
+
+### Choices where the spec is silent
+
+Your answers from 7 December 2026:
+
+- **The PIN sentence on the knocking side** is only "This invite needs a PIN." with the
+  field.
+- **Each side counts the tries.** A counts its own and shows 3 minus them. B counts an
+  unfinished run as wrong as soon as the next `pin.start` arrives, else after 60 seconds.
+  So Ben's note about three wrong tries can appear up to a minute after the third.
+- **Storage:** migration v8 with own columns in `invites` and `grants`.
+
+Mine:
+
+- **The open PIN of an invite** lives in the columns of `invites` (PIN, tries, reservation,
+  failure); `pins` holds only the PINs for contacts, and its `invite_hash` stays empty.
+  `asks` gets a column `error` for the code of a rejected ask.
+- **A's side keeps two things in memory:** its tries per device, and which knocks wait for
+  a PIN. After a restart the tries start again at 3 (B's count still ends the PIN), and the
+  daemon knocks at once with every invite it still holds, so Home shows the field again.
+- **The invite flow on A's side:** knock with the invite (it renews the reservation), run
+  the check, then knock once more to get B's card. A reservation lasts 10 minutes; a
+  second device that knocks with a reserved invite is treated as a plain knock.
+- **A repeated `pin.confirm`** within the 60 seconds gets the same answer.
+- **After an invite with a PIN**, the web page says "You are linked with Ben." with "Choose
+  what Ben can see", as after any invite, instead of "Ben is verified."
+- **Hold switch and hidden agents** also apply to lists and fetches: an agent hidden from
+  Ben cannot list or fetch from him while the switch is on. For listed paths the daemon
+  lists the folders on the way itself, at most 20 pages per folder, and keeps the names 10
+  minutes in memory.
+- **"Ask Anna for a folder in return"** is not sent when the share is for all of Anna's
+  agents: there is no single agent to ask.
+- **`klopf_ask_share`** returns the whole ask (`id`, `state`, `to`, `reason`), not only
+  `id` and `state`. `done` for an ask means it arrived.
+- **`klopf held`** numbers items `m<n>` for messages and `a<n>` for asks, since the two have
+  their own numbers. `klopf verify` exits with 1 unless the contact is verified.
+- **`verified_only`** has no switch in the web UI: the spec names no place or sentence for
+  one. It is set through `PUT /settings`.
+- **API status codes:** `agent_hidden` is 403 for messages and asks; `verified_only` is 409.
+- **Sentences the spec does not give**, in `src/http/text.rs`: "PIN: … Tell it by phone."
+  (for a contact, where there is no chat), "Anna has no open PIN for you. …", "That PIN is
+  not right, and it has ended. …", "Ben is verified.", "You have not verified Anna yet.",
+  "Asked. The other person decides.", "Dismissed.", "Ben has an open ask from you already.
+  Klopf sends no second one.", "Nothing waits for your OK.", "There is no held item with
+  that number.", "There is no open ask with that number.", the reasons `not_listed` and
+  `agent_hidden`, "ends today" and "ends in 1 day", and the link "This invite needs a PIN."
+  under a waiting knock on the Contacts page.

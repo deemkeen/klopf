@@ -290,6 +290,29 @@ impl Store {
             .collect())
     }
 
+    /// Active given grants that end at or before `by`, unless the person clicked "Let it end"
+    /// for that end date. Soonest first.
+    pub fn ending_given_grants(&self, by: &str) -> Result<Vec<Grant>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM grants
+             WHERE direction = 'given' AND state = 'active' AND expires_at IS NOT NULL AND expires_at <= ?1
+               AND (reminder_dismissed IS NULL OR reminder_dismissed != expires_at)
+               AND contact IN (SELECT device_id FROM contacts WHERE state = 'accepted')
+             ORDER BY expires_at"
+        ))?;
+        Ok(stmt.query_map([by], row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// "Let it end": the reminder for the grant's current end date goes away.
+    pub fn dismiss_reminder(&self, id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE grants SET reminder_dismissed = expires_at WHERE direction = 'given' AND id = ?1 AND state = 'active'",
+            [id],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn count_active_given(&self, contact: &str) -> Result<u64> {
         let n: i64 = self.conn().query_row(
             "SELECT COUNT(*) FROM grants WHERE direction = 'given' AND contact = ?1 AND state = 'active'",

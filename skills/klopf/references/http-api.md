@@ -40,12 +40,21 @@ klopf_api http://127.0.0.1:7557/api/messages/01M96JK2NAPF8Z43FZDX08E019
   "doneAt": "2026-12-06T21:01:37Z", "error": null, "reason": null }
 ```
 
-`state` is `queued`, `done`, `rejected` or `expired`. For rejected, `error` is the code
+`state` is `held`, `queued`, `done`, `rejected` or `expired`. `held` waits for your
+user's OK in Klopf. For rejected, `error` is the code
 (`not_found`, `too_large`, `unknown_contact`, …) and `reason` the sentence for a person.
 
 `POST /messages` with `{"from": "tax", "to": "ben/books", "text": "…", "replyTo": null}`
 sends, like `klopf send`. `GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and
 moves the same cursor.
+
+## Asks and held items
+
+| Call | Does |
+| --- | --- |
+| `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
+| `GET /requests/{id}` | The state of a message, a fetch or an ask, with `kind` |
+| `GET /held` | Held messages and asks. Deciding them (`POST /messages/{seq}/send`, `/discard`, the same under `/asks`) is your user's |
 
 ## Contacts
 

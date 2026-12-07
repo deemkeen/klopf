@@ -653,3 +653,16 @@ button.linklike:hover { background: var(--panel); filter: none; text-decoration:
 button.linklike.file { color: var(--ink); }
 .share-row.ended strong { color: var(--muted); }
 .shares { margin: 4px 0 0; }
+
+/* M12: held text and notes, the PIN, the check mark of a verified contact. */
+.held-text {
+  margin: 0.4rem 0 0;
+  padding: 0.4rem 0.7rem;
+  border-left: 3px solid var(--line, #ccc);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+}
+.pin strong, p.pin { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.check-mark { color: var(--ok, #2a7a3a); font-weight: 600; }

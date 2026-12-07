@@ -223,6 +223,9 @@ pub enum GrantError {
     DatePassed,
     #[error("There is no shared folder with that ID.")]
     NoSuchGrant,
+    /// The setting `verified_only` is on and the contact is not verified.
+    #[error("Verify {0} first.")]
+    NotVerified(String),
 }
 
 impl GrantError {
@@ -280,6 +283,8 @@ pub struct CreateGrant {
     pub folder: String,
     pub exceptions: Vec<Exception>,
     pub until: Until,
+    /// "Ask Anna for a folder in return": a `grant.ask` from the own agent to the contact's.
+    pub ask_in_return: bool,
 }
 
 /// A grant as it was made, and whether the own agent had to be made visible for it.
@@ -360,6 +365,9 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
     if contact.state != ContactState::Accepted {
         return Ok(Err(GrantError::NotLinked));
     }
+    if store.flag(crate::store::keys::VERIFIED_ONLY)? && !contact.verified {
+        return Ok(Err(GrantError::NotVerified(contact.display_name())));
+    }
     let to = req.to_agent.trim();
     if to != ALL_AGENTS && !valid_agent_name(to) {
         return Ok(Err(GrantError::BadPeerAgent));
@@ -415,9 +423,17 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
         store.set_visible(&own, &contact.device_id, true)?;
     }
     tracing::info!(peer = %crate::http::html::short(&contact.device_id), %label, "folder shared");
+    // The share answers the contact's open asks from that agent to ours.
+    store.answer_asks(&contact.device_id, &own, to)?;
     shared.bump();
     let grant = store.given_grant(&id)?.expect("just stored");
     push(shared, &grant);
+    if req.ask_in_return && to != ALL_AGENTS {
+        let contact = store.contact(&contact.device_id)?.expect("linked");
+        if let Err(e) = super::asks::ask_contact(shared, &own, &contact, to, super::asks::IN_RETURN_NOTE)? {
+            tracing::info!("ask in return not sent: {e}");
+        }
+    }
     Ok(Ok(Created { grant, made_visible }))
 }
 
@@ -464,6 +480,53 @@ pub fn change(shared: &Arc<Shared>, id: &str, req: ChangeGrant) -> Result<Result
         push(shared, &grant);
     }
     Ok(Ok(grant))
+}
+
+// ---------- the reminder before an end date ----------
+
+/// A share that ends within three days, for the card on Home.
+#[derive(Debug, Clone)]
+pub struct Ending {
+    pub grant: Grant,
+    /// The contact's name, as this computer shows it.
+    pub name: String,
+    /// Days from today to the end date, in local time.
+    pub days: i64,
+}
+
+/// The reminder shows this long before the end.
+pub const REMIND_BEFORE: Duration = Duration::from_secs(3 * 24 * 3600);
+
+/// Shares that end within three days and whose reminder was not dismissed, soonest first.
+pub fn ending(shared: &Shared) -> Result<Vec<Ending>> {
+    let by = super::linking::after(REMIND_BEFORE);
+    let contacts = shared.store.contacts()?;
+    let today = Local::now().date_naive();
+    Ok(shared
+        .store
+        .ending_given_grants(&by)?
+        .into_iter()
+        .filter_map(|g| {
+            let end = DateTime::parse_from_rfc3339(g.expires_at.as_deref()?).ok()?.with_timezone(&Local).date_naive();
+            let name = contacts.iter().find(|c| c.device_id == g.contact)?.display_name();
+            Some(Ending { days: (end - today).num_days(), name, grant: g })
+        })
+        .collect())
+}
+
+/// "Extend by 30 days": the end becomes 30 days from today, the version rises and the
+/// contact is told.
+pub fn extend_30(shared: &Arc<Shared>, id: &str) -> Result<Result<Grant, GrantError>> {
+    change(shared, id, ChangeGrant { until: Some(Until::Days(30)), exceptions: None })
+}
+
+/// "Let it end": the reminder goes away, the end date stays.
+pub fn let_end(shared: &Shared, id: &str) -> Result<bool> {
+    let done = shared.store.dismiss_reminder(id)?;
+    if done {
+        shared.bump();
+    }
+    Ok(done)
 }
 
 /// Ends a given grant now. A read that has passed its checks still finishes.
@@ -517,6 +580,9 @@ pub fn spawn_sweeper(shared: Arc<Shared>) {
             }
             if let Err(e) = expire_due(&shared) {
                 tracing::warn!("ending shares: {e:#}");
+            }
+            if let Err(e) = super::pin::expire(&shared) {
+                tracing::error!("expiring PINs: {e:#}");
             }
             if let Err(e) = super::approvals::expire(&shared) {
                 tracing::warn!("ending approvals: {e:#}");

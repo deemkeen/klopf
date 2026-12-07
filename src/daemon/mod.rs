@@ -3,6 +3,7 @@
 pub mod acks;
 pub mod agents;
 pub mod approvals;
+pub mod asks;
 pub mod documents;
 pub mod fetches;
 pub mod files;
@@ -11,6 +12,7 @@ pub mod inbox;
 pub mod linking;
 pub mod messages;
 pub mod peer;
+pub mod pin;
 mod responder;
 pub mod running;
 pub mod scanner;
@@ -88,12 +90,17 @@ pub struct Shared {
     fetch_changed: tokio::sync::watch::Sender<u64>,
     fetching: fetches::Running,
     ack_wakeup: tokio::sync::Notify,
+    ask_wakeup: tokio::sync::Notify,
     /// The tries of acknowledgements sent again.
     acks: acks::Pending,
     /// For tests only: the fetching side leaves out the acknowledgement on the stream of a
     /// read, as if the stream broke there, so that it goes out as its own exchange.
     #[doc(hidden)]
     pub skip_ack_on_stream: AtomicBool,
+    /// What contacts listed, for the hold switch.
+    pub(crate) listings: documents::Listings,
+    /// PIN checks: B's runs, A's tries.
+    pub pins: pin::PinState,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -148,6 +155,9 @@ impl Shared {
     pub(crate) fn contact_is_back(&self, device_id: &str) {
         if self.store.retry_now(Some(device_id)).unwrap_or(0) > 0 {
             self.outbox_wakeup.notify_one();
+        }
+        if self.store.retry_asks_now(device_id).unwrap_or(0) > 0 {
+            self.ask_wakeup.notify_one();
         }
     }
 
@@ -271,8 +281,11 @@ impl Daemon {
             fetch_changed: tokio::sync::watch::Sender::new(0),
             fetching: Default::default(),
             ack_wakeup: Default::default(),
+            ask_wakeup: Default::default(),
             acks: Default::default(),
             skip_ack_on_stream: AtomicBool::new(false),
+            pins: pin::PinState::default(),
+            listings: Default::default(),
             me: me.clone(),
         });
 
@@ -282,6 +295,7 @@ impl Daemon {
         messages::spawn_outbox(shared.clone());
         fetches::spawn_fetcher(shared.clone());
         acks::spawn_ack_sender(shared.clone());
+        asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {

@@ -5,6 +5,7 @@ pub mod grant;
 pub mod link;
 pub mod msg;
 pub mod path;
+pub mod pin;
 pub mod receipt;
 pub mod signed;
 

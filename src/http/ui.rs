@@ -21,6 +21,7 @@ use super::{
         Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
     },
     share, text,
+    waiting_ui::{self, PinView},
 };
 use crate::{
     DEFAULT_PORT,
@@ -31,7 +32,7 @@ use crate::{
         settings::{self, SettingsUpdate},
     },
     proto::link::{address_link, address_text, parse_device_id, parse_target},
-    proto::msg::{AgentInfo, ErrorCode},
+    proto::msg::AgentInfo,
     store::{ALL, ActivityFilter, Agent, Contact, ContactState, LinkedVia, Message},
 };
 
@@ -53,6 +54,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts", get(contacts))
         .route("/contacts/{id}", get(contact))
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
+        .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
         .route("/contacts/{id}/{action}", post(contact_action))
         .route("/agents", get(agents))
         .route("/agents/add", post(add_agent))
@@ -61,6 +63,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
         .route("/approvals/{seq}/{decision}", post(approval_action))
+        .route("/waiting/{kind}/{key}/{decision}", post(waiting_ui::waiting_action))
         .route("/receipts/{id}", get(files_ui::receipt_page))
         .route("/receipts/{id}/export", get(files_ui::receipt_export))
         .route("/static/app.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
@@ -74,7 +77,7 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
 
 // ---------- rendering ----------
 
-pub(super) fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
+pub(crate) fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
     let result = page.and_then(|p| Ok((read_status(shared)?, p)));
     match result {
         Ok((status, page)) => Html(layout(&status, shared.token(), &page)).into_response(),
@@ -94,13 +97,13 @@ pub(super) fn stale() -> Response {
         .into_response()
 }
 
-pub(super) fn date(timestamp: &str) -> String {
+pub(crate) fn date(timestamp: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
         .unwrap_or_default()
 }
 
-fn ago(timestamp: &str) -> String {
+pub(super) fn ago(timestamp: &str) -> String {
     let secs = chrono::DateTime::parse_from_rfc3339(timestamp)
         .map(|t| chrono::Utc::now().signed_duration_since(t).num_seconds().max(0))
         .unwrap_or(0);
@@ -181,8 +184,20 @@ struct HomeView {
     invite: Option<Invite>,
     link: Option<LinkFeedback>,
     invite_only_saved: bool,
-    /// The answer to Allow once or Decline.
+    /// The answer to a decision in "Waiting for you".
     approval: Option<(String, bool)>,
+    /// The device whose invite needs a PIN: the field shows under the link answer.
+    pin_for: Option<String>,
+}
+
+/// Home with an answer in "Waiting for you".
+pub(super) fn home_with_notice(shared: &Shared, notice: (String, bool)) -> anyhow::Result<Page> {
+    home_page(shared, HomeView { approval: Some(notice), ..Default::default() })
+}
+
+/// Home with an answer under "Got a link?", and the PIN field for `pin_for`.
+pub(super) fn home_with_link(shared: &Shared, answer: LinkFeedback, pin_for: Option<String>) -> anyhow::Result<Page> {
+    home_page(shared, HomeView { link: Some(answer), pin_for, ..Default::default() })
 }
 
 async fn home(State(shared): State<Arc<Shared>>) -> Response {
@@ -216,14 +231,32 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
             ));
         }
     }
+    // Invites with a PIN that failed three times, or that a device without the PIN check
+    // tried, in the last day.
+    let day_ago = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    for n in shared.store.invite_notices_since(&day_ago)? {
+        let sentence = match &n.outdated_name {
+            Some(name) => text::needs_update(name),
+            None => text::PIN_FAILED_THREE_TIMES.to_owned(),
+        };
+        linked_news.push_str(&feedback(&sentence, false));
+    }
     // The invite itself only comes with the answer to Create invite. A live reload keeps it
     // (`data-keep`) until the reloaded page names it as used.
     let invite = match &view.invite {
         Some(i) => format!(
-            r#"<div id="invite-lines" data-keep data-invite="{key}">{link}{line}<p class="hint">{valid}<br>{send}</p></div>"#,
+            r#"<div id="invite-lines" data-keep data-invite="{key}">{link}{line}{pin}<p class="hint">{valid}<br>{send}</p></div>"#,
             key = esc(&i.key),
             link = copy_line(text::INVITE_LINK_LABEL, &i.url),
             line = copy_line(text::INVITE_TEXT_LABEL, &i.text),
+            pin = i
+                .pin
+                .as_deref()
+                .map(|p| format!(
+                    r#"<p class="pin" role="status"><strong>{}</strong></p>"#,
+                    esc(&text::invite_pin(&crate::proto::pin::spaced(p)))
+                ))
+                .unwrap_or_default(),
             valid = esc(text::INVITE_VALID),
             send = esc(text::INVITE_SEND),
         ),
@@ -249,9 +282,19 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
                     )
                 })
                 .unwrap_or_default();
-            format!("{}{next}", feedback(message, *ok))
+            let field = view.pin_for.as_deref().map(|id| waiting_ui::pin_form(token, id, "home")).unwrap_or_default();
+            format!("{}{field}{next}", feedback(message, *ok))
         }
-        None => String::new(),
+        // A knock whose invite waits for the PIN, also after a reload.
+        None => shared
+            .store
+            .contacts()?
+            .iter()
+            .filter(|c| c.state == ContactState::PendingOut && shared.pins.needed(&c.device_id))
+            .map(|c| {
+                format!("{}{}", feedback(text::PIN_NEEDED, true), waiting_ui::pin_form(token, &c.device_id, "home"))
+            })
+            .collect(),
     };
     let invite_only = settings::read(shared)?.invite_only;
     let saved = if view.invite_only_saved { feedback(text::SAVED, true) } else { String::new() };
@@ -263,6 +306,11 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
 
     let waiting = waiting_card(shared, view.approval.as_ref())?;
 
+    let create_buttons = format!(
+        r#"<div class="actions">{}{}</div>"#,
+        button_form("/invite", token, text::INVITE_CREATE, "", &[]),
+        button_form("/invite", token, text::INVITE_CREATE_PIN, "secondary", &[("pin", "1")])
+    );
     Ok(Page {
         nav: Nav::Home,
         kind: "home",
@@ -291,7 +339,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
 {no_contacts}"#,
             invite_title = esc(text::INVITE_TITLE),
             invite_lead = esc(text::INVITE_LEAD),
-            create = button_form("/invite", token, text::INVITE_CREATE, "", &[]),
+            create = create_buttons,
             link_title = esc(text::LINK_TITLE),
             link_form = paste_form(token),
             address_title = esc(text::ADDRESS_TITLE),
@@ -313,38 +361,8 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
     })
 }
 
-/// The card "Waiting for you": one row per approval, oldest first, each decided with one
-/// click. Shown only when something waits, or to answer a decision.
 fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> anyhow::Result<String> {
-    let waiting = crate::daemon::approvals::waiting(shared)?;
-    if waiting.is_empty() && notice.is_none() {
-        return Ok(String::new());
-    }
-    let token = shared.token();
-    let rows: String = waiting
-        .iter()
-        .map(|w| {
-            let seq = w.approval.seq;
-            format!(
-                r#"<li class="row" id="approval-{seq}"><div class="grow">{sentence}<br><span class="muted small">{ago}</span></div><div class="actions">{allow}{decline}</div></li>"#,
-                sentence = esc(&w.sentence()),
-                ago = esc(&ago(&w.approval.created_at)),
-                allow = button_form(&format!("/approvals/{seq}/allow"), token, text::ALLOW_ONCE, "", &[]),
-                decline = button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
-            )
-        })
-        .collect();
-    let list = if rows.is_empty() {
-        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_APPROVALS))
-    } else {
-        format!(r#"<ul class="rows">{rows}</ul>"#)
-    };
-    let notice = notice.map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
-    Ok(format!(
-        r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
-"#,
-        title = esc(text::WAITING_FOR_YOU),
-    ))
+    waiting_ui::waiting_card(shared, notice)
 }
 
 /// Allow once or Decline, from the card on Home.
@@ -388,7 +406,8 @@ async fn invite(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response 
     if !token_ok(&shared, &f) {
         return stale();
     }
-    let page = linking::create_invite(&shared)
+    let with_pin = f.get("pin").map(String::as_str) == Some("1");
+    let page = linking::create_invite(&shared, with_pin)
         .and_then(|invite| home_page(&shared, HomeView { invite: Some(invite), ..Default::default() }));
     render(&shared, page)
 }
@@ -397,8 +416,13 @@ async fn link(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
     if !token_ok(&shared, &f) {
         return stale();
     }
-    let answer = link_sentence(&shared, f.get("target").map(String::as_str).unwrap_or("")).await;
-    render(&shared, home_page(&shared, HomeView { link: Some(answer), ..Default::default() }))
+    let target = f.get("target").map(String::as_str).unwrap_or("");
+    let answer = link_sentence(&shared, target).await;
+    // An invite that needs a PIN: the field shows under the answer.
+    let pin_for = parse_target(target)
+        .map(|t| t.device.to_string())
+        .filter(|id| answer.0 == text::PIN_NEEDED && shared.pins.needed(id));
+    render(&shared, home_page(&shared, HomeView { link: Some(answer), pin_for, ..Default::default() }))
 }
 
 /// The sentence for a link attempt: one of the four from the spec, or why it could not start.
@@ -415,6 +439,7 @@ async fn link_sentence(shared: &Arc<Shared>, target: &str) -> LinkFeedback {
                 LinkOutcome::Knocked => (text::KNOCKED.into(), true, None),
                 LinkOutcome::InviteRefused => (text::INVITE_REFUSED.into(), false, None),
                 LinkOutcome::Declined => (text::DECLINED.into(), false, None),
+                LinkOutcome::PinNeeded => (text::PIN_NEEDED.into(), true, None),
             }
         }
         Err(LinkError::Internal(e)) => {
@@ -573,8 +598,13 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
         .filter(|c| c.state == ContactState::PendingOut)
         .map(|c| {
             format!(
-                r#"<li class="row"><div class="grow">{sentence}</div><div class="actions">{cancel}</div></li>"#,
+                r#"<li class="row"><div class="grow">{sentence}{pin}</div><div class="actions">{cancel}</div></li>"#,
                 sentence = esc(&text::you_knocked_at(&c.display_name(), &ago(&c.created_at))),
+                pin = if shared.pins.needed(&c.device_id) {
+                    format!(r#"<br><a href="/contacts/{}">{}</a>"#, esc(&c.device_id), esc(text::PIN_NEEDED))
+                } else {
+                    String::new()
+                },
                 cancel =
                     button_form(&format!("/contacts/{}/cancel", c.device_id), token, text::CANCEL, "secondary", &[]),
             )
@@ -587,10 +617,18 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
         let via = text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at));
         let sees = capitalized(&text::sees_agents(shared.store.agents_visible_to(&c.device_id)?));
         linked.push_str(&format!(
-            r#"<li class="row"><a class="rowlink" href="/contacts/{id}">{avatar}<span class="rowtext"><strong>{name}</strong> <span class="muted">{label}</span><br><span class="muted">{via}. {sees}</span></span></a></li>"#,
+            r#"<li class="row"><a class="rowlink" href="/contacts/{id}">{avatar}<span class="rowtext"><strong>{name}</strong>{mark} <span class="muted">{label}</span><br><span class="muted">{via}. {sees}</span></span></a></li>"#,
             id = esc(&c.device_id),
             avatar = avatar(&c.display_name(), ""),
             name = esc(&c.display_name()),
+            mark = if c.verified {
+                format!(
+                    r#" <span class="check-mark" title="{v}"><span aria-hidden="true">✓</span><span class="visually-hidden">{v}</span></span>"#,
+                    v = esc(text::VERIFIED_MARK)
+                )
+            } else {
+                String::new()
+            },
             label = esc(label),
             via = esc(&via),
             sees = esc(&sees),
@@ -649,9 +687,23 @@ pub(super) struct ContactView {
     remote: Option<Result<Vec<AgentInfo>, String>>,
     /// The type switch that was just saved.
     saved_type: Option<String>,
+    /// The PIN section's answer.
+    pub(super) pin: Option<PinView>,
+    /// The hold switch was just saved.
+    pub(super) hold_saved: bool,
 }
 
 impl ContactView {
+    /// The contact page with the PIN section's answer.
+    pub(super) fn pin(pin: PinView) -> Self {
+        ContactView { pin: Some(pin), ..Default::default() }
+    }
+
+    /// The contact page after the hold switch was saved.
+    pub(super) fn hold_saved() -> Self {
+        ContactView { hold_saved: true, ..Default::default() }
+    }
+
     /// The contact page with an answer in "Folders you share".
     pub(super) fn shares(answer: (String, bool)) -> Self {
         ContactView { shares: Some(answer), ..Default::default() }
@@ -725,8 +777,10 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             + &share::given_section(shared, &c, view.shares.as_ref(), view.ask_end.as_deref())?
             + &share::received_section(shared, &c, view.pulled)?
             + &files_ui::files_section(shared, &c, view.saved_type.as_deref())?
+            + &waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
+            + &waiting_ui::hold_section(shared, &c, view.hold_saved)?
     } else {
-        String::new()
+        waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
     };
     let block_button = if c.state == ContactState::Blocked {
         String::new()
@@ -885,6 +939,9 @@ async fn handle_contact_action(
     };
     let name = c.display_name();
     let notice = |s: Section, m: String, ok: bool| ContactsView { notice: Some((s, m, ok)), ..Default::default() };
+    if let Some(page) = waiting_ui::contact_pin_action(shared, &c, action, f).await? {
+        return Ok(page);
+    }
 
     Ok(match action {
         "open" => {
@@ -1302,7 +1359,7 @@ fn activity_url(filter: &ActivityFilter, show: Show, page: u32) -> String {
     if parts.is_empty() { "/activity".into() } else { format!("/activity?{}", parts.join("&")) }
 }
 
-fn url_encode(s: &str) -> String {
+pub(super) fn url_encode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
@@ -1338,6 +1395,8 @@ impl MessageWords {
     fn sentence(&self, m: &Message) -> String {
         if m.direction.is_in() {
             text::received_sentence(&m.to_agent, &self.remote(m))
+        } else if m.state == "held" {
+            text::held_message(&m.from_agent, &self.remote(m))
         } else {
             text::sent_sentence(&m.from_agent, &self.remote(m))
         }
@@ -1353,14 +1412,13 @@ impl MessageWords {
             });
         }
         Ok(match m.state.as_str() {
+            "held" => (text::WAITING_FOR_YOUR_OK.into(), "waiting", None),
             "queued" => (text::waiting_offline(&self.name(&m.contact)), "waiting", None),
             "done" => (text::DELIVERED.into(), "done", None),
             "expired" => (text::GAVE_UP.into(), "bad", None),
             _ => {
-                let code: ErrorCode =
-                    serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
-                        .unwrap_or(ErrorCode::Unknown);
-                (text::NOT_DELIVERED.into(), "bad", Some(text::reason(code, &self.name(&m.contact))))
+                let code = m.error.clone().unwrap_or_default();
+                (text::NOT_DELIVERED.into(), "bad", Some(text::message_reason(&code, &self.name(&m.contact))))
             }
         })
     }

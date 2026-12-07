@@ -165,7 +165,12 @@ pub(super) fn received_section(shared: &Shared, c: &Contact, pulled: Option<Pull
         })
         .collect();
     let list_html = if list.is_empty() {
-        format!(r#"<p class="hint">{}</p>"#, esc(&text::shared_by_none(&name)))
+        format!(
+            r#"<p class="hint">{}</p><p><a class="button secondary" href="/contacts/{}/ask">{}</a></p>"#,
+            esc(&text::shared_by_none(&name)),
+            esc(&c.device_id),
+            esc(text::ASK_FOR_FOLDER),
+        )
     } else {
         format!(r#"<ul class="rows">{rows}</ul>"#)
     };
@@ -213,6 +218,8 @@ struct ShareForm {
     picking: Picking,
     /// The contact's agents, once asked. `None` when they could not be asked.
     peer_agents: Option<Vec<String>>,
+    /// "Ask Anna for a folder in return".
+    ask_in_return: bool,
 }
 
 /// What a render shows besides the fields.
@@ -286,6 +293,7 @@ impl ShareForm {
             browse: None,
             picking: Picking::Folder,
             peer_agents: None,
+            ask_in_return: false,
         };
         if let Some(g) = grant {
             f.exceptions = g.exceptions.clone().unwrap_or_default();
@@ -348,6 +356,7 @@ impl ShareForm {
             browse: Some(get("browse")).filter(|b| !b.is_empty()),
             picking: if get("picking") == "exception" { Picking::Exception } else { Picking::Folder },
             peer_agents,
+            ask_in_return: f.contains_key("ask_in_return"),
         };
         if let Some(g) = grant {
             form.fill_from(&g);
@@ -385,6 +394,9 @@ impl ShareForm {
 #[derive(Debug, Deserialize)]
 pub(super) struct ShareQuery {
     grant: Option<String>,
+    /// From an incoming ask: the own agent asked, and the contact's agent that asked.
+    agent: Option<String>,
+    to: Option<String>,
 }
 
 /// The contact for the share page, if it is linked.
@@ -412,6 +424,15 @@ pub(super) async fn share_get(
             && let Some(first) = form.peer_agents.as_ref().and_then(|l| l.first())
         {
             form.to = first.clone();
+        }
+        // "Share a folder" on an incoming ask: through the agent asked, for the one that asked.
+        if form.grant.is_none() {
+            if let Some(a) = q.agent.filter(|a| shared.store.agents().is_ok_and(|l| l.iter().any(|x| &x.name == a))) {
+                form.agent = a;
+            }
+            if let Some(t) = q.to.filter(|t| valid_agent_name(t)) {
+                form.to = t;
+            }
         }
         share_page(&shared, &c, &form, Notes::default()).await
     }
@@ -525,6 +546,7 @@ fn submit(shared: &Arc<Shared>, c: &Contact, form: &ShareForm, notes: &mut Notes
                 folder: form.folder.clone(),
                 exceptions: form.exceptions.clone(),
                 until,
+                ask_in_return: form.ask_in_return,
             },
         )?
         .map(|_| (text::shared_folder(&name), true)),
@@ -791,6 +813,34 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         }
     };
 
+    // Verification, and the ask in return. Not when changing a share.
+    let verified_line = if c.verified || change.is_some() {
+        String::new()
+    } else if shared.store.flag(crate::store::keys::VERIFIED_ONLY)? {
+        format!(
+            r##"<p class="hint warn">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            esc(&text::verify_first(&name)),
+            esc(&c.device_id),
+            esc(text::VERIFY_WITH_PIN),
+        )
+    } else {
+        format!(
+            r##"<p class="hint">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            esc(&text::not_verified_yet(&name)),
+            esc(&c.device_id),
+            esc(text::VERIFY_WITH_PIN),
+        )
+    };
+    let in_return = if change.is_some() {
+        String::new()
+    } else {
+        format!(
+            r#"<label class="check"><input type="checkbox" name="ask_in_return" value="1"{checked}> {label}</label>"#,
+            checked = if form.ask_in_return { " checked" } else { "" },
+            label = esc(&text::ask_in_return(&name)),
+        )
+    };
+
     let state = [
         hidden("grant", change.map(|g| g.id.as_str()).unwrap_or_default()),
         hidden("label_auto", if form.label_auto { "1" } else { "0" }),
@@ -808,7 +858,9 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
 {who_part}
 {until}
 {exceptions}
+{in_return}
 {summary}
+{verified_line}
 {general}
 <div class="actions"><button type="submit" name="op" value="share">{submit}</button> <a class="button secondary" href="/contacts/{id}">{cancel}</a></div>"#,
         update = esc(text::SAVE),

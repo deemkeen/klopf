@@ -204,6 +204,12 @@ pub async fn list(shared: &Shared, body: &ListBody) -> anyhow::Result<Result<Lis
         Ok(Err(DocError::BadPath)) => {
             fail(StatusCode::BAD_REQUEST, StartError::BadPath.to_string(), StartError::BadPath.code())
         }
+        Ok(Err(DocError::NotListed)) => {
+            fail(StatusCode::FORBIDDEN, text::NOT_LISTED.into(), Some(fetches::codes::NOT_LISTED))
+        }
+        Ok(Err(DocError::AgentHidden)) => {
+            fail(StatusCode::FORBIDDEN, text::AGENT_HIDDEN.into(), Some(fetches::codes::AGENT_HIDDEN))
+        }
         Ok(Err(DocError::NeedsUpdate)) => {
             fail(StatusCode::BAD_GATEWAY, text::needs_update(&name), Some(fetches::codes::NEEDS_UPDATE))
         }
@@ -310,21 +316,66 @@ pub async fn post_fetch(State(shared): State<Arc<Shared>>, Json(body): Json<Fetc
     }
 }
 
-/// The state of an outgoing message or a fetch.
+/// The state of an outgoing message, a fetch or an ask.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RequestView {
     Message(OutgoingView),
     Fetch(FetchView),
+    Ask(OutgoingAskView),
 }
 
-/// Shared by the API and MCP: an outgoing message or a fetch by its `id`.
+/// An ask for a folder that an own agent sent. The asker learns nothing about the decision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingAskView {
+    pub id: String,
+    pub state: String,
+    pub from: String,
+    /// `contact/agent`.
+    pub to: String,
+    pub created_at: String,
+    pub deadline: Option<String>,
+    pub error: Option<String>,
+    pub reason: Option<String>,
+}
+
+pub fn outgoing_ask_view(shared: &Shared, a: &crate::store::Ask) -> anyhow::Result<OutgoingAskView> {
+    let contacts = shared.store.contacts()?;
+    let name = contacts
+        .iter()
+        .find(|c| c.device_id == a.contact)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| crate::http::html::short(&a.contact).to_owned());
+    let reason = match a.state.as_str() {
+        "rejected" if a.error.as_deref() == Some("busy") => Some(text::ask_busy(&name)),
+        "rejected" => Some(text::message_reason(a.error.as_deref().unwrap_or_default(), &name)),
+        "queued" => Some(text::waiting_offline(&name)),
+        "expired" => Some(text::GAVE_UP.into()),
+        _ => None,
+    };
+    Ok(OutgoingAskView {
+        id: a.id.clone(),
+        state: a.state.clone(),
+        from: a.own_agent.clone(),
+        to: format!("{}/{}", contact_handle(&contacts, &a.contact), a.peer_agent),
+        created_at: a.created_at.clone(),
+        deadline: a.deadline.clone(),
+        error: a.error.clone(),
+        reason,
+    })
+}
+
+/// Shared by the API and MCP: an outgoing message, a fetch or an ask by its `id`.
 pub fn request_view(shared: &Shared, id: &str) -> anyhow::Result<Option<RequestView>> {
     if let Some(m) = shared.store.outgoing(id)? {
         return Ok(Some(RequestView::Message(outgoing_view(shared, &m)?)));
     }
-    match shared.store.fetch_by_id(id)? {
-        Some(f) => Ok(Some(RequestView::Fetch(fetch_view(shared, &f)?))),
+    if let Some(f) = shared.store.fetch_by_id(id)? {
+        return Ok(Some(RequestView::Fetch(fetch_view(shared, &f)?)));
+    }
+    match shared.store.outgoing_ask(id)? {
+        Some(a) => Ok(Some(RequestView::Ask(outgoing_ask_view(shared, &a)?))),
         None => Ok(None),
     }
 }

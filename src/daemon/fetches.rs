@@ -59,6 +59,10 @@ pub mod codes {
     pub const BAD_PATH: &str = "bad_path";
     /// The contact's Klopf does not list the feature `grants`.
     pub const NEEDS_UPDATE: &str = "needs_update";
+    /// The hold switch is on and the contact has not listed this path.
+    pub const NOT_LISTED: &str = "not_listed";
+    /// The hold switch is on and the agent is not visible to the contact.
+    pub const AGENT_HIDDEN: &str = "agent_hidden";
 }
 
 /// 5, 10, 20 seconds and so on, capped at 5 minutes.
@@ -342,6 +346,8 @@ async fn run(shared: &Arc<Shared>, f: &Fetch) -> Result<Outcome> {
         Err(DocError::NeedsUpdate) => rejected(codes::NEEDS_UPDATE),
         Err(DocError::TooLarge) => rejected(ErrorCode::TooLarge.as_str()),
         Err(DocError::Quota) => rejected(codes::QUOTA),
+        Err(DocError::NotListed) => rejected(codes::NOT_LISTED),
+        Err(DocError::AgentHidden) => rejected(codes::AGENT_HIDDEN),
         Err(DocError::Corrupt(why)) => {
             tracing::warn!(peer = %device.fmt_short(), seq = f.seq, "fetched file refused: {why}");
             rejected(codes::CORRUPT)

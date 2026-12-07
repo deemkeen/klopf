@@ -242,6 +242,23 @@ pub fn fetch_reason(code: &str, name: &str) -> String {
         "discarded" => "You discarded it.".into(),
         "bad_path" => "The path breaks the path rules.".into(),
         "needs_update" => needs_update(name),
+        "not_listed" => NOT_LISTED.into(),
+        "agent_hidden" => AGENT_HIDDEN.into(),
+        other => {
+            let code: crate::proto::msg::ErrorCode =
+                serde_json::from_value(serde_json::Value::from(other)).unwrap_or(crate::proto::msg::ErrorCode::Unknown);
+            reason(code, name)
+        }
+    }
+}
+
+/// Why a message or an ask was rejected. `code` is a wire code or a local one (`discarded`,
+/// `needs_update`). Never text from the other device.
+pub fn message_reason(code: &str, name: &str) -> String {
+    match code {
+        "discarded" => "You discarded it.".into(),
+        "needs_update" => needs_update(name),
+        "agent_hidden" => AGENT_HIDDEN.into(),
         other => {
             let code: crate::proto::msg::ErrorCode =
                 serde_json::from_value(serde_json::Value::from(other)).unwrap_or(crate::proto::msg::ErrorCode::Unknown);
@@ -340,7 +357,7 @@ pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
 pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
 pub const BAD_TYPES: &str = "Use documents, images and code as the types.";
-pub const NO_SUCH_REQUEST: &str = "There is no outgoing message or fetch with that ID.";
+pub const NO_SUCH_REQUEST: &str = "There is no outgoing message, fetch or ask with that ID.";
 pub const FIELD_FROM: &str = "From";
 pub const FIELD_TO: &str = "To";
 pub const FIELD_SENT: &str = "Sent";
@@ -603,6 +620,125 @@ pub const RECEIPT_VERIFIED: &str = "The receipt is signed by the serving device.
 pub const ACK_VERIFIED: &str = "The receiving device confirmed it.";
 pub const ACK_MISSING: &str = "The receipt verifies, but the receiving device has not confirmed it.";
 pub const BAD_RECEIPT_DIRECTION: &str = "Use issued or received as the direction.";
+
+// ---------- asking, holding, PIN (M12) ----------
+
+// The PIN.
+pub const INVITE_CREATE_PIN: &str = "Create invite with PIN";
+/// "PIN: 482 913. Tell it by phone. Do not send it in the same chat."
+pub fn invite_pin(spaced: &str) -> String {
+    format!("PIN: {spaced}. Tell it by phone. Do not send it in the same chat.")
+}
+/// The PIN for a contact. Not in the spec, which has the invite's sentence only: there is no
+/// chat to warn about here.
+pub fn contact_pin(spaced: &str) -> String {
+    format!("PIN: {spaced}. Tell it by phone.")
+}
+pub const PIN_NEEDED: &str = "This invite needs a PIN.";
+pub fn pin_wrong(left: u32) -> String {
+    match left {
+        1 => "That PIN is not right. 1 try left.".into(),
+        n => format!("That PIN is not right. {n} tries left."),
+    }
+}
+pub const INVITE_ENDED: &str = "This invite has ended. Ask for a new one.";
+pub const PIN_FAILED_THREE_TIMES: &str =
+    "Someone tried a wrong PIN three times. Create a new invite and hand it over another way.";
+/// "Verified with a PIN on 7 December 2026".
+pub fn verified_on(date: &str) -> String {
+    format!("Verified with a PIN on {date}")
+}
+pub const NOT_VERIFIED: &str = "Not verified";
+pub const VERIFY_WITH_PIN: &str = "Verify with a PIN";
+pub const ENTER_PIN: &str = "Enter a PIN";
+pub const PIN_LABEL: &str = "PIN";
+pub const CHECK_PIN: &str = "Check";
+pub const VERIFIED_MARK: &str = "Verified";
+pub const TYPE_SIX_DIGITS: &str = "Type the six digits.";
+/// Not in the spec: the other side has no open PIN for us, or it ended.
+pub fn no_open_pin(name: &str) -> String {
+    format!("{name} has no open PIN for you. Ask {name} to click Verify with a PIN.")
+}
+/// Not in the spec: a contact's PIN failed three times.
+pub fn pin_ended(name: &str) -> String {
+    format!("That PIN is not right, and it has ended. Ask {name} for a new one.")
+}
+pub fn verified_with(name: &str) -> String {
+    format!("{name} is verified.")
+}
+pub fn not_verified_yet(name: &str) -> String {
+    format!("You have not verified {name} yet.")
+}
+pub fn verify_first(name: &str) -> String {
+    format!("Verify {name} first.")
+}
+
+// Asking for a folder.
+/// "Anna's agent tax asks books for a folder."
+pub fn incoming_ask(name: &str, peer_agent: &str, own_agent: &str) -> String {
+    format!("{name}'s agent {peer_agent} asks {own_agent} for a folder.")
+}
+pub const DISMISS: &str = "Dismiss";
+pub const ASK_FOR_FOLDER: &str = "Ask for a folder";
+pub fn ask_in_return(name: &str) -> String {
+    format!("Ask {name} for a folder in return")
+}
+pub fn ask_title(name: &str) -> String {
+    format!("Ask {name} for a folder")
+}
+pub const NOTE: &str = "Note";
+pub const ASK: &str = "Ask";
+pub const ASK_SENT: &str = "Asked. The other person decides.";
+pub const ASK_DISMISSED: &str = "Dismissed.";
+pub const NO_SUCH_ASK: &str = "There is no open ask with that number.";
+pub const BAD_ASK_DIRECTION: &str = "Use in or out as the direction.";
+/// Not in the spec: an ask refused with `busy` by check 3, an open ask between the two agents
+/// or five from this contact.
+pub fn ask_busy(name: &str) -> String {
+    format!("{name} has an open ask from you already. Klopf sends no second one.")
+}
+pub const NOTE_TOO_LONG: &str = "The note is too long. Use at most 280 bytes.";
+
+// Holding outgoing messages.
+pub fn hold_switch(name: &str) -> String {
+    format!("Ask me before anything is sent to {name}")
+}
+pub const HOLD_LINE: &str = "Messages from your agents wait until you click Send.";
+/// "books wants to send a message to anna/tax"
+pub fn held_message(own_agent: &str, to: &str) -> String {
+    format!("{own_agent} wants to send a message to {to}")
+}
+/// "books wants to ask anna/tax for a folder"
+pub fn held_ask(own_agent: &str, to: &str) -> String {
+    format!("{own_agent} wants to ask {to} for a folder")
+}
+pub const SEND: &str = "Send";
+pub const DISCARD: &str = "Discard";
+pub const WAITING_FOR_YOUR_OK: &str = "Waiting for your OK";
+pub const RELEASED: &str = "Sent.";
+pub const DISCARDED: &str = "You discarded it.";
+/// Not in the spec: `klopf held` with nothing held.
+pub const NOTHING_HELD: &str = "Nothing waits for your OK.";
+pub const NO_SUCH_HELD: &str = "There is no held item with that number.";
+pub const NOT_LISTED: &str =
+    "The contact has not listed this path. With the hold switch on, an agent can only use names the contact listed.";
+pub const AGENT_HIDDEN: &str = "This agent is hidden from this contact. Your user can show it on the Agents page.";
+
+// The reminder before an end date.
+/// "The folder receipts for Anna ends in 3 days."
+pub fn share_ends_in(label: &str, name: &str, days: i64) -> String {
+    match days {
+        d if d <= 0 => format!("The folder {label} for {name} ends today."),
+        1 => format!("The folder {label} for {name} ends in 1 day."),
+        d => format!("The folder {label} for {name} ends in {d} days."),
+    }
+}
+pub const EXTEND_30: &str = "Extend by 30 days";
+pub const LET_IT_END: &str = "Let it end";
+pub fn extended_until(date: &str) -> String {
+    format!("Extended until {date}.")
+}
+pub const LETTING_IT_END: &str = "It ends as planned.";
 
 #[cfg(test)]
 mod tests {

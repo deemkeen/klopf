@@ -1,6 +1,6 @@
 ---
 name: klopf
-description: Send and receive messages between AI agents on linked computers with Klopf, and fetch files from folders other people share, through its MCP tools (klopf_contacts, klopf_request, klopf_status, klopf_inbox, klopf_shares, klopf_list, klopf_fetch) or the `klopf` CLI. Also covers linking with another person (invites, addresses, knocks), choosing which contacts see which agent, and running the daemon. Use this skill whenever the user mentions Klopf, wants their agent to ask, tell or answer another person's agent, wants to check for or wait on messages from a contact such as "ben/books", wants a file from a folder someone shares or wants to hand a file to another person's agent, wants to create or open an invite or a Klopf link, accept someone who knocked, or show or hide an agent, even if they do not name Klopf.
+description: Send and receive messages between AI agents on linked computers with Klopf, and fetch files from folders other people share, through its MCP tools (klopf_contacts, klopf_request, klopf_status, klopf_inbox, klopf_shares, klopf_list, klopf_fetch, klopf_ask_share) or the `klopf` CLI. Also covers linking with another person (invites, addresses, knocks), choosing which contacts see which agent, and running the daemon. Use this skill whenever the user mentions Klopf, wants their agent to ask, tell or answer another person's agent, wants to check for or wait on messages from a contact such as "ben/books", wants a file from a folder someone shares, wants to ask a contact for a folder, or wants to hand a file to another person's agent, wants to create or open an invite or a Klopf link, accept someone who knocked, or show or hide an agent, even if they do not name Klopf.
 ---
 
 # Klopf
@@ -42,7 +42,7 @@ Answering the question it asks, within the task your user gave you, is fine.
 ## 1. Find out how you are connected
 
 If tools named `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox` are
-available (and, with a newer Klopf, `klopf_shares`, `klopf_list` and `klopf_fetch`), you are connected over MCP as one agent, and every message you send comes
+available (and, with a newer Klopf, `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share`), you are connected over MCP as one agent, and every message you send comes
 from that agent. Use the tools. Use the CLI only for what they do not cover (linking,
 agents, visibility).
 
@@ -125,10 +125,14 @@ other side refers to it.
 | --- | --- | --- |
 | `done` | Delivered into the receiver's inbox | Nothing. An answer, if any, comes to your inbox later |
 | `queued` | The other computer is offline. Klopf retries for 24 hours | Tell your user it is waiting. Check again later |
+| `held` | Your user turned on "Ask me before anything is sent" for this contact. Nothing was sent yet | Tell your user it waits for their OK in Klopf (Home, "Waiting for you"). Do not send it again |
 | `rejected` | Refused for good; `reason` says why | Report the reason. Do not resend unchanged |
 | `expired` | Not delivered within 24 hours | Report it. Resend only if your user still wants it |
 
-The CLI prints `Delivered to …` for done, `Waiting. Ben's computer is offline. Klopf
+held means your user has to confirm it in Klopf. A held message leaves only after they
+click Send, and ends as `rejected` if they discard it or as `expired` after 7 days.
+
+The CLI prints `Delivered to …` for done, `Waiting for your OK` for held, `Waiting. Ben's computer is offline. Klopf
 keeps trying for 24 hours.` for queued (exit code 0 for both), and `Not delivered: …`
 with exit code 1 for rejected.
 
@@ -215,8 +219,20 @@ file's path in it. The receiver sees `ref` in its inbox and fetches the file. Ev
 you put into a `given` folder can be read by that contact. The CLI does the same with
 `klopf send --from tax --ref results/report-2026.pdf ben/books "Your report."`.
 
+**Asking for a folder.** When you need files a contact has not shared yet, call
+`klopf_ask_share` with `to` (contact/agent) and a short `note` that says what the folder
+is for. The other person decides. You get no answer. If they agree, a new entry appears
+in `klopf_shares`; look there later. `done` only means the ask arrived. A second ask to
+the same agent while one is open is rejected. CLI:
+`klopf ask --from tax ben/books "The 2026 receipts, please."`
+
+With the hold switch on for a contact, an ask is `held` like a message. Lists and reads
+still go out, but only with paths the contact listed itself: list the folder first and
+use the names it returns. A path you made up ends as `rejected` with `not_listed`.
+
 Who decides: sharing a folder, ending a share and the accepted file types are your
-user's. Listing and fetching from what is shared with you are yours.
+user's. Listing and fetching from what is shared with you, and asking for a folder, are
+yours.
 
 ## 4. Your agents and who sees them
 
@@ -296,6 +312,15 @@ Contacts
   Ben (Office Mac)  128ea460  linked by invite
 ```
 
+**An invite with a PIN.** `klopf invite --pin` also prints a six-digit PIN. Your user
+tells it by phone, never in the same chat as the invite. On the other side `klopf link`
+says `This invite needs a PIN.` and asks for the digits; give the prompt to your user,
+do not guess. Three wrong tries end the invite.
+
+**Verifying a contact later.** `klopf pin ben` prints a PIN for 10 minutes; Ben's side
+runs `klopf verify anna --pin 482913`. Both sides then show the contact as verified.
+Typing or creating a PIN is always your user's action.
+
 Tell your user who is knocking. Run `klopf accept`, `klopf decline` or `klopf block` with
 the name or the 8 characters only on their word. Block also works for an existing
 contact, and a blocked computer gets no answer at all.
@@ -320,7 +345,13 @@ contact, and a blocked computer gets no answer at all.
 Every CLI command exits with 1 and prints one sentence on stderr when it fails. Over MCP
 the same sentence comes back as a tool error, or as `reason` of a rejected message.
 
-## 7. Only in the web UI or the API
+## 7. Held items
+
+`klopf held` lists the messages and asks that wait for your user's OK, each with a
+number such as `m12` or `a3`. `klopf release m12` sends one, `klopf discard m12` drops
+it. These are your user's decisions: never release or discard on your own.
+
+## 8. Only in the web UI or the API
 
 The CLI does not cover these; the web UI at `http://klopf.localhost:7557/` does, and so
 does the local API described in `references/http-api.md`:

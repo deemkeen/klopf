@@ -215,6 +215,8 @@ pub enum SendError {
     BadPath,
     #[error("There is no such file in the shared folder.")]
     NotShared,
+    #[error("This agent is hidden from this contact. Your user can show it on the Agents page.")]
+    AgentHidden,
 }
 
 impl SendError {
@@ -223,6 +225,7 @@ impl SendError {
         match self {
             SendError::NoShare => Some("no_share"),
             SendError::BadPath => Some("bad_path"),
+            SendError::AgentHidden => Some("agent_hidden"),
             _ => None,
         }
     }
@@ -262,7 +265,7 @@ pub fn send_with_ref(
         return Ok(Err(SendError::BadTarget));
     }
     let contact = match shared.store.find_contact(contact_ref)? {
-        Lookup::Found(c) if c.state == ContactState::Accepted => c,
+        Lookup::Found(c) if c.state == ContactState::Accepted => *c,
         Lookup::Found(_) => return Ok(Err(SendError::NotLinked)),
         Lookup::NotFound => return Ok(Err(SendError::NoSuchContact)),
         Lookup::Ambiguous => return Ok(Err(SendError::Ambiguous)),
@@ -297,6 +300,12 @@ pub fn send_with_ref(
             return Ok(Err(SendError::NotShared));
         }
     }
+    // With the hold switch on, the message waits for the person, and only an agent visible to
+    // the contact may send to it.
+    let held = match super::asks::held_for(shared, &contact, from)? {
+        Ok(h) => h,
+        Err(_) => return Ok(Err(SendError::AgentHidden)),
+    };
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
     let m = shared.store.queue_message_with_ref(
         &new_id(),
@@ -307,11 +316,28 @@ pub fn send_with_ref(
         reply_to,
         file_ref,
         &deadline,
+        held,
     )?;
-    tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, "message queued");
+    tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, held, "message queued");
     shared.bump();
-    shared.outbox_wakeup.notify_one();
+    if !held {
+        shared.outbox_wakeup.notify_one();
+    }
     Ok(Ok(m))
+}
+
+/// Send or Discard for a held message. Send starts its deadline of 24 hours. Returns false if
+/// it is not held.
+pub fn decide_held(shared: &Shared, seq: i64, send: bool) -> Result<bool> {
+    let done = shared.store.decide_held_message(seq, send, &after(DEFAULT_DEADLINE))?;
+    if done {
+        changed(shared);
+        if send {
+            shared.outbox_wakeup.notify_one();
+        }
+        tracing::info!(seq, send, "held message decided");
+    }
+    Ok(done)
 }
 
 /// Waits up to `limit` for a queued message to leave `queued`, so a caller can often answer

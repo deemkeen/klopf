@@ -45,7 +45,41 @@ enum Command {
     /// Show the own device ID and the state of the endpoint.
     Status,
     /// Create an invite and print the link and the text line.
-    Invite,
+    Invite {
+        /// The invite also needs a PIN, told by phone.
+        #[arg(long)]
+        pin: bool,
+    },
+    /// Create a PIN for a linked contact, valid for 10 minutes. Tell it by phone.
+    Pin {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+    /// Check a PIN the contact told you.
+    Verify {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// The six digits.
+        #[arg(long)]
+        pin: String,
+    },
+    /// Ask a contact's agent for a folder.
+    Ask {
+        /// Your agent that asks.
+        #[arg(long)]
+        from: String,
+        /// The contact's agent as contact/agent, for example ben/books.
+        to: String,
+        /// What the folder is for. Several words are joined with spaces.
+        #[arg(num_args = 0.., trailing_var_arg = true)]
+        note: Vec<String>,
+    },
+    /// List the messages and asks that wait for your OK.
+    Held,
+    /// Send one held item. The number comes from `klopf held`, for example m12 or a3.
+    Release { n: String },
+    /// Discard one held item. The number comes from `klopf held`.
+    Discard { n: String },
     /// Link with an invite, or knock at an address.
     Link {
         /// An invite or address, as a link or as a text line.
@@ -258,16 +292,62 @@ async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Daemon => daemon(data_dir.clone(), cli.port).await,
         Command::Status => status(data_dir.clone(), cli.port).await,
-        Command::Invite => {
-            let i = client()?.invite().await?;
+        Command::Invite { pin } => {
+            let c = client()?;
+            let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
             println!("Send one of these to the other person, through any messenger:\n");
             println!("  {}", i.url);
             println!("  {}\n", i.text);
             println!("{}", text::INVITE_VALID);
+            if let Some(pin) = i.pin.as_deref() {
+                println!("\n{}", text::invite_pin(&klopf::proto::pin::spaced(pin)));
+            }
             Ok(())
         }
-        Command::Link { target } => {
-            println!("{}", client()?.link(&target).await?.message);
+        Command::Link { target } => link(&client()?, &target).await,
+        Command::Pin { contact } => {
+            let p = client()?.contact_pin(&contact).await?;
+            println!("{}", text::contact_pin(&klopf::proto::pin::spaced(&p.pin)));
+            Ok(())
+        }
+        Command::Verify { contact, pin } => {
+            let v = client()?.verify(&contact, &pin).await?;
+            println!("{}", v.message);
+            if v.state == "verified" { Ok(()) } else { std::process::exit(1) }
+        }
+        Command::Ask { from, to, note } => {
+            let a = client()?.ask_share(&from, &to, &note.join(" ")).await?;
+            match a.state.as_str() {
+                "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
+                _ => println!("{}", text::ASK_SENT),
+            }
+            println!("ID {}", a.id);
+            Ok(())
+        }
+        Command::Held => {
+            let list = client()?.held().await?;
+            if list.is_empty() {
+                println!("{}", text::NOTHING_HELD);
+            }
+            for h in list {
+                let n = format!("{}{}", if h.kind == "ask" { "a" } else { "m" }, h.seq);
+                println!("{n}  {}", h.sentence);
+                for line in h.text.lines() {
+                    println!("      {line}");
+                }
+            }
+            Ok(())
+        }
+        Command::Release { n } => {
+            let (kind, seq) = held_number(&n)?;
+            client()?.decide_held(kind, seq, true).await?;
+            println!("{}", text::RELEASED);
+            Ok(())
+        }
+        Command::Discard { n } => {
+            let (kind, seq) = held_number(&n)?;
+            client()?.decide_held(kind, seq, false).await?;
+            println!("{}", text::DISCARDED);
             Ok(())
         }
         Command::Contacts => contacts(&client()?).await,
@@ -411,6 +491,40 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
+/// `m12` or `a3` from `klopf held` as the kind and the number.
+fn held_number(n: &str) -> Result<(&'static str, i64)> {
+    let (kind, digits) = match n.split_at_checked(1) {
+        Some(("m", d)) => ("message", d),
+        Some(("a", d)) => ("ask", d),
+        _ => return Err(ClientError::Api(text::NO_SUCH_HELD.into()).into()),
+    };
+    let seq = digits.parse().map_err(|_| ClientError::Api(text::NO_SUCH_HELD.into()))?;
+    Ok((kind, seq))
+}
+
+/// `klopf link`: asks for the digits when the invite needs a PIN.
+async fn link(client: &Client, target: &str) -> Result<()> {
+    let answer = client.link(target).await?;
+    println!("{}", answer.message);
+    if answer.outcome != "pin_needed" {
+        return Ok(());
+    }
+    loop {
+        eprint!("{}: ", text::PIN_LABEL);
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line)? == 0 {
+            std::process::exit(1);
+        }
+        let v = client.verify(&answer.device_id, line.trim()).await?;
+        println!("{}", v.message);
+        match (v.state.as_str(), v.tries_left) {
+            ("verified", _) => return Ok(()),
+            ("pin_wrong", Some(left)) if left > 0 => continue,
+            _ => std::process::exit(1),
+        }
+    }
+}
+
 /// The local date `n` days from today, as the API takes it.
 fn in_days(n: u32) -> String {
     (chrono::Local::now().date_naive() + chrono::Days::new(n as u64)).format("%Y-%m-%d").to_string()
@@ -528,7 +642,7 @@ async fn fetch(client: &Client, body: FetchBody) -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         f = match client.request(&f.id).await? {
             RequestView::Fetch(f) => f,
-            RequestView::Message(_) => return Err(ClientError::Api(text::INTERNAL.into()).into()),
+            RequestView::Message(_) | RequestView::Ask(_) => return Err(ClientError::Api(text::INTERNAL.into()).into()),
         };
     }
     match (f.state.as_str(), f.path) {
@@ -551,6 +665,7 @@ async fn send(
     let m = client.send_message_with_ref(from, to, text, reply_to, file_ref).await?;
     match m.state.as_str() {
         "done" => println!("{} {}.", text::DELIVERED, text::to_whom(&m.to)),
+        "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
         "rejected" => {
             return Err(ClientError::Api(format!("{}: {}", text::NOT_DELIVERED, m.reason.unwrap_or_default())).into());
         }

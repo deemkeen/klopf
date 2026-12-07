@@ -199,10 +199,19 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     let mut names: Vec<&str> =
         tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    // Stage 2 adds klopf_shares, klopf_list and klopf_fetch (SPEC-STAGE2, "MCP tools").
+    // Stage 2 adds klopf_shares, klopf_list, klopf_fetch and klopf_ask_share (SPEC-STAGE2, "MCP tools").
     assert_eq!(
         names,
-        ["klopf_contacts", "klopf_fetch", "klopf_inbox", "klopf_list", "klopf_request", "klopf_shares", "klopf_status"]
+        [
+            "klopf_ask_share",
+            "klopf_contacts",
+            "klopf_fetch",
+            "klopf_inbox",
+            "klopf_list",
+            "klopf_request",
+            "klopf_shares",
+            "klopf_status"
+        ]
     );
     let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();
     let description = inbox_tool["description"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -256,8 +265,23 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     assert_eq!(hidden["reason"], "Ben has no agent with that name that you can see.");
     let err = tax.tool("klopf_request", json!({ "to": "carl/books", "text": "hi" })).await.unwrap_err();
     assert_eq!(err, "There is no contact with that name or ID.");
+    // Asking for a folder, then holding: the agent sees `held` with its sentence.
+    let asked = tax.tool("klopf_ask_share", json!({ "to": "ben/books", "note": "Receipts, please." })).await.unwrap();
+    assert!(asked["state"] == "done" || asked["state"] == "queued", "{asked}");
+    let ask_id = asked["id"].as_str().unwrap().to_owned();
+    let st = tax.tool("klopf_status", json!({ "id": ask_id })).await.unwrap();
+    assert_eq!(st["kind"], "ask");
+    let ben_id = ben.id().to_string();
+    anna.shared().store.set_hold_outgoing(&ben_id, true).unwrap();
+    let held = tax.tool("klopf_request", json!({ "to": "ben/books", "text": "Held?" })).await.unwrap();
+    assert_eq!(held["state"], "held");
+    assert_eq!(held["note"], "Your user has to confirm this in Klopf.");
+    let held_id = held["id"].as_str().unwrap().to_owned();
+    assert_eq!(tax.tool("klopf_status", json!({ "id": held_id })).await.unwrap()["state"], "held");
+    anna.shared().store.set_hold_outgoing(&ben_id, false).unwrap();
+
     let err = tax.tool("klopf_status", json!({ "id": "nope" })).await.unwrap_err();
-    assert_eq!(err, "There is no outgoing message or fetch with that ID.");
+    assert_eq!(err, "There is no outgoing message, fetch or ask with that ID.");
 
     tax.stop().await;
     books.stop().await;

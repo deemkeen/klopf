@@ -34,14 +34,14 @@ impl Store {
         Ok(())
     }
 
-    /// If the invite is known, unused and not expired: marks it used by `device_id` and stores the
+    /// If the invite is known, unused, not expired and needs no PIN: marks it used by `device_id` and stores the
     /// device as an accepted contact, in one transaction. Returns false otherwise.
     pub fn accept_by_invite(&self, secret_hash: &str, device_id: &str, card: &Card, now: &str) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let used = tx.execute(
             "UPDATE invites SET used_at = ?2, used_by = ?3
-             WHERE secret_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
+             WHERE secret_hash = ?1 AND used_at IS NULL AND expires_at > ?2 AND pin IS NULL",
             params![secret_hash, now, device_id],
         )?;
         if used != 1 {

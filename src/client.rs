@@ -41,6 +41,8 @@ pub struct InviteView {
     pub url: String,
     pub text: String,
     pub expires_at: String,
+    #[serde(default)]
+    pub pin: Option<String>,
 }
 
 pub struct Client {
@@ -102,6 +104,48 @@ impl Client {
 
     pub async fn invite(&self) -> Result<InviteView, ClientError> {
         self.post("/invites", &serde_json::json!({})).await
+    }
+
+    /// An invite that needs a PIN: the answer carries `pin`.
+    pub async fn invite_with_pin(&self) -> Result<InviteView, ClientError> {
+        self.post("/invites", &serde_json::json!({ "pin": true })).await
+    }
+
+    /// A PIN for a linked contact, valid for 10 minutes.
+    pub async fn contact_pin(&self, contact: &str) -> Result<crate::http::asks::PinAnswer, ClientError> {
+        self.post(&format!("/contacts/{}/pin", percent_encode(contact)), &serde_json::json!({})).await
+    }
+
+    /// Checks a PIN the contact told the person.
+    pub async fn verify(&self, contact: &str, pin: &str) -> Result<crate::http::asks::VerifyAnswer, ClientError> {
+        self.post(&format!("/contacts/{}/verify", percent_encode(contact)), &serde_json::json!({ "pin": pin })).await
+    }
+
+    /// Asks a contact's agent for a folder.
+    pub async fn ask_share(
+        &self,
+        from: &str,
+        to: &str,
+        note: &str,
+    ) -> Result<crate::http::asks::AskAnswer, ClientError> {
+        self.post("/asks", &serde_json::json!({ "from": from, "to": to, "note": note })).await
+    }
+
+    /// Held messages and asks, oldest first.
+    pub async fn held(&self) -> Result<Vec<crate::http::asks::HeldItem>, ClientError> {
+        self.get("/held").await
+    }
+
+    /// Send or Discard for a held item.
+    pub async fn decide_held(
+        &self,
+        kind: &str,
+        seq: i64,
+        send: bool,
+    ) -> Result<crate::http::asks::HeldDecision, ClientError> {
+        let path = if kind == "ask" { "asks" } else { "messages" };
+        let what = if send { "send" } else { "discard" };
+        self.post(&format!("/{path}/{seq}/{what}"), &serde_json::json!({})).await
     }
 
     pub async fn link(&self, target: &str) -> Result<LinkAnswer, ClientError> {

@@ -2,12 +2,14 @@
 
 mod agents;
 mod approvals;
+mod asks;
 mod contacts;
 mod documents;
 mod fetches;
 mod grants;
 mod invites;
 mod messages;
+mod pins;
 
 use std::{path::Path, sync::Mutex};
 
@@ -16,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
+pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
 pub use documents::{
     ERROR_PREFIX, Event, EventKind, NewEvent, NewReceipt, RECEIPT_PREFIX, Receipt, ReceiptDirection, StoredRead,
@@ -27,6 +30,7 @@ pub use grants::{
 };
 pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
+pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -267,7 +271,29 @@ ALTER TABLE messages ADD COLUMN ref_label TEXT;
 ALTER TABLE messages ADD COLUMN ref_path TEXT;
 "#;
 
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7];
+/// Version 8: what an invite with a PIN needs, and the reminder before a share ends.
+///
+/// - `pin`: the invite's PIN, which lives as long as the invite. `pin_tries`: its wrong tries.
+/// - `reserved_by`, `reserved_until`, `reserved_card`: the device that knocked with the invite
+///   and may run the PIN check for 10 minutes, with the card it sent.
+/// - `failed_at`: the third wrong try ended the invite.
+/// - `outdated_name`, `outdated_at`: a device without the feature `pin` knocked with it.
+/// - `grants.reminder_dismissed`: the end date for which the person clicked "Let it end".
+/// - `asks.error`: why an outgoing ask was rejected, as for messages, for example `discarded`.
+const SCHEMA_V8: &str = r#"
+ALTER TABLE invites ADD COLUMN pin TEXT;
+ALTER TABLE invites ADD COLUMN pin_tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invites ADD COLUMN reserved_by TEXT;
+ALTER TABLE invites ADD COLUMN reserved_until TEXT;
+ALTER TABLE invites ADD COLUMN reserved_card TEXT;
+ALTER TABLE invites ADD COLUMN failed_at TEXT;
+ALTER TABLE invites ADD COLUMN outdated_name TEXT;
+ALTER TABLE invites ADD COLUMN outdated_at TEXT;
+ALTER TABLE grants ADD COLUMN reminder_dismissed TEXT;
+ALTER TABLE asks ADD COLUMN error TEXT;
+"#;
+
+const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8];
 
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -417,7 +443,7 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let conn = store.conn();
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version as usize, MIGRATIONS.len());
         for table in ["grants", "approvals", "fetches", "receipts", "asks", "events", "pins"] {
             let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0, "{table} exists and is empty");

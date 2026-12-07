@@ -22,6 +22,8 @@ pub enum Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutState {
+    /// The contact's hold switch is on: waits for the person's Send.
+    Held,
     Queued,
     Done,
     Rejected,
@@ -31,6 +33,7 @@ pub enum OutState {
 impl OutState {
     pub fn as_str(self) -> &'static str {
         match self {
+            OutState::Held => "held",
             OutState::Queued => "queued",
             OutState::Done => "done",
             OutState::Rejected => "rejected",
@@ -165,7 +168,7 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Message> {
-        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, None, deadline)
+        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, None, deadline, false)
     }
 
     /// Queues an outgoing message that may point to a shared file: `(label, path)`.
@@ -180,13 +183,27 @@ impl Store {
         reply_to: Option<&str>,
         file_ref: Option<(&str, &str)>,
         deadline: &str,
+        held: bool,
     ) -> Result<Message> {
         let now = now();
         let conn = self.conn();
         conn.execute(
             "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, ref_label, ref_path)
-             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?8, ?9, ?10)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1)],
+             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, ?11, ?7, ?8, ?12, ?9, ?10)",
+            params![
+                id,
+                contact,
+                from_agent,
+                to_agent,
+                text,
+                reply_to,
+                deadline,
+                (!held).then_some(&now),
+                file_ref.map(|r| r.0),
+                file_ref.map(|r| r.1),
+                if held { OutState::Held.as_str() } else { OutState::Queued.as_str() },
+                now
+            ],
         )?;
         let seq = conn.last_insert_rowid();
         set_thread(&conn, seq)?;
@@ -232,6 +249,44 @@ impl Store {
             "UPDATE messages SET state = 'expired', done_at = ?1, next_try_at = NULL
              WHERE direction = 'out' AND state = 'queued' AND deadline <= ?1",
             [now],
+        )?)
+    }
+
+    /// Outgoing messages that wait for the person's Send, oldest first.
+    pub fn held_messages(&self) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND state = 'held' ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map([], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Send or Discard for a held message. Send starts its deadline. Returns false if it is
+    /// not held.
+    pub fn decide_held_message(&self, seq: i64, send: bool, deadline: &str) -> Result<bool> {
+        let now = now();
+        let n = if send {
+            self.conn().execute(
+                "UPDATE messages SET state = 'queued', deadline = ?2, next_try_at = ?3
+                 WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
+                params![seq, deadline, now],
+            )?
+        } else {
+            self.conn().execute(
+                "UPDATE messages SET state = 'rejected', error = 'discarded', done_at = ?2
+                 WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
+                params![seq, now],
+            )?
+        };
+        Ok(n == 1)
+    }
+
+    /// Ends held messages created before `before`.
+    pub fn expire_held_messages(&self, before: &str) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET state = 'expired', done_at = ?2
+             WHERE direction = 'out' AND state = 'held' AND created_at <= ?1",
+            params![before, now()],
         )?)
     }
 

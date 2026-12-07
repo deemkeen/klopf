@@ -185,7 +185,7 @@ pub async fn post_form(d: &TestDaemon, path: &str, fields: &[(&str, &str)]) -> (
 /// Links `b` with `a` through an invite from `a`.
 pub async fn link_by_invite(a: &TestDaemon, b: &TestDaemon) {
     use klopf::{daemon::linking, proto::link::parse_target};
-    let invite = linking::create_invite(a.shared()).unwrap();
+    let invite = linking::create_invite(a.shared(), false).unwrap();
     let r = linking::link(b.shared(), parse_target(&invite.text).unwrap()).await.unwrap();
     assert_eq!(r.outcome, linking::LinkOutcome::Linked);
 }

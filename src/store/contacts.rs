@@ -82,6 +82,14 @@ pub struct Contact {
     pub next_knock_at: Option<String>,
     #[serde(skip)]
     pub knock_tries: u32,
+    /// When a PIN check with this contact succeeded.
+    #[serde(default)]
+    pub verified_at: Option<String>,
+    #[serde(default)]
+    pub verified: bool,
+    /// "Ask me before anything is sent to Anna".
+    #[serde(default)]
+    pub hold_outgoing: bool,
 }
 
 impl Contact {
@@ -101,7 +109,7 @@ impl Contact {
 }
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
-                       created_at, updated_at, invite, next_knock_at, knock_tries";
+                       created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -119,6 +127,9 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         invite: r.get(9)?,
         next_knock_at: r.get(10)?,
         knock_tries: r.get(11)?,
+        verified: r.get::<_, Option<String>>(12)?.is_some(),
+        verified_at: r.get(12)?,
+        hold_outgoing: r.get::<_, i64>(13)? != 0,
     })
 }
 
@@ -252,6 +263,24 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The switch "Ask me before anything is sent to Anna".
+    /// Own knocks that still carry an invite are due now. At start: whether an invite waits for
+    /// a PIN is known only from its answer, and that is kept in memory.
+    pub fn knock_with_invites_now(&self) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE contacts SET next_knock_at = ?1 WHERE state = 'pending_out' AND invite IS NOT NULL",
+            [crate::proto::msg::now()],
+        )?)
+    }
+
+    pub fn set_hold_outgoing(&self, device_id: &str, on: bool) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET hold_outgoing = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, on as i64, now()],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn set_nickname(&self, device_id: &str, nickname: Option<&str>) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET nickname = ?2, updated_at = ?3 WHERE device_id = ?1",
@@ -303,6 +332,7 @@ impl Store {
         tx.execute("DELETE FROM visibility WHERE contact = ?1", [device_id])?;
         // Shared folders in both directions go with the contact: linking again starts over.
         tx.execute("DELETE FROM grants WHERE contact = ?1", [device_id])?;
+        tx.execute("DELETE FROM pins WHERE device_id = ?1", [device_id])?;
         let n = tx.execute("DELETE FROM contacts WHERE device_id = ?1", [device_id])?;
         tx.commit()?;
         Ok(n == 1)

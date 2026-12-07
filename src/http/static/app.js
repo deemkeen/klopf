@@ -183,8 +183,9 @@
     knocks = s.pendingKnocks;
     sessionStorage.setItem('klopf-knocks', String(knocks));
     setBadge('badge-activity', s.unread);
-    setBadge('badge-home', s.approvals || 0);
-    const n = s.pendingKnocks + s.unread + (s.approvals || 0);
+    const waiting = (s.approvals || 0) + (s.held || 0) + (s.asks || 0) + (s.endingGrants || 0);
+    setBadge('badge-home', waiting);
+    const n = s.pendingKnocks + s.unread + waiting;
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
     if (rev !== null && s.rev !== rev && !(await refresh())) return;
     rev = s.rev;

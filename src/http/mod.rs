@@ -9,6 +9,7 @@
 //!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
+pub mod asks;
 pub mod files;
 mod files_ui;
 pub mod html;
@@ -16,6 +17,7 @@ pub mod receipts;
 mod share;
 pub mod text;
 mod ui;
+mod waiting_ui;
 
 use std::sync::Arc;
 
@@ -128,6 +130,12 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/approvals", get(receipts::list_approvals))
         .route("/approvals/{seq}/allow", post(receipts::allow))
         .route("/approvals/{seq}/decline", post(receipts::decline))
+        .route("/asks", get(asks::list_asks).post(asks::post_ask))
+        .route("/asks/{seq}/{decision}", post(asks::decide_ask))
+        .route("/held", get(asks::list_held))
+        .route("/messages/{seq}/{decision}", post(asks::decide_message))
+        .route("/contacts/{id}/pin", post(asks::create_pin))
+        .route("/contacts/{id}/verify", post(asks::verify))
         .route("/receipts", get(receipts::list_receipts))
         .route("/receipts/{id}", get(receipts::get_receipt))
         .layer(middleware::from_fn_with_state(shared.clone(), require_token));

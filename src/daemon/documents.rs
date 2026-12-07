@@ -6,8 +6,9 @@
 //! are the seven steps of the document actions. No agent and no language model takes part.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use chrono::Utc;
@@ -481,6 +482,117 @@ pub enum DocError {
     /// stream was closed before a byte was read.
     #[error("the inbox folder for this contact is full")]
     Quota,
+    /// The hold switch is on and the contact has not listed this path. Nothing was sent.
+    #[error("the contact has not listed this path")]
+    NotListed,
+    /// The hold switch is on and the agent is not visible to the contact. Nothing was sent.
+    #[error("the agent is hidden from this contact")]
+    AgentHidden,
+}
+
+// ---------- listed paths (the hold switch) ----------
+
+/// Listings are remembered this long.
+pub const LISTING_TTL: Duration = Duration::from_secs(10 * 60);
+/// At most this many pages of one directory are asked for to find a name.
+pub const MAX_LISTED_PAGES: usize = 20;
+
+/// The names a contact returned per directory of a grant, for the hold switch.
+#[derive(Default)]
+pub struct Listings(Mutex<HashMap<(String, String, String), Listing>>);
+
+struct Listing {
+    at: Instant,
+    names: HashSet<String>,
+    /// The `next` of the last page seen; `None` once the last page was seen.
+    next: Option<String>,
+    pages: usize,
+}
+
+impl Listings {
+    fn key(t: &Target<'_>, dir: &str) -> (String, String, String) {
+        (t.contact.to_string(), t.grant.to_owned(), dir.to_owned())
+    }
+
+    /// Notes a page the contact returned for `dir`. `after` is the name it started after.
+    fn note(&self, t: &Target<'_>, dir: &str, after: Option<&str>, page: &Page) {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = map.entry(Self::key(t, dir)).or_insert_with(|| Listing {
+            at: Instant::now(),
+            names: HashSet::new(),
+            next: None,
+            pages: 0,
+        });
+        if entry.at.elapsed() > LISTING_TTL || after.is_none() {
+            *entry = Listing { at: Instant::now(), names: HashSet::new(), next: None, pages: 0 };
+        }
+        entry.names.extend(page.entries.iter().map(|e| e.name.clone()));
+        entry.next = page.next.clone();
+        entry.pages += 1;
+    }
+
+    /// Whether the contact returned `name` for `dir` within the last 10 minutes. `Err` holds
+    /// where to go on paging: the `next` of the last page, if there are more pages to ask for.
+    fn has(&self, t: &Target<'_>, dir: &str, name: &str) -> Result<(), Option<(Option<String>, usize)>> {
+        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(&Self::key(t, dir)).filter(|l| l.at.elapsed() <= LISTING_TTL) {
+            Some(l) if l.names.contains(name) => Ok(()),
+            Some(l) => Err(l.next.clone().map(|n| (Some(n), l.pages))),
+            None => Err(Some((None, 0))),
+        }
+    }
+}
+
+/// With the hold switch on: whether the contact has the switch on, and the agent may send.
+fn hold_check(shared: &Shared, t: &Target<'_>) -> Result<bool, DocError> {
+    let id = t.contact.to_string();
+    let contact = shared.store.contact(&id).ok().flatten();
+    let Some(c) = contact.filter(|c| c.hold_outgoing) else { return Ok(false) };
+    let visible = shared.store.agent(t.from).ok().flatten().is_some_and(|a| a.visible_to_contact(&c.device_id));
+    if visible { Ok(true) } else { Err(DocError::AgentHidden) }
+}
+
+/// Checks that every segment of `path` is a name the contact listed in its parent, starting at
+/// the root of the shared folder. Lists what it has to on `peer`, at most 20 pages per
+/// directory.
+async fn ensure_listed(
+    shared: &Shared,
+    peer: &super::peer::PeerConn,
+    t: &Target<'_>,
+    path: &str,
+) -> Result<(), DocError> {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    for i in 0..segments.len() {
+        let dir = segments[..i].join("/");
+        let name = segments[i];
+        loop {
+            let after = match shared.listings.has(t, &dir, name) {
+                Ok(()) => break,
+                Err(None) => return Err(DocError::NotListed),
+                Err(Some((_, pages))) if pages >= MAX_LISTED_PAGES => return Err(DocError::NotListed),
+                Err(Some((after, _))) => after,
+            };
+            let page = list_on(peer, t, &dir, after.as_deref()).await?;
+            shared.listings.note(t, &dir, after.as_deref(), &page);
+        }
+    }
+    Ok(())
+}
+
+async fn list_on(
+    peer: &super::peer::PeerConn,
+    t: &Target<'_>,
+    dir: &str,
+    after: Option<&str>,
+) -> Result<Page, DocError> {
+    let request = list_request(t, dir, after);
+    let answer = peer.exchange(&request).await;
+    let Msg::Result(result) = answer? else { return Err(DocError::Corrupt("not a result")) };
+    let Msg::Request(req) = &request else { unreachable!() };
+    if result.id != req.id || result.state != "done" {
+        return Err(DocError::Corrupt("another request's answer"));
+    }
+    Ok(checked_page(result))
 }
 
 /// One page of a listed folder, after the checks of the requesting side.
@@ -563,16 +675,26 @@ pub async fn list(shared: &Shared, t: &Target<'_>, dir: &str, after: Option<&str
     if !path::valid_path(dir) || after.is_some_and(|a| !path::valid_segment(a)) {
         return Err(DocError::BadPath);
     }
-    let request = list_request(t, dir, after);
-    let peer = connect(shared, t.contact).await?;
-    let answer = peer.exchange(&request).await;
-    peer.close();
-    let Msg::Result(result) = answer? else { return Err(DocError::Corrupt("not a result")) };
-    let Msg::Request(req) = &request else { unreachable!() };
-    if result.id != req.id || result.state != "done" {
-        return Err(DocError::Corrupt("another request's answer"));
+    let held = hold_check(shared, t)?;
+    if held
+        && let Some(a) = after
+        && shared.listings.has(t, dir, a).is_err()
+    {
+        // `after` must be a name the contact returned for this directory.
+        return Err(DocError::NotListed);
     }
-    Ok(checked_page(result))
+    let peer = connect(shared, t.contact).await?;
+    let outcome = async {
+        if held {
+            ensure_listed(shared, &peer, t, dir).await?;
+        }
+        let page = list_on(&peer, t, dir, after).await?;
+        shared.listings.note(t, dir, after, &page);
+        Ok(page)
+    }
+    .await;
+    peer.close();
+    outcome
 }
 
 /// The requester's checks on a list: every name passes the path rules, once, and the kind is
@@ -605,9 +727,16 @@ pub async fn read(shared: &Shared, t: &Target<'_>, id: &str, file: &str, room: u
     if file.is_empty() || !path::valid_path(file) {
         return Err(DocError::BadPath);
     }
+    let held = hold_check(shared, t)?;
     let request = read_request(t, id, file);
     let peer = connect(shared, t.contact).await?;
-    let outcome = read_on(shared, &peer, t, id, file, &request, room).await;
+    let outcome = async {
+        if held {
+            ensure_listed(shared, &peer, t, file).await?;
+        }
+        read_on(shared, &peer, t, id, file, &request, room).await
+    }
+    .await;
     peer.close();
     outcome
 }

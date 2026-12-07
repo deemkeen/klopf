@@ -158,7 +158,7 @@ async fn get_on_landing_pages_changes_nothing() {
     let (ben, anna, _l) = start_pair().await;
     set_up(&ben, "Ben", "Mac");
     set_up(&anna, "Anna", "Laptop");
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let rev = anna.shared().rev();
 
     // The fragment never reaches the server; even if a client sent it, GET must not act.
@@ -196,7 +196,7 @@ async fn paste_box_answers_with_the_four_sentences() {
     let (_, html) = post_form(&anna, "/link", &[("token", &t), ("target", "hello")]).await;
     assert!(html.contains(text::NOT_A_LINK));
 
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let (_, html) = post_form(&anna, "/link", &[("token", &t), ("target", &invite.url)]).await;
     assert!(html.contains(&text::linked_with("Ben")));
     assert!(html.contains(&text::choose_what_they_see("Ben")));
@@ -320,7 +320,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     assert_eq!(state_of(&ben, &mallory), Some(ContactState::Accepted));
 
     // And Ben's own invite page on Mallory's side shows Ben's name escaped too.
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     pages.push(post_form(&mallory, "/link", &[("token", &token(&mallory)), ("target", &invite.url)]).await.1);
 
     for html in &pages {

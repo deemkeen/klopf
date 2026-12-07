@@ -21,7 +21,7 @@ use crate::{
         settings::{self, SettingsUpdate},
     },
     proto::link::{parse_device_id, parse_target},
-    proto::msg::{AgentInfo, ErrorCode},
+    proto::msg::AgentInfo,
     store::{ALL, Contact, ContactState, Exception, Grant, GrantDirection, Lookup, Message, keys},
 };
 
@@ -40,7 +40,23 @@ pub struct Status {
     /// Reads that wait for the person's decision.
     #[serde(default)]
     pub approvals: u64,
+    /// Messages and asks that wait for the person's Send.
+    #[serde(default)]
+    pub held: u64,
+    /// Incoming asks for a folder that are open.
+    #[serde(default)]
+    pub asks: u64,
+    /// Shares that end within three days.
+    #[serde(default)]
+    pub ending_grants: u64,
     pub rev: u64,
+}
+
+impl Status {
+    /// Everything that waits on Home: the number on the Home badge.
+    pub fn waiting(&self) -> u64 {
+        self.approvals + self.held + self.asks + self.ending_grants
+    }
 }
 
 pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
@@ -53,6 +69,9 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         pending_knocks: store.pending_knocks()?,
         unread: store.unread()?,
         approvals: store.count_waiting_approvals()?,
+        held: (store.held_messages()?.len() + store.held_asks()?.len()) as u64,
+        asks: store.open_asks()?.len() as u64,
+        ending_grants: grants::ending(shared)?.len() as u64,
         rev: shared.rev(),
     })
 }
@@ -83,8 +102,17 @@ pub async fn put_settings(State(shared): State<Arc<Shared>>, Json(update): Json<
 
 // ---------- invites and links ----------
 
-pub async fn create_invite(State(shared): State<Arc<Shared>>) -> Response {
-    match linking::create_invite(&shared) {
+#[derive(Debug, Default, Deserialize)]
+pub struct InviteBody {
+    /// An invite with a PIN.
+    #[serde(default)]
+    pub pin: bool,
+}
+
+/// `POST /invites`, with an optional body `{ "pin": true }`.
+pub async fn create_invite(State(shared): State<Arc<Shared>>, body: Option<Json<InviteBody>>) -> Response {
+    let pin = body.is_some_and(|Json(b)| b.pin);
+    match linking::create_invite(&shared, pin) {
         Ok(invite) => (StatusCode::CREATED, Json(invite)).into_response(),
         Err(e) => internal(e),
     }
@@ -121,6 +149,7 @@ pub fn link_answer(device_id: &str, r: &LinkResult) -> LinkAnswer {
             LinkOutcome::Knocked => text::KNOCKED.into(),
             LinkOutcome::InviteRefused => text::INVITE_REFUSED.into(),
             LinkOutcome::Declined => text::DECLINED.into(),
+            LinkOutcome::PinNeeded => text::PIN_NEEDED.into(),
         },
     }
 }
@@ -224,6 +253,9 @@ pub struct ContactUpdate {
     /// The accepted groups of files: `documents`, `images`, `code`. Left out: unchanged.
     #[serde(default)]
     pub types: Option<Vec<String>>,
+    /// "Ask me before anything is sent to Anna". Left out: unchanged.
+    #[serde(default, rename = "holdOutgoing")]
+    pub hold_outgoing: Option<bool>,
 }
 
 pub async fn patch_contact(
@@ -245,6 +277,12 @@ pub async fn patch_contact(
             }
         }
         if let Err(e) = shared.store.set_contact_types(&contact.device_id, &groups) {
+            return internal(e);
+        }
+        shared.bump();
+    }
+    if let Some(on) = update.hold_outgoing {
+        if let Err(e) = shared.store.set_hold_outgoing(&contact.device_id, on) {
             return internal(e);
         }
         shared.bump();
@@ -454,11 +492,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
         .map(Contact::display_name)
         .unwrap_or_else(|| crate::http::html::short(&m.contact).to_owned());
     let reason = match m.state.as_str() {
-        "rejected" => {
-            let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
-                .unwrap_or(ErrorCode::Unknown);
-            Some(text::reason(code, &name))
-        }
+        "rejected" => Some(text::message_reason(m.error.as_deref().unwrap_or_default(), &name)),
         "queued" => Some(text::waiting_offline(&name)),
         "expired" => Some(text::GAVE_UP.into()),
         _ => None,
@@ -493,6 +527,9 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
         }
         Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => {
             return error(StatusCode::CONFLICT, &e.to_string());
+        }
+        Ok(Err(e @ SendError::AgentHidden)) => {
+            return error_with_code(StatusCode::FORBIDDEN, &e.to_string(), e.code());
         }
         Ok(Err(e)) => return error_with_code(StatusCode::BAD_REQUEST, &e.to_string(), e.code()),
         Err(e) => return internal(e),
@@ -668,7 +705,9 @@ pub struct CreatedGrant {
 fn grant_error(e: GrantError) -> Response {
     let status = match e {
         GrantError::NoSuchContact | GrantError::NoSuchGrant | GrantError::NoSuchAgent => StatusCode::NOT_FOUND,
-        GrantError::Ambiguous | GrantError::LabelTaken | GrantError::TooMany => StatusCode::CONFLICT,
+        GrantError::Ambiguous | GrantError::LabelTaken | GrantError::TooMany | GrantError::NotVerified(_) => {
+            StatusCode::CONFLICT
+        }
         _ => StatusCode::BAD_REQUEST,
     };
     error_with_code(status, &e.to_string(), e.code())
@@ -695,6 +734,7 @@ pub async fn create_grant(State(shared): State<Arc<Shared>>, Json(body): Json<Cr
         folder: body.path,
         exceptions: body.exceptions,
         until,
+        ask_in_return: body.ask_in_return,
     };
     match grants::create(&shared, req) {
         Ok(Ok(created)) => {
@@ -779,7 +819,7 @@ pub fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(ApiError { error: message.into(), code: None })).into_response()
 }
 
-fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
+pub fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
     (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
 }
 
