@@ -235,6 +235,35 @@ async fn a_full_quota_refuses_before_a_byte_is_read() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
 }
 
+/// Fetches from one contact that run at the same time share its quota: each sees the room the
+/// others have taken.
+#[tokio::test]
+async fn fetches_at_the_same_time_stay_within_the_quota() {
+    let w = world().await;
+    for n in 1..=3 {
+        let mut v = pdf(&format!("part {n}"));
+        v.resize(600_000, b' ');
+        std::fs::write(w.root.join(format!("part-{n}.pdf")), &v).unwrap();
+    }
+    let (status, _) = api(&w.anna, Method::PUT, "/settings", Some(json!({ "inboxQuotaMb": 1 }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (a, b, c) = tokio::join!(
+        fetch(&w.anna, "tax", "part-1.pdf"),
+        fetch(&w.anna, "tax", "part-2.pdf"),
+        fetch(&w.anna, "tax", "part-3.pdf"),
+    );
+    let states: Vec<(Option<&str>, Option<&str>)> =
+        [&a.1, &b.1, &c.1].iter().map(|f| (f["state"].as_str(), f["error"].as_str())).collect();
+    assert_eq!(states.iter().filter(|s| s.0 == Some("done")).count(), 1, "{states:?}");
+    assert_eq!(states.iter().filter(|s| *s == &(Some("rejected"), Some("quota"))).count(), 2, "{states:?}");
+    let used: u64 = files_below(&inbox(&w.anna))
+        .iter()
+        .filter(|p| !p.components().any(|c| c.as_os_str() == ".quarantine"))
+        .map(|p| std::fs::metadata(p).unwrap().len())
+        .sum();
+    assert!(used <= 1024 * 1024, "{used} bytes in a folder of 1 MiB");
+}
+
 #[tokio::test]
 async fn nothing_is_overwritten_and_nothing_lands_outside_the_contact_folder() {
     let w = world().await;

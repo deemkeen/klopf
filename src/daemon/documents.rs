@@ -45,6 +45,9 @@ pub const READS_RETRY_AFTER: u64 = 2;
 pub const EVENTS_KEPT_DAYS: i64 = 90;
 /// The `retryAfter` of a read when 20 approvals of the contact wait already, in seconds.
 pub const APPROVALS_RETRY_AFTER: u64 = 60;
+/// How long after a read was served the same `id` may get the file again: as long as a fetch
+/// keeps trying.
+pub const REPEAT_WINDOW: chrono::TimeDelta = chrono::TimeDelta::hours(24);
 
 /// What the responder sends back for a request.
 pub enum Reply {
@@ -381,6 +384,18 @@ pub fn repeat(shared: &Shared, remote: EndpointId, req: &Request, outcome: &str)
         Ok(_) => return Reply::Frame(internal(anyhow::anyhow!("a stored receipt is missing"), &req.id)),
         Err(e) => return Reply::Frame(internal(e, &req.id)),
     };
+    // The repeat must ask for what was served. Another path under the same `id` is not.
+    let same = req.read_args().is_some_and(|a| a.path == receipt.path)
+        && req.grant.as_deref() == Some(receipt.grant_id.as_str());
+    if !same {
+        tracing::info!(peer = %remote.fmt_short(), "a repeat asked for something other than what was served");
+        return Reply::Frame(error(ErrorCode::BadRequest, &req.id));
+    }
+    // A fetch keeps trying for 24 hours. Later, a repeat is no longer one.
+    let served_at = normalize_time(&receipt.created_at);
+    if served_at.is_none_or(|t| t + REPEAT_WINDOW <= Utc::now()) {
+        return Reply::Frame(error(ErrorCode::DeadlinePassed, &req.id));
+    }
     let Some(slot) = shared.reads.take(&device) else {
         let mut e = ErrorMsg::new(ErrorCode::Busy, Some(req.id.clone()));
         e.retry_after = Some(READS_RETRY_AFTER);

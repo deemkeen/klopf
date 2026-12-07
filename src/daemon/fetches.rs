@@ -200,7 +200,10 @@ struct RunningGuard<'a>(&'a Running, i64);
 
 impl Running {
     fn take(&self, seq: i64) -> Option<RunningGuard<'_>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(seq).then_some(RunningGuard(self, seq))
+        // The lock is released before a guard exists: a guard made and dropped while the lock
+        // is held would lock it again in `drop`, and end the fetch that runs.
+        let free = self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(seq);
+        free.then(|| RunningGuard(self, seq))
     }
 }
 
@@ -317,6 +320,10 @@ async fn run(shared: &Arc<Shared>, f: &Fetch) -> Result<Outcome> {
     let Some(grant) = shared.store.received_grant(&f.contact, &f.grant_id)? else {
         return rejected(ErrorCode::NoGrant.as_str());
     };
+    // One fetch of this contact at a time: the room below is what the others left, and stays
+    // so until this file is placed.
+    let lock = shared.fetch_locks.get(&f.contact);
+    let _one_at_a_time = lock.lock().await;
     let inbox = settings::inbox_dir(&shared.store);
     let folder = match shared.store.inbox_name(&f.contact)? {
         Some(n) => n,
@@ -441,5 +448,17 @@ mod tests {
         assert_eq!(approval_backoff(6), Duration::from_secs(160));
         assert_eq!(approval_backoff(7), RETRY_CAP);
         assert_eq!(approval_backoff(1000), RETRY_CAP);
+    }
+
+    /// Two rounds can plan the same fetch. The second take gets nothing, returns, and leaves
+    /// the first one running.
+    #[test]
+    fn a_fetch_that_runs_already_is_not_taken_twice() {
+        let running = Running::default();
+        let first = running.take(7).expect("free");
+        assert!(running.take(7).is_none(), "taken twice");
+        assert!(running.take(7).is_none(), "the refused take ended the running one");
+        drop(first);
+        assert!(running.take(7).is_some(), "free again once it is over");
     }
 }

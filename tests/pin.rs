@@ -87,6 +87,43 @@ async fn an_invite_with_a_pin_links_only_with_the_right_digits() {
     assert_ne!(state_of(&ben, &carl), Some(ContactState::Accepted));
 }
 
+/// Ben finished the check, but his `result` got lost on its way back. Anna still knocks with
+/// the invite and types the digits again: she must end up linked and verified, as Ben is.
+#[tokio::test]
+async fn a_lost_result_still_ends_verified_on_both_sides() {
+    let (ben, anna, lookup) = pair().await;
+    let (_, pin) = pin_invite(&ben, &anna).await;
+    let secret = contact_of(&anna, &ben).unwrap().invite.expect("Anna knocks with the invite");
+    assert_eq!(pin::verify(anna.shared(), ben.id(), &pin).await.unwrap(), Verify::Verified);
+
+    // Anna's side as it was before the lost `result`: still knocking, not verified.
+    let lose_result = |anna: &TestDaemon| {
+        let db = rusqlite::Connection::open(anna.dir.path().join("klopf.sqlite")).unwrap();
+        db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        db.execute(
+            "UPDATE contacts SET state = 'pending_out', invite = ?2, verified_at = NULL WHERE device_id = ?1",
+            rusqlite::params![ben.id().to_string(), secret],
+        )
+        .unwrap();
+    };
+    lose_result(&anna);
+    assert!(!verified(&anna, &ben));
+
+    // Within Ben's 60 seconds, Anna's repeated confirmation gets the same `result`.
+    assert_eq!(pin::verify(anna.shared(), ben.id(), &pin).await.unwrap(), Verify::Verified);
+    assert_eq!(state_of(&anna, &ben), Some(ContactState::Accepted));
+    assert!(verified(&anna, &ben) && verified(&ben, &anna), "both sides are verified");
+    assert!(!anna.shared().pins.needed(&ben.id().to_string()));
+
+    // Without a confirmation to repeat, being accepted proves nothing: linked, not verified.
+    let anna = restart(anna, &lookup).await;
+    lose_result(&anna);
+    assert_eq!(pin::verify(anna.shared(), ben.id(), &pin).await.unwrap(), Verify::NoPin);
+    assert_eq!(state_of(&anna, &ben), Some(ContactState::Accepted));
+    assert!(!verified(&anna, &ben), "Anna is not marked verified without proof");
+    assert!(!anna.shared().pins.needed(&ben.id().to_string()));
+}
+
 #[tokio::test]
 async fn three_wrong_tries_end_the_invite() {
     let (ben, anna, _l) = pair().await;

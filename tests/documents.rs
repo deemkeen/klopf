@@ -274,6 +274,49 @@ async fn a_repeat_gets_the_same_receipt_and_a_changed_file_gets_changed() {
     done(read(&w, &t, "late.pdf").await);
 }
 
+/// A repeat of a served read goes on only for what was served, within its own deadline and
+/// 24 hours of the first answer, and it counts toward the limit like every request.
+#[tokio::test]
+async fn a_repeat_of_a_served_read_is_bounded() {
+    let w = world().await;
+    let t = target(&w);
+    let file = "2026/11/invoice-114.pdf";
+    let id = new_id();
+    done(documents::read(w.anna.shared(), &t, &id, file, u64::MAX).await);
+
+    // Another path under the same id is not what was served.
+    let other = raw(&w, &documents::read_request(&t, &id, "a.pdf")).await;
+    assert_eq!(error_code(&other), Some(ErrorCode::BadRequest), "{other:?}");
+
+    // A repeat whose deadline passed.
+    let late = Target { deadline: Some("2020-01-01T00:00:00Z"), ..target(&w) };
+    let answer = raw(&w, &documents::read_request(&late, &id, file)).await;
+    assert_eq!(error_code(&answer), Some(ErrorCode::DeadlinePassed), "{answer:?}");
+
+    // More than 24 hours after the file was served.
+    let db = rusqlite::Connection::open(w.ben.dir.path().join("klopf.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let n = db.execute("UPDATE receipts SET created_at = '2020-01-01T00:00:00Z' WHERE request_id = ?1", [&id]).unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, file, u64::MAX).await), ErrorCode::DeadlinePassed);
+
+    // Repeats count toward the 60 requests a minute.
+    let id = new_id();
+    done(documents::read(w.anna.shared(), &t, &id, file, u64::MAX).await);
+    let mut busy = false;
+    for _ in 0..61 {
+        match documents::read(w.anna.shared(), &t, &id, file, u64::MAX).await {
+            Ok(Read::Done { .. }) => {}
+            Err(DocError::Peer(PeerError::Rejected(e))) if e.code == ErrorCode::Busy => {
+                busy = true;
+                break;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(busy, "repeats are not counted");
+}
+
 #[tokio::test]
 async fn a_grant_for_tax_used_by_another_agent_gets_no_grant() {
     let w = world().await;

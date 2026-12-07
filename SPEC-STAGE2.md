@@ -257,6 +257,8 @@ A request with a known `id` never runs a second time. What the responder answers
 
 A list is not stored. A repeated list runs again, because it changes nothing.
 
+A repeated document request can read a file again, so it gets two checks before the stored answer: its `deadline` is in the future, else `deadline_passed`, and it counts toward the limit of 60 requests per minute, else `busy`. A repeated message gets neither and is answered as before. A served read is read again only for the same path and grant, else `bad_request`, and only within 24 hours after it was served, as long as a fetch keeps trying, else `deadline_passed`.
+
 ### New error codes
 
 | Code | Meaning | `retry` |

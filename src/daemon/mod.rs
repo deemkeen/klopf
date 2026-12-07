@@ -89,6 +89,8 @@ pub struct Shared {
     /// Grows with every change to a fetch's state.
     fetch_changed: tokio::sync::watch::Sender<u64>,
     fetching: fetches::Running,
+    /// One fetch per contact at a time, so that each sees the quota the others took.
+    fetch_locks: linking::KnockLocks,
     ack_wakeup: tokio::sync::Notify,
     ask_wakeup: tokio::sync::Notify,
     /// The tries of acknowledgements sent again.
@@ -280,6 +282,7 @@ impl Daemon {
             fetch_wakeup: Default::default(),
             fetch_changed: tokio::sync::watch::Sender::new(0),
             fetching: Default::default(),
+            fetch_locks: Default::default(),
             ack_wakeup: Default::default(),
             ask_wakeup: Default::default(),
             acks: Default::default(),

@@ -5,7 +5,7 @@
 //! proof, re-signed with every new version.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
@@ -629,19 +629,43 @@ pub fn push(shared: &Arc<Shared>, g: &Grant) {
     });
 }
 
-/// The time of the last pull per contact.
+/// The time of the last pull per contact, and the grants offered while a pull runs.
 #[derive(Default)]
-pub struct Pulls(Mutex<HashMap<EndpointId, Instant>>);
+pub struct Pulls {
+    last: Mutex<HashMap<EndpointId, Instant>>,
+    /// Per device whose pull runs: the grants offered since it started. The full answer may
+    /// have been made before them, so their absence from it says nothing.
+    arrived: Mutex<HashMap<EndpointId, HashSet<String>>>,
+}
 
 impl Pulls {
     /// Whether a pull may start now, and if so, notes it.
     fn start(&self, device: EndpointId) -> bool {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.last.lock().unwrap_or_else(|e| e.into_inner());
         if map.get(&device).is_some_and(|t| t.elapsed() < PULL_EVERY) {
             return false;
         }
         map.insert(device, Instant::now());
+        self.arrived.lock().unwrap_or_else(|e| e.into_inner()).insert(device, HashSet::new());
         true
+    }
+
+    /// Stores a grant `device` offered, with `store`, and notes it if a pull of the device
+    /// runs. Under the same lock as [`Pulls::finish`], so a grant is either noted or already
+    /// stored when the missing ones are revoked.
+    fn offered<T>(&self, device: EndpointId, id: &str, store: impl FnOnce() -> T) -> T {
+        let mut map = self.arrived.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ids) = map.get_mut(&device) {
+            ids.insert(id.to_owned());
+        }
+        store()
+    }
+
+    /// Ends the pull of `device`, running `revoke` with the grants offered while it ran.
+    fn finish<T>(&self, device: EndpointId, revoke: impl FnOnce(&HashSet<String>) -> T) -> T {
+        let mut map = self.arrived.lock().unwrap_or_else(|e| e.into_inner());
+        let ids = map.remove(&device).unwrap_or_default();
+        revoke(&ids)
     }
 }
 
@@ -680,6 +704,9 @@ pub async fn pull(shared: &Arc<Shared>, device: EndpointId) -> Result<Pulled> {
         answer.map(Some)
     })
     .await;
+    if !matches!(answer, Ok(Ok(Some(Msg::Grants(_))))) {
+        shared.pulls.finish(device, |_| ());
+    }
     match answer {
         Ok(Ok(Some(Msg::Grants(g)))) => {
             apply_full(shared, device, &g.grants)?;
@@ -709,7 +736,8 @@ pub fn pull_soon(shared: &Arc<Shared>, device: EndpointId) {
 }
 
 /// Applies a full `grants` answer: every grant that passes its checks is stored, and every
-/// stored active grant missing from it is marked revoked.
+/// stored active grant missing from it is marked revoked, unless it was offered while the pull
+/// ran.
 fn apply_full(shared: &Shared, device: EndpointId, list: &[Signed]) -> Result<()> {
     let contact = device.to_string();
     let mut ids: Vec<String> = vec![];
@@ -722,8 +750,10 @@ fn apply_full(shared: &Shared, device: EndpointId, list: &[Signed]) -> Result<()
         changed |= store_received(shared, &contact, &body, signed)? == Received::Stored;
         ids.push(body.id);
     }
-    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    changed |= shared.store.revoke_received_missing(&contact, &ids)? > 0;
+    changed |= shared.pulls.finish(device, |arrived| {
+        let ids: Vec<&str> = ids.iter().chain(arrived).map(String::as_str).collect();
+        shared.store.revoke_received_missing(&contact, &ids)
+    })? > 0;
     if changed {
         shared.bump();
     }
@@ -792,7 +822,7 @@ pub fn handle_offer(shared: &Shared, remote: EndpointId, offer: GrantOffer) -> M
     let Some(body) = check_received(&offer.grant, &remote, &shared.id()) else {
         return Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None));
     };
-    match store_received(shared, &remote.to_string(), &body, &offer.grant) {
+    match shared.pulls.offered(remote, &body.id, || store_received(shared, &remote.to_string(), &body, &offer.grant)) {
         Ok(Received::Stored) => {
             tracing::info!(peer = %remote.fmt_short(), label = %body.label, version = body.version, "shared folder received");
             shared.bump();
@@ -944,6 +974,30 @@ pub const INBOX_KEY: &str = keys::INBOX_DIR;
 mod tests {
     use super::*;
     use chrono::FixedOffset;
+
+    // ---------- a push that overtakes a pull ----------
+
+    fn device(n: u8) -> EndpointId {
+        iroh::SecretKey::from_bytes(&[n; 32]).public()
+    }
+
+    /// A grant offered while a pull of its device runs is kept out of "missing": the full answer
+    /// may have been made before the grant.
+    #[test]
+    fn a_grant_offered_during_a_pull_is_not_missing_from_it() {
+        let pulls = Pulls::default();
+        let (ben, carl) = (device(1), device(2));
+        // No pull runs: nothing is noted.
+        pulls.offered(ben, "g-0", || ());
+        assert!(pulls.start(ben));
+        pulls.offered(ben, "g-1", || ());
+        pulls.offered(carl, "g-2", || ());
+        let kept = pulls.finish(ben, |arrived| arrived.clone());
+        assert_eq!(kept, ["g-1".to_owned()].into_iter().collect());
+        // Finished: the next offer is not noted, and the next answer revokes what is missing.
+        pulls.offered(ben, "g-3", || ());
+        assert!(pulls.finish(ben, |arrived| arrived.is_empty()));
+    }
 
     // ---------- end dates in local time ----------
 

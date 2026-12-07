@@ -65,6 +65,9 @@ pub struct PinState {
     tries: Mutex<HashMap<String, u32>>,
     /// A: the devices whose invite answered `pin`: the page asks for the digits.
     needed: Mutex<HashSet<String>>,
+    /// A: the confirmation of the last run per other device, sent again when its `result` got
+    /// lost. B accepts a repeat only within the 60 seconds of its run. Never logged.
+    confirms: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl PinState {
@@ -80,6 +83,22 @@ impl PinState {
         } else {
             set.remove(device_id);
         }
+    }
+
+    fn keep_confirm(&self, device_id: &str, confirm: &str) {
+        let mut map = self.confirms.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, at)| at.elapsed() < RUN);
+        map.insert(device_id.to_owned(), (confirm.to_owned(), Instant::now()));
+    }
+
+    fn forget_confirm(&self, device_id: &str) {
+        self.confirms.lock().unwrap_or_else(|e| e.into_inner()).remove(device_id);
+    }
+
+    /// The confirmation of the last run with this device, while B may still hold that run.
+    fn last_confirm(&self, device_id: &str) -> Option<String> {
+        let map = self.confirms.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(device_id).filter(|(_, at)| at.elapsed() < RUN).map(|(c, _)| c.clone())
     }
 
     fn tries(&self, device_id: &str) -> u32 {
@@ -309,6 +328,8 @@ enum Ran {
     Done,
     Wrong,
     NoPin,
+    /// The invite was accepted without a check we can prove: linked, not verified.
+    LinkedUnverified,
 }
 
 /// Runs the check with `device`, whose person told us `typed`. The device is an accepted
@@ -368,6 +389,13 @@ pub async fn verify(shared: &Arc<Shared>, device: EndpointId, typed: &str) -> Re
             pins.set_tries(&id, 0);
             Verify::NoPin
         }
+        Ran::LinkedUnverified => {
+            pins.set_tries(&id, 0);
+            pins.set_needed(&id, false);
+            pins.forget_confirm(&id);
+            shared.bump();
+            Verify::NoPin
+        }
     })
 }
 
@@ -394,8 +422,17 @@ async fn run(shared: &Arc<Shared>, peer: &PeerConn, invite: Option<&str>, digits
         match peer.exchange(&knock).await {
             Ok(Msg::KnockReply(r)) if r.state == KnockState::Pin => {}
             Ok(Msg::KnockReply(r)) if r.state == KnockState::Accepted => {
-                // Linked already: a run that got lost on its way back.
+                // Linked already, perhaps because the `result` of our last run got lost on its
+                // way back. B answers a repeated `pin.confirm` within the 60 seconds with the
+                // same `result`; only that proves the check. Linked another way, we stay
+                // unverified.
                 shared.store.accept(&id, r.card.map(Card::sanitized).as_ref())?;
+                let Some(confirm) = shared.pins.last_confirm(&id) else { return Ok(Ran::LinkedUnverified) };
+                return match peer.exchange(&Msg::PinConfirm(PinConfirm { confirm })).await {
+                    Ok(Msg::Result(r)) if r.id == PIN_RESULT_ID => Ok(Ran::Done),
+                    Ok(_) | Err(PeerError::Rejected(_)) => Ok(Ran::LinkedUnverified),
+                    Err(e) => Err(e.into()),
+                };
             }
             Ok(Msg::KnockReply(_)) => return Ok(Ran::NoPin),
             Ok(_) => return Err(VerifyError::Unreachable),
@@ -418,6 +455,7 @@ async fn run(shared: &Arc<Shared>, peer: &PeerConn, invite: Option<&str>, digits
         Err(PinError::Wrong) => return Ok(Ran::Wrong),
         Err(PinError::Malformed) => return Err(VerifyError::Unreachable),
     };
+    shared.pins.keep_confirm(&id, &confirm);
     match peer.exchange(&Msg::PinConfirm(PinConfirm { confirm })).await {
         Ok(Msg::Result(r)) if r.id == PIN_RESULT_ID => {}
         Ok(_) => return Err(VerifyError::Unreachable),

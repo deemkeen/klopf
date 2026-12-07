@@ -129,7 +129,19 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
             return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
         }
-        Ok(Some(outcome)) => return documents::repeat(shared, remote, &req, &outcome),
+        Ok(Some(outcome)) => {
+            // A repeated document request can read a file again, so it goes on only within its
+            // deadline and counts toward the limit, unlike a delivered message.
+            if deadline <= Utc::now() {
+                return err(ErrorCode::DeadlinePassed);
+            }
+            if let Err(wait) = shared.rate.check(&device) {
+                let mut e = ErrorMsg::new(ErrorCode::Busy, Some(id.clone()));
+                e.retry_after = Some(wait);
+                return Reply::Frame(Msg::Error(e));
+            }
+            return documents::repeat(shared, remote, &req, &outcome);
+        }
         Ok(None) => {}
         Err(e) => return internal(e),
     }
