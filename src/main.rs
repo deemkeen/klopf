@@ -191,6 +191,9 @@ enum Command {
     Shares {
         #[arg(long)]
         received: bool,
+        /// Print what klopf_shares gives this agent, as one JSON line.
+        #[arg(long, conflicts_with = "received")]
+        agent: Option<String>,
     },
     /// Set a new end date for a shared folder.
     Extend {
@@ -451,7 +454,11 @@ async fn run(cli: Cli) -> Result<()> {
             };
             share(&client()?, &body).await
         }
-        Command::Shares { received } => shares(&client()?, received).await,
+        Command::Shares { agent: Some(agent), .. } => {
+            println!("{}", serde_json::to_string(&client()?.shares(&agent).await?)?);
+            Ok(())
+        }
+        Command::Shares { received, agent: None } => shares(&client()?, received).await,
         Command::Approvals => {
             let list = client()?.approvals().await?;
             if list.is_empty() {

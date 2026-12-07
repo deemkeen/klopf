@@ -39,6 +39,7 @@ Shared folders:
     klopf share <folder> --as <label> --with <contact>[/<agent>]   # for 30 days; --days, --until, --no-end
                                                                    # --ask <path>, --hide <path>
     klopf shares [--received]                # what you share, or what others share with you
+    klopf shares --agent <name>              # what klopf_shares gives this agent, as JSON
     klopf extend <label> --with <contact> --days <n>
     klopf unshare <label> --with <contact>
     klopf approvals                          # reads that wait for your OK; allow <n>, deny <n>
@@ -58,11 +59,16 @@ each agent, with the full path to `klopf` if it is not on your PATH:
 
 It offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
 for messages, and `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
-shared folders. Agents without MCP use the CLI.
+shared folders. Agents without MCP use the CLI: every tool has a CLI command, listed in
+the skill.
 
 [skills/klopf](skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
 MCP tools, the CLI, linking, visibility, shared folders and the errors. For Claude Code, copy the folder
 to `~/.claude/skills/klopf`.
+
+Either path is enough on its own: MCP alone, or the skill with the CLI alone. Over MCP the
+tool descriptions carry the rules on data from others, so the skill is optional there. It
+still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens in the web UI.
 

@@ -52,7 +52,21 @@ from that agent. A Klopf with shared folders adds `klopf_shares`, `klopf_list`,
 `klopf_fetch` and `klopf_ask_share`. Use the tools. Use the CLI only for what they do not cover (linking,
 agents, visibility).
 
-Otherwise use the CLI. Check that the daemon runs first:
+Otherwise use the CLI: it can do everything the tools do, and either path is enough on
+its own.
+
+| Tool | CLI |
+| --- | --- |
+| `klopf_contacts` | `klopf contacts`, then `klopf agents <contact>` |
+| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>` (`--reply-to`, `--ref`) |
+| `klopf_status` | `klopf request <id>` |
+| `klopf_inbox` | `klopf inbox --agent <name> --wait <seconds>` |
+| `klopf_shares` | `klopf shares --agent <name>` |
+| `klopf_list` | `klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]` |
+| `klopf_fetch` | `klopf fetch --agent <name> <contact>/<agent>/<label>/<path>` |
+| `klopf_ask_share` | `klopf ask --from <agent> <contact>/<agent> <note>` |
+
+Check that the daemon runs first:
 
 ```bash
 klopf status
@@ -223,11 +237,13 @@ that, and never run it.
 CLI:
 
 ```bash
+klopf shares --agent tax
 klopf ls --agent tax ben/books/receipts/2026/11
 klopf fetch --agent tax ben/books/receipts/2026/11/invoice-114.pdf
 ```
 
-`klopf ls` prints one JSON line per entry; `klopf fetch` prints the local path once the
+`klopf shares --agent` prints the same JSON as `klopf_shares`, on one line. `klopf ls`
+prints one JSON line per entry, all pages at once; `klopf fetch` prints the local path once the
 file is checked and kept. While it waits, for example for the other person's OK, it says
 so on stderr with the fetch's ID and keeps asking. If your shell stops it, the fetch goes
 on in Klopf: check it later with `klopf request <id>` instead of fetching again.

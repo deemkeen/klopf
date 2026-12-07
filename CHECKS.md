@@ -1768,3 +1768,74 @@ reachable right now." and exited with 1.
 - **`klopf request` exits with 0** for every state, `rejected` included: the command
   worked, and the state is in the JSON. Only an unknown ID or an unreachable daemon exits
   with 1.
+
+## Two paths for an agent: MCP alone, or the skill with the CLI alone
+
+Not a milestone of the spec. SPEC-STAGE2 now says that an agent can work with MCP alone,
+or with the skill and the CLI alone, and lists the CLI command for each MCP tool. The one
+tool without a CLI command was `klopf_shares`.
+
+New:
+
+- **`klopf shares --agent <name>`:** prints what `klopf_shares` gives this agent, as one
+  JSON line. Not together with `--received`.
+- **SPEC-STAGE2:** the section "Two paths for an agent" with the table, a CLI row and a
+  test bullet.
+- **Skill and README:** the table, and that either path is enough. The skill is optional
+  for an agent connected over MCP.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 351 tests pass, the 347 before included.
+New:
+
+- `tests/two_paths.rs`: every MCP tool has a row in the table, every CLI command and
+  option of the table exists, and the skill names every tool and every command and has
+  both sections with the rules. A new MCP tool without a CLI command fails the first test.
+- `tests/fetches.rs`: `klopf_shares_agent_prints_what_klopf_shares_gives`, for a received
+  share, a given one and an agent with none, and the refusal of `--received` with it.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with `books` and `tax`, and the functions `B` and `A` from the
+section before. Allow 3 minutes.
+
+1. Build again and restart both daemons, as in the section before.
+
+2. Ben shares a folder with `tax`, and both sides look:
+
+       mkdir -p ~/Desktop/klopf-two && echo "Two paths." > ~/Desktop/klopf-two/note.txt
+       B share ~/Desktop/klopf-two --as two --with Anna/tax
+       A shares --agent tax
+       B shares --agent books
+
+   Pass: Anna's line has `"received":[{"from":"ben/books","share":"two",...}]`; Ben's
+   line has under `given` an entry with `"share":"two"` and the folder's path.
+
+3. The two options together:
+
+       A shares --agent tax --received
+
+   Pass: an error from the CLI that the two cannot be used together, exit code 2.
+
+4. Clean up:
+
+       B unshare two --with Anna
+       rm -r ~/Desktop/klopf-two
+
+5. Optional, with Claude Code on Anna's side and **without** the skill (move
+   `~/.claude/skills/klopf` away for this): connect with
+   `claude mcp add klopf -- klopf mcp --agent tax` and ask "What does Ben share with me?".
+   Pass: Claude calls `klopf_shares` and names the folder. Put the skill back afterwards.
+
+I ran the automated part. I did not run the by-hand steps; the tests drive the real
+`klopf` binary against two daemons for the same calls.
+
+### Choices where the spec is silent
+
+- **`--agent` on `klopf shares`** instead of a new command: it is the same list, seen by
+  one agent and printed as JSON, as `klopf ls` and `klopf inbox` print theirs.
+- **The table lives in the test as well.** The test compares it with the MCP server's tool
+  list, so it cannot drift from the code; it cannot read the spec's table itself.

@@ -202,6 +202,47 @@ async fn klopf_request_shows_a_fetch() {
     assert_eq!(std::fs::read(v["path"].as_str().unwrap()).unwrap(), pdf("invoice 114"));
 }
 
+/// Runs the real `klopf` against a test daemon. tokio's Command: the daemon runs on the
+/// test's runtime and must keep answering.
+async fn cli(d: &TestDaemon, args: &[&str]) -> std::process::Output {
+    tokio::process::Command::new(env!("CARGO_BIN_EXE_klopf"))
+        .arg("--data-dir")
+        .arg(d.dir.path())
+        .arg("--port")
+        .arg(d.http_port().to_string())
+        .env_remove("KLOPF_DATA_DIR")
+        .env_remove("KLOPF_PORT")
+        .args(args)
+        .output()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn klopf_shares_agent_prints_what_klopf_shares_gives() {
+    let w = world().await;
+    let client = klopf::client::Client::new(w.anna.dir.path(), w.anna.http_port()).unwrap();
+    for (d, agent) in [(&w.anna, "tax"), (&w.ben, "books"), (&w.anna, "other")] {
+        let out = cli(d, &["shares", "--agent", agent]).await;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.trim().lines().count(), 1, "one JSON line: {text}");
+        let printed: Value = serde_json::from_str(text.trim()).unwrap();
+        let (status, api_view) = api(d, Method::GET, &format!("/shares?agent={agent}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(printed, api_view, "{agent}");
+    }
+    let tax = cli(&w.anna, &["shares", "--agent", "tax"]).await;
+    let tax: Value = serde_json::from_slice(&tax.stdout).unwrap();
+    assert_eq!(tax["received"][0]["from"], "ben/books");
+    assert_eq!(tax["received"][0]["share"], "receipts");
+    let mcp_view = serde_json::to_value(client.shares("tax").await.unwrap()).unwrap();
+    assert_eq!(tax, mcp_view, "the same as klopf_shares");
+
+    let both = cli(&w.anna, &["shares", "--agent", "tax", "--received"]).await;
+    assert!(!both.status.success(), "--agent and --received together");
+}
+
 #[tokio::test]
 async fn local_checks_send_nothing() {
     let w = world().await;

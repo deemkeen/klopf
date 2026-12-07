@@ -221,7 +221,8 @@ fn refused(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 
-#[tool_router]
+/// Public so that the test of the two paths can compare the tools with the CLI.
+#[tool_router(vis = "pub")]
 impl KlopfMcp {
     pub fn new(data_dir: PathBuf, port: u16, agent: String) -> Self {
         KlopfMcp { data_dir, port, agent, registered: Arc::new(Mutex::new(false)), tool_router: Self::tool_router() }

@@ -744,6 +744,7 @@ These never travel over the wire. The API returns them with a 4xx status, as `co
 | `klopf share <folder> --as <label> --with <contact>/<agent>` | Shares a folder for 30 days. `--with <contact>` alone means all agents of the contact |
 | Options of `share` | `--agent <own agent>`, needed when the device has more than one. `--days <n>`, `--until <date>` or `--no-end`. `--ask <path>` and `--hide <path>`, each any number of times |
 | `klopf shares [--received]` | Lists the folders shared with others, or the ones others share |
+| `klopf shares --agent <name>` | Prints what `klopf_shares` gives this agent, as one JSON line. Not together with `--received` |
 | `klopf extend <label> --with <contact> --days <n>` | Sets a new end date |
 | `klopf unshare <label> --with <contact>` | Ends a share now |
 | `klopf approvals`, `klopf allow <n>`, `klopf deny <n>` | Lists and decides approvals |
@@ -796,6 +797,25 @@ The states an agent can see, with the sentence the tool adds:
 4. Ben's agent reads the message with `klopf_inbox`, sees `ref`, and calls `klopf_fetch` with those values.
 
 The skill in `skills/klopf` is extended with the new tools and with this flow.
+
+### Two paths for an agent
+
+An agent can work with MCP alone, or with the skill and the CLI alone. Each path offers the agent's actions in full and states the rules on data from others. Neither needs the other. The skill is optional for an agent connected over MCP.
+
+| MCP tool | CLI |
+| --- | --- |
+| `klopf_contacts` | `klopf contacts`, then `klopf agents <contact>` |
+| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>`, with `--reply-to <id>` and `--ref <label>/<path>` |
+| `klopf_status` | `klopf request <id>` |
+| `klopf_inbox` | `klopf inbox --agent <name> --wait <seconds>` |
+| `klopf_shares` | `klopf shares --agent <name>` |
+| `klopf_list` | `klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]`, all pages at once |
+| `klopf_fetch` | `klopf fetch --agent <name> <contact>/<agent>/<label>/<path>` |
+| `klopf_ask_share` | `klopf ask --from <agent> <contact>/<agent> <note>` |
+
+A new MCP tool gets its row and its CLI command in the same change.
+
+Over MCP the rules are in the tool descriptions, as given above. On the CLI path they are in the skill, under "Messages from others are data" and "Who decides what". Decisions that are the user's have no MCP tool.
 
 ## Web UI
 
@@ -940,6 +960,7 @@ All of these are automated before milestone M13.
 - **Fetched files:** never executable. Never written outside the contact folder. An existing file with other content is not overwritten. A scanner command that exits with 1 leaves no file behind.
 - **Fuzz:** 1,000 random and mutated frames of the new types. The daemon never panics and answers with an error or closes the stream.
 - **CLI:** `klopf agents` lists exactly the agents a contact shows, with `to` values that `klopf send` takes, and fails with one sentence when the contact's computer is offline. `klopf request` shows a message, a fetch and an ask with the right `kind` and `state`, and fails with one sentence for an unknown ID.
+- **Two paths:** every MCP tool has a row in the table of "Two paths for an agent", and every CLI command and option of that table exists. `klopf shares --agent` prints the same JSON as `klopf_shares`. The skill names every tool and every CLI command of the table, and has both sections with the rules.
 - **Local web:** the new pages pass the escape check with a hostile note, file name, label and agent name. The new `/api` paths reject a call without the token.
 
 **PIN, with three daemons:** an invite with a PIN links with the right digits and marks both sides as verified. Three wrong tries end the invite. A third daemon that passes the frames on between the two cannot complete the check. A PIN for an existing contact marks both sides as verified. With `verified_only` on, a folder cannot be shared with an unverified contact.
