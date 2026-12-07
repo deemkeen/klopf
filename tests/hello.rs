@@ -223,6 +223,10 @@ async fn fuzz_frames_never_panic_the_daemon() {
         br#"{"v":1,"type":"error","code":"busy","retry":"later","retryAfter":5}"#.to_vec(),
         br#"{"v":1,"type":"status","id":"01JF33C","state":"needs_approval","now":"2026-12-07T10:01:02Z"}"#.to_vec(),
         br#"{"v":1,"type":"hello","versions":[1],"features":["grants","pin"],"software":"klopf/0.2.0"}"#.to_vec(),
+        br#"{"v":1,"type":"grant.offer","grant":{"body":"eyJ2IjoxLCJraW5kIjoiZ3JhbnQifQ==","sig":"ed25519:00"}}"#.to_vec(),
+        br#"{"v":1,"type":"grant.revoke","id":"g-01JF2Z8K3M5N7P9Q1R3S5T7V9X","version":3}"#.to_vec(),
+        br#"{"v":1,"type":"grants.list"}"#.to_vec(),
+        br#"{"v":1,"type":"grants","now":"2026-12-07T10:00:00Z","grants":[{"body":"e30=","sig":"ed25519:"}]}"#.to_vec(),
     ];
 
     for i in 0..1000u32 {

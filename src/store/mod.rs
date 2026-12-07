@@ -2,6 +2,7 @@
 
 mod agents;
 mod contacts;
+mod grants;
 mod invites;
 mod messages;
 
@@ -12,6 +13,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
+pub use grants::{
+    Exception, ExceptionMode, Grant, GrantDirection, GrantState, MAX_ACTIVE, MAX_EXCEPTIONS, NewGrant, Received,
+    ReceivedGrant,
+};
 pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 

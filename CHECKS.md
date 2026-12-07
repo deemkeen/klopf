@@ -611,3 +611,163 @@ directories, open each Home page, enter a name, click **Start**, and link them w
   column the spec does not name adds a step of its own. Version 7 also adds indexes for the
   queues, and a unique index on the label of the active grants that one own agent gives to
   one contact.
+
+## M8 Grants
+
+Check from SPEC-STAGE2: Ben shares a folder and Anna's page shows it within 5 seconds. After
+"End now" it is gone.
+
+New in M8:
+
+- **Grants:** create, change and end a shared folder. Each change raises the version and is
+  signed again (`klopf-grant-1`). The folder and the exceptions never leave the computer.
+- **Telling the other side:** `grant.offer` and `grant.revoke` right after each change (one
+  try, 10 seconds), and `grants.list` after `hello` on a new connection, when the contact page
+  opens, and on Refresh, at most once a minute per contact. The grantee runs checks 1 to 4
+  before it stores a grant, and marks a grant missing from the full list as revoked.
+- **The end:** 7, 30 or 90 days, a date, or no end. The end is the last second of that day in
+  local time. Ben's daemon checks every minute and ends what has passed.
+- **Folders that cannot be shared:** a whole disk, the home folder, Klopf's own folders, hidden
+  folders, and links or things that are not folders. Each has its fixed sentence.
+- **API:** `GET /grants`, `POST /grants`, `PATCH /grants/{id}`, `DELETE /grants/{id}`,
+  `GET /folders`. Errors carry `code` where SPEC-STAGE2 names one (`forbidden_folder`,
+  `label_taken`, `bad_path`).
+- **CLI:** `klopf share`, `klopf shares [--received]`, `klopf extend`, `klopf unshare`.
+- **Web UI:** the page "Share a folder" with its folder picker, which works without the
+  script. On the contact page, "Folders you share with Anna" and "Folders Anna shares with
+  you". On the Agents page, "Shares N folders".
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 219 tests pass, the 153 up to M7 included.
+New:
+
+- `tests/grants.rs`
+  - a shared folder reaches Anna within 5 seconds, and End now removes it there within 5
+    seconds; Anna's page never shows Ben's local path
+  - a change raises the version and reaches Anna
+  - an expired share ends on both sides, and "Share again" makes the same grant active again
+  - a share made while Anna is offline arrives by pull when she connects; a share missing from
+    the full list is marked revoked; a second pull within a minute does not go out
+  - every folder that cannot be shared gets its sentence and `forbidden_folder`; a taken label
+    gets `label_taken`, a bad exception `bad_path`
+  - deleting an agent ends what it shares
+  - the folder list for the picker leaves hidden entries out
+  - the new API paths refuse a call without the token
+  - a Stage 1 peer, whose `hello` lists no features, gets no Stage 2 message, and its contact
+    page says "… needs to update Klopf."
+  - sharing from the contact page takes four actions: Share a folder, Choose, Use this folder,
+    Share. End now asks once
+- `tests/web_ui.rs`: the share page and the folder sections escape the contact's name, and
+  the share page has no inline script or style
+- `tests/hello.rs`: the fuzz test also mutates the four grant messages
+- Unit tests: the path rules (one case per rule; exceptions at, below and beside), signing
+  and checking a grant, a receipt and an acknowledgement (each also with one changed byte),
+  the grantee's checks, one field at a time, end dates in local time (Berlin, Tokyo, New
+  York), the folders that cannot be shared, the summary count, and the label from a folder
+  name
+
+### 2. By hand: Ben shares a folder, Anna sees it, Ben ends it
+
+This uses Ben on 7557 and Anna on 7558, as in M7. Allow 10 minutes.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. Make a folder to share, in a third terminal:
+
+       mkdir -p ~/Desktop/klopf-test/receipts/2026 ~/Desktop/klopf-test/receipts/private
+       echo hi > ~/Desktop/klopf-test/receipts/a.txt
+       echo hi > ~/Desktop/klopf-test/receipts/2026/b.txt
+       echo hi > ~/Desktop/klopf-test/receipts/private/c.txt
+
+3. Ben needs an agent and Anna one that Ben sees. If they do not exist yet:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 agent add books
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent add tax
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent show tax --to Ben
+
+4. Put two browser windows side by side. On the left Ben's
+   `http://klopf.localhost:7557/contacts`, click **Anna**. On the right Anna's
+   `http://klopf.localhost:7558/contacts`, click **Ben**, and scroll down to
+   "Folders Ben shares with you".
+
+   Pass: Anna's page says "Ben shares no folders with you."
+
+5. On Ben's page click **Share a folder**. Paste the full path of `~/Desktop/klopf-test`
+   (for example `/Users/you/Desktop/klopf-test`) into Folder and click **Choose**. In the
+   picker click **receipts/**, then **Use this folder**.
+
+   Pass: Name reads `receipts`, For reads `tax`, and the box at the bottom says "tax can list
+   and read 3 files in 3 folders. It cannot change anything." If books was hidden from Anna,
+   the page says "books is hidden from Anna. Sharing makes it visible to them."
+
+6. Click **Add an exception**, then **private/**, then **Use this folder**. Leave "Ask me
+   first". Click **Share** and look at Anna's window right away.
+
+   Pass: Ben's page says "Shared. Anna's Klopf learns of it within seconds if their computer
+   is online." and lists `receipts` "through books, for tax, until …, 1 exception". Within 5
+   seconds, without a reload, Anna's page shows "receipts from books, for tax, until …" and
+   "Some files need Ben's OK." Ben's folder path appears nowhere on Anna's page.
+
+7. On Ben's page click **End now** next to `receipts`. A question appears. Click **End now**
+   in it.
+
+   Pass: Ben's page says "receipts is no longer shared." and the row reads "Ended on …" with
+   **Share again**. Within 5 seconds Anna's page says "Ben shares no folders with you." again.
+
+8. Optional, the CLI:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-test/receipts --as receipts --with Anna/tax --days 7
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 shares --received
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare receipts --with Anna
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~ --as home --with Anna
+
+   Pass: the first prints "Shared. …". The second lists "receipts from Ben/books, for tax,
+   until …". The third prints "receipts is no longer shared." The last refuses with "Your
+   home folder holds too much. Pick a folder inside it."
+
+9. Clean up: `rm -r ~/Desktop/klopf-test`.
+
+Run on 7 December 2026 on 7560 and 7561 through the public relays: steps 5 to 8 passed. The
+share reached Anna's daemon 5 ms after Ben's click, by the logs.
+
+### Choices where the spec is silent
+
+- **"her computer":** the spec's sentences "…if her computer is online" and "…makes it
+  visible to her" are examples with Anna. The UI does not know a contact's pronoun, so it
+  says "their" and "them", as Stage 1 already does in "Their computer gets no answer".
+- **Sentences the spec does not give:** the question for End now ("End sharing receipts with
+  Anna now? Their agents cannot read it anymore."), "receipts is no longer shared.", and the
+  error sentences for a bad label, a taken label, a bad exception, a past date and more than
+  50 shares. They are in `src/http/text.rs` and `src/daemon/grants.rs`.
+- **Change and Share again** open the share page for that grant: the folder, the name and the
+  agents stay, the end and the exceptions can change. Saving an ended grant with a new end
+  makes it active again, as the spec says for an expired one. This also works for one ended
+  with End now.
+- **Making a hidden agent visible:** sharing turns on the switch for that contact. Ending the
+  share does not turn it off again.
+- **For** preselects the first agent the contact shows, the narrowest choice. If the contact
+  cannot be asked within 3 seconds, the page says so and offers "all of Anna's agents".
+- **The picker** starts at the folder typed into Folder, else at the home folder.
+- **`POST /grants` without `expires`** shares for 30 days, as in the UI and the CLI. `null`
+  means no end. `PATCH` without `expires` keeps the end. `askInReturn` is accepted and does
+  nothing yet; it comes with `grant.ask` in M12.
+- **Checks on a received grant beyond 1 to 4:** `from` is a valid agent name, `id` has the
+  form `g-…`, `version` is at least 1, and `expires` and `issued` are times. A grant that fails
+  them is answered with `bad_request`.
+- **Both sides pull.** Either device of a pair can share, so after a new connection each side
+  sends `grants.list` to the other, at most once a minute. These count toward the limit of 60
+  per minute, as SPEC-STAGE2 says for every Stage 2 message. The Stage 1 test "the 61st
+  request in a minute gets busy" therefore connects as a Stage 1 device now.
+- **Grants end with their contact:** removing a contact deletes its grants. Deleting an own
+  agent ends the grants it gives.
+- **Received grants on the contact page:** only active ones are listed. An ended given grant
+  stays listed for 30 days, as the spec says.
+- **`klopf unshare`** on a share that has already ended says "… is no longer shared." again.
+  `klopf extend` also makes an ended share active again.

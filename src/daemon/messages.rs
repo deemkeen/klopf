@@ -47,7 +47,7 @@ pub struct RateLimiter(Mutex<HashMap<String, VecDeque<Instant>>>);
 
 impl RateLimiter {
     /// Counts a request. `Err` holds the seconds until the contact may send again.
-    fn check(&self, contact: &str) -> Result<(), u64> {
+    pub(crate) fn check(&self, contact: &str) -> Result<(), u64> {
         let now = Instant::now();
         let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let window = map.entry(contact.to_owned()).or_default();

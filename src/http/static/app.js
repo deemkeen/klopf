@@ -53,7 +53,8 @@
     const f = e.target;
     if (!(f instanceof HTMLFormElement) || f.method.toLowerCase() !== 'post') return;
     e.preventDefault();
-    const body = new URLSearchParams(new FormData(f));
+    // The button that was pressed sends its name and value, as without the script.
+    const body = new URLSearchParams(new FormData(f, e.submitter));
     f.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
       const r = await fetch(f.action, { method: 'POST', body });

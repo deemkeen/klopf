@@ -11,7 +11,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 
-use super::{Shared, agents, linking, messages};
+use super::{Shared, agents, grants, linking, messages};
 use crate::proto::{
     frame::{FrameError, read_frame, write_frame},
     msg::{ErrorCode, ErrorMsg, Hello, Msg, decode, encode},
@@ -53,6 +53,7 @@ impl ProtocolHandler for Responder {
                 respond(send, recv, &Msg::Hello(Hello::response())).await;
                 tracing::info!(peer = %remote.fmt_short(), features = %features.join(","), "hello");
                 self.shared.contact_is_back(&remote.to_string());
+                self.shared.pull_grants_soon(remote);
             }
             Some(err) => {
                 let reason = err.code.as_str().to_owned();
@@ -94,8 +95,11 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         },
         Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
         Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
+        Ok(Msg::GrantOffer(offer)) => grants::handle_offer(&shared, remote, offer),
+        Ok(Msg::GrantRevoke(revoke)) => grants::handle_revoke(&shared, remote, revoke),
+        Ok(Msg::GrantsList(_)) => grants::handle_list(&shared, remote),
         // Answers are never requests.
-        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_) | Msg::Status(_)) => {
+        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_) | Msg::Status(_) | Msg::Grants(_)) => {
             Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None))
         }
         Err(e) => Msg::Error(e),

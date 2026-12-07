@@ -282,7 +282,12 @@ async fn a_message_past_its_deadline_ends_as_expired() {
 #[tokio::test]
 async fn the_61st_request_in_a_minute_gets_busy() {
     let (ben, anna, _l) = setup().await;
-    let conn = conn_as(&anna, &ben).await;
+    // Since Stage 2 a new connection from a device with the feature `grants` makes both sides
+    // pull with `grants.list`, which counts toward the same limit. Connect as a Stage 1 device,
+    // so only the requests below count.
+    let conn = anna.shared().endpoint.connect(ben.id(), ALPN).await.unwrap();
+    let stage_1 = Hello { features: vec![], ..Hello::request() };
+    assert!(matches!(raw_exchange(&conn, &framed(&encode(&Msg::Hello(stage_1)))).await, Some(Msg::Hello(_))));
     for i in 0..60 {
         let answer = ask(&conn, &request(&format!("r{i}"), "tax", "books", "x")).await;
         assert!(matches!(answer, Msg::Result(_)), "request {i}: {answer:?}");

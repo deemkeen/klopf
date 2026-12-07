@@ -129,6 +129,10 @@ pub fn ensure(shared: &Shared, name: &str) -> anyhow::Result<Result<Agent, AddEr
 }
 
 pub fn delete(shared: &Shared, name: &str) -> anyhow::Result<bool> {
+    // Requests are addressed to the agent: what it shares ends with it.
+    if let Some(me) = shared.me.upgrade() {
+        super::grants::end_for_agent(&me, name)?;
+    }
     let gone = shared.store.delete_agent(name)?;
     if gone {
         tracing::info!(agent = name, "agent deleted");

@@ -8,8 +8,14 @@ use klopf::{
     DEFAULT_PORT,
     client::{Client, ClientError},
     daemon::{Config, Daemon, Network, files},
-    http::text,
-    store::{ALL, Agent, Contact, ContactState, LinkedVia, Lookup, find_in},
+    http::{
+        api::{ChangeGrantBody, CreateGrantBody},
+        text,
+    },
+    store::{
+        ALL, Agent, Contact, ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, LinkedVia,
+        Lookup, find_in,
+    },
 };
 
 #[derive(Parser)]
@@ -87,6 +93,62 @@ enum Command {
     Mcp {
         #[arg(long)]
         agent: String,
+    },
+    /// Share a folder with a contact's agent, for 30 days unless you choose otherwise.
+    Share {
+        /// The folder to share.
+        folder: PathBuf,
+        /// The folder's name for the other side: lowercase letters, digits and dashes.
+        #[arg(long = "as", value_name = "LABEL")]
+        label: String,
+        /// contact/agent, or the contact alone for all of its agents.
+        #[arg(long, value_name = "CONTACT[/AGENT]")]
+        with: String,
+        /// Your agent that shares. Needed when this computer has more than one.
+        #[arg(long)]
+        agent: Option<String>,
+        /// End after this many days.
+        #[arg(long, conflicts_with_all = ["until", "no_end"])]
+        days: Option<u32>,
+        /// End at the end of this day, written as 2027-01-06.
+        #[arg(long, conflicts_with = "no_end")]
+        until: Option<String>,
+        /// Share without an end date.
+        #[arg(long)]
+        no_end: bool,
+        /// A path inside the folder that needs your OK before it is read. Any number of times.
+        #[arg(long, value_name = "PATH")]
+        ask: Vec<String>,
+        /// A path inside the folder that is not shared. Any number of times.
+        #[arg(long, value_name = "PATH")]
+        hide: Vec<String>,
+    },
+    /// List the folders you share, or with --received the ones others share with you.
+    Shares {
+        #[arg(long)]
+        received: bool,
+    },
+    /// Set a new end date for a shared folder.
+    Extend {
+        label: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        with: String,
+        #[arg(long)]
+        days: u32,
+        /// Your agent that shares, when two of them share a folder under this name.
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Stop sharing a folder now.
+    Unshare {
+        label: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        with: String,
+        /// Your agent that shares, when two of them share a folder under this name.
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Add an agent, or choose who sees it.
     Agent {
@@ -181,7 +243,141 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Mcp { agent } => klopf::mcp::run(data_dir.clone(), cli.port, agent).await,
+        Command::Share { folder, label, with, agent, days, until, no_end, ask, hide } => {
+            let expires = match (days, until, no_end) {
+                (_, _, true) => Some(None),
+                (_, Some(date), _) => Some(Some(date)),
+                (Some(n), _, _) => Some(Some(in_days(n))),
+                _ => None,
+            };
+            let mut exceptions: Vec<Exception> =
+                ask.into_iter().map(|path| Exception { path, mode: ExceptionMode::Ask }).collect();
+            exceptions.extend(hide.into_iter().map(|path| Exception { path, mode: ExceptionMode::Hide }));
+            let (contact, to_agent) = match with.rsplit_once('/') {
+                Some((c, a)) => (c.to_owned(), a.to_owned()),
+                None => (with, "*".to_owned()),
+            };
+            let body = CreateGrantBody {
+                agent,
+                contact,
+                to_agent,
+                label,
+                path: std::path::absolute(&folder)?.to_string_lossy().into_owned(),
+                exceptions,
+                expires,
+                ask_in_return: false,
+            };
+            share(&client()?, &body).await
+        }
+        Command::Shares { received } => shares(&client()?, received).await,
+        Command::Extend { label, with, days, agent } => {
+            let c = client()?;
+            let g = find_share(&c, &label, &with, agent.as_deref()).await?;
+            let body = ChangeGrantBody { expires: Some(Some(in_days(days))), exceptions: None };
+            let g = c.change_grant(&g.id, &body).await?;
+            println!("{}: {}.", g.label, text::until(g.expires_at.as_deref().map(day).as_deref()));
+            Ok(())
+        }
+        Command::Unshare { label, with, agent } => {
+            let c = client()?;
+            let g = find_share(&c, &label, &with, agent.as_deref()).await?;
+            let g = c.end_grant(&g.id).await?;
+            println!("{}", text::share_ended(&g.label));
+            Ok(())
+        }
     }
+}
+
+/// The local date `n` days from today, as the API takes it.
+fn in_days(n: u32) -> String {
+    (chrono::Local::now().date_naive() + chrono::Days::new(n as u64)).format("%Y-%m-%d").to_string()
+}
+
+/// A time as a local date, "6 January 2027".
+fn day(timestamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
+        .unwrap_or_default()
+}
+
+async fn share(client: &Client, body: &CreateGrantBody) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let created = client.create_grant(body).await?;
+    let g = &created.grant;
+    let name = name_of(&contacts, &g.contact);
+    if created.made_visible {
+        println!("{}", text::agent_hidden_from(&g.own_agent, &name));
+    }
+    println!("{}", text::shared_folder(&name));
+    println!(
+        "  {}  {}  {}, {}",
+        g.label,
+        g.path.as_deref().unwrap_or_default(),
+        text::through_for(&g.own_agent, &g.peer_agent, &name),
+        text::until(g.expires_at.as_deref().map(day).as_deref())
+    );
+    if created.skipped > 0 {
+        println!("{}", text::left_out(created.skipped));
+    }
+    Ok(())
+}
+
+fn name_of(contacts: &[Contact], device_id: &str) -> String {
+    contacts
+        .iter()
+        .find(|c| c.device_id == device_id)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| device_id.chars().take(8).collect())
+}
+
+async fn shares(client: &Client, received: bool) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let direction = if received { GrantDirection::Received } else { GrantDirection::Given };
+    let list: Vec<Grant> =
+        client.grants(direction, None).await?.into_iter().filter(|g| g.state == GrantState::Active).collect();
+    if list.is_empty() {
+        println!("{}", if received { text::NO_RECEIVED_SHARES } else { text::NO_SHARES });
+        return Ok(());
+    }
+    println!("{}", if received { text::SHARED_WITH_YOU_CLI } else { text::SHARES_TITLE_CLI });
+    for g in list {
+        let name = name_of(&contacts, &g.contact);
+        let until = text::until(g.expires_at.as_deref().map(day).as_deref());
+        if received {
+            let from = format!("{}/{}", name, g.peer_agent);
+            println!("  {}", text::received_share(&g.label, &from, &g.own_agent, &until));
+        } else {
+            let exceptions = g.exceptions.as_ref().map_or(0, Vec::len);
+            let extra =
+                if exceptions > 0 { format!(", {}", text::exceptions_count(exceptions)) } else { String::new() };
+            println!(
+                "  {}  {}  with {}, {}, {until}{extra}",
+                g.label,
+                g.path.as_deref().unwrap_or_default(),
+                name,
+                text::through_for(&g.own_agent, &g.peer_agent, &name),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The given grant with this label to this contact: an active one first, else the newest.
+async fn find_share(client: &Client, label: &str, with: &str, agent: Option<&str>) -> Result<Grant> {
+    let mut list: Vec<Grant> = client
+        .grants(GrantDirection::Given, Some(with))
+        .await?
+        .into_iter()
+        .filter(|g| g.label == label && agent.is_none_or(|a| a == g.own_agent))
+        .collect();
+    let active: Vec<&Grant> = list.iter().filter(|g| g.state == GrantState::Active).collect();
+    match active.len() {
+        1 => return Ok(active[0].clone()),
+        0 => {}
+        _ => return Err(ClientError::Api(text::CHOOSE_SHARE_AGENT.into()).into()),
+    }
+    list.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
+    list.pop().ok_or_else(|| ClientError::Api(text::NO_SUCH_SHARE.into()).into())
 }
 
 async fn send(client: &Client, from: &str, to: &str, text: &str, reply_to: Option<&str>) -> Result<()> {

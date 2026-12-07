@@ -265,6 +265,8 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM visibility WHERE contact = ?1", [device_id])?;
+        // Shared folders in both directions go with the contact: linking again starts over.
+        tx.execute("DELETE FROM grants WHERE contact = ?1", [device_id])?;
         let n = tx.execute("DELETE FROM contacts WHERE device_id = ?1", [device_id])?;
         tx.commit()?;
         Ok(n == 1)

@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod files;
+pub mod grants;
 pub mod linking;
 pub mod messages;
 pub mod peer;
@@ -13,7 +14,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -68,6 +69,10 @@ pub struct Shared {
     rate: messages::RateLimiter,
     /// The features each device listed in its last `hello`, in either direction.
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
+    /// The time of the last `grants.list` per contact.
+    pulls: grants::Pulls,
+    /// This value itself, so that a new connection can start a pull in the background.
+    me: Weak<Shared>,
 }
 
 impl Shared {
@@ -127,6 +132,7 @@ impl Shared {
     pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
         let peer = PeerConn::open(&self.endpoint, remote).await?;
         self.note_features(remote, &peer.remote_hello().known_features());
+        self.pull_grants_soon(remote);
         Ok(peer)
     }
 
@@ -150,6 +156,16 @@ impl Shared {
     /// device for which this is true.
     pub fn peer_has(&self, remote: EndpointId, feature: &str) -> bool {
         self.peer_features(remote).is_some_and(|f| f.contains(&feature))
+    }
+
+    /// Asks a contact for the folders it shares with us, if the last time was over a minute
+    /// ago. Runs in the background.
+    pub(crate) fn pull_grants_soon(&self, remote: EndpointId) {
+        if let Some(me) = self.me.upgrade()
+            && self.peer_has(remote, crate::proto::feature::GRANTS)
+        {
+            grants::pull_soon(&me, remote);
+        }
     }
 
     /// Makes the outbox look at its queue now.
@@ -198,7 +214,7 @@ impl Daemon {
         }
 
         let start_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|me| Shared {
             endpoint: endpoint.clone(),
             store,
             data_dir: cfg.data_dir.clone(),
@@ -215,12 +231,15 @@ impl Daemon {
             inbox_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
             peer_features: Default::default(),
+            pulls: Default::default(),
+            me: me.clone(),
         });
 
         let router = Router::builder(endpoint).accept(ALPN, responder::Responder::new(shared.clone())).spawn();
         spawn_online_watch(shared.clone());
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());
+        grants::spawn_sweeper(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {
             tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");

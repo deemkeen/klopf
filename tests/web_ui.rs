@@ -307,6 +307,12 @@ async fn text_from_another_device_is_escaped_on_every_page() {
             .1,
     );
     pages.push(post_form(&ben, &format!("/contacts/{mid}/open"), &[("token", &t)]).await.1);
+    // The share page and the folder sections name the contact too.
+    pages.push(page(&ben, &format!("/contacts/{mid}/share")).await.1);
+    pages.push(
+        post_form(&ben, &format!("/contacts/{mid}/share"), &[("token", &t), ("op", "share"), ("until", "30")]).await.1,
+    );
+    pages.push(post_form(&ben, &format!("/contacts/{mid}/refresh-shares"), &[("token", &t)]).await.1);
     pages.push(page(&ben, "/contacts").await.1);
     pages.push(page(&ben, &format!("/contacts/{mid}")).await.1);
     pages.push(post_form(&ben, &format!("/contacts/{mid}/remove"), &[("token", &t), ("step", "ask")]).await.1);
@@ -407,7 +413,9 @@ async fn pages_need_no_inline_script_or_style() {
     set_up(&ben, "Ben", "Office Mac");
     set_up(&anna, "Anna", "Laptop");
     link_by_invite(&ben, &anna).await;
-    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &format!("/contacts/{}", anna.id())] {
+    let contact = format!("/contacts/{}", anna.id());
+    let share = format!("/contacts/{}/share", anna.id());
+    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &contact, &share] {
         let (_, html) = page(&ben, path).await;
         assert!(!html.contains("<script>"), "{path}: inline script");
         assert!(!html.contains("<style"), "{path}: style element");

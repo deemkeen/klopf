@@ -1,8 +1,11 @@
 //! The Klopf wire protocol, version 1: frames, messages and error codes.
 
 pub mod frame;
+pub mod grant;
 pub mod link;
 pub mod msg;
+pub mod path;
+pub mod signed;
 
 /// ALPN of the Klopf protocol.
 pub const ALPN: &[u8] = b"klopf/1";

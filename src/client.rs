@@ -8,7 +8,7 @@ use crate::{
     daemon::files,
     http::api::{self, InboxItem, LinkAnswer, OutgoingView},
     proto::msg::AgentInfo,
-    store::{Agent, Contact},
+    store::{Agent, Contact, Grant, GrantDirection},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +67,16 @@ impl Client {
 
     pub async fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
         let req = self.http.put(format!("{}{path}", self.base)).json(body);
+        self.send(req).await
+    }
+
+    pub async fn patch<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
+        let req = self.http.patch(format!("{}{path}", self.base)).json(body);
+        self.send(req).await
+    }
+
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let req = self.http.delete(format!("{}{path}", self.base));
         self.send(req).await
     }
 
@@ -151,6 +161,24 @@ impl Client {
     pub async fn set_visibility(&self, agent: &str, contacts: &[String]) -> Result<Agent, ClientError> {
         self.put(&format!("/agents/{}/visibility", percent_encode(agent)), &serde_json::json!({ "contacts": contacts }))
             .await
+    }
+
+    /// Grants given or received, for one contact or all.
+    pub async fn grants(&self, direction: GrantDirection, contact: Option<&str>) -> Result<Vec<Grant>, ClientError> {
+        let contact = contact.map(|c| format!("&contact={}", percent_encode(c))).unwrap_or_default();
+        self.get(&format!("/grants?direction={}{contact}", direction.as_str())).await
+    }
+
+    pub async fn create_grant(&self, body: &api::CreateGrantBody) -> Result<api::CreatedGrant, ClientError> {
+        self.post("/grants", body).await
+    }
+
+    pub async fn change_grant(&self, id: &str, body: &api::ChangeGrantBody) -> Result<Grant, ClientError> {
+        self.patch(&format!("/grants/{}", percent_encode(id)), body).await
+    }
+
+    pub async fn end_grant(&self, id: &str) -> Result<Grant, ClientError> {
+        self.delete(&format!("/grants/{}", percent_encode(id))).await
     }
 
     /// `accept`, `decline` or `block`.

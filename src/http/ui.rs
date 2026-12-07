@@ -19,12 +19,12 @@ use super::{
     html::{
         Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
     },
-    text,
+    share, text,
 };
 use crate::{
     DEFAULT_PORT,
     daemon::{
-        Shared, agents, files,
+        Shared, agents, files, grants,
         linking::{self, Invite, LinkError, LinkOutcome},
         messages, running,
         settings::{self, SettingsUpdate},
@@ -34,7 +34,7 @@ use crate::{
     store::{ALL, ActivityFilter, Agent, Contact, ContactState, LinkedVia, Message},
 };
 
-type Fields = Form<HashMap<String, String>>;
+pub(super) type Fields = Form<HashMap<String, String>>;
 
 const CSS: &str = include_str!("static/app.css");
 const JS: &str = include_str!("static/app.js");
@@ -51,6 +51,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/c", get(landing))
         .route("/contacts", get(contacts))
         .route("/contacts/{id}", get(contact))
+        .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/{action}", post(contact_action))
         .route("/agents", get(agents))
         .route("/agents/add", post(add_agent))
@@ -69,7 +70,7 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
 
 // ---------- rendering ----------
 
-fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
+pub(super) fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
     let result = page.and_then(|p| Ok((read_status(shared)?, p)));
     match result {
         Ok((status, page)) => Html(layout(&status, shared.token(), &page)).into_response(),
@@ -80,16 +81,16 @@ fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
     }
 }
 
-fn token_ok(shared: &Shared, fields: &HashMap<String, String>) -> bool {
+pub(super) fn token_ok(shared: &Shared, fields: &HashMap<String, String>) -> bool {
     fields.get("token").is_some_and(|t| shared.token_matches(t))
 }
 
-fn stale() -> Response {
+pub(super) fn stale() -> Response {
     (StatusCode::FORBIDDEN, Html(format!("<!doctype html><meta charset=\"utf-8\"><p>{}</p>", esc(text::STALE_PAGE))))
         .into_response()
 }
 
-fn date(timestamp: &str) -> String {
+pub(super) fn date(timestamp: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
         .unwrap_or_default()
@@ -566,13 +567,26 @@ fn block_question(token: &str, action: &str, name: &str, page: &str, cancel_href
 // ---------- one contact ----------
 
 #[derive(Default)]
-struct ContactView {
+pub(super) struct ContactView {
     renamed: Option<(String, bool)>,
+    /// The answer to Share, Save or End now, for "Folders you share".
+    pub(super) shares: Option<(String, bool)>,
+    /// The grant whose End now asks once.
+    ask_end: Option<String>,
+    /// What Refresh of "Folders … shares with you" found.
+    pulled: Option<grants::Pulled>,
     ask: Option<Ask>,
     /// The own agent whose switch was just saved.
     saved: Option<String>,
     /// What the contact shows us, when the server just asked. Otherwise the script asks.
     remote: Option<Result<Vec<AgentInfo>, String>>,
+}
+
+impl ContactView {
+    /// The contact page with an answer in "Folders you share".
+    pub(super) fn shares(answer: (String, bool)) -> Self {
+        ContactView { shares: Some(answer), ..Default::default() }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -582,10 +596,17 @@ enum Ask {
 }
 
 async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    // Opening the page asks the contact for the folders it shares, at most once a minute.
+    if let Ok(Some(c)) = shared.store.contact(&id)
+        && c.state == ContactState::Accepted
+        && let Some(device) = parse_device_id(&c.device_id)
+    {
+        grants::pull_soon(&shared, device);
+    }
     render(&shared, contact_page(&shared, &id, ContactView::default()))
 }
 
-fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
+pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
     let token = shared.token();
     let url = format!("/contacts/{id}");
     let Some(c) = shared.store.contact(id)? else {
@@ -630,7 +651,10 @@ fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<
         None => String::new(),
     };
     let agent_sections = if c.state == ContactState::Accepted {
-        what_they_see(shared, &c, view.saved.as_deref())? + &what_they_show(token, &c, view.remote.as_ref())
+        what_they_see(shared, &c, view.saved.as_deref())?
+            + &what_they_show(token, &c, view.remote.as_ref())
+            + &share::given_section(shared, &c, view.shares.as_ref(), view.ask_end.as_deref())?
+            + &share::received_section(shared, &c, view.pulled)?
     } else {
         String::new()
     };
@@ -840,6 +864,28 @@ async fn handle_contact_action(
             let remote = api::fetch_contact_agents(shared, &c).await.map_err(|(_, msg)| msg);
             contact_page(shared, id, ContactView { remote: Some(remote), ..Default::default() })
         }
+        "end-share" if !step_do => {
+            let ask_end = f.get("grant").cloned();
+            contact_page(shared, id, ContactView { ask_end, ..Default::default() })
+        }
+        "end-share" => {
+            let grant = f.get("grant").map(String::as_str).unwrap_or_default();
+            let answer = match shared.store.given_grant(grant)?.filter(|g| g.contact == c.device_id) {
+                Some(g) => match grants::end(shared, &g.id)? {
+                    Ok(g) => (text::share_ended(&g.label), true),
+                    Err(e) => (e.to_string(), false),
+                },
+                None => (grants::GrantError::NoSuchGrant.to_string(), false),
+            };
+            contact_page(shared, id, ContactView { shares: Some(answer), ..Default::default() })
+        }
+        "refresh-shares" if c.state == ContactState::Accepted => {
+            let pulled = match parse_device_id(&c.device_id) {
+                Some(device) => grants::pull(shared, device).await?,
+                None => grants::Pulled::NotAContact,
+            };
+            contact_page(shared, id, ContactView { pulled: Some(pulled), ..Default::default() })
+        }
         "rename" => {
             let result = api::set_nickname(shared, id, f.get("nickname").map(String::as_str))?;
             let renamed = match result {
@@ -885,6 +931,7 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
     let linked = linked_contacts(shared)?;
     let all = shared.store.agents()?;
     let connect = ConnectCommands::new(shared);
+    let shares = shared.store.active_given_per_agent()?;
     let mut body = format!(r#"<h1 class="visually-hidden">{}</h1>"#, esc(text::AGENTS_TITLE));
     if let Some(name) = &view.deleted {
         body.push_str(&format!(r#"<section class="card">{}</section>"#, feedback(&text::agent_deleted(name), true)));
@@ -931,11 +978,16 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
         } else {
             format!(r#"<p class="muted">{}</p>"#, esc(&a.description))
         };
+        let shares = match shares.iter().find(|(n, _)| *n == a.name) {
+            Some((_, n)) if *n > 0 => format!(r#"<p class="shares">{}</p>"#, esc(&text::shares_n(*n as usize))),
+            _ => String::new(),
+        };
         body.push_str(&format!(
             r#"<section class="card agent" id="agent-{name}">
 <h2>{name}</h2>
 {description}
 <p class="visibility"><strong>{sentence}</strong></p>
+{shares}
 {switches}
 <details class="connect"><summary>{connect_title}</summary>{connect}</details>
 <div class="actions">{delete}</div>

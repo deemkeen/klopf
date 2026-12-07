@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{SOFTWARE, VERSIONS, feature};
+use super::{SOFTWARE, VERSIONS, feature, signed::Signed};
 
 /// The current time in UTC, as the protocol writes it: `2026-12-06T16:40:00Z`.
 pub fn now() -> String {
@@ -35,6 +35,14 @@ pub enum Msg {
     Result(ResultMsg),
     #[serde(rename = "status")]
     Status(StatusMsg),
+    #[serde(rename = "grant.offer")]
+    GrantOffer(GrantOffer),
+    #[serde(rename = "grant.revoke")]
+    GrantRevoke(GrantRevoke),
+    #[serde(rename = "grants.list")]
+    GrantsList(GrantsList),
+    #[serde(rename = "grants")]
+    Grants(Grants),
 }
 
 impl Msg {
@@ -49,6 +57,10 @@ impl Msg {
             Msg::Request(_) => "request",
             Msg::Result(_) => "result",
             Msg::Status(_) => "status",
+            Msg::GrantOffer(_) => "grant.offer",
+            Msg::GrantRevoke(_) => "grant.revoke",
+            Msg::GrantsList(_) => "grants.list",
+            Msg::Grants(_) => "grants",
         }
     }
 }
@@ -248,6 +260,38 @@ impl StatusMsg {
     }
 }
 
+/// The grantor tells the grantee of a new or changed grant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantOffer {
+    pub grant: Signed,
+}
+
+/// The grantor tells the grantee that a grant ended. `version` is the version of the ended
+/// grant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantRevoke {
+    pub id: String,
+    pub version: u64,
+}
+
+/// The grantee asks for the full set of active grants it holds from the responder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GrantsList {}
+
+/// The answer to `grants.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Grants {
+    #[serde(default)]
+    pub now: String,
+    pub grants: Vec<Signed>,
+}
+
+impl Grants {
+    pub fn new(grants: Vec<Signed>) -> Self {
+        Grants { now: now(), grants }
+    }
+}
+
 /// A new request ID: a ULID, 26 characters of Crockford base32. The first 10 encode the time
 /// in milliseconds, so IDs sort by creation.
 pub fn new_id() -> String {
@@ -432,6 +476,28 @@ mod tests {
         e.retry = Retry::AfterNewGrant;
         let v: Value = serde_json::from_slice(&encode(&Msg::Error(e))).unwrap();
         assert_eq!(v["retry"], "after_new_grant");
+    }
+
+    #[test]
+    fn grant_messages_match_spec() {
+        let body = br#"{ "v": 1, "type": "grant.offer",
+            "grant": { "body": "eyJ2IjoxLCJraW5kIjoiZ3JhbnQi...", "sig": "ed25519:9f2c..." } }"#;
+        let Msg::GrantOffer(o) = decode(body).unwrap() else { panic!() };
+        assert_eq!(o.grant.sig, "ed25519:9f2c...");
+        let body = br#"{ "v": 1, "type": "grant.revoke", "id": "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X", "version": 3 }"#;
+        let Msg::GrantRevoke(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!((r.id.as_str(), r.version), ("g-01JF2Z8K3M5N7P9Q1R3S5T7V9X", 3));
+        let body = br#"{ "v": 1, "type": "grants", "now": "2026-12-07T10:00:05Z",
+            "grants": [ { "body": "eyJ2IjoxLCJraW5kIjoiZ3JhbnQi...", "sig": "ed25519:9f2c..." } ] }"#;
+        let Msg::Grants(g) = decode(body).unwrap() else { panic!() };
+        assert_eq!(g.grants.len(), 1);
+        let list = encode(&Msg::GrantsList(GrantsList {}));
+        assert_eq!(serde_json::from_slice::<Value>(&list).unwrap(), serde_json::json!({"v": 1, "type": "grants.list"}));
+        // Missing fields are bad requests.
+        assert!(decode(br#"{"v":1,"type":"grant.offer"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.offer","grant":{"body":"x"}}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.revoke","id":"g-1"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.revoke","id":"g-1","version":-1}"#).is_err());
     }
 
     #[test]

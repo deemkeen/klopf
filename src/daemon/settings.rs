@@ -86,6 +86,19 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     Ok(Ok(read(shared)?))
 }
 
+/// The user's home directory.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
+}
+
+/// Where received files go: the setting `inbox_dir`, or `Klopf` in the home directory.
+pub fn inbox_dir(store: &crate::store::Store) -> std::path::PathBuf {
+    match store.setting(keys::INBOX_DIR).ok().flatten() {
+        Some(dir) if !dir.is_empty() => dir.into(),
+        _ => home_dir().unwrap_or_default().join("Klopf"),
+    }
+}
+
 /// A default for "Name of this computer": the host name without `.local`.
 pub fn default_device_label() -> String {
     let host = gethostname::gethostname().to_string_lossy().into_owned();

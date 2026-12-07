@@ -15,13 +15,14 @@ use crate::{
     daemon::{
         Shared,
         agents::{self, AddError, FetchError},
+        grants::{self, GrantError},
         linking::{self, LinkError, LinkOutcome, LinkResult},
         messages::{self, SendError, contact_handle},
         settings::{self, SettingsUpdate},
     },
     proto::link::{parse_device_id, parse_target},
     proto::msg::{AgentInfo, ErrorCode},
-    store::{ALL, Contact, ContactState, Lookup, Message, keys},
+    store::{ALL, Contact, ContactState, Exception, Grant, GrantDirection, Lookup, Message, keys},
 };
 
 /// `GET /api/status`.
@@ -546,15 +547,184 @@ pub async fn inbox(State(shared): State<Arc<Shared>>, Query(q): Query<InboxQuery
     }
 }
 
+// ---------- grants ----------
+
+#[derive(Debug, Deserialize)]
+pub struct GrantsQuery {
+    pub direction: Option<String>,
+    pub contact: Option<String>,
+}
+
+/// `GET /grants?direction=given&contact=<id>`.
+pub async fn list_grants(State(shared): State<Arc<Shared>>, Query(q): Query<GrantsQuery>) -> Response {
+    let direction = match q.direction.as_deref() {
+        None | Some("given") => GrantDirection::Given,
+        Some("received") => GrantDirection::Received,
+        Some(_) => return error(StatusCode::BAD_REQUEST, text::BAD_DIRECTION),
+    };
+    let contact = match q.contact.as_deref().filter(|c| !c.is_empty()) {
+        Some(reference) => match lookup(&shared, reference) {
+            Ok(c) => Some(c.device_id),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
+    match shared.store.grants(direction, contact.as_deref()) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// A field that can be left out, or set to `null`.
+fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateGrantBody {
+    pub agent: Option<String>,
+    pub contact: String,
+    /// One agent name, or `*` for all agents of the contact.
+    pub to_agent: String,
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub exceptions: Vec<Exception>,
+    /// A local date such as `2027-01-06`, or `null` for no end. Left out: 30 days.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub expires: Option<Option<String>>,
+    /// Sends a `grant.ask` in return. Comes with M12.
+    #[serde(default)]
+    pub ask_in_return: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedGrant {
+    pub grant: Grant,
+    /// Entries left out because of their names.
+    pub skipped: u64,
+    /// The own agent was hidden from the contact and is visible now.
+    pub made_visible: bool,
+}
+
+fn grant_error(e: GrantError) -> Response {
+    let status = match e {
+        GrantError::NoSuchContact | GrantError::NoSuchGrant | GrantError::NoSuchAgent => StatusCode::NOT_FOUND,
+        GrantError::Ambiguous | GrantError::LabelTaken | GrantError::TooMany => StatusCode::CONFLICT,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    error_with_code(status, &e.to_string(), e.code())
+}
+
+fn until_of(expires: Option<Option<&str>>) -> Result<grants::Until, GrantError> {
+    match expires {
+        None => Ok(grants::Until::Days(grants::DEFAULT_DAYS)),
+        Some(e) => grants::parse_until(e),
+    }
+}
+
+/// `POST /grants`.
+pub async fn create_grant(State(shared): State<Arc<Shared>>, Json(body): Json<CreateGrantBody>) -> Response {
+    let until = match until_of(body.expires.as_ref().map(|e| e.as_deref())) {
+        Ok(u) => u,
+        Err(e) => return grant_error(e),
+    };
+    let req = grants::CreateGrant {
+        agent: body.agent,
+        contact: body.contact,
+        to_agent: body.to_agent,
+        label: body.label,
+        folder: body.path,
+        exceptions: body.exceptions,
+        until,
+    };
+    match grants::create(&shared, req) {
+        Ok(Ok(created)) => {
+            let folder = created.grant.path.clone().unwrap_or_default();
+            let exceptions = created.grant.exceptions.clone().unwrap_or_default();
+            let summary =
+                tokio::task::spawn_blocking(move || grants::summarize(std::path::Path::new(&folder), &exceptions))
+                    .await
+                    .unwrap_or_default();
+            let answer =
+                CreatedGrant { grant: created.grant, skipped: summary.skipped, made_visible: created.made_visible };
+            (StatusCode::CREATED, Json(answer)).into_response()
+        }
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeGrantBody {
+    /// A local date, or `null` for no end. Left out: unchanged.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub expires: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<Exception>>,
+}
+
+/// `PATCH /grants/{id}`.
+pub async fn change_grant(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Json(body): Json<ChangeGrantBody>,
+) -> Response {
+    let until = match body.expires.as_ref().map(|e| grants::parse_until(e.as_deref())).transpose() {
+        Ok(u) => u,
+        Err(e) => return grant_error(e),
+    };
+    match grants::change(&shared, &id, grants::ChangeGrant { until, exceptions: body.exceptions }) {
+        Ok(Ok(g)) => Json(g).into_response(),
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /grants/{id}`: ends a given grant now.
+pub async fn end_grant(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    match grants::end(&shared, &id) {
+        Ok(Ok(g)) => Json(g).into_response(),
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FoldersQuery {
+    pub path: Option<String>,
+    pub files: Option<String>,
+}
+
+/// `GET /folders?path=<absolute path>&files=1`.
+pub async fn folders(Query(q): Query<FoldersQuery>) -> Response {
+    let files = q.files.as_deref() == Some("1");
+    let listing = tokio::task::spawn_blocking(move || grants::list_folder(q.path.as_deref(), files)).await;
+    match listing {
+        Ok(Some(l)) => Json(l).into_response(),
+        _ => error_with_code(StatusCode::BAD_REQUEST, grants::forbidden_sentence(grants::Forbidden::NotAFolder), None),
+    }
+}
+
 // ---------- errors ----------
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
+    /// A local error code of SPEC-STAGE2, where one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(ApiError { error: message.into() })).into_response()
+    (status, Json(ApiError { error: message.into(), code: None })).into_response()
+}
+
+fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
+    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
 }
 
 fn internal(e: anyhow::Error) -> Response {

@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod html;
+mod share;
 pub mod text;
 mod ui;
 
@@ -113,6 +114,9 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
         .route("/inbox", get(api::inbox))
+        .route("/grants", get(api::list_grants).post(api::create_grant))
+        .route("/grants/{id}", axum::routing::patch(api::change_grant).delete(api::end_grant))
+        .route("/folders", get(api::folders))
         .layer(middleware::from_fn_with_state(shared.clone(), require_token));
 
     ui::routes()

@@ -305,6 +305,155 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
+// ---------- shared folders (M8) ----------
+
+pub const BAD_DIRECTION: &str = "Use given or received as the direction.";
+
+/// After Share. The spec's example says "her computer"; the contact's pronoun is not known, so
+/// the sentence says "their", as Stage 1 does.
+pub fn shared_folder(name: &str) -> String {
+    format!("Shared. {name}'s Klopf learns of it within seconds if their computer is online.")
+}
+
+pub fn agent_hidden_from(agent: &str, name: &str) -> String {
+    format!("{agent} is hidden from {name}. Sharing makes it visible to them.")
+}
+
+pub fn left_out(n: u64) -> String {
+    if n == 1 {
+        "1 file is left out because of its name.".into()
+    } else {
+        format!("{n} files are left out because of their names.")
+    }
+}
+
+pub fn shares_title(name: &str) -> String {
+    format!("Folders you share with {name}")
+}
+
+pub fn shared_by_title(name: &str) -> String {
+    format!("Folders {name} shares with you")
+}
+
+pub fn shares_none(name: &str) -> String {
+    format!("You share no folders with {name}.")
+}
+
+pub fn shared_by_none(name: &str) -> String {
+    format!("{name} shares no folders with you.")
+}
+
+/// "through books, for tax", or "for all of Anna's agents".
+pub fn through_for(own: &str, peer: &str, name: &str) -> String {
+    if peer == "*" {
+        format!("through {own}, for all of {name}'s agents")
+    } else {
+        format!("through {own}, for {peer}")
+    }
+}
+
+/// "until 6 January 2027", or "no end".
+pub fn until(date: Option<&str>) -> String {
+    match date {
+        Some(d) => format!("until {d}"),
+        None => "no end".into(),
+    }
+}
+
+pub fn exceptions_count(n: usize) -> String {
+    if n == 1 { "1 exception".into() } else { format!("{n} exceptions") }
+}
+
+pub fn ended_on(date: &str) -> String {
+    format!("Ended on {date}")
+}
+
+/// "receipts from books, for tax, until 6 January 2027".
+pub fn received_share(label: &str, from: &str, for_agent: &str, until_part: &str) -> String {
+    let for_agent = if for_agent == "*" { "for all your agents".to_owned() } else { format!("for {for_agent}") };
+    format!("{label} from {from}, {for_agent}, {until_part}")
+}
+
+pub fn needs_ok(name: &str) -> String {
+    format!("Some files need {name}'s OK.")
+}
+
+pub fn needs_update(name: &str) -> String {
+    format!("{name} needs to update Klopf.")
+}
+
+pub fn ask_end_share(label: &str, name: &str) -> String {
+    format!("End sharing {label} with {name} now? Their agents cannot read it anymore.")
+}
+
+pub fn share_ended(label: &str) -> String {
+    format!("{label} is no longer shared.")
+}
+
+pub fn share_title(name: &str) -> String {
+    format!("Share a folder with {name}")
+}
+
+pub fn change_share_title(label: &str, name: &str) -> String {
+    format!("Change {label} for {name}")
+}
+
+pub fn all_agents_of(name: &str) -> String {
+    format!("all of {name}'s agents")
+}
+
+/// "tax can list and read 214 files in 9 folders."
+pub fn share_summary(who: &str, files: u64, folders: u64, more: bool) -> String {
+    let files = if more {
+        "more than 10,000 files".to_owned()
+    } else if files == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{files} files")
+    };
+    let folders = if folders == 1 { "1 folder".to_owned() } else { format!("{folders} folders") };
+    format!("{who} can list and read {files} in {folders}.")
+}
+
+pub fn shares_n(n: usize) -> String {
+    if n == 1 { "Shares 1 folder".into() } else { format!("Shares {n} folders") }
+}
+
+pub const SHARES_TITLE_CLI: &str = "Folders you share";
+pub const SHARED_WITH_YOU_CLI: &str = "Folders others share with you";
+pub const NO_SHARES: &str = "You share no folders. Share one with `klopf share`.";
+pub const NO_RECEIVED_SHARES: &str = "Nobody shares a folder with you yet.";
+pub const NO_SUCH_SHARE: &str = "You share no folder with this name with this contact.";
+pub const CHOOSE_SHARE_AGENT: &str = "You share more than one folder with this name with this contact. Add --agent.";
+pub const SHARE_A_FOLDER: &str = "Share a folder";
+pub const CHANGE: &str = "Change";
+pub const END_NOW: &str = "End now";
+pub const SHARE_AGAIN: &str = "Share again";
+pub const SHARE: &str = "Share";
+pub const SHARE_CANT_CHANGE: &str = "It cannot change anything.";
+pub const FOLDER: &str = "Folder";
+pub const CHOOSE: &str = "Choose";
+pub const NAME: &str = "Name";
+pub const THROUGH: &str = "Through";
+pub const FOR: &str = "For";
+pub const UNTIL: &str = "Until";
+pub const DAYS_30: &str = "30 days";
+pub const DAYS_7: &str = "7 days";
+pub const DAYS_90: &str = "90 days";
+pub const A_DATE: &str = "a date";
+pub const NO_END: &str = "no end";
+pub const EXCEPTIONS: &str = "Exceptions";
+pub const ADD_EXCEPTION: &str = "Add an exception";
+pub const ASK_ME_FIRST: &str = "Ask me first";
+pub const NOT_SHARED: &str = "Not shared";
+pub const REMOVE_EXCEPTION: &str = "Remove";
+pub const UP: &str = "Up";
+pub const USE_THIS_FOLDER: &str = "Use this folder";
+pub const CLOSE_PICKER: &str = "Close";
+pub const EMPTY_FOLDER: &str = "This folder has no sub-folders.";
+pub const PICK_FOLDER_FIRST: &str = "Choose a folder first.";
+pub const FOLDER_NOT_FOUND: &str = "Folder not found";
+
 #[cfg(test)]
 mod tests {
     use super::*;
