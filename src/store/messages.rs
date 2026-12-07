@@ -61,9 +61,12 @@ pub struct Message {
     pub tries: u32,
     /// The error code that rejected an outgoing message.
     pub error: Option<String>,
+    /// The label of the shared folder a message points to, and the path in it.
+    pub ref_label: Option<String>,
+    pub ref_path: Option<String>,
 }
 
-const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error";
+const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path";
 
 fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -83,6 +86,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Message> {
         done_at: r.get(12)?,
         tries: r.get::<_, i64>(13)? as u32,
         error: r.get(14)?,
+        ref_label: r.get(15)?,
+        ref_path: r.get(16)?,
     })
 }
 
@@ -160,12 +165,28 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Message> {
+        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, None, deadline)
+    }
+
+    /// Queues an outgoing message that may point to a shared file: `(label, path)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_message_with_ref(
+        &self,
+        id: &str,
+        contact: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+        deadline: &str,
+    ) -> Result<Message> {
         let now = now();
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at)
-             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?8)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, ref_label, ref_path)
+             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?8, ?9, ?10)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1)],
         )?;
         let seq = conn.last_insert_rowid();
         set_thread(&conn, seq)?;
@@ -256,6 +277,22 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Stored> {
+        self.store_incoming_with_ref(contact, id, from_agent, to_agent, text, reply_to, None, deadline)
+    }
+
+    /// As [`Store::store_incoming`], for a message that may point to a shared file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_incoming_with_ref(
+        &self,
+        contact: &str,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+        deadline: &str,
+    ) -> Result<Stored> {
         let now = now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -270,9 +307,9 @@ impl Store {
             return Ok(Stored::Known);
         }
         tx.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at)
-             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8, ?9, ?10)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1)],
         )?;
         let seq = tx.last_insert_rowid();
         set_thread(&tx, seq)?;
@@ -354,7 +391,7 @@ impl Store {
         ))?;
         let mut rows = stmt
             .query_map(params![filter.agent, filter.contact, limit + 1, offset], |r| {
-                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(15)? as u32 })
+                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(17)? as u32 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let more = rows.len() > limit as usize;

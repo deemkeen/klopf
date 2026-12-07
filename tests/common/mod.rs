@@ -122,9 +122,16 @@ use klopf::{
     store::{Contact, ContactState},
 };
 
-/// Completes first-run setup with a name and a device label.
+/// Completes first-run setup with a name and a device label. Fetched files go to `Klopf` in
+/// the test daemon's data directory, never to the home directory.
 pub fn set_up(d: &TestDaemon, name: &str, device: &str) {
-    let update = SettingsUpdate { name: Some(name.into()), device_label: Some(device.into()), invite_only: None };
+    let inbox = d.shared().data_dir.join("Klopf").to_string_lossy().into_owned();
+    let update = SettingsUpdate {
+        name: Some(name.into()),
+        device_label: Some(device.into()),
+        inbox_dir: Some(inbox),
+        ..Default::default()
+    };
     settings::apply(d.shared(), update).unwrap().unwrap();
 }
 

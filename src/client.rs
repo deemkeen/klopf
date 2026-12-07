@@ -145,7 +145,49 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<OutgoingView, ClientError> {
-        self.post("/messages", &serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to })).await
+        self.send_message_with_ref(from, to, text, reply_to, None).await
+    }
+
+    /// A message that points to a file `(share, path)` in a folder `from` shares with the receiver.
+    pub async fn send_message_with_ref(
+        &self,
+        from: &str,
+        to: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+    ) -> Result<OutgoingView, ClientError> {
+        let mut body = serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to });
+        if let Some((share, path)) = file_ref {
+            body["ref"] = serde_json::json!({ "share": share, "path": path });
+        }
+        self.post("/messages", &body).await
+    }
+
+    /// The folders others share with an agent, and the ones it shares.
+    pub async fn shares(&self, agent: &str) -> Result<crate::http::files::Shares, ClientError> {
+        self.get(&format!("/shares?agent={}", percent_encode(agent))).await
+    }
+
+    /// One page of a folder a contact shares.
+    pub async fn list(
+        &self,
+        body: &crate::http::files::ListBody,
+    ) -> Result<crate::http::files::ListAnswer, ClientError> {
+        self.post("/list", body).await
+    }
+
+    /// Starts a fetch. The answer comes once it is final, or after 30 seconds.
+    pub async fn fetch(
+        &self,
+        body: &crate::http::files::FetchBody,
+    ) -> Result<crate::http::files::FetchView, ClientError> {
+        self.post("/fetches", body).await
+    }
+
+    /// An outgoing message or a fetch, by its `id`.
+    pub async fn request(&self, id: &str) -> Result<crate::http::files::RequestView, ClientError> {
+        self.get(&format!("/requests/{}", percent_encode(id))).await
     }
 
     pub async fn message(&self, id: &str) -> Result<OutgoingView, ClientError> {

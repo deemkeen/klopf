@@ -199,7 +199,11 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     let mut names: Vec<&str> =
         tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["klopf_contacts", "klopf_inbox", "klopf_request", "klopf_status"]);
+    // Stage 2 adds klopf_shares, klopf_list and klopf_fetch (SPEC-STAGE2, "MCP tools").
+    assert_eq!(
+        names,
+        ["klopf_contacts", "klopf_fetch", "klopf_inbox", "klopf_list", "klopf_request", "klopf_shares", "klopf_status"]
+    );
     let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();
     let description = inbox_tool["description"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(description.contains(UNTRUSTED_WARNING));
@@ -253,7 +257,7 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     let err = tax.tool("klopf_request", json!({ "to": "carl/books", "text": "hi" })).await.unwrap_err();
     assert_eq!(err, "There is no contact with that name or ID.");
     let err = tax.tool("klopf_status", json!({ "id": "nope" })).await.unwrap_err();
-    assert_eq!(err, "There is no outgoing message with that ID.");
+    assert_eq!(err, "There is no outgoing message or fetch with that ID.");
 
     tax.stop().await;
     books.stop().await;

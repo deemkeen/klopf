@@ -214,8 +214,12 @@ fn contact_json(shared: &Shared, device_id: &str) -> Response {
 
 #[derive(Debug, Deserialize)]
 pub struct ContactUpdate {
-    /// Empty or null removes the nickname.
-    pub nickname: Option<String>,
+    /// Empty or null removes the nickname. Left out: unchanged.
+    #[serde(default, deserialize_with = "double_option")]
+    pub nickname: Option<Option<String>>,
+    /// The accepted groups of files: `documents`, `images`, `code`. Left out: unchanged.
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
 }
 
 pub async fn patch_contact(
@@ -227,11 +231,28 @@ pub async fn patch_contact(
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    match set_nickname(&shared, &contact.device_id, update.nickname.as_deref()) {
-        Ok(Ok(())) => contact_json(&shared, &contact.device_id),
-        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, msg),
-        Err(e) => internal(e),
+    if let Some(types) = &update.types {
+        let mut groups = vec![];
+        for t in types {
+            match crate::daemon::typecheck::Group::parse(t) {
+                Some(g) if !groups.contains(&g.as_str()) => groups.push(g.as_str()),
+                Some(_) => {}
+                None => return error(StatusCode::BAD_REQUEST, text::BAD_TYPES),
+            }
+        }
+        if let Err(e) = shared.store.set_contact_types(&contact.device_id, &groups) {
+            return internal(e);
+        }
+        shared.bump();
     }
+    if let Some(nickname) = &update.nickname {
+        match set_nickname(&shared, &contact.device_id, nickname.as_deref()) {
+            Ok(Ok(())) => {}
+            Ok(Err(msg)) => return error(StatusCode::BAD_REQUEST, msg),
+            Err(e) => return internal(e),
+        }
+    }
+    contact_json(&shared, &contact.device_id)
 }
 
 /// Shared by the API and the web UI.
@@ -381,6 +402,25 @@ pub struct NewMessage {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// A file in a folder the sending agent shares with the receiver.
+    #[serde(default, rename = "ref")]
+    pub file_ref: Option<NewRef>,
+}
+
+/// `ref` of `POST /messages`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRef {
+    pub share: String,
+    pub path: String,
+}
+
+/// `ref` of an inbox item: a file the sender shares, to fetch with these values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxRef {
+    /// `contact/agent` that shares it.
+    pub from: String,
+    pub share: String,
+    pub path: String,
 }
 
 /// An outgoing message as the API shows it.
@@ -437,16 +477,20 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
 const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<NewMessage>) -> Response {
-    let queued = messages::send(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), None);
+    let file_ref = new.file_ref.as_ref().map(|r| (r.share.as_str(), r.path.as_str()));
+    let queued =
+        messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, None);
     let m = match queued {
         Ok(Ok(m)) => m,
-        Ok(Err(e @ (SendError::NoSuchAgent | SendError::NoSuchContact))) => {
-            return error(StatusCode::NOT_FOUND, &e.to_string());
+        Ok(Err(
+            e @ (SendError::NoSuchAgent | SendError::NoSuchContact | SendError::NoShare | SendError::NotShared),
+        )) => {
+            return error_with_code(StatusCode::NOT_FOUND, &e.to_string(), e.code());
         }
         Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => {
             return error(StatusCode::CONFLICT, &e.to_string());
         }
-        Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(e)) => return error_with_code(StatusCode::BAD_REQUEST, &e.to_string(), e.code()),
         Err(e) => return internal(e),
     };
     let m = match messages::wait_for_outcome(&shared, m.seq, FIRST_TRY_WAIT).await {
@@ -494,6 +538,9 @@ pub struct InboxItem {
     /// Always true: the text comes from another person's agent.
     pub untrusted: bool,
     pub text: String,
+    /// A file the sender shares, to fetch with `klopf_fetch`.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub file_ref: Option<InboxRef>,
 }
 
 /// The most items one inbox call returns.
@@ -525,6 +572,11 @@ pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: 
         .into_iter()
         .map(|m| InboxItem {
             seq: m.seq,
+            file_ref: m.ref_label.clone().zip(m.ref_path.clone()).map(|(share, path)| InboxRef {
+                from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
+                share,
+                path,
+            }),
             from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
             id: m.id,
             reply_to: m.reply_to,

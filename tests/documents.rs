@@ -89,7 +89,7 @@ fn target(w: &World) -> Target<'_> {
 }
 
 async fn read(w: &World, t: &Target<'_>, file: &str) -> Result<Read, DocError> {
-    documents::read(w.anna.shared(), t, &new_id(), file).await
+    documents::read(w.anna.shared(), t, &new_id(), file, u64::MAX).await
 }
 
 fn code(r: Result<Read, DocError>) -> ErrorCode {
@@ -254,23 +254,23 @@ async fn a_repeat_gets_the_same_receipt_and_a_changed_file_gets_changed() {
     let w = world().await;
     let t = target(&w);
     let id = new_id();
-    let (first, receipt) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf").await);
-    let (again, same) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf").await);
+    let (first, receipt) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf", u64::MAX).await);
+    let (again, same) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf", u64::MAX).await);
     assert_eq!((first, receipt.clone()), (again, same), "the same id gives the same receipt and bytes");
     let issued = w.ben.shared().store.grants(GrantDirection::Given, None).unwrap();
     assert_eq!(issued.len(), 1);
 
     std::fs::write(w.root.join("a.pdf"), bytes(200_000, 9)).unwrap();
-    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "a.pdf").await), ErrorCode::Changed);
+    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "a.pdf", u64::MAX).await), ErrorCode::Changed);
     let (fresh, other) = done(read(&w, &t, "a.pdf").await);
     assert_eq!(fresh, std::fs::read(w.root.join("a.pdf")).unwrap(), "a new id gets the new file");
     assert_ne!(other, receipt);
 
     // An error is the outcome of its id too: a file that appears later does not change it.
     let id = new_id();
-    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "late.pdf").await), ErrorCode::NotFound);
+    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "late.pdf", u64::MAX).await), ErrorCode::NotFound);
     std::fs::write(w.root.join("late.pdf"), b"late").unwrap();
-    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "late.pdf").await), ErrorCode::NotFound);
+    assert_eq!(code(documents::read(w.anna.shared(), &t, &id, "late.pdf", u64::MAX).await), ErrorCode::NotFound);
     done(read(&w, &t, "late.pdf").await);
 }
 
@@ -366,7 +366,10 @@ async fn a_peer_without_the_feature_gets_no_document_request() {
     anna.shared().store.accept(&old_id, None).unwrap();
     let t = Target { contact: old.id(), from: "tax", to: "books", grant: "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X" };
     assert!(matches!(documents::list(anna.shared(), &t, "", None).await, Err(DocError::NeedsUpdate)));
-    assert!(matches!(documents::read(anna.shared(), &t, &new_id(), "a.pdf").await, Err(DocError::NeedsUpdate)));
+    assert!(matches!(
+        documents::read(anna.shared(), &t, &new_id(), "a.pdf", u64::MAX).await,
+        Err(DocError::NeedsUpdate)
+    ));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "a Stage 2 message went to a Stage 1 peer");
 }
@@ -417,7 +420,7 @@ async fn a_stream_cut_in_the_bytes_is_repeated_with_the_same_id() {
     stream.abandon();
     peer.close();
 
-    let (got, receipt_id) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf").await);
+    let (got, receipt_id) = done(documents::read(w.anna.shared(), &t, &id, "a.pdf", u64::MAX).await);
     assert_eq!(got, std::fs::read(w.root.join("a.pdf")).unwrap(), "the file arrives once, whole");
     assert_eq!(
         first.receipt.unwrap().body,

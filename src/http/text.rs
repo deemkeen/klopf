@@ -229,6 +229,92 @@ pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
     }
 }
 
+/// Why a fetch ended without the file, from the fixed table of SPEC-STAGE2, "Activity".
+/// `code` is a wire code or a local one. Never text from the other device.
+pub fn fetch_reason(code: &str, name: &str) -> String {
+    match code {
+        "not_found" => "There is no such file in the shared folder.".into(),
+        "too_large" => "The file is larger than 10 MB.".into(),
+        "quota" => format!("Your folder for files from {name} is full."),
+        "corrupt" => "The file arrived damaged, or its receipt did not match. Nothing was kept.".into(),
+        "type_blocked" => format!("You do not accept this type of file from {name}."),
+        "scanner" => "Your scanner rejected the file. Nothing was kept.".into(),
+        "discarded" => "You discarded it.".into(),
+        "bad_path" => "The path breaks the path rules.".into(),
+        "needs_update" => needs_update(name),
+        other => {
+            let code: crate::proto::msg::ErrorCode =
+                serde_json::from_value(serde_json::Value::from(other)).unwrap_or(crate::proto::msg::ErrorCode::Unknown);
+            reason(code, name)
+        }
+    }
+}
+
+// ---------- files (M10) ----------
+
+pub const TYPES_DOCUMENTS: &str = "Documents and text";
+pub const TYPES_IMAGES: &str = "Images";
+pub const TYPES_CODE: &str = "Code as plain text";
+pub const CONFIRMED: &str = "Confirmed";
+pub const DELIVERED_NOT_CONFIRMED: &str = "Delivered, not confirmed";
+pub const FILTER_SHOW: &str = "Show";
+pub const SHOW_EVERYTHING: &str = "All";
+pub const SHOW_MESSAGES: &str = "Messages";
+pub const SHOW_FILES: &str = "Files";
+pub const NO_FILES: &str = "No files yet. Ask your agent to fetch one from a folder someone shares with you.";
+
+pub fn files_from_title(name: &str) -> String {
+    format!("Files from {name}")
+}
+/// "Files from Anna are in", followed by the path.
+pub fn files_are_in(name: &str) -> String {
+    format!("Files from {name} are in")
+}
+pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
+    format!("{used_mb} MB of {quota_mb} MB used.")
+}
+/// "tax fetched invoice-114.pdf from ben/books, receipts".
+pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
+    format!("{agent} fetched {file} from {from}, {label}")
+}
+/// "anna/tax read invoice-114.pdf from receipts".
+pub fn served_sentence(who: &str, file: &str, label: &str) -> String {
+    format!("{who} read {file} from {label}")
+}
+/// "anna/tax listed receipts/2026/11".
+pub fn listed_sentence(who: &str, place: &str) -> String {
+    format!("{who} listed {place}")
+}
+/// "anna/tax asked for something in receipts and got no."
+pub fn refused_sentence(who: &str, label: &str) -> String {
+    format!("{who} asked for something in {label} and got no.")
+}
+pub fn times(n: u64) -> String {
+    format!("{n} times")
+}
+/// Why this computer refused a list or a read. The spec's reason table speaks to the fetching
+/// side, so the serving side has its own words.
+pub fn refusal_reason(code: &str) -> String {
+    match code {
+        "no_grant" => "No share fits the request.".into(),
+        "grant_expired" => "The share has ended.".into(),
+        "not_found" => "There is no such file in the shared folder.".into(),
+        "too_large" => "The file is larger than 10 MB.".into(),
+        "denied" => "You declined.".into(),
+        "busy" => "Too many requests at once.".into(),
+        other => other.into(),
+    }
+}
+
+/// What an agent sees with a state that is not final (SPEC-STAGE2, "MCP tools").
+pub const AGENT_HELD: &str = "Your user has to confirm this in Klopf.";
+pub const AGENT_WORKING: &str = "The other computer has not answered yet. Ask again with klopf_status.";
+pub const AGENT_NEEDS_APPROVAL: &str = "The other person has to allow this file. Ask again with klopf_status.";
+
+pub fn waiting_for_ok(name: &str) -> String {
+    format!("Waiting for {name} to allow it.")
+}
+
 // ---------- activity ----------
 
 pub const ACTIVITY_TITLE: &str = "Activity";
@@ -245,9 +331,16 @@ pub const OLDER: &str = "Older";
 pub const DELIVERED: &str = "Delivered";
 pub const NOT_DELIVERED: &str = "Not delivered";
 pub const GAVE_UP: &str = "Gave up after 24 hours";
+pub const FETCHED: &str = "Fetched";
+pub const NOT_FETCHED: &str = "Not fetched";
+pub const REF_FORM: &str = "Write --ref as label/path, for example results/report-2026.pdf.";
+pub const TARGET_FORM: &str =
+    "Write the folder as contact/agent/label/path, for example ben/books/receipts/2026/11/invoice-114.pdf.";
 pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
 pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
+pub const BAD_TYPES: &str = "Use documents, images and code as the types.";
+pub const NO_SUCH_REQUEST: &str = "There is no outgoing message or fetch with that ID.";
 pub const FIELD_FROM: &str = "From";
 pub const FIELD_TO: &str = "To";
 pub const FIELD_SENT: &str = "Sent";

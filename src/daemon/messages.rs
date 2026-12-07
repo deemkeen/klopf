@@ -159,15 +159,19 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     if args.text.len() > MAX_TEXT {
         return err(ErrorCode::TooLarge);
     }
+    if args.file_ref.as_ref().is_some_and(|r| !r.is_valid()) {
+        return err(ErrorCode::BadRequest);
+    }
     // 8. Stored, and the outcome recorded, in one transaction. It checks the pair again, for
     // two copies of one request that arrive at the same time.
-    let stored = shared.store.store_incoming(
+    let stored = shared.store.store_incoming_with_ref(
         &device,
         &req.id,
         &req.from,
         &req.to,
         &args.text,
         args.reply_to.as_deref(),
+        args.file_ref.as_ref().map(|r| (r.label.as_str(), r.path.as_str())),
         &fmt_time(deadline),
     );
     match stored {
@@ -205,6 +209,23 @@ pub enum SendError {
     TooLong,
     #[error("replyTo is not a message ID.")]
     BadReplyTo,
+    #[error("This agent shares no folder with this name with this contact. Look with klopf_shares.")]
+    NoShare,
+    #[error("The path breaks the path rules.")]
+    BadPath,
+    #[error("There is no such file in the shared folder.")]
+    NotShared,
+}
+
+impl SendError {
+    /// The local error code of SPEC-STAGE2, where one applies.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            SendError::NoShare => Some("no_share"),
+            SendError::BadPath => Some("bad_path"),
+            _ => None,
+        }
+    }
 }
 
 /// Queues a message from an own agent to `contact/agent`, and wakes the outbox.
@@ -214,6 +235,21 @@ pub fn send(
     to: &str,
     text: &str,
     reply_to: Option<&str>,
+    deadline: Option<Duration>,
+) -> Result<Result<Message, SendError>> {
+    send_with_ref(shared, from, to, text, reply_to, None, deadline)
+}
+
+/// As [`send`], for a message that points to a file `(label, path)` in a folder the sending
+/// agent shares with the contact. The daemon accepts it only if `from` has an active given
+/// grant with this label to the contact and the file is shared.
+pub fn send_with_ref(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
     if shared.store.agent(from)?.is_none() {
@@ -241,8 +277,37 @@ pub fn send(
     if reply_to.is_some_and(|r| !valid_id(r)) {
         return Ok(Err(SendError::BadReplyTo));
     }
+    if let Some((label, file)) = file_ref {
+        let shared_file = crate::proto::msg::FileRef { label: label.to_owned(), path: file.to_owned() };
+        if !shared_file.is_valid() {
+            return Ok(Err(SendError::BadPath));
+        }
+        let grant = shared
+            .store
+            .active_given_grants(&contact.device_id)?
+            .into_iter()
+            .find(|g| g.own_agent == from && g.label == label);
+        let Some(grant) = grant else { return Ok(Err(SendError::NoShare)) };
+        let rules = super::serve::Rules::new(grant.exceptions.as_deref().unwrap_or_default());
+        let found = grant
+            .path
+            .as_deref()
+            .and_then(|f| super::serve::resolve(std::path::Path::new(f), file, &rules, super::serve::Want::File));
+        if !matches!(found, Some(super::serve::Found::File(..))) {
+            return Ok(Err(SendError::NotShared));
+        }
+    }
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
-    let m = shared.store.queue_message(&new_id(), &contact.device_id, from, agent, text, reply_to, &deadline)?;
+    let m = shared.store.queue_message_with_ref(
+        &new_id(),
+        &contact.device_id,
+        from,
+        agent,
+        text,
+        reply_to,
+        file_ref,
+        &deadline,
+    )?;
     tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, "message queued");
     shared.bump();
     shared.outbox_wakeup.notify_one();
@@ -374,7 +439,16 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
             to: m.to_agent.clone(),
             action: MESSAGE_SEND.into(),
             grant: None,
-            args: RequestArgs { text: m.text.clone(), reply_to: m.reply_to.clone() }.into(),
+            args: RequestArgs {
+                text: m.text.clone(),
+                reply_to: m.reply_to.clone(),
+                file_ref: m
+                    .ref_label
+                    .clone()
+                    .zip(m.ref_path.clone())
+                    .map(|(label, path)| crate::proto::msg::FileRef { label, path }),
+            }
+            .into(),
             deadline: m.deadline.clone(),
         });
         let tries = m.tries + 1;

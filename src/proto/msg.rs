@@ -237,6 +237,25 @@ pub struct RequestArgs {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// A file in a folder the sender shares with the receiver.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub file_ref: Option<FileRef>,
+}
+
+/// `args.ref` of `message.send`: a file in a folder the sender shares with the receiver.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub label: String,
+    pub path: String,
+}
+
+impl FileRef {
+    /// A valid label and a non-empty path that passes the path rules.
+    pub fn is_valid(&self) -> bool {
+        crate::proto::grant::valid_label(&self.label)
+            && !self.path.is_empty()
+            && crate::proto::path::valid_path(&self.path)
+    }
 }
 
 impl From<RequestArgs> for Value {
@@ -816,7 +835,7 @@ mod tests {
             to: "b".into(),
             action: MESSAGE_SEND.into(),
             grant: None,
-            args: RequestArgs { text: "hi".into(), reply_to: None }.into(),
+            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None }.into(),
             deadline: "d".into(),
         };
         let v: Value = serde_json::from_slice(&encode(&Msg::Request(r))).unwrap();

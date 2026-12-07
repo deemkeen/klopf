@@ -402,6 +402,13 @@ pub enum DocError {
     /// The answer, the bytes or the receipt did not match. Nothing is kept.
     #[error("the answer did not match: {0}")]
     Corrupt(&'static str),
+    /// The answer announced more than 10 MiB. The stream was closed before a byte was read.
+    #[error("the file is larger than 10 MiB")]
+    TooLarge,
+    /// The answer announced more bytes than the contact's inbox folder has room for. The
+    /// stream was closed before a byte was read.
+    #[error("the inbox folder for this contact is full")]
+    Quota,
 }
 
 /// One page of a listed folder, after the checks of the requesting side.
@@ -516,15 +523,16 @@ pub fn checked_page(result: ResultMsg) -> Page {
 }
 
 /// Reads one file of a folder shared with us, with the request `id` given, so that a repeat
-/// after a broken stream uses the same one. The bytes are checked against the answer and the
-/// receipt, then the receipt is acknowledged and stored.
-pub async fn read(shared: &Shared, t: &Target<'_>, id: &str, file: &str) -> Result<Read, DocError> {
+/// after a broken stream uses the same one. `room` is the number of bytes the file may have
+/// at most, for the quota. The size is checked before a byte is read; the bytes are checked
+/// against the answer and the receipt, then the receipt is acknowledged and stored.
+pub async fn read(shared: &Shared, t: &Target<'_>, id: &str, file: &str, room: u64) -> Result<Read, DocError> {
     if file.is_empty() || !path::valid_path(file) {
         return Err(DocError::BadPath);
     }
     let request = read_request(t, id, file);
     let peer = connect(shared, t.contact).await?;
-    let outcome = read_on(shared, &peer, t, id, file, &request).await;
+    let outcome = read_on(shared, &peer, t, id, file, &request, room).await;
     peer.close();
     outcome
 }
@@ -536,6 +544,7 @@ async fn read_on(
     id: &str,
     file: &str,
     request: &Msg,
+    room: u64,
 ) -> Result<Read, DocError> {
     let (answer, mut stream) = peer.start_read(request).await?;
     let result = match answer {
@@ -557,9 +566,14 @@ async fn read_on(
         stream.abandon();
         return Err(DocError::Corrupt("a result without size, checksum or receipt"));
     };
-    if result.id != id || result.state != "done" || size > MAX_READ {
+    if result.id != id || result.state != "done" {
         stream.abandon();
         return Err(DocError::Corrupt("the result does not fit the request"));
+    }
+    // Step 1 of the checks on arrival, before a byte is read.
+    if size > MAX_READ || size > room {
+        stream.abandon();
+        return Err(if size > MAX_READ { DocError::TooLarge } else { DocError::Quota });
     }
     let bytes = stream.bytes(size as usize).await?;
     let checked = check_receipt(shared, t, id, file, &bytes, &sha256, &receipt);

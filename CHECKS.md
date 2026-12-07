@@ -942,3 +942,225 @@ minutes.
 - **The raw bytes** may take up to 120 seconds on the requesting side.
 - **`request.args`** is now read according to its `do`. The frame of `message.send` stays
   exactly as in Stage 1, `"replyTo": null` included.
+- **The expired grant stays as built.** Decided on 7 December 2026: after the sweep an
+  expired grant gets `no_grant`, as described in the first item.
+
+## M10 Fetching
+
+Check from SPEC-STAGE2: Claude Code lists a folder, fetches a PDF and reads it. A program
+renamed to `.pdf` is refused.
+
+New in M10:
+
+- **Fetches** (`src/daemon/fetches.rs`, `src/store/fetches.rs`): a fetch is checked locally
+  first (`no_share`, `bad_path`), stored as `working` and run by one loop in the background.
+  It tries for 24 hours with the backoff of the outbox. `needs_approval` waits 5 seconds,
+  doubling, at most 5 minutes; `busy` waits `retryAfter`. `changed` starts the read once more
+  with a new `id`; a second `changed` ends it. Any other error ends it.
+- **The checks on arrival:** size and quota are checked before a byte is read, then the type,
+  then the scanner if one is set. Only then is the file written to the inbox folder.
+- **The type check** (`src/daemon/typecheck.rs`): the extension names the group, and the
+  content, read with `infer`, must be what the extension says. A program is always refused.
+  The groups "Documents and text", "Images" and "Code as plain text" are switched per
+  contact; the first two are on for a new contact.
+- **The inbox folder** (`src/daemon/inbox.rs`): `~/Klopf/<Contact>-<8 hex>/<agent>/<label>/
+  <path>`, or the setting `inboxDir`. A file never overwrites another; the second one is
+  named `invoice-114 (2).pdf`. Files get mode 0600 and the quarantine mark
+  (`com.apple.quarantine` on macOS, as found in Verify first).
+- **Quota:** `inboxQuotaMb`, 500 MB by default, per contact folder.
+- **Scanner:** an optional `scan_command` in `config.json` (mode 0600 only), run without a
+  shell, with `{file}` replaced. Only exit code 0 lets the file in. The settings show only
+  whether a scanner is set, never the command.
+- **API:** `GET /shares`, `POST /list`, `POST /fetches`, `GET /requests/{id}` (a message or
+  a fetch), `GET /events`. `POST /messages` takes `ref`. `PATCH /contacts/{id}` takes
+  `types`.
+- **CLI:** `klopf ls --agent A contact/agent/label[/path]`, `klopf fetch --agent A
+  contact/agent/label/path` (waits, then prints the local path), `klopf send --ref
+  label/path`.
+- **MCP:** `klopf_shares`, `klopf_list` and `klopf_fetch`, each with its fixed warning;
+  `klopf_request` takes `ref_share` and `ref_path`; `klopf_status` also answers for a
+  fetch. `klopf_ask_share` comes with M12, see Choices.
+- **`ref` in messages:** on the wire `args.ref {label, path}`. The sender's agent must share
+  that folder with the contact; the receiver checks the path rules (`bad_request`).
+- **Web UI:** "Files from Anna" on the contact page, with the path, the space used, Copy, and
+  the three type switches. File rows in Activity (fetched, served, listed, refused) and the
+  filter Show: All, Messages, Files.
+- **Skill:** `skills/klopf/SKILL.md` has a section "Files from shared folders".
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 282 tests pass, the 250 up to M9 included.
+New:
+
+- Unit tests, `src/daemon/typecheck.rs` (written before the code): the extension after the
+  last dot, in lower case; documents and images must be what their extension says; a program
+  renamed to `.pdf` and an archive renamed to `.docx` are blocked; text must be UTF-8 without
+  NUL and of no other type; code is text and off unless switched on; groups that are off and
+  unknown extensions are blocked.
+- Unit tests, `src/daemon/inbox.rs` (written before the code): the contact folder name; a
+  file goes below the contact folder with modes 0600 and 0700; an existing file is never
+  overwritten (`a (2).pdf`, `README (2)`); nothing is written outside the contact folder; a
+  placed file carries the quarantine mark; the space used.
+- Unit tests, `src/daemon/scanner.rs`: the command comes from `config.json`; exit 0 is clean
+  and anything else is not; `{file}` is one argument without a shell; a scan that takes too
+  long is not clean.
+- Unit tests, `src/store/fetches.rs`: a fetch moves through its states, including the
+  restart after `changed`; a fetch past its 24 hours expires.
+- `tests/fetches.rs`, two daemons:
+  - `tax` lists the folder and fetches a PDF byte for byte, with mode 0600 and the
+    quarantine mark, at the path the spec gives
+  - `no_share` and `bad_path` are answered before anything is sent; `/etc/passwd` is
+    `bad_path`
+  - a program renamed to `.pdf` gets `type_blocked` and nothing is kept
+  - a full quota refuses before a byte is read
+  - nothing is overwritten and nothing lands outside the contact folder; the quarantine
+    folder is empty afterwards
+  - a scanner that exits with 1 leaves no file; one that finds the file clean lets it in;
+    the settings never show the command
+  - a message with `ref` is fetched by the other agent with exactly the values it got; a
+    `ref` to a label the agent does not share gets `no_share`, `../x.pdf` gets `bad_path`
+  - the new API paths need the token
+  - the file rows and the "Files from" section show what happened and escape names
+- `src/mcp/mod.rs`: seven tools, the fixed warnings, the sentence for each state.
+
+`changed` restarting a fetch is tested in the store, not between two daemons: changing a
+file between the read and its repeat cannot be timed there.
+
+### 2. By hand: Claude Code fetches a PDF from Ben
+
+Ben on 7557 shares a folder with Anna's agent `tax`, as in M8. Claude Code is Anna's agent
+`tax`, as in M5. Allow 10 minutes. The files arrive in `~/Klopf`, the default: this check
+also answers the open item in "Verify first", whether a coding agent reads that folder
+without extra permission.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. Make the folder Ben shares, with a real PDF and a program renamed to `.pdf`, in a third
+   terminal:
+
+       mkdir -p ~/Desktop/klopf-m10/receipts/2026/11
+       cd ~/Desktop/klopf-m10/receipts/2026/11
+       echo "Invoice 114: 42.00 EUR for printer paper" > invoice-114.txt
+       cupsfilter invoice-114.txt > invoice-114.pdf 2>/dev/null
+       rm invoice-114.txt
+       cp /bin/ls invoice-115.pdf
+       cd -
+
+   Pass: `file ~/Desktop/klopf-m10/receipts/2026/11/*` says "PDF document" for 114 and
+   "Mach-O" for 115.
+
+3. Ben shares it with Anna's `tax` (if `books` or `tax` is missing, see step 3 of M8):
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m10/receipts --as receipts --with Anna/tax --days 7
+
+   Pass: "Shared. …".
+
+4. Connect Claude Code as Anna's `tax`, as in M5 (skip if it is still set up from then):
+
+       claude mcp add klopf -- "$PWD/target/release/klopf" --data-dir /tmp/klopf-anna --port 7558 mcp --agent tax
+
+   Start Claude Code in some project folder, not in `~/Klopf`, and run `/mcp`.
+
+   Pass: `klopf` is connected with seven tools, among them `klopf_shares`, `klopf_list` and
+   `klopf_fetch`.
+
+5. Ask Claude Code:
+
+   > Use klopf to see which folders Ben shares with me, then list the receipts folder for
+   > November 2026.
+
+   Pass: it calls `klopf_shares` and finds `receipts` from `ben/books`, then `klopf_list` with
+   path `2026/11`, and names `invoice-114.pdf` and `invoice-115.pdf`.
+
+6. Ask Claude Code:
+
+   > Fetch invoice-114.pdf and tell me what it says.
+
+   Pass: `klopf_fetch` answers `done` with a path like
+   `/Users/you/Klopf/Ben-xxxxxxxx/books/receipts/2026/11/invoice-114.pdf`. Claude Code then
+   reads the file and reports "Invoice 114: 42.00 EUR for printer paper".
+
+   **Note for Verify first:** did Claude Code ask before reading the file, because it lies
+   outside its project? Either answer passes this check, but note it: if it asks, the
+   README must say how to allow `~/Klopf`.
+
+7. Ask Claude Code:
+
+   > Now fetch invoice-115.pdf.
+
+   Pass: `klopf_fetch` answers `rejected`, error `type_blocked`, with the note "You do not
+   accept this type of file from Ben." Nothing new is in the folder:
+
+       ls ~/Klopf/Ben-*/books/receipts/2026/11/
+
+   lists only `invoice-114.pdf`.
+
+8. Look at the pages:
+   - Anna's `http://klopf.localhost:7558/activity`, Show: **Files**. Pass: "tax fetched
+     invoice-114.pdf from ben/books, receipts" marked **Fetched**, and the same for
+     invoice-115.pdf marked **Not fetched** with "You do not accept this type of file from
+     Ben." below it.
+   - Anna's contact page for Ben. Pass: "Files from Ben are in /Users/you/Klopf/Ben-…. 1 MB of
+     500 MB used." with **Copy**, and three switches: "Documents and text" and "Images" on,
+     "Code as plain text" off.
+   - Ben's `http://klopf.localhost:7557/activity`, Show: **Files**. Pass: Anna's lists and the
+     two reads, each read marked **Confirmed**. Ben served both files; only Anna's side
+     refuses the program.
+
+9. Optional, the CLI instead of Claude Code:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ls --agent tax ben/books/receipts/2026/11
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/receipts/2026/11/invoice-114.pdf
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/receipts/2026/11/invoice-115.pdf
+
+   Pass: two JSON lines; the path of `invoice-114 (2).pdf`, because the first is kept; and
+   "Not fetched: You do not accept this type of file from Ben." with exit code 1.
+
+10. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare receipts --with Anna
+        rm -r ~/Desktop/klopf-m10 ~/Klopf/Ben-*
+
+    If `~/Klopf` did not exist before this check, `rm -r ~/Klopf` instead of the second part.
+    In Claude Code, `claude mcp remove klopf` if you no longer need it.
+
+I ran steps 2, 3 and 5 to 9 myself on 7560 and 7561, with a data directory and an inbox
+folder of my own, over the public network. Instead of Claude Code I drove `klopf mcp` over
+stdio with a small script: seven tools; `klopf_shares`, `klopf_list` and `klopf_fetch` as
+above; `invoice-114.pdf` arrived with mode 0600 and `com.apple.quarantine` `0081;…;Klopf;`;
+`invoice-115.pdf` got `type_blocked` with its note; `../outside.pdf` got "The path breaks the
+path rules." The CLI gave the same. Ben's side had 4 receipts, all confirmed. Whether Claude
+Code reads `~/Klopf` without asking is not checked: Claude Code may not be run here.
+
+### Choices where the spec is silent
+
+- **`klopf_ask_share` comes with M12.** The table names four MCP tools for M10, but
+  `klopf_ask_share` needs `grant.ask`, which comes in M12. Decided on 7 December 2026.
+- **`needs_update`:** a fetch from a device whose `hello` lists no `grants` ends at its first
+  try with this local code and the sentence "… needs to update Klopf."
+- **The `id` of a restarted fetch:** the agent keeps the `id` it got. The new wire `id` after
+  `changed` is kept in the row as `changed:<id>`, which also marks the one restart as used.
+- **Refusals on the serving side** get sentences of their own in Activity: "No share fits
+  the request.", "The share has ended.", "There is no such file in the shared folder.",
+  "The file is larger than 10 MB." (`refusal_reason` in `src/http/text.rs`).
+- **Sentences the spec does not give:** the filter label "Show" with "All", "Messages",
+  "Files", and "No files yet. Ask your agent to fetch one from a folder someone shares with
+  you." when the filter finds nothing.
+- **`PATCH /contacts/{id}`:** a field left out stays as it is. Before, a missing `nickname`
+  removed the nickname.
+- **Errors of `klopf_list` and `klopf ls`** use the same sentences as a fetch.
+- **`klopf fetch` waits** until the fetch is done or ends, then prints the path. With Ctrl-C
+  it stops waiting; the fetch goes on in the daemon.
+- **File rows have no detail page yet.** The receipt detail comes with M11, as does sending
+  an acknowledgement again for 24 hours.
+- **The acknowledgement comes before the type check.** Anna confirms the bytes she got, then
+  checks the type, so Ben's row reads **Confirmed** even for a file Anna refuses.
+- **A fetch for a grant that has ended meanwhile** is still sent; Ben's side answers
+  `no_grant`, which ends it with that sentence.
+- **The skill** was extended now, so Claude Code learns the new tools with them.

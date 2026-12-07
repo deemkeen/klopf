@@ -85,7 +85,8 @@ pub struct NewReceipt<'a> {
 }
 
 /// One row of the serving side's record of lists and refusals.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Event {
     pub seq: i64,
     pub at: String,
@@ -224,6 +225,18 @@ impl Store {
                 receipt_row,
             )
             .optional()?)
+    }
+
+    /// Receipts in one direction, of one contact or of all, newest first.
+    pub fn receipts(&self, direction: ReceiptDirection, contact: Option<&str>, limit: u32) -> Result<Vec<Receipt>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {RECEIPT_COLUMNS} FROM receipts WHERE direction = ?1 AND (?2 IS NULL OR contact = ?2)
+             ORDER BY created_at DESC, rowid DESC LIMIT ?3"
+        ))?;
+        Ok(stmt
+            .query_map(params![direction.as_str(), contact, limit], receipt_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// The receipt issued to a contact for one request.

@@ -105,7 +105,7 @@ async fn main() -> Result<()> {
     .await?;
     let shared = daemon.shared();
     let update =
-        SettingsUpdate { name: Some("Tester".into()), device_label: Some("serve-check".into()), invite_only: None };
+        SettingsUpdate { name: Some("Tester".into()), device_label: Some("serve-check".into()), ..Default::default() };
     settings::apply(shared, update)?.map_err(|e| anyhow::anyhow!("{e}"))?;
     agents::add(shared, AGENT, "M9 test client")?.map_err(|e| anyhow::anyhow!("{e}"))?;
 
@@ -170,7 +170,7 @@ async fn main() -> Result<()> {
     let want = ["2026/11/invoice-114.pdf", "2026/12/empty.txt", "2026/12/scan.jpg", "a.pdf", "notes.txt"];
     report.check(files == want, &format!("the list shows exactly the 5 shared files: {}", files.join(", ")));
     for f in &files {
-        match documents::read(shared, &t, &new_id(), f).await {
+        match documents::read(shared, &t, &new_id(), f, u64::MAX).await {
             Ok(Read::Done { bytes: got, sha256, .. }) => {
                 let local = std::fs::read(root.join(f))?;
                 report.check(got == local, &format!("{f}: {} bytes, sha256 {}…", got.len(), &sha256[..12]));
@@ -223,8 +223,10 @@ async fn main() -> Result<()> {
     let leaked = ["out.txt", "out-dir", "in.pdf", "in-dir", "skip", "Café", ".env", "secret.txt"];
     let shown: Vec<_> = seen_names.iter().filter(|n| leaked.contains(&n.as_str())).collect();
     report.check(shown.is_empty(), &format!("no list showed a link, a hidden entry or the dot file {shown:?}"));
-    let refused =
-        matches!(documents::read(shared, &t, &new_id(), "../outside/secret.txt").await, Err(DocError::BadPath));
+    let refused = matches!(
+        documents::read(shared, &t, &new_id(), "../outside/secret.txt", u64::MAX).await,
+        Err(DocError::BadPath)
+    );
     report.check(refused, "this client's own checks never send a path that leaves the folder");
 
     println!("\n{} passed, {} failed.", report.passed, report.failed);

@@ -59,7 +59,7 @@ fn request(id: &str, from: &str, to: &str, text: &str) -> Request {
         to: to.into(),
         action: MESSAGE_SEND.into(),
         grant: None,
-        args: RequestArgs { text: text.into(), reply_to: None }.into(),
+        args: RequestArgs { text: text.into(), reply_to: None, file_ref: None }.into(),
         deadline: klopf::daemon::linking::after(Duration::from_secs(3600)),
     }
 }

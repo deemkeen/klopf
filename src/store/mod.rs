@@ -3,6 +3,7 @@
 mod agents;
 mod contacts;
 mod documents;
+mod fetches;
 mod grants;
 mod invites;
 mod messages;
@@ -17,6 +18,7 @@ pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
 pub use documents::{
     ERROR_PREFIX, Event, EventKind, NewEvent, NewReceipt, RECEIPT_PREFIX, Receipt, ReceiptDirection, StoredRead,
 };
+pub use fetches::{CHANGED_PREFIX, Fetch, FetchEnd, FetchState};
 pub use grants::{
     Exception, ExceptionMode, Grant, GrantDirection, GrantState, MAX_ACTIVE, MAX_EXCEPTIONS, NewGrant, Received,
     ReceivedGrant,

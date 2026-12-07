@@ -260,6 +260,42 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The groups of files accepted from a contact, as stored: `documents`, `images`, `code`.
+    /// Unknown words are left out.
+    pub fn contact_types(&self, device_id: &str) -> Result<Vec<String>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row("SELECT types FROM contacts WHERE device_id = ?1", [device_id], |r| r.get(0))
+            .optional()?;
+        Ok(raw.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    pub fn set_contact_types(&self, device_id: &str, types: &[&str]) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET types = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, serde_json::to_string(types)?, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The name of the contact's folder in the inbox, fixed at the first fetch.
+    pub fn inbox_name(&self, device_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT inbox_name FROM contacts WHERE device_id = ?1", [device_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Fixes the name of the contact's inbox folder unless it has one. Returns the one that holds.
+    pub fn fix_inbox_name(&self, device_id: &str, name: &str) -> Result<Option<String>> {
+        self.conn().execute(
+            "UPDATE contacts SET inbox_name = ?2 WHERE device_id = ?1 AND inbox_name IS NULL",
+            params![device_id, name],
+        )?;
+        self.inbox_name(device_id)
+    }
+
     /// Deletes a contact and what it could see, so a new link starts with everything hidden.
     pub fn delete_contact(&self, device_id: &str) -> Result<bool> {
         let mut conn = self.conn();

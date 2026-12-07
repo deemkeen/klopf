@@ -2,15 +2,19 @@
 
 pub mod agents;
 pub mod documents;
+pub mod fetches;
 pub mod files;
 pub mod grants;
+pub mod inbox;
 pub mod linking;
 pub mod messages;
 pub mod peer;
 mod responder;
 pub mod running;
+pub mod scanner;
 pub mod serve;
 pub mod settings;
+pub mod typecheck;
 
 use std::{
     collections::HashMap,
@@ -75,6 +79,12 @@ pub struct Shared {
     pulls: grants::Pulls,
     /// The reads running per contact.
     reads: documents::ReadSlots,
+    /// The scanner from `config.json`, read at the start.
+    pub scanner: Option<scanner::Scanner>,
+    fetch_wakeup: tokio::sync::Notify,
+    /// Grows with every change to a fetch's state.
+    fetch_changed: tokio::sync::watch::Sender<u64>,
+    fetching: fetches::Running,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -177,6 +187,11 @@ impl Shared {
         self.outbox_wakeup.notify_one();
     }
 
+    /// Listens for changes to fetches.
+    pub fn fetch_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.fetch_changed.subscribe()
+    }
+
     /// Listens for changes to outgoing messages.
     pub fn outbox_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.outbox_changed.subscribe()
@@ -237,6 +252,10 @@ impl Daemon {
             peer_features: Default::default(),
             pulls: Default::default(),
             reads: Default::default(),
+            scanner: scanner::load(&cfg.data_dir),
+            fetch_wakeup: Default::default(),
+            fetch_changed: tokio::sync::watch::Sender::new(0),
+            fetching: Default::default(),
             me: me.clone(),
         });
 
@@ -244,6 +263,7 @@ impl Daemon {
         spawn_online_watch(shared.clone());
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());
+        fetches::spawn_fetcher(shared.clone());
         grants::spawn_sweeper(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {

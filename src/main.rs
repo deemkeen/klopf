@@ -10,6 +10,7 @@ use klopf::{
     daemon::{Config, Daemon, Network, files},
     http::{
         api::{ChangeGrantBody, CreateGrantBody},
+        files::{FetchBody, ListBody, RequestView},
         text,
     },
     store::{
@@ -80,6 +81,25 @@ enum Command {
         /// The ID of the message this one answers.
         #[arg(long)]
         reply_to: Option<String>,
+        /// Point to a file in a folder `--from` shares with the receiver: <label>/<path>.
+        #[arg(long = "ref", value_name = "LABEL/PATH")]
+        file_ref: Option<String>,
+    },
+    /// List a folder a contact shares, as JSON lines.
+    Ls {
+        /// Your agent the folder is shared with.
+        #[arg(long)]
+        agent: String,
+        /// contact/agent/label, then a path inside the folder if you like.
+        target: String,
+    },
+    /// Fetch one file from a folder a contact shares and print its local path.
+    Fetch {
+        /// Your agent the folder is shared with.
+        #[arg(long)]
+        agent: String,
+        /// contact/agent/label/path.
+        target: String,
     },
     /// Print new messages for an agent as JSON lines.
     Inbox {
@@ -233,8 +253,39 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Agent { command } => agent(&client()?, command).await,
-        Command::Send { from, to, text, reply_to } => {
-            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref()).await
+        Command::Send { from, to, text, reply_to, file_ref } => {
+            let file_ref = match file_ref.as_deref().map(|r| r.split_once('/')) {
+                None => None,
+                Some(Some((label, path))) => Some((label, path)),
+                Some(None) => return Err(ClientError::Api(text::REF_FORM.into()).into()),
+            };
+            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref).await
+        }
+        Command::Ls { agent, target } => {
+            let (from, share, path) = split_target(&target, false)?;
+            let mut after = None;
+            let client = client()?;
+            loop {
+                let body = ListBody {
+                    agent: agent.clone(),
+                    from: from.clone(),
+                    share: share.clone(),
+                    path: path.clone(),
+                    after,
+                };
+                let page = client.list(&body).await?;
+                for entry in &page.entries {
+                    println!("{}", serde_json::to_string(entry)?);
+                }
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break Ok(()),
+                }
+            }
+        }
+        Command::Fetch { agent, target } => {
+            let (from, share, path) = split_target(&target, true)?;
+            fetch(&client()?, FetchBody { agent, from, share, path }).await
         }
         Command::Inbox { agent, wait } => {
             for item in client()?.inbox(&agent, wait).await? {
@@ -380,8 +431,52 @@ async fn find_share(client: &Client, label: &str, with: &str, agent: Option<&str
     list.pop().ok_or_else(|| ClientError::Api(text::NO_SUCH_SHARE.into()).into())
 }
 
-async fn send(client: &Client, from: &str, to: &str, text: &str, reply_to: Option<&str>) -> Result<()> {
-    let m = client.send_message(from, to, text, reply_to).await?;
+/// `contact/agent/label[/path]` as the source `contact/agent`, the label and the path.
+fn split_target(target: &str, needs_path: bool) -> Result<(String, String, String)> {
+    let mut parts = target.splitn(4, '/');
+    let (Some(contact), Some(agent), Some(label)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(ClientError::Api(text::TARGET_FORM.into()).into());
+    };
+    let path = parts.next().unwrap_or_default().to_owned();
+    if needs_path && path.is_empty() {
+        return Err(ClientError::Api(text::TARGET_FORM.into()).into());
+    }
+    Ok((format!("{contact}/{agent}"), label.to_owned(), path))
+}
+
+/// Starts a fetch and waits until it is final, then prints the local path.
+async fn fetch(client: &Client, body: FetchBody) -> Result<()> {
+    let mut f = client.fetch(&body).await?;
+    let mut told = None;
+    while !matches!(f.state.as_str(), "done" | "rejected" | "expired") {
+        if told.as_ref() != Some(&f.state) {
+            eprintln!("{} {} ID {}", f.reason.clone().unwrap_or_default(), text::KEEPS_TRYING, f.id);
+            told = Some(f.state.clone());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        f = match client.request(&f.id).await? {
+            RequestView::Fetch(f) => f,
+            RequestView::Message(_) => return Err(ClientError::Api(text::INTERNAL.into()).into()),
+        };
+    }
+    match (f.state.as_str(), f.path) {
+        ("done", Some(path)) => {
+            println!("{path}");
+            Ok(())
+        }
+        _ => Err(ClientError::Api(format!("{}: {}", text::NOT_FETCHED, f.reason.unwrap_or_default())).into()),
+    }
+}
+
+async fn send(
+    client: &Client,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
+) -> Result<()> {
+    let m = client.send_message_with_ref(from, to, text, reply_to, file_ref).await?;
     match m.state.as_str() {
         "done" => println!("{} {}.", text::DELIVERED, text::to_whom(&m.to)),
         "rejected" => {

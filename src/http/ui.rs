@@ -16,6 +16,7 @@ use axum::{
 
 use super::{
     api::{self, read_status},
+    files_ui::{self, FileItem, FileWords, Show},
     html::{
         Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
     },
@@ -154,7 +155,7 @@ async fn setup(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
     let update = SettingsUpdate {
         name: Some(get("name").to_owned()),
         device_label: Some(get("device_label").to_owned()),
-        invite_only: None,
+        ..Default::default()
     };
     match settings::apply(&shared, update) {
         Ok(Ok(_)) if next == "/" => render(&shared, home_page(&shared, HomeView::default())),
@@ -580,6 +581,8 @@ pub(super) struct ContactView {
     saved: Option<String>,
     /// What the contact shows us, when the server just asked. Otherwise the script asks.
     remote: Option<Result<Vec<AgentInfo>, String>>,
+    /// The type switch that was just saved.
+    saved_type: Option<String>,
 }
 
 impl ContactView {
@@ -655,6 +658,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             + &what_they_show(token, &c, view.remote.as_ref())
             + &share::given_section(shared, &c, view.shares.as_ref(), view.ask_end.as_deref())?
             + &share::received_section(shared, &c, view.pulled)?
+            + &files_ui::files_section(shared, &c, view.saved_type.as_deref())?
     } else {
         String::new()
     };
@@ -885,6 +889,12 @@ async fn handle_contact_action(
                 None => grants::Pulled::NotAContact,
             };
             contact_page(shared, id, ContactView { pulled: Some(pulled), ..Default::default() })
+        }
+        "types" if c.state == ContactState::Accepted => {
+            let group = f.get("group").map(String::as_str).unwrap_or_default();
+            let on = f.contains_key("visible");
+            let saved_type = files_ui::set_type(shared, &c, group, on)?.then(|| group.to_owned());
+            contact_page(shared, id, ContactView { saved_type, ..Default::default() })
         }
         "rename" => {
             let result = api::set_nickname(shared, id, f.get("nickname").map(String::as_str))?;
@@ -1192,6 +1202,8 @@ const ACTIVITY_PAGE_SIZE: u32 = 50;
 struct ActivityQuery {
     agent: Option<String>,
     contact: Option<String>,
+    /// `messages`, `files` or `all`.
+    show: Option<String>,
     page: Option<u32>,
 }
 
@@ -1206,9 +1218,12 @@ impl ActivityQuery {
     }
 }
 
-/// `/activity?agent=..&contact=..&page=..`, leaving out what is empty.
-fn activity_url(filter: &ActivityFilter, page: u32) -> String {
+/// `/activity?show=..&agent=..&contact=..&page=..`, leaving out what is empty.
+fn activity_url(filter: &ActivityFilter, show: Show, page: u32) -> String {
     let mut parts = vec![];
+    if show != Show::All {
+        parts.push(format!("show={}", show.as_str()));
+    }
     if let Some(a) = &filter.agent {
         parts.push(format!("agent={}", url_encode(a)));
     }
@@ -1295,14 +1310,63 @@ async fn activity(State(shared): State<Arc<Shared>>, Query(q): Query<ActivityQue
     render(&shared, activity_page(&shared, &q))
 }
 
+/// One row of Activity: a conversation or a file row.
+enum ActivityItem {
+    Messages(Box<crate::store::ActivityRow>),
+    File(Box<FileItem>),
+}
+
+impl ActivityItem {
+    fn at(&self) -> &str {
+        match self {
+            ActivityItem::Messages(r) => &r.latest.created_at,
+            ActivityItem::File(f) => f.at(),
+        }
+    }
+}
+
+/// The rows of one page, newest first, and whether there are more. Conversations and file rows
+/// are merged by time, so the first `page` pages of each are read.
+fn activity_items(
+    shared: &Shared,
+    filter: &ActivityFilter,
+    show: Show,
+    page: u32,
+) -> anyhow::Result<(Vec<ActivityItem>, bool)> {
+    let upto = page * ACTIVITY_PAGE_SIZE;
+    let mut items = vec![];
+    if show.messages() {
+        let (list, _) = shared.store.activity(filter, 0, upto + 1)?;
+        items.extend(list.into_iter().map(|r| ActivityItem::Messages(Box::new(r))));
+    }
+    if show.files() {
+        let files = files_ui::file_items(shared, filter.agent.as_deref(), filter.contact.as_deref(), upto + 1)?;
+        items.extend(files.into_iter().map(|f| ActivityItem::File(Box::new(f))));
+    }
+    items.sort_by(|a, b| b.at().cmp(a.at()));
+    let more = items.len() > upto as usize;
+    let items: Vec<ActivityItem> =
+        items.into_iter().skip(((page - 1) * ACTIVITY_PAGE_SIZE) as usize).take(ACTIVITY_PAGE_SIZE as usize).collect();
+    Ok((items, more))
+}
+
 fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
     let filter = q.filter();
+    let show = Show::parse(q.show.as_deref());
     let page = q.page();
-    let (list, more) = shared.store.activity(&filter, (page - 1) * ACTIVITY_PAGE_SIZE, ACTIVITY_PAGE_SIZE)?;
+    let (list, more) = activity_items(shared, &filter, show, page)?;
     let words = MessageWords::new(shared)?;
+    let file_words = FileWords { contacts: words.contacts.clone() };
 
     let mut rows = String::new();
-    for row in &list {
+    for item in &list {
+        let row = match item {
+            ActivityItem::Messages(row) => row,
+            ActivityItem::File(f) => {
+                rows.push_str(&file_words.row(shared, f, &ago(f.at()))?);
+                continue;
+            }
+        };
         let m = &row.latest;
         let (label, class, reason) = words.label(shared, m)?;
         let reason = reason.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
@@ -1349,22 +1413,30 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
             filter.contact.as_deref() == Some(&c.device_id),
         ));
     }
+    let mut show_options = String::new();
+    for s in [Show::All, Show::Messages, Show::Files] {
+        show_options.push_str(&option(s.as_str(), s.label(), s == show));
+    }
     let filters = format!(
         r#"<form method="get" action="/activity" class="filters">
+<label for="f-show">{show_label}</label><select id="f-show" name="show" data-autosubmit>{show_options}</select>
 <label for="f-agent">{agent_label}</label><select id="f-agent" name="agent" data-autosubmit>{agent_options}</select>
 <label for="f-contact">{contact_label}</label><select id="f-contact" name="contact" data-autosubmit>{contact_options}</select>
 <button class="small nojs">{filter}</button>
 </form>"#,
+        show_label = esc(text::FILTER_SHOW),
         agent_label = esc(text::FILTER_AGENT),
         contact_label = esc(text::FILTER_CONTACT),
         filter = esc(text::FILTER),
     );
 
-    let filtered = filter.agent.is_some() || filter.contact.is_some();
+    let filtered = filter.agent.is_some() || filter.contact.is_some() || show != Show::All;
     let content = if !rows.is_empty() {
         format!(r#"<ul class="rows">{rows}</ul>"#)
     } else if page > 1 {
-        format!(r#"<p class="empty"><a href="{}">{}</a></p>"#, esc(&activity_url(&filter, 1)), esc(text::NEWER))
+        format!(r#"<p class="empty"><a href="{}">{}</a></p>"#, esc(&activity_url(&filter, show, 1)), esc(text::NEWER))
+    } else if show == Show::Files && filter.agent.is_none() && filter.contact.is_none() {
+        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_FILES))
     } else if filtered {
         format!(
             r#"<p class="empty">{} <a href="/activity">{}</a></p>"#,
@@ -1376,18 +1448,26 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
     };
     let mut paging = String::new();
     if page > 1 && !rows.is_empty() {
-        paging.push_str(&format!(r#"<a href="{}">{}</a>"#, esc(&activity_url(&filter, page - 1)), esc(text::NEWER)));
+        paging.push_str(&format!(
+            r#"<a href="{}">{}</a>"#,
+            esc(&activity_url(&filter, show, page - 1)),
+            esc(text::NEWER)
+        ));
     }
     if more {
-        paging.push_str(&format!(r#"<a href="{}">{}</a>"#, esc(&activity_url(&filter, page + 1)), esc(text::OLDER)));
+        paging.push_str(&format!(
+            r#"<a href="{}">{}</a>"#,
+            esc(&activity_url(&filter, show, page + 1)),
+            esc(text::OLDER)
+        ));
     }
     let paging = if paging.is_empty() { String::new() } else { format!(r#"<nav class="paging">{paging}</nav>"#) };
-    let show_filters = filtered || shared.store.count_messages()? > 0;
+    let show_filters = filtered || shared.store.count_messages()? > 0 || !list.is_empty();
 
     Ok(Page {
         nav: Nav::Activity,
         kind: "activity",
-        url: activity_url(&filter, page),
+        url: activity_url(&filter, show, page),
         live: true,
         top_bar: true,
         body: format!(

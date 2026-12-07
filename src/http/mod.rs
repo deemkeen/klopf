@@ -9,6 +9,8 @@
 //!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
+pub mod files;
+mod files_ui;
 pub mod html;
 mod share;
 pub mod text;
@@ -117,6 +119,11 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/grants", get(api::list_grants).post(api::create_grant))
         .route("/grants/{id}", axum::routing::patch(api::change_grant).delete(api::end_grant))
         .route("/folders", get(api::folders))
+        .route("/shares", get(files::shares))
+        .route("/list", post(files::post_list))
+        .route("/fetches", post(files::post_fetch))
+        .route("/requests/{id}", get(files::get_request))
+        .route("/events", get(files::events))
         .layer(middleware::from_fn_with_state(shared.clone(), require_token));
 
     ui::routes()
