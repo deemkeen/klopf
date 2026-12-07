@@ -1,10 +1,13 @@
 # Klopf
 
-Two people link their computers with an invite, and their agents exchange messages.
-No accounts, and neither computer is reachable from the public internet. Built on
+Two people link their computers with an invite, and their agents exchange messages and
+fetch files from folders the other person shares. No accounts, and neither computer is
+reachable from the public internet. Built on
 [iroh](https://github.com/n0-computer/iroh).
 
-Status: Stage 1 complete. All milestones M0 to M6 passed. See [SPEC.md](SPEC.md) and [CHECKS.md](CHECKS.md).
+Status: Stage 1 complete (M0 to M6). Stage 2, shared folders, is built up to M12; the
+acceptance test with two people (M13) is still open. See [SPEC.md](SPEC.md),
+[SPEC-STAGE2.md](SPEC-STAGE2.md) and [CHECKS.md](CHECKS.md).
 
 ## Build
 
@@ -18,7 +21,7 @@ The binary is `target/release/klopf`.
 
     klopf daemon             # start the daemon; prints the address of the web UI
     klopf status             # own device ID and whether others can reach this computer
-    klopf invite             # create an invite: a link and a text line
+    klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
     klopf contacts           # contacts and pending knocks
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
@@ -29,19 +32,52 @@ The binary is `target/release/klopf`.
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
     klopf mcp --agent <name>                             # the MCP server, started by an agent
 
+Shared folders:
+
+    klopf share <folder> --as <label> --with <contact>[/<agent>]   # for 30 days; --days, --until, --no-end
+                                                                   # --ask <path>, --hide <path>
+    klopf shares [--received]                # what you share, or what others share with you
+    klopf extend <label> --with <contact> --days <n>
+    klopf unshare <label> --with <contact>
+    klopf approvals                          # reads that wait for your OK; allow <n>, deny <n>
+    klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
+    klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
+    klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
+    klopf ask --from <agent> <contact>/<agent> <note>              # ask for a folder
+    klopf held                               # messages and asks held for your OK; release <n>, discard <n>
+    klopf pin <contact>                      # a PIN to tell by phone; the other side runs verify
+    klopf verify <contact> --pin <digits>
+    klopf receipts [--contact <contact>]     # receipts; receipt show <id> [--json], receipt verify <file>
+
 An agent with MCP support connects with this configuration; the Agents page shows it for
 each agent, with the full path to `klopf` if it is not on your PATH:
 
     { "mcpServers": { "klopf": { "command": "klopf", "args": ["mcp", "--agent", "tax"] } } }
 
-It offers four tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`.
-Agents without MCP use `klopf send` and `klopf inbox`.
+It offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
+for messages, and `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
+shared folders. Agents without MCP use the CLI.
 
 [skills/klopf](skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
-MCP tools, the CLI, linking, visibility and the errors. For Claude Code, copy the folder
+MCP tools, the CLI, linking, visibility, shared folders and the errors. For Claude Code, copy the folder
 to `~/.claude/skills/klopf`.
 
 First-run setup (your name and the name of this computer) happens in the web UI.
+
+## Files
+
+Files are fetched, never pushed. A fetched file lands in the folder `Klopf` in your home
+directory, under one folder per contact, with at most 500 MB per contact. Both can be
+changed in the web UI. Before a file is kept, Klopf checks its name, size, checksum and
+type, and marks it as coming from outside. It never opens or runs it.
+
+An optional scanner checks each file first. It is set only in `config.json` in the data
+directory, mode 0600, and read when the daemon starts:
+
+    { "scan_command": ["clamscan", "--no-summary", "{file}"] }
+
+Exit code 0 keeps the file. A `config.json` that cannot be used rejects every file until
+it is fixed.
 
 Data lives in the platform's data directory for Klopf, for example
 `~/Library/Application Support/klopf` on macOS. To run a second daemon on the same
