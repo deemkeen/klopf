@@ -944,11 +944,18 @@ Status of these assumptions on 7 December 2026.
 - [x] The device key can sign, and a device ID can check a signature. Read from the source of `iroh-base` 1.6.0: `SecretKey::sign`, `PublicKey::verify`, `Signature::to_bytes` and `Signature::from_bytes`.
 - [x] `infer` 0.22.0 knows `pdf`, `png`, `jpg`, `gif`, `webp`, `docx`, `xlsx`, `pptx`, `odt`, `ods` and `odp`, and offers `get` and `is_app`. Read from its source.
 - [ ] A `cap_std::fs::Dir` refuses `..` and links that leave the folder, on macOS, Windows and Linux. `cap-std` 4.0.3 is the current version on crates.io. Its behaviour is not tested here.
-- [ ] `infer` reports a type of the kind `Text`, or none, for ordinary `html`, `xml`, `svg` and `sh` files. If it reports something else for common files, the rule for "Text" needs a list of allowed types.
+  Checked on macOS on 7 December 2026 with `cap-std` 4.0.3: `..`, `sub/../../x`, an absolute path and three links that lead out (absolute, relative, a folder link) are all refused. A link that stays inside is followed, and `O_NOFOLLOW` set through `custom_flags` does not stop that, so Klopf must check each entry's type itself, as step 3 of "Finding the file" says. Not tested on Linux or Windows: no such system was available.
+- [x] `infer` reports a type of the kind `Text`, or none, for ordinary `html`, `xml`, `svg` and `sh` files. If it reports something else for common files, the rule for "Text" needs a list of allowed types.
+  Checked with `infer` 0.22.0 on 7 December 2026: html, an html fragment, xml with a declaration and sh files are `Text`, while svg and xml without a declaration give none. A Python file with a `#!` line is reported as `sh`, which is also `Text`. A Mach-O binary is `is_app`, and a zip is `zip`.
 - [ ] The value of `com.apple.quarantine` that makes macOS treat a file as downloaded, and the `Zone.Identifier` stream on NTFS. This spec names the attribute without its value, and gives the stream's content from memory.
+  macOS checked on 7 December 2026: asked through `URLResourceValues.quarantineProperties` to mark a file as a web download from agent "Klopf", macOS writes `0081;<seconds since 1970 in hex>;Klopf;<UUID>`, so Klopf writes the same. `Zone.Identifier` is not checked: no Windows system was available.
 - [ ] Coding agents can read the inbox folder `Klopf` in the home directory without extra permission. If a common agent cannot, the default moves or the README says how to allow it.
+  Not checked: this needs Claude Code and a second agent, and Claude Code may not be run here. macOS does not protect `~/Klopf` the way it protects Desktop, Documents and Downloads. Whether an agent asks before it reads a file outside its project goes to the manual check of M10.
 - [ ] A read of 10 MiB finishes in under a minute when both devices talk through a public relay.
+  **Fails.** On 7 December 2026, 10 MiB took 84 seconds (0.12 MiB/s). The test used two iroh 1.6.0 endpoints on one Mac with their IP transports removed, through `euc1-1.relay.n0.iroh.link`, so both ends shared one internet line. The relay server code has a per-client rate limit, and the steady rate looks like one. Not measured across two networks.
 - [ ] The crate spake2 0.4.0 has never had an independent security audit, as its README says. Its calls start\_a, start\_b and finish are read from its source. Decide before a public release whether an unaudited crate is acceptable for the PIN check.
-- [ ] The four review fixes of Stage 1 are merged before M8 starts.
+  Checked on 7 December 2026: line 72 of its README says so, and `start_a`, `start_b`, `finish`, `Password::new` and `Identity::new` have the signatures above. The decision is still open.
+- [x] The four review fixes of Stage 1 are merged before M8 starts.
+  Merged in `4fceb6c` on 6 December 2026, before the branch `stage-2` started. M7 is `42fc971`.
 
 If `cap-std` does not hold on one system, that system gets its own check: open every segment without following links and compare the opened file's real path with the folder's.
