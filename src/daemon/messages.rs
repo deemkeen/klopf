@@ -15,11 +15,7 @@ use anyhow::Result;
 use chrono::Utc;
 use iroh::EndpointId;
 
-use super::{
-    Shared,
-    linking::after,
-    peer::{PeerConn, PeerError},
-};
+use super::{Shared, linking::after, peer::PeerError};
 use crate::{
     proto::{
         link::parse_device_id,
@@ -104,7 +100,11 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
     else {
         return err(ErrorCode::BadRequest);
     };
-    // 2. A known request gets its stored outcome and nothing else happens. It was handled
+    // 2.
+    if req.action != MESSAGE_SEND {
+        return err(ErrorCode::UnknownAction);
+    }
+    // 3. A known request gets its stored outcome and nothing else happens. It was handled
     // already, so a deadline that passed, the rate limit or an agent hidden since must not
     // turn a delivered message into a refused one for the sender.
     match shared.store.seen_outcome(&device, &req.id) {
@@ -115,10 +115,6 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
         Ok(Some(outcome)) => return internal(anyhow::anyhow!("unknown stored outcome {outcome:?}")),
         Ok(None) => {}
         Err(e) => return internal(e),
-    }
-    // 3.
-    if req.action != MESSAGE_SEND {
-        return err(ErrorCode::UnknownAction);
     }
     // 4.
     if deadline <= Utc::now() {
@@ -323,7 +319,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
         }
         Ok(())
     };
-    let peer = match tokio::time::timeout(SEND_TIMEOUT, PeerConn::open(&shared.endpoint, device)).await {
+    let peer = match tokio::time::timeout(SEND_TIMEOUT, shared.connect(device)).await {
         Ok(Ok(peer)) => peer,
         Ok(Err(PeerError::Rejected(e))) if e.retry != Retry::Later => {
             // No common version: no message to this device can work.

@@ -7,10 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use iroh::EndpointId;
 
-use super::{
-    Shared,
-    peer::{PeerConn, PeerError},
-};
+use super::{Shared, peer::PeerError};
 use crate::{
     proto::{
         frame::MAX_FRAME,
@@ -73,7 +70,7 @@ pub async fn fetch(shared: &Arc<Shared>, device: EndpointId) -> Result<Vec<Agent
         Err(e) => return Err(FetchError::Internal(format!("{e:#}"))),
     }
     let answer = tokio::time::timeout(FETCH_TIMEOUT, async {
-        let peer = PeerConn::open(&shared.endpoint, device).await?;
+        let peer = shared.connect(device).await?;
         let answer = peer.exchange(&Msg::AgentsList(AgentsList {})).await;
         peer.close();
         answer

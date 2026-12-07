@@ -518,3 +518,96 @@ conflict with itself. The SPEC now says:
 - A frame that cannot be read gets `bad_request` from any device, because its type is
   unknown.
 - "Link" answers with five sentences, including "The other person declined."
+
+## M7 Groundwork
+
+Check from SPEC-STAGE2: all Stage 1 tests pass. Two daemons see each other's features.
+
+New in M7:
+
+- **The four review fixes of Stage 1** were already in `4fceb6c`, which `stage-2` starts
+  from: the security headers, the known `id` checked before the deadline, `no-store` on
+  pages, and knocks that end after 14 days.
+- **Schema version 7:** the tables `grants`, `approvals`, `fetches`, `receipts`, `asks`,
+  `events` and `pins`, and the new columns of `contacts` (`hold_outgoing`, `verified_at`,
+  `inbox_name`, `types`) and `messages` (`ref_label`, `ref_path`). A Stage 1 data directory
+  is updated when the daemon starts.
+- **`hello` lists `"features": ["grants", "pin"]`.** Each daemon notes what the other listed.
+- **The `status` frame** and the `retry` value `after_new_grant`, ready for M9 and M11.
+- **The order of the checks on a request** follows SPEC-STAGE2: `do` comes before the known
+  `id`. No answer changes, because a known `id` always had a known `do`.
+- **The code is formatted with `cargo fmt`**, in a commit of its own before M7.
+  `rustfmt.toml` keeps lines up to 120 characters.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 153 tests pass, the 144 of Stage 1 included. New:
+
+- `tests/hello.rs`
+  - two daemons see each other's features, on the side that opened the connection and on
+    the side that answered
+  - a peer that sends `hello` like Stage 1, with no features, has none; unknown features are
+    dropped, and the last `hello` counts
+  - a `status` frame sent as a request gets `bad_request`
+  - the fuzz test also mutates `status` and a `hello` with features
+- `proto::msg`: the features in `hello`, the `status` frame of the spec, `after_new_grant`
+- `store`: a Stage 1 store (version 6) with a contact and a message moves to version 7 and
+  keeps them; a contact accepts `["documents", "images"]` by default; the keys of `grants`
+  and `approvals` and the unique label per own agent and contact
+
+### 2. By hand: two daemons see each other's features
+
+This uses Ben and Anna from M4 to M6 on one computer, `/tmp/klopf-ben` on 7557 and
+`/tmp/klopf-anna` on 7558. Their data is updated to Stage 2 on start. To keep a copy:
+
+    cp -R /tmp/klopf-ben /tmp/klopf-ben-stage1
+    cp -R /tmp/klopf-anna /tmp/klopf-anna-stage1
+
+1. Stop both daemons with Ctrl-C. Build:
+
+       cargo build --release --bins --examples
+
+2. Start them again, each in its own terminal:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+   Pass: both print "Klopf is running." Then, in a third terminal:
+
+       sqlite3 /tmp/klopf-ben/klopf.sqlite 'PRAGMA user_version'
+
+   Pass: `7`. Ben's Activity page (`http://klopf.localhost:7557/activity`) shows the old
+   messages as before.
+
+3. On Anna's side open `http://klopf.localhost:7558/contacts`, click Ben, and click
+   **Refresh** under "What Ben shows you".
+
+   Pass: Ben's terminal shows a line that ends with `hello peer=… features=grants,pin`, and
+   Anna's terminal one with `peer features peer=… features=grants,pin`. The 10 characters
+   after `peer=` are the start of the other daemon's device ID (`klopf status`).
+   "peer features" shows once per peer after a start. To see it again, restart the daemon.
+
+4. Optional, the same from a throwaway daemon:
+
+       ./target/release/examples/hello $(KLOPF_DATA_DIR=/tmp/klopf-ben KLOPF_PORT=7557 ./target/release/klopf status | awk '/Device ID/{print $3}')
+
+   Pass: it prints `features ["grants", "pin"]`, and Ben's terminal shows
+   `features=grants,pin` for the throwaway daemon.
+
+If `/tmp/klopf-ben` and `/tmp/klopf-anna` do not exist, start the two daemons with these
+directories, open each Home page, enter a name, click **Start**, and link them with
+`klopf invite` on Ben's side and `klopf link 'klopf:…'` on Anna's (with
+`--data-dir /tmp/klopf-anna --port 7558`).
+
+### Choices where the spec is silent
+
+- A daemon keeps the features of each device in memory, from that device's last `hello` in
+  either direction, and keeps only the features it knows. Nothing is stored: every exchange
+  starts with `hello`, so the features are known before a Stage 2 message could go out.
+- `after_new_grant` ends an outgoing message as rejected, like `never`.
+- Schema version 7 holds the whole data model of SPEC-STAGE2. A later milestone that needs a
+  column the spec does not name adds a step of its own. Version 7 also adds indexes for the
+  queues, and a unique index on the label of the active grants that one own agent gives to
+  one contact.

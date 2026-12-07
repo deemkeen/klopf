@@ -20,10 +20,7 @@ use chrono::Utc;
 use iroh::EndpointId;
 use serde::Serialize;
 
-use super::{
-    Shared,
-    peer::{PeerConn, PeerError},
-};
+use super::{Shared, peer::PeerError};
 use crate::{
     proto::{
         link::{Secret, Target, invite_link, invite_text, parse_device_id},
@@ -287,7 +284,7 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
     let _guard = lock.lock().await;
     let knock = Msg::Knock(Knock { invite: target.secret.as_ref().map(Secret::as_str), card: own_card(shared)? });
     let answer = tokio::time::timeout(KNOCK_TIMEOUT, async {
-        let peer = PeerConn::open(&shared.endpoint, device).await?;
+        let peer = shared.connect(device).await?;
         let answer = peer.exchange(&knock).await;
         peer.close();
         answer
@@ -355,7 +352,7 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
 
     let knock = Msg::Knock(Knock { invite: contact.invite.clone(), card: own_card(shared)? });
     let answer = tokio::time::timeout(KNOCK_TIMEOUT, async {
-        let peer = PeerConn::open(&shared.endpoint, device).await?;
+        let peer = shared.connect(device).await?;
         let answer = peer.exchange(&knock).await;
         peer.close();
         answer

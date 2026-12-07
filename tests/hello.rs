@@ -1,4 +1,5 @@
 //! M1: two daemons exchange `hello`; broken and hostile frames are answered or closed.
+//! M7: each side notes the features the other listed in its `hello`.
 
 mod common;
 
@@ -14,14 +15,20 @@ use common::*;
 use klopf::{
     daemon::peer::PeerError,
     proto::{
-        SOFTWARE,
+        SOFTWARE, feature,
         frame::MAX_FRAME,
-        msg::{ErrorCode, Hello, Msg, encode},
+        msg::{ErrorCode, Hello, Msg, StatusMsg, encode},
     },
 };
 
 fn hello_bytes(versions: &[u32]) -> Vec<u8> {
     framed(&encode(&Msg::Hello(Hello { versions: versions.to_vec(), ..Hello::request() })))
+}
+
+/// A `hello` as a Stage 1 build sends it, or with the given features.
+fn hello_with_features(features: &[&str]) -> Vec<u8> {
+    let features = features.iter().map(|f| (*f).to_owned()).collect();
+    framed(&encode(&Msg::Hello(Hello { features, software: "klopf/0.1.0".into(), ..Hello::request() })))
 }
 
 fn error_code(m: Option<Msg>) -> ErrorCode {
@@ -57,6 +64,60 @@ async fn two_daemons_exchange_hello() {
     back.close();
     a.shutdown().await;
     b.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_daemons_see_each_others_features() {
+    let (a, b, _lookup) = start_pair().await;
+    assert_eq!(a.shared().peer_features(b.id()), None, "nothing known before a hello");
+
+    let peer = a.connect(b.id()).await.unwrap();
+    assert_eq!(peer.remote_hello().features, ["grants", "pin"]);
+    // The side that opened the connection read them from the answer ...
+    assert_eq!(a.shared().peer_features(b.id()).unwrap(), feature::ALL);
+    assert!(a.shared().peer_has(b.id(), feature::GRANTS));
+    assert!(a.shared().peer_has(b.id(), feature::PIN));
+    // ... and the side that answered from the hello it was sent.
+    assert!(eventually(5, || b.shared().peer_has(a.id(), feature::GRANTS)).await);
+    assert_eq!(b.shared().peer_features(a.id()).unwrap(), feature::ALL);
+
+    peer.close();
+    a.shutdown().await;
+    b.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_stage_1_peer_has_no_features() {
+    let (a, _b, lookup) = start_pair().await;
+    let ep = raw_endpoint(&lookup).await;
+    let conn = raw_connect(&ep, a.id()).await;
+
+    // Hello as Stage 1 sends it: an empty list.
+    let Some(Msg::Hello(answer)) = raw_exchange(&conn, &hello_with_features(&[])).await else { panic!() };
+    assert_eq!(answer.features, ["grants", "pin"], "the daemon still tells it its own");
+    assert_eq!(a.shared().peer_features(ep.id()), Some(vec![]));
+    assert!(!a.shared().peer_has(ep.id(), feature::GRANTS));
+    assert!(!a.shared().peer_has(ep.id(), feature::PIN));
+
+    // Unknown features are not kept, and the last hello counts.
+    raw_exchange(&conn, &hello_with_features(&["teleport", "pin"])).await.unwrap();
+    assert_eq!(a.shared().peer_features(ep.id()), Some(vec![feature::PIN]));
+    assert!(!a.shared().peer_has(ep.id(), feature::GRANTS));
+    raw_exchange(&conn, &hello_with_features(&[])).await.unwrap();
+    assert!(!a.shared().peer_has(ep.id(), feature::PIN), "a peer that went back loses them");
+}
+
+#[tokio::test]
+async fn a_status_frame_is_no_request() {
+    let (a, _b, lookup) = start_pair().await;
+    let ep = raw_endpoint(&lookup).await;
+    let conn = raw_connect(&ep, a.id()).await;
+    raw_exchange(&conn, &hello_bytes(&[1])).await.unwrap();
+    let status = framed(&encode(&Msg::Status(StatusMsg::new("01JF33C", "needs_approval"))));
+    assert_eq!(error_code(raw_exchange(&conn, &status).await), ErrorCode::BadRequest);
+    // As the first frame of a connection it is refused like any other non-hello.
+    let conn = raw_connect(&ep, a.id()).await;
+    assert_eq!(error_code(raw_exchange(&conn, &status).await), ErrorCode::BadRequest);
 }
 
 #[tokio::test]
@@ -160,6 +221,8 @@ async fn fuzz_frames_never_panic_the_daemon() {
         br#"{"v":1,"type":"knock","invite":"x","card":{"name":"A","device":"B","cardVersion":1}}"#.to_vec(),
         br#"{"v":1,"type":"request","id":"x","from":"tax","to":"books","do":"message.send","args":{"text":"hi","replyTo":null},"deadline":"2026-12-07T16:42:00Z"}"#.to_vec(),
         br#"{"v":1,"type":"error","code":"busy","retry":"later","retryAfter":5}"#.to_vec(),
+        br#"{"v":1,"type":"status","id":"01JF33C","state":"needs_approval","now":"2026-12-07T10:01:02Z"}"#.to_vec(),
+        br#"{"v":1,"type":"hello","versions":[1],"features":["grants","pin"],"software":"klopf/0.2.0"}"#.to_vec(),
     ];
 
     for i in 0..1000u32 {
@@ -170,7 +233,7 @@ async fn fuzz_frames_never_panic_the_daemon() {
             1 => framed(&(0..rand::random_range(0..300)).map(|_| rand::random()).collect::<Vec<u8>>()),
             // A mutated valid message.
             _ => {
-                let mut body = seeds[(i as usize / 4) % seeds.len()].clone();
+                let mut body = seeds[(i as usize / 2) % seeds.len()].clone();
                 for _ in 0..rand::random_range(1..6) {
                     let at = rand::random_range(0..body.len());
                     match rand::random_range(0..3) {

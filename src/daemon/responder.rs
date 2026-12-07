@@ -41,16 +41,17 @@ impl ProtocolHandler for Responder {
         let Ok((send, mut recv)) = connection.accept_bi().await else {
             return Ok(());
         };
-        let refusal = match read_request(&mut recv).await {
-            Ok(Msg::Hello(h)) if h.common_version().is_some() => None,
-            Ok(Msg::Hello(_)) => Some(ErrorMsg::new(ErrorCode::UnsupportedVersion, None)),
-            Ok(_) => Some(ErrorMsg::new(ErrorCode::BadRequest, None)),
-            Err(e) => Some(e),
+        let (refusal, features) = match read_request(&mut recv).await {
+            Ok(Msg::Hello(h)) if h.common_version().is_some() => (None, h.known_features()),
+            Ok(Msg::Hello(_)) => (Some(ErrorMsg::new(ErrorCode::UnsupportedVersion, None)), vec![]),
+            Ok(_) => (Some(ErrorMsg::new(ErrorCode::BadRequest, None)), vec![]),
+            Err(e) => (Some(e), vec![]),
         };
         match refusal {
             None => {
+                self.shared.note_features(remote, &features);
                 respond(send, recv, &Msg::Hello(Hello::response())).await;
-                tracing::info!(peer = %remote.fmt_short(), "hello");
+                tracing::info!(peer = %remote.fmt_short(), features = %features.join(","), "hello");
                 self.shared.contact_is_back(&remote.to_string());
             }
             Some(err) => {
@@ -78,7 +79,10 @@ impl ProtocolHandler for Responder {
 /// which its handler checks first.
 async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendStream, mut recv: RecvStream) {
     let reply = match read_request(&mut recv).await {
-        Ok(Msg::Hello(_)) => Msg::Hello(Hello::response()),
+        Ok(Msg::Hello(h)) => {
+            shared.note_features(remote, &h.known_features());
+            Msg::Hello(Hello::response())
+        }
         Ok(Msg::Knock(knock)) => match linking::handle_knock(&shared, remote, knock) {
             Some(reply) => reply,
             None => {
@@ -91,7 +95,7 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
         Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
         // Answers are never requests.
-        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_)) => {
+        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_) | Msg::Status(_)) => {
             Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None))
         }
         Err(e) => Msg::Error(e),

@@ -29,10 +29,11 @@ async fn main() -> Result<()> {
     let peer = daemon.connect(remote).await?;
     let h = peer.remote_hello();
     println!(
-        "hello from {}: software {}, versions {:?}, their clock {} ({:?})",
+        "hello from {}: software {}, versions {:?}, features {:?}, their clock {} ({:?})",
         remote.fmt_short(),
         h.software,
         h.versions,
+        h.features,
         h.now.as_deref().unwrap_or("?"),
         t.elapsed()
     );

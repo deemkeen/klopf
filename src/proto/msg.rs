@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{SOFTWARE, VERSIONS};
+use super::{SOFTWARE, VERSIONS, feature};
 
 /// The current time in UTC, as the protocol writes it: `2026-12-06T16:40:00Z`.
 pub fn now() -> String {
@@ -33,6 +33,8 @@ pub enum Msg {
     Request(Request),
     #[serde(rename = "result")]
     Result(ResultMsg),
+    #[serde(rename = "status")]
+    Status(StatusMsg),
 }
 
 impl Msg {
@@ -46,6 +48,7 @@ impl Msg {
             Msg::Agents(_) => "agents",
             Msg::Request(_) => "request",
             Msg::Result(_) => "result",
+            Msg::Status(_) => "status",
         }
     }
 }
@@ -65,12 +68,23 @@ pub struct Hello {
 impl Hello {
     /// The hello that opens a connection.
     pub fn request() -> Self {
-        Hello { versions: VERSIONS.to_vec(), features: vec![], software: SOFTWARE.into(), now: None }
+        Hello {
+            versions: VERSIONS.to_vec(),
+            features: feature::ALL.iter().map(|f| (*f).to_owned()).collect(),
+            software: SOFTWARE.into(),
+            now: None,
+        }
     }
 
     /// The hello that answers one.
     pub fn response() -> Self {
         Hello { now: Some(now()), ..Self::request() }
+    }
+
+    /// The features of the other side that this build knows, once each. Anything else the
+    /// other side lists is dropped, so the list stays short whatever it sends.
+    pub fn known_features(&self) -> Vec<&'static str> {
+        feature::ALL.iter().copied().filter(|f| self.features.iter().any(|g| g == f)).collect()
     }
 
     /// The highest version both sides speak.
@@ -219,6 +233,21 @@ impl ResultMsg {
     }
 }
 
+/// An answer that reports a state that is not final yet, such as `needs_approval`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatusMsg {
+    pub id: String,
+    pub state: String,
+    #[serde(default)]
+    pub now: String,
+}
+
+impl StatusMsg {
+    pub fn new(id: &str, state: &str) -> Self {
+        StatusMsg { id: id.to_owned(), state: state.to_owned(), now: now() }
+    }
+}
+
 /// A new request ID: a ULID, 26 characters of Crockford base32. The first 10 encode the time
 /// in milliseconds, so IDs sort by creation.
 pub fn new_id() -> String {
@@ -300,6 +329,8 @@ impl ErrorCode {
 pub enum Retry {
     Later,
     AfterFix,
+    /// Only a new grant can change the answer.
+    AfterNewGrant,
     /// Also the reading of a value this build does not know.
     #[serde(other)]
     Never,
@@ -352,6 +383,55 @@ mod tests {
         let body = br#"{ "v": 1, "type": "hello", "versions": [1], "features": [], "software": "klopf/0.1.0" }"#;
         let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
         assert_eq!(h.common_version(), Some(1));
+    }
+
+    #[test]
+    fn hello_lists_the_stage_2_features() {
+        let v: Value = serde_json::from_slice(&encode(&Msg::Hello(Hello::request()))).unwrap();
+        assert_eq!(v["features"], serde_json::json!(["grants", "pin"]));
+        let Msg::Hello(h) = decode(&encode(&Msg::Hello(Hello::response()))).unwrap() else { panic!() };
+        assert_eq!(h.known_features(), ["grants", "pin"]);
+    }
+
+    #[test]
+    fn only_known_features_are_kept() {
+        let body = br#"{"v":1,"type":"hello","versions":[1],"features":["pin","teleport","pin","grants"]}"#;
+        let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
+        assert_eq!(h.known_features(), ["grants", "pin"]);
+        // A Stage 1 peer lists none.
+        let body = br#"{ "v": 1, "type": "hello", "versions": [1], "features": [], "software": "klopf/0.1.0" }"#;
+        let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
+        assert!(h.known_features().is_empty());
+        // Nor does one that leaves the field out.
+        let Msg::Hello(h) = decode(br#"{"v":1,"type":"hello","versions":[1]}"#).unwrap() else { panic!() };
+        assert!(h.known_features().is_empty());
+    }
+
+    #[test]
+    fn status_matches_spec() {
+        let body = br#"{ "v": 1, "type": "status", "id": "01JF33C...", "state": "needs_approval",
+            "now": "2026-12-07T10:01:02Z" }"#;
+        let Msg::Status(st) = decode(body).unwrap() else { panic!() };
+        assert_eq!(
+            st,
+            StatusMsg { id: "01JF33C...".into(), state: "needs_approval".into(), now: "2026-12-07T10:01:02Z".into() }
+        );
+        let again: Value = serde_json::from_slice(&encode(&Msg::Status(st))).unwrap();
+        assert_eq!(again, serde_json::from_slice::<Value>(body).unwrap());
+        // id and state are needed.
+        assert!(decode(br#"{"v":1,"type":"status","state":"needs_approval"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"status","id":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn after_new_grant_is_a_retry_value() {
+        let body = br#"{"v":1,"type":"error","id":"x","code":"not_found","retry":"after_new_grant","now":"n"}"#;
+        let Msg::Error(e) = decode(body).unwrap() else { panic!() };
+        assert_eq!(e.retry, Retry::AfterNewGrant);
+        let mut e = ErrorMsg::new(ErrorCode::NotFound, None);
+        e.retry = Retry::AfterNewGrant;
+        let v: Value = serde_json::from_slice(&encode(&Msg::Error(e))).unwrap();
+        assert_eq!(v["retry"], "after_new_grant");
     }
 
     #[test]

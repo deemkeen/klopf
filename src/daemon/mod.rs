@@ -10,9 +10,10 @@ pub mod running;
 pub mod settings;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -65,6 +66,8 @@ pub struct Shared {
     /// The `seq` of the newest incoming message, for inbox calls that wait.
     pub inbox_seq: tokio::sync::watch::Sender<i64>,
     rate: messages::RateLimiter,
+    /// The features each device listed in its last `hello`, in either direction.
+    peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
 }
 
 impl Shared {
@@ -118,6 +121,35 @@ impl Shared {
         if self.store.retry_now(Some(device_id)).unwrap_or(0) > 0 {
             self.outbox_wakeup.notify_one();
         }
+    }
+
+    /// Opens a connection to another device, exchanges `hello` and notes its features.
+    pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
+        let peer = PeerConn::open(&self.endpoint, remote).await?;
+        self.note_features(remote, &peer.remote_hello().known_features());
+        Ok(peer)
+    }
+
+    /// Notes the features a device listed in its `hello`. The last `hello` counts, so a device
+    /// that went back to an older build loses them.
+    pub(crate) fn note_features(&self, remote: EndpointId, features: &[&'static str]) {
+        let mut map = self.peer_features.lock().unwrap_or_else(|e| e.into_inner());
+        let before = map.insert(remote, features.to_vec());
+        if before.as_deref() != Some(features) {
+            tracing::info!(peer = %remote.fmt_short(), features = %features.join(","), "peer features");
+        }
+    }
+
+    /// The features a device listed in its last `hello`, or `None` if it has not sent one
+    /// since this daemon started.
+    pub fn peer_features(&self, remote: EndpointId) -> Option<Vec<&'static str>> {
+        self.peer_features.lock().unwrap_or_else(|e| e.into_inner()).get(&remote).cloned()
+    }
+
+    /// Whether a device listed `feature` in its last `hello`. A Stage 2 message goes only to a
+    /// device for which this is true.
+    pub fn peer_has(&self, remote: EndpointId, feature: &str) -> bool {
+        self.peer_features(remote).is_some_and(|f| f.contains(&feature))
     }
 
     /// Makes the outbox look at its queue now.
@@ -182,6 +214,7 @@ impl Daemon {
             outbox_changed: tokio::sync::watch::Sender::new(0),
             inbox_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
+            peer_features: Default::default(),
         });
 
         let router = Router::builder(endpoint).accept(ALPN, responder::Responder::new(shared.clone())).spawn();
@@ -216,7 +249,7 @@ impl Daemon {
 
     /// Opens a connection to another device and exchanges `hello`.
     pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
-        PeerConn::open(&self.shared.endpoint, remote).await
+        self.shared.connect(remote).await
     }
 
     pub async fn shutdown(self) {
