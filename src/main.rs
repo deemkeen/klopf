@@ -87,6 +87,16 @@ enum Command {
     },
     /// List contacts and pending knocks.
     Contacts,
+    /// List the agents a contact shows you, as JSON lines. Asks the contact's computer.
+    Agents {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+    /// Print the state of a message, fetch or ask you sent, as one JSON line.
+    Request {
+        /// The ID that send, fetch or ask printed.
+        id: String,
+    },
     /// Open the door for someone who knocked.
     Accept {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -351,6 +361,13 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Contacts => contacts(&client()?).await,
+        Command::Agents { contact } => contact_agents(&client()?, &contact).await,
+        Command::Request { id } => {
+            // Through a JSON value, so `kind` appears once.
+            let view = serde_json::to_value(client()?.request(&id).await?)?;
+            println!("{}", serde_json::to_string(&view)?);
+            Ok(())
+        }
         Command::Accept { contact } => {
             let answer = client()?.decide(&contact, "accept").await?;
             println!("{}", answer["message"].as_str().unwrap_or_default());
@@ -631,6 +648,33 @@ fn split_target(target: &str, needs_path: bool) -> Result<(String, String, Strin
 }
 
 /// Starts a fetch and waits until it is final, then prints the local path.
+/// `klopf agents`: one JSON line per agent the contact shows, with the `to` that `klopf send`
+/// takes. A sentence on stderr when it shows none, so stdout stays JSON.
+async fn contact_agents(client: &Client, reference: &str) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let contact = match find_in(&contacts, reference) {
+        Lookup::Found(c) => c,
+        Lookup::NotFound => return Err(ClientError::Api(text::NO_SUCH_CONTACT.into()).into()),
+        Lookup::Ambiguous => return Err(ClientError::Api(text::AMBIGUOUS_CONTACT.into()).into()),
+    };
+    let list = client.contact_agents(&contact.device_id).await?;
+    if list.is_empty() {
+        eprintln!("{}", text::shows_nothing(&contact.display_name()));
+    }
+    /// One line, `to` first, as `klopf_contacts` writes it.
+    #[derive(serde::Serialize)]
+    struct Line {
+        to: String,
+        description: String,
+    }
+    let handle = klopf::daemon::messages::contact_handle(&contacts, &contact.device_id);
+    for a in list {
+        let line = Line { to: format!("{handle}/{}", a.name), description: a.description };
+        println!("{}", serde_json::to_string(&line)?);
+    }
+    Ok(())
+}
+
 async fn fetch(client: &Client, body: FetchBody) -> Result<()> {
     let mut f = client.fetch(&body).await?;
     let mut told = None;

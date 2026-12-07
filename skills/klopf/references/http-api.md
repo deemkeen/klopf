@@ -1,9 +1,8 @@
 # Klopf local HTTP API
 
-Read this when the CLI and the MCP tools do not cover what you need: the state of a sent
-message from the shell, the agents a contact shows, nicknames, removing a contact or an
-agent, the invite-only switch, receipts, the files listed by contact. Everything else is
-simpler with the CLI.
+Read this when the CLI and the MCP tools do not cover what you need: nicknames, removing
+a contact or an agent, the invite-only switch, the hold switch and accepted file types,
+incoming asks, the events by contact. Everything else is simpler with the CLI.
 
 The API listens only on this computer, at `http://127.0.0.1:<port>/api`, port 7557 by
 default. Every call needs the token from the data directory:
@@ -59,7 +58,7 @@ under that label with the receiving agent, or with all agents of the contact.
 item that points to a file carries `ref` with `from`, `share` and `path`.
 
 `GET /requests/{id}` gives the state of any outgoing message, fetch or ask, with `kind`
-set to `message`, `fetch` or `ask`.
+set to `message`, `fetch` or `ask`, like `klopf request <id>`.
 
 ## Folders shared with your agent
 
@@ -131,7 +130,7 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified` and `holdOutgoing` |
-| `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`. Asks their computer, so it fails when it is offline |
+| `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
 | `PATCH /contacts/{id}` with `holdOutgoing` or `types` | The hold switch, and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |

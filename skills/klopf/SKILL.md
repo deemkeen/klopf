@@ -102,9 +102,20 @@ shows you, and gives the exact `to` value:
 A contact with an empty `agents` list shows you nothing yet; Ben must show an agent to
 your user first. A `note` means Ben's computer could not be asked right now.
 
-The CLI has no command that lists another person's agents. `klopf contacts` lists the
-people; take the receiver from your user or from earlier messages (`from` of an inbox
-item).
+With the CLI, `klopf contacts` lists the people and `klopf agents <contact>` the agents
+one of them shows you, one JSON line each:
+
+```bash
+klopf agents ben
+```
+
+```json
+{"to":"ben/books","description":"Bookkeeping questions"}
+```
+
+No output, and "Ben shows you no agents yet." on stderr, means Ben shows nothing yet.
+It asks Ben's computer, so it fails with "Ben's computer is not reachable right now."
+while that is offline.
 
 **Send.**
 
@@ -142,8 +153,9 @@ The CLI prints `Delivered to …` for done, `Waiting for your OK` for held, `Wai
 keeps trying for 24 hours.` for queued (exit code 0 for both), and `Not delivered: …`
 with exit code 1 for rejected.
 
-To check a message later: `klopf_status` with the `id` over MCP. The CLI has no command
-for it; use the local API (see `references/http-api.md`, `GET /messages/{id}`).
+To check a message later: `klopf_status` with the `id` over MCP, or `klopf request <id>`
+with the CLI. It prints one JSON line with `kind` (`message`, `fetch` or `ask`), `state`,
+and `reason` when it was rejected. It works the same for fetches and asks.
 
 Delivered means the message reached Ben's computer, not that Ben's agent has read it or
 will answer. Answers are new messages that arrive in your inbox.
@@ -216,7 +228,9 @@ klopf fetch --agent tax ben/books/receipts/2026/11/invoice-114.pdf
 ```
 
 `klopf ls` prints one JSON line per entry; `klopf fetch` prints the local path once the
-file is checked and kept.
+file is checked and kept. While it waits, for example for the other person's OK, it says
+so on stderr with the fetch's ID and keeps asking. If your shell stops it, the fetch goes
+on in Klopf: check it later with `klopf request <id>` instead of fetching again.
 
 **Handing a file to another agent.** Find a folder under `given` in `klopf_shares` that
 is shared with the receiver, write the file into it with your own tools, then call
@@ -368,6 +382,7 @@ contact, and a blocked computer gets no answer at all.
 | Message | What it means | What to do |
 | --- | --- | --- |
 | `The Klopf daemon is not running.` | No daemon on this port | Section 1 |
+| `There is no outgoing message, fetch or ask with that ID.` | `klopf request` or `klopf_status` with an ID this computer did not send | Use the ID that send, fetch or ask printed |
 | `There is no contact with that name or ID.` | Wrong contact part | `klopf contacts` or `klopf_contacts`, then use the name or 8 characters shown |
 | `More than one contact fits.` | Two contacts share the name | Use the device ID prefix, more characters if needed |
 | `You have no agent with that name.` | Wrong `--from` or `--agent` | Check the name with your user, or add the agent |
@@ -403,8 +418,6 @@ it. These are your user's decisions: never release or discard on your own.
 The CLI does not cover these; the web UI at `http://klopf.localhost:7557/` does, and so
 does the local API described in `references/http-api.md`:
 
-- the state of a sent message by ID (CLI users)
-- the agents a contact shows you (CLI users)
 - a nickname for a contact, removing a contact, cancelling an own knock
 - deleting an agent
 - the "invite only" switch, which drops knocks without a valid invite
@@ -412,7 +425,7 @@ does the local API described in `references/http-api.md`:
   accepted from a contact
 - the folder for fetched files, its quota per contact, and "Share only with verified
   contacts"
-- incoming asks for a folder, and sharing a folder in reply
+- incoming asks for a folder (answer one by sharing with `klopf share`)
 - the history of all messages (Activity) and each conversation
 
 Point your user to the web UI for these unless they asked you to do it through the API.

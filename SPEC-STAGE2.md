@@ -720,11 +720,11 @@ The body of `POST /grants`:
 | `GET /status` | Gains the counts `approvals`, `held`, `asks` and `endingGrants` |
 | `GET /settings`, `PUT /settings` | Gain `inboxDir` and `inboxQuotaMb`. `GET` also reports `scanner` as true or false |
 
-Three more changes come with the PIN: `POST /invites` takes `{ "pin": true }` and then also returns `pin`. `POST /link` can return the state `pin_needed`, and the digits then go to `POST /contacts/{id}/verify`. `GET /settings` and `PUT /settings` gain `verifiedOnly`.
+Three more changes come with the PIN: `POST /invites` takes `{ "pin": true }` and then also returns `pin`. `POST /link` can return the `outcome` `pin_needed`, and the digits then go to `POST /contacts/{id}/verify`. `GET /settings` and `PUT /settings` gain `verifiedOnly`.
 
 ### Local error codes
 
-These never travel over the wire. The API returns them with a 4xx status.
+These never travel over the wire. The API returns them with a 4xx status, as `code` next to the sentence in `error`: `{ "error": "The path breaks the path rules.", "code": "bad_path" }`. An error without a code of this table has no `code`.
 
 | Code | Meaning |
 | --- | --- |
@@ -755,6 +755,8 @@ These never travel over the wire. The API returns them with a 4xx status.
 | `klopf receipts [--contact <contact>]` | Lists receipts |
 | `klopf receipt show <id> [--json]`, `klopf receipt verify <file>` | Shows or exports one receipt. Checks an exported receipt without a daemon |
 | `klopf send ... [--ref <label>/<path>]` | Changed: a message can point to a shared file |
+| `klopf agents <contact>` | Lists the agents a contact shows you, one JSON line each with `to` and `description`, as `klopf_contacts` gives them. Asks the contact's computer. Prints nothing on stdout and "Ben shows you no agents yet." on stderr when there are none |
+| `klopf request <id>` | Prints the state of an own message, fetch or ask as one JSON line, as `GET /requests/{id}` returns it, with `kind`. The ID is the one `send`, `fetch` or `ask` printed |
 
 ### MCP tools
 
@@ -937,6 +939,7 @@ All of these are automated before milestone M13.
 - **Hold switch:** a message and an ask are held and leave only after Send. A fetch with a path the contact did not list ends with `not_listed`, and the test confirms that no frame with that path was sent. A hidden agent cannot send.
 - **Fetched files:** never executable. Never written outside the contact folder. An existing file with other content is not overwritten. A scanner command that exits with 1 leaves no file behind.
 - **Fuzz:** 1,000 random and mutated frames of the new types. The daemon never panics and answers with an error or closes the stream.
+- **CLI:** `klopf agents` lists exactly the agents a contact shows, with `to` values that `klopf send` takes, and fails with one sentence when the contact's computer is offline. `klopf request` shows a message, a fetch and an ask with the right `kind` and `state`, and fails with one sentence for an unknown ID.
 - **Local web:** the new pages pass the escape check with a hostile note, file name, label and agent name. The new `/api` paths reject a call without the token.
 
 **PIN, with three daemons:** an invite with a PIN links with the right digits and marks both sides as verified. Three wrong tries end the invite. A third daemon that passes the frames on between the two cannot complete the check. A PIN for an existing contact marks both sides as verified. With `verified_only` on, a folder cannot be shared with an unverified contact.

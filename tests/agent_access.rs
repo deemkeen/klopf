@@ -110,6 +110,84 @@ async fn cli_inbox_waits() {
     assert!(String::from_utf8_lossy(&out.stdout).contains(r#""text":"now""#));
 }
 
+#[tokio::test]
+async fn cli_agents_lists_what_a_contact_shows() {
+    let (ben, anna, _l) = setup().await;
+    agents::add(ben.shared(), "secret", "Not for Anna").unwrap().unwrap();
+
+    // Only the visible agent, with a `to` that `klopf send` takes.
+    let (ok, out, err) = run(&anna, &["agents", "ben"]).await;
+    assert!(ok, "{err}");
+    let lines: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines, vec![json!({ "to": "ben/books", "description": "Bookkeeping questions" })]);
+    assert!(out.starts_with(r#"{"to":"ben/books","#), "`to` first, as klopf_contacts: {out}");
+    let to = lines[0]["to"].as_str().unwrap();
+    let (ok, out, err) = run(&anna, &["send", "--from", "tax", to, "hello"]).await;
+    assert!(ok && out.starts_with("Delivered to ben/books."), "{out}{err}");
+
+    // The other way, by a prefix of the device ID: the agent visible to all.
+    let prefix = anna.id().to_string()[..8].to_owned();
+    let (ok, out, err) = run(&ben, &["agents", &prefix]).await;
+    assert!(ok, "{err}");
+    let line: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(line["to"], "anna/tax");
+
+    // Nothing shown: no JSON, one sentence on stderr.
+    agents::set_visible(ben.shared(), "books", &anna.id().to_string(), false).unwrap();
+    let (ok, out, err) = run(&anna, &["agents", "ben"]).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, "");
+    assert!(err.contains("Ben shows you no agents yet."), "{err}");
+
+    let (ok, _, err) = run(&anna, &["agents", "carl"]).await;
+    assert!(!ok);
+    assert!(err.contains("There is no contact with that name or ID."), "{err}");
+
+    let _dir = stop(ben).await;
+    let (ok, out, err) = run(&anna, &["agents", "ben"]).await;
+    assert!(!ok, "{out}");
+    assert!(err.contains("Ben's computer is not reachable right now."), "{err}");
+}
+
+#[tokio::test]
+async fn cli_request_shows_a_message_and_an_ask() {
+    let (ben, anna, _l) = setup().await;
+
+    let (ok, out, err) = run(&anna, &["send", "--from", "tax", "ben/books", "hello"]).await;
+    assert!(ok, "{err}");
+    let id = out.lines().find_map(|l| l.strip_prefix("ID ")).unwrap().to_owned();
+    let (ok, out, err) = run(&anna, &["request", &id]).await;
+    assert!(ok, "{err}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(out.trim().lines().count(), 1, "one JSON line");
+    assert_eq!(
+        (v["kind"].as_str(), v["state"].as_str(), v["id"].as_str()),
+        (Some("message"), Some("done"), Some(&*id))
+    );
+    assert_eq!(v["to"], "ben/books");
+
+    let (ok, out, err) = run(&anna, &["ask", "--from", "tax", "ben/books", "The 2026 receipts, please."]).await;
+    assert!(ok, "{err}");
+    let id = out.lines().find_map(|l| l.strip_prefix("ID ")).unwrap().to_owned();
+    // An ask goes out in the background: queued first, then done.
+    let mut v = Value::Null;
+    for _ in 0..50 {
+        let (ok, out, err) = run(&anna, &["request", &id]).await;
+        assert!(ok, "{err}");
+        v = serde_json::from_str(out.trim()).unwrap();
+        if v["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!((v["kind"].as_str(), v["state"].as_str()), (Some("ask"), Some("done")));
+
+    // Another device's ID is not an own request.
+    let (ok, _, err) = run(&ben, &["request", &id]).await;
+    assert!(!ok);
+    assert!(err.contains("There is no outgoing message, fetch or ask with that ID."), "{err}");
+}
+
 // ---------- MCP ----------
 
 /// An MCP client over the stdio of `klopf mcp`, speaking newline-delimited JSON-RPC.

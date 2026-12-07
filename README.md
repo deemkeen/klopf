@@ -24,12 +24,14 @@ The binary is `target/release/klopf`.
     klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
     klopf contacts           # contacts and pending knocks
+    klopf agents <contact>   # the agents a contact shows you, as JSON lines
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
+    klopf request <id>                                   # the state of a sent message, fetch or ask
     klopf mcp --agent <name>                             # the MCP server, started by an agent
 
 Shared folders:

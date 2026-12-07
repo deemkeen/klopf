@@ -1648,3 +1648,123 @@ Mine:
   that number.", "There is no open ask with that number.", the reasons `not_listed` and
   `agent_hidden`, "ends today" and "ends in 1 day", and the link "This invite needs a PIN."
   under a waiting knock on the Contacts page.
+
+## After M12: `klopf agents` and `klopf request`
+
+Not a milestone of the spec. Two CLI commands so that an agent without MCP needs the local
+API for nothing it may do itself, and two places where SPEC-STAGE2 now says what the code
+does.
+
+New:
+
+- **`klopf agents <contact>`:** the agents a contact shows you, one JSON line each with
+  `to` and `description`, as `klopf_contacts` gives them. None: no output, and "Ben shows
+  you no agents yet." on stderr.
+- **`klopf request <id>`:** the state of an own message, fetch or ask as one JSON line, as
+  `GET /requests/{id}` returns it.
+- **Fix:** `GET /requests/{id}` wrote `kind` twice for a fetch. The own client could not
+  read that, so `klopf_status` for a fetch and `klopf fetch` on a file that waits for an OK
+  failed. `kind` now appears once.
+- **SPEC-STAGE2:** `POST /link` answers `pin_needed` in `outcome`; local error codes come
+  as `code` next to `error`. The CLI table and the tests name the two commands.
+- **Skill, API reference, README:** the two commands instead of the API.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 347 tests pass, the 343 before included.
+New:
+
+- `tests/agent_access.rs`: `cli_agents_lists_what_a_contact_shows` (only the visible
+  agent, a `to` that `klopf send` takes, a device ID prefix, none shown, an unknown
+  contact, the contact offline) and `cli_request_shows_a_message_and_an_ask`.
+- `tests/fetches.rs`: `klopf_request_shows_a_fetch`, with `kind` once.
+- `src/http/files.rs`: `a_request_names_its_kind_once_and_reads_back`.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with the agents `books` (visible to Anna) and `tax`, as
+before. Allow 5 minutes. `B` and `A` below are two shell functions, for Ben's and Anna's
+`klopf`; they work in zsh and bash:
+
+    B() { ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 "$@"; }
+    A() { ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 "$@"; }
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. In a third terminal, define `B` and `A` as above, then:
+
+       A agents ben
+
+   Pass: one line `{"to":"ben/books","description":"…"}`, and `echo $?` prints 0.
+
+3. A message and its state:
+
+       A send --from tax ben/books "Check of klopf request"
+       A request <the ID it printed>
+
+   Pass: one JSON line with `"kind":"message"` and `"state":"done"`.
+
+4. A fetch that waits for Ben's OK. Ben shares a folder with an "Ask me first" part:
+
+       mkdir -p ~/Desktop/klopf-cli/notes/private
+       echo "A note for the check." > ~/Desktop/klopf-cli/notes/private/note.txt
+       B share ~/Desktop/klopf-cli/notes --as notes --with Anna/tax --ask private --days 1
+       A fetch --agent tax ben/books/notes/private/note.txt
+
+   Pass: the fetch does not end; stderr shows one line that ends with `ID 01…`. Copy that
+   ID, then stop the fetch with Ctrl-C.
+
+5. Its state while it waits:
+
+       A request <the fetch ID>
+
+   Pass: one JSON line with `"kind":"fetch"` once and `"state":"needs_approval"`.
+
+6. Ben allows it, and Anna looks again:
+
+       B approvals
+       B allow <the number it shows>
+       A request <the fetch ID>
+
+   Pass: within about a minute, `"state":"done"` and a `path` under `~/Klopf/`; `cat` on
+   that path prints "A note for the check." Klopf asks Ben's computer again after 5
+   seconds, then after twice as long each time, so the state may stay `needs_approval` for
+   a while after `allow`: run `A request` again until it says `done`.
+
+7. No agents shown, and an unknown ID. Ben hides `books` from Anna for a moment. If the
+   first line answers that `books` is visible to all contacts, skip the `agent` lines and
+   check only `request`:
+
+       B agent hide books --from Anna
+       A agents ben
+       A request 01NOSUCHID0000000000000000
+       B agent show books --to Anna
+
+   Pass: `agents` prints nothing on stdout and "Ben shows you no agents yet." on stderr;
+   `request` prints "There is no outgoing message, fetch or ask with that ID." and exits
+   with 1.
+
+8. Clean up:
+
+       B unshare notes --with Anna
+       rm -r ~/Desktop/klopf-cli
+
+Run on 7 December 2026 with two scratch daemons over the real network: steps 2 to 7 passed
+as written. After `allow` the fetch was `done` 35 seconds later, Ben's computer having been
+offline in between. `klopf agents ben` with Ben offline printed "Ben's computer is not
+reachable right now." and exited with 1.
+
+### Choices where the spec is silent
+
+- **The command names** `agents` and `request` follow the API paths
+  `/contacts/{id}/agents` and `/requests/{id}`. `klopf agents ben` lists Ben's agents;
+  `klopf agent add` and the other `agent` commands stay for your own.
+- **`klopf request` exits with 0** for every state, `rejected` included: the command
+  worked, and the state is in the JSON. Only an unknown ID or an unreachable daemon exits
+  with 1.

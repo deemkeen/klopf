@@ -316,13 +316,43 @@ pub async fn post_fetch(State(shared): State<Arc<Shared>>, Json(body): Json<Fetc
     }
 }
 
-/// The state of an outgoing message, a fetch or an ask.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// The state of an outgoing message, a fetch or an ask, with `kind` set to `message`, `fetch`
+/// or `ask`. Written by hand: a fetch carries `kind` itself, and serde's tagged form wrote it
+/// twice, which no JSON reader with unique keys, the own client included, accepts.
+#[derive(Debug, Clone)]
 pub enum RequestView {
     Message(OutgoingView),
     Fetch(FetchView),
     Ask(OutgoingAskView),
+}
+
+impl Serialize for RequestView {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error as _;
+        let (kind, value) = match self {
+            RequestView::Message(m) => ("message", serde_json::to_value(m)),
+            RequestView::Fetch(f) => ("fetch", serde_json::to_value(f)),
+            RequestView::Ask(a) => ("ask", serde_json::to_value(a)),
+        };
+        let mut value = value.map_err(S::Error::custom)?;
+        value["kind"] = kind.into();
+        value.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for RequestView {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        let value = serde_json::Value::deserialize(d)?;
+        let kind = value.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+        match kind.as_str() {
+            "message" => serde_json::from_value(value).map(RequestView::Message),
+            "fetch" => serde_json::from_value(value).map(RequestView::Fetch),
+            "ask" => serde_json::from_value(value).map(RequestView::Ask),
+            other => return Err(D::Error::unknown_variant(other, &["message", "fetch", "ask"])),
+        }
+        .map_err(D::Error::custom)
+    }
 }
 
 /// An ask for a folder that an own agent sent. The asker learns nothing about the decision.
@@ -410,5 +440,53 @@ pub async fn events(State(shared): State<Arc<Shared>>, Query(q): Query<EventsQue
     match shared.store.events(contact.as_deref(), 500) {
         Ok(list) => Json::<Vec<Event>>(list).into_response(),
         Err(e) => internal(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fetch() -> FetchView {
+        FetchView {
+            id: "01M98".into(),
+            kind: "fetch".into(),
+            state: "needs_approval".into(),
+            path: None,
+            from: "ben/books".into(),
+            share: "receipts".into(),
+            file: "private/a.pdf".into(),
+            size: None,
+            sha256: None,
+            untrusted: true,
+            error: None,
+            reason: None,
+            created_at: "2026-12-07T10:00:00Z".into(),
+            deadline: "2026-12-08T10:00:00Z".into(),
+            done_at: None,
+        }
+    }
+
+    #[test]
+    fn a_request_names_its_kind_once_and_reads_back() {
+        let ask = OutgoingAskView {
+            id: "01M99".into(),
+            state: "done".into(),
+            from: "tax".into(),
+            to: "ben/books".into(),
+            created_at: "2026-12-07T10:00:00Z".into(),
+            deadline: None,
+            error: None,
+            reason: None,
+        };
+        for (view, kind) in [(RequestView::Fetch(fetch()), "fetch"), (RequestView::Ask(ask), "ask")] {
+            let text = serde_json::to_string(&view).unwrap();
+            assert_eq!(text.matches("\"kind\"").count(), 1, "{text}");
+            let back: RequestView = serde_json::from_str(&text).unwrap();
+            let again = serde_json::to_value(&back).unwrap();
+            assert_eq!(again["kind"], kind);
+            assert_eq!(again, serde_json::from_str::<serde_json::Value>(&text).unwrap());
+        }
+        assert!(serde_json::from_str::<RequestView>(r#"{"kind":"grant","id":"x"}"#).is_err());
     }
 }

@@ -173,6 +173,36 @@ fn xattr_get(p: &Path, name: &str) -> Option<String> {
 }
 
 #[tokio::test]
+async fn klopf_request_shows_a_fetch() {
+    let w = world().await;
+    let (status, f) = fetch(&w.anna, "tax", "2026/11/invoice-114.pdf").await;
+    assert_eq!(status, StatusCode::CREATED, "{f}");
+    let id = f["id"].as_str().unwrap();
+
+    // tokio's Command: the daemon runs on this test's runtime and must keep answering.
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_klopf"))
+        .arg("--data-dir")
+        .arg(w.anna.dir.path())
+        .arg("--port")
+        .arg(w.anna.http_port().to_string())
+        .env_remove("KLOPF_DATA_DIR")
+        .env_remove("KLOPF_PORT")
+        .args(["request", id])
+        .output()
+        .await
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.trim().lines().count(), 1, "one JSON line");
+    assert_eq!(text.matches("\"kind\"").count(), 1, "kind once: {text}");
+    let v: Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!((v["kind"].as_str(), v["state"].as_str()), (Some("fetch"), Some("done")));
+    assert_eq!(v["from"], "ben/books");
+    assert_eq!(v["file"], "2026/11/invoice-114.pdf");
+    assert_eq!(std::fs::read(v["path"].as_str().unwrap()).unwrap(), pdf("invoice 114"));
+}
+
+#[tokio::test]
 async fn local_checks_send_nothing() {
     let w = world().await;
     // A grant for tax used by another agent.
