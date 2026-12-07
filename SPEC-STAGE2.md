@@ -66,6 +66,7 @@ The rule of Stage 1 stays: a linked contact may send `message.send` to every age
 - **A file of the right type can still be harmful.** The checks stop disguised files. They do not judge content.
 - **Text in a fetched file can try to instruct the agent.** Klopf labels such content and can hold what the agent sends. It cannot detect the attempt.
 - **File names inside an "Ask me first" folder are visible to the contact.** Only reading needs the click. "Not shared" hides the names too.
+- **A read through a public relay is slow.** The public relays of n0 limit each client. A read of 10 MiB took 84 seconds in a test that allowed only the relay. Most connections move to a direct path within seconds and are much faster. The relay carries the bytes only when no direct path can be made, for example behind two strict NATs or a firewall that blocks UDP. Klopf allows 3 minutes for the bytes of one read. Running an own relay and resuming a broken read belong to Stage 3.
 
 ## Stack
 
@@ -952,7 +953,7 @@ Status of these assumptions on 7 December 2026.
 - [ ] Coding agents can read the inbox folder `Klopf` in the home directory without extra permission. If a common agent cannot, the default moves or the README says how to allow it.
   Not checked: this needs Claude Code and a second agent, and Claude Code may not be run here. macOS does not protect `~/Klopf` the way it protects Desktop, Documents and Downloads. Whether an agent asks before it reads a file outside its project goes to the manual check of M10.
 - [ ] A read of 10 MiB finishes in under a minute when both devices talk through a public relay.
-  **Fails.** On 7 December 2026, 10 MiB took 84 seconds (0.12 MiB/s). The test used two iroh 1.6.0 endpoints on one Mac with their IP transports removed, through `euc1-1.relay.n0.iroh.link`, so both ends shared one internet line. The relay server code has a per-client rate limit, and the steady rate looks like one. Not measured across two networks.
+  **Fails.** On 7 December 2026, 10 MiB took 84 seconds (0.12 MiB/s). The test used two iroh 1.6.0 endpoints on one Mac with their IP transports removed, through `euc1-1.relay.n0.iroh.link`, so both ends shared one internet line. The relay server code has a per-client rate limit, and the steady rate looks like one. Not measured across two networks. Accepted on 7 December 2026 as a known limit, see "Known limits".
 - [ ] The crate spake2 0.4.0 has never had an independent security audit, as its README says. Its calls start\_a, start\_b and finish are read from its source. Decide before a public release whether an unaudited crate is acceptable for the PIN check.
   Checked on 7 December 2026: line 72 of its README says so, and `start_a`, `start_b`, `finish`, `Password::new` and `Identity::new` have the signatures above. The decision is still open.
 - [x] The four review fixes of Stage 1 are merged before M8 starts.
