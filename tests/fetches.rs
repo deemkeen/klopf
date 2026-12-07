@@ -356,6 +356,13 @@ async fn a_message_with_ref_is_fetched_by_the_other_agent() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{e}");
     let (status, e) = api(&w.anna, Method::POST, "/messages", Some(msg("results", "../x.pdf"))).await;
     assert_eq!((status, e["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_path")), "{e}");
+    // `results` is shared with books only: another agent of Ben could not fetch it.
+    klopf::daemon::agents::add(w.ben.shared(), "legal", "Contracts").unwrap().unwrap();
+    klopf::daemon::agents::set_visible(w.ben.shared(), "legal", &w.anna.id().to_string(), true).unwrap();
+    let to_legal = json!({ "from": "tax", "to": "ben/legal", "text": "Your report.",
+        "ref": { "share": "results", "path": "report-2026.pdf" } });
+    let (status, e) = api(&w.anna, Method::POST, "/messages", Some(to_legal)).await;
+    assert_eq!((status, e["code"].as_str()), (StatusCode::NOT_FOUND, Some("no_share")), "{e}");
 
     let (status, sent) = api(&w.anna, Method::POST, "/messages", Some(msg("results", "report-2026.pdf"))).await;
     assert_eq!(status, StatusCode::CREATED, "{sent}");

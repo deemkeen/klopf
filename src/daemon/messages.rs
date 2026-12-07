@@ -301,7 +301,10 @@ pub fn send_with_ref(
             .store
             .active_given_grants(&contact.device_id)?
             .into_iter()
-            .find(|g| g.own_agent == from && g.label == label);
+            // Shared with the receiving agent, or with all of the contact's: else it cannot fetch.
+            .find(|g| {
+                g.own_agent == from && g.label == label && (g.peer_agent == agent || g.peer_agent == crate::store::ALL)
+            });
         let Some(grant) = grant else { return Ok(Err(SendError::NoShare)) };
         let rules = super::serve::Rules::new(grant.exceptions.as_deref().unwrap_or_default());
         let found = grant

@@ -482,6 +482,7 @@ The scanner is an optional command in `config.json` in the data directory, mode 
 
 - The command runs without a shell. `{file}` is replaced with the path of the quarantine file. It may run for 60 seconds.
 - Exit code 0 means clean. Any other exit code, a timeout or a command that does not start rejects the file.
+- A `config.json` that is there but cannot be used, because others may change it, it is not valid JSON or its command is empty, rejects every file until it is fixed. The settings report a scanner as set.
 - The command cannot be set through the API, the CLI or MCP. The settings show only whether a scanner is set.
 
 The daemon never opens, runs, unpacks or renders a fetched file.
@@ -712,7 +713,7 @@ The body of `POST /grants`:
 
 | Method and path | Change |
 | --- | --- |
-| `POST /messages` | The body gains `ref`: `{ "share": "results", "path": "report-2026.pdf" }`. The daemon accepts it only if the sending agent has an active given grant with this label to this contact and the file is shared. The state can be `held` |
+| `POST /messages` | The body gains `ref`: `{ "share": "results", "path": "report-2026.pdf" }`. The daemon accepts it only if the sending agent has an active given grant with this label to this contact, for the receiving agent or for all agents of the contact, and the file is shared. The state can be `held` |
 | `GET /inbox` | An item gains `ref`: `{ "from": "anna/tax", "share": "results", "path": "report-2026.pdf" }` |
 | `PATCH /contacts/{id}` | Also sets `holdOutgoing` and `types` |
 | `GET /contacts` | Each contact gains `verified` and `holdOutgoing` |

@@ -113,6 +113,29 @@ pub fn place(
     quarantined: &Path,
     sha256: &str,
 ) -> std::io::Result<PathBuf> {
+    place_with(inbox, contact_folder, agent, label, file, quarantined, sha256, |a, b| fs::hard_link(a, b))
+}
+
+/// Whether linking failed because the file system has no hard links, as exFAT and many network
+/// shares.
+fn no_hard_links(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied)
+}
+
+/// As [`place`], with the function that makes a hard link. A hard link fails if the name
+/// exists, so nothing is overwritten. Without hard links, a new empty file of our own takes
+/// the name first, and the checked file is renamed over it.
+#[allow(clippy::too_many_arguments)]
+fn place_with(
+    inbox: &Path,
+    contact_folder: &str,
+    agent: &str,
+    label: &str,
+    file: &str,
+    quarantined: &Path,
+    sha256: &str,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
     let refuse = || std::io::Error::other("a name breaks the path rules");
     let segs = path::segments(file).filter(|s| !s.is_empty()).ok_or_else(refuse)?;
     if ![contact_folder, agent, label].iter().all(|s| path::valid_segment(s)) {
@@ -134,12 +157,27 @@ pub fn place(
                     return Ok(candidate);
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match fs::hard_link(quarantined, &candidate) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match link(quarantined, &candidate) {
                 Ok(()) => {
                     fs::remove_file(quarantined)?;
                     return Ok(candidate);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) if no_hard_links(&e) => {
+                    let mut options = fs::OpenOptions::new();
+                    options.write(true).create_new(true);
+                    #[cfg(unix)]
+                    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                    match options.open(&candidate) {
+                        Ok(placeholder) => {
+                            drop(placeholder);
+                            fs::rename(quarantined, &candidate)?;
+                            return Ok(candidate);
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(e),
+                    }
+                }
                 Err(e) => return Err(e),
             },
             Err(e) => return Err(e),
@@ -218,6 +256,28 @@ mod tests {
     fn fetch(root: &Path, file: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
         let q = quarantine(root, bytes)?;
         place(root, "Ben-3f9a2c1e", "books", "receipts", file, &q, &sha(bytes))
+    }
+
+    /// On a file system without hard links (exFAT, many network shares) a file is still placed,
+    /// by rename over a placeholder of its own, and still never over another file.
+    #[test]
+    fn without_hard_links_a_file_is_renamed_into_place() {
+        let (_d, root) = inbox();
+        let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let first = fetch(&root, "a.pdf", b"%PDF-1.4 old").unwrap();
+        let q = quarantine(&root, b"%PDF-1.4 new").unwrap();
+        let second =
+            place_with(&root, "Ben-3f9a2c1e", "books", "receipts", "a.pdf", &q, &sha(b"%PDF-1.4 new"), no_links)
+                .unwrap();
+        assert_eq!(second, root.join("Ben-3f9a2c1e/books/receipts/a (2).pdf"));
+        assert_eq!(fs::read(&first).unwrap(), b"%PDF-1.4 old", "the other file is untouched");
+        assert_eq!(fs::read(&second).unwrap(), b"%PDF-1.4 new");
+        assert!(!q.exists(), "the quarantine file is gone");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
+        }
     }
 
     #[test]

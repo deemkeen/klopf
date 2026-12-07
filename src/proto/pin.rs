@@ -18,9 +18,12 @@ pub const DIGITS: usize = 6;
 const LABEL_B: &[u8] = b"klopf-pin-b-1\n";
 const LABEL_A: &[u8] = b"klopf-pin-a-1\n";
 
-/// Six random decimal digits from the system's random source.
+/// Six random decimal digits from the system's random source, the operating system's, read
+/// for each PIN. A failure of that source is a panic, not a weaker PIN.
 pub fn new_pin() -> String {
-    format!("{:06}", rand::random_range(0..1_000_000u32))
+    use rand::RngExt as _;
+    let mut system = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+    format!("{:06}", system.random_range(0..1_000_000u32))
 }
 
 /// Exactly six ASCII digits.
@@ -251,10 +254,13 @@ mod tests {
 
     #[test]
     fn pins_are_six_digits() {
+        let mut seen = std::collections::HashSet::new();
         for _ in 0..200 {
             let p = new_pin();
             assert!(is_pin(&p), "{}", p.len());
+            seen.insert(p);
         }
+        assert!(seen.len() > 190, "200 PINs from the system's random source repeat rarely");
         assert!(!is_pin("12345"));
         assert!(!is_pin("1234567"));
         assert!(!is_pin("12345a"));

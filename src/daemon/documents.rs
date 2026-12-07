@@ -720,7 +720,12 @@ pub fn checked_page(result: ResultMsg) -> Page {
     let mut seen = std::collections::HashSet::new();
     let entries: Vec<Entry> = all
         .into_iter()
-        .filter(|e| path::valid_segment(&e.name) && e.kind != EntryKind::Other && seen.insert(e.name.clone()))
+        .filter(|e| {
+            path::valid_segment(&e.name)
+                && e.kind != EntryKind::Other
+                && (e.kind != EntryKind::File || e.size.is_some())
+                && seen.insert(e.name.clone())
+        })
         .map(|mut e| {
             if e.kind == EntryKind::Dir {
                 e.size = None;
@@ -909,4 +914,36 @@ pub fn prune_events(shared: &Shared) -> anyhow::Result<usize> {
     let before =
         (Utc::now() - chrono::Duration::days(EVENTS_KEPT_DAYS)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     shared.store.prune_events(&before)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, kind: EntryKind, size: Option<u64>) -> Entry {
+        Entry { name: name.into(), kind, size, modified: None, ask: false }
+    }
+
+    /// The requester's checks on a list: a name that breaks the rules, a repeated name, an
+    /// unknown kind and a file without a size never reach an agent.
+    #[test]
+    fn a_page_keeps_only_entries_that_pass_the_checks() {
+        let result = ResultMsg {
+            entries: Some(vec![
+                entry("a.pdf", EntryKind::File, Some(10)),
+                entry("no-size.pdf", EntryKind::File, None),
+                entry("2026", EntryKind::Dir, Some(99)),
+                entry("../x", EntryKind::File, Some(1)),
+                entry("a.pdf", EntryKind::File, Some(11)),
+                entry("odd", EntryKind::Other, None),
+            ]),
+            next: Some(Some("2026".into())),
+            ..ResultMsg::done("r1")
+        };
+        let page = checked_page(result);
+        let kept: Vec<(&str, Option<u64>)> = page.entries.iter().map(|e| (e.name.as_str(), e.size)).collect();
+        assert_eq!(kept, [("a.pdf", Some(10)), ("2026", None)]);
+        assert_eq!(page.dropped, 4);
+        assert_eq!(page.next.as_deref(), Some("2026"));
+    }
 }

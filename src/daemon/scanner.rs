@@ -16,41 +16,50 @@ struct ConfigFile {
     scan_command: Option<Vec<String>>,
 }
 
-/// A scanner command: a program and its arguments, `{file}` among them.
+/// A scanner command: a program and its arguments, `{file}` among them. Without a command it
+/// stands for a `config.json` that could not be used, and finds no file clean.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scanner {
     command: Vec<String>,
 }
 
-/// Reads the scanner from `config.json`, if one is set. A file that others may change, or that
-/// cannot be read, sets none and is logged.
+/// Reads the scanner from `config.json`, if one is set. A file that is there but cannot be
+/// used, because others may change it, it is not valid JSON or its command is empty, fails
+/// closed: a broken scanner that rejects every file, logged.
 pub fn load(data_dir: &Path) -> Option<Scanner> {
     let file = data_dir.join(CONFIG_FILE);
-    let meta = std::fs::symlink_metadata(&file).ok()?;
+    let meta = match std::fs::symlink_metadata(&file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => return broken(&file, &format!("it cannot be read: {e}")),
+    };
+    if !meta.is_file() {
+        return broken(&file, "it is not a file");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 {
-            tracing::warn!("{} is ignored: it must be a file with mode 0600", file.display());
-            return None;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return broken(&file, "it must have mode 0600");
         }
-    }
-    #[cfg(not(unix))]
-    if !meta.is_file() {
-        return None;
     }
     let config: ConfigFile = match std::fs::read(&file).map(|b| serde_json::from_slice(&b)) {
         Ok(Ok(c)) => c,
-        _ => {
-            tracing::warn!("{} is ignored: it is not valid JSON", file.display());
-            return None;
-        }
+        _ => return broken(&file, "it is not valid JSON"),
     };
-    let scanner = Scanner::new(config.scan_command?);
-    if scanner.is_some() {
-        tracing::info!("a scanner is set");
+    let command = config.scan_command?;
+    match Scanner::new(command) {
+        Some(scanner) => {
+            tracing::info!("a scanner is set");
+            Some(scanner)
+        }
+        None => broken(&file, "its scan_command is empty"),
     }
-    scanner
+}
+
+fn broken(file: &Path, why: &str) -> Option<Scanner> {
+    tracing::warn!("{} cannot be used: {why}. Every fetched file is rejected until it is fixed", file.display());
+    Some(Scanner { command: vec![] })
 }
 
 impl Scanner {
@@ -60,6 +69,10 @@ impl Scanner {
 
     /// Runs the scanner on a file, without a shell. Clean only with exit code 0 within the time.
     pub async fn clean(&self, file: &Path, timeout: Duration) -> bool {
+        if self.command.is_empty() {
+            // The config could not be used: fail closed.
+            return false;
+        }
         let arg = |a: &String| -> std::ffi::OsString {
             if a == "{file}" {
                 file.as_os_str().to_owned()
@@ -113,12 +126,29 @@ mod tests {
         let d = data(r#"{ "scan_command": ["clamscan", "--no-summary", "{file}"] }"#, 0o600);
         assert_eq!(load(d.path()), Scanner::new(vec!["clamscan".into(), "--no-summary".into(), "{file}".into()]));
         assert!(load(d.path()).is_some());
-        // None set, no file, an empty command, or a file others may change: no scanner.
+        // No file, or none set: no scanner.
         assert_eq!(load(data("{}", 0o600).path()), None);
         assert_eq!(load(tempfile::tempdir().unwrap().path()), None);
-        assert_eq!(load(data(r#"{ "scan_command": [] }"#, 0o600).path()), None);
-        assert_eq!(load(data(r#"{ "scan_command": ["x", "{file}"] }"#, 0o666).path()), None);
-        assert_eq!(load(data("not json", 0o600).path()), None);
+    }
+
+    /// A `config.json` that is there but cannot be used fails closed: the person meant to have
+    /// files scanned, so every file is rejected until it is fixed.
+    #[tokio::test]
+    async fn a_broken_config_rejects_every_file() {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        let broken = [
+            data(r#"{ "scan_command": [] }"#, 0o600),
+            data(r#"{ "scan_command": [""] }"#, 0o600),
+            data(r#"{ "scan_command": ["/bin/true", "{file}"] }"#, 0o644),
+            data("not json", 0o600),
+        ];
+        for d in &broken {
+            let scanner = load(d.path()).expect("a broken config still counts as a scanner");
+            assert!(!scanner.clean(f.path(), SCAN_TIMEOUT).await);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(CONFIG_FILE)).unwrap();
+        assert!(!load(dir.path()).unwrap().clean(f.path(), SCAN_TIMEOUT).await, "a folder named config.json");
     }
 
     fn sh(script: &str) -> Scanner {
