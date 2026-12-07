@@ -175,7 +175,7 @@ pub struct Page {
 }
 
 pub fn layout(status: &Status, token: &str, page: &Page) -> String {
-    let badges = status.pending_knocks + status.unread;
+    let badges = status.pending_knocks + status.unread + status.approvals;
     let title = if badges > 0 { format!("({badges}) {}", text::BRAND) } else { text::BRAND.to_owned() };
     let top = if page.top_bar { top_bar(status, page.nav) } else { String::new() };
     format!(
@@ -251,7 +251,7 @@ fn top_bar(status: &Status, nav: Nav) -> String {
         online = status.online,
         t_on = esc(text::ONLINE),
         t_off = esc(text::OFFLINE),
-        home = link(Nav::Home, "/", text::NAV_HOME, None),
+        home = link(Nav::Home, "/", text::NAV_HOME, Some((status.approvals, "badge-home", text::WAITING_ITEMS))),
         contacts = link(
             Nav::Contacts,
             "/contacts",

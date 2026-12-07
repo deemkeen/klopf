@@ -552,6 +552,58 @@ pub const EMPTY_FOLDER: &str = "This folder has no sub-folders.";
 pub const PICK_FOLDER_FIRST: &str = "Choose a folder first.";
 pub const FOLDER_NOT_FOUND: &str = "Folder not found";
 
+// ---------- M11: approvals and receipts ----------
+
+pub const WAITING_FOR_YOU: &str = "Waiting for you";
+pub const WAITING_ITEMS: &str = "waiting for you";
+pub const ALLOW_ONCE: &str = "Allow once";
+
+pub fn approval_sentence(name: &str, agent: &str, path: &str, label: &str) -> String {
+    format!("{name}'s agent {agent} wants to read {path} from {label}.")
+}
+
+pub const NO_SUCH_APPROVAL: &str = "There is no waiting approval with that number.";
+pub const ALLOWED_ONCE: &str = "Allowed once.";
+pub const APPROVAL_DECLINED: &str = "Declined.";
+pub const NO_APPROVALS: &str = "Nothing waits for your OK.";
+
+pub const RECEIPT_TITLE: &str = "Receipt";
+pub const RECEIPT_GONE: &str = "There is no such receipt.";
+pub const RECEIPT_AMBIGUOUS: &str = "Several receipts start with that. Give more of the ID.";
+pub const FIELD_FILE: &str = "File";
+pub const FIELD_SIZE: &str = "Size";
+pub const FIELD_CHECKSUM: &str = "Checksum (SHA-256)";
+pub const FIELD_TIME: &str = "Time";
+pub const FIELD_RECEIPT_ID: &str = "Receipt ID";
+pub const EXPORT: &str = "Export";
+pub const SHOW_RECEIPT: &str = "Receipt";
+
+pub fn signed_by(name: &str) -> String {
+    format!("Signed by {name}'s computer")
+}
+
+pub fn confirmed_by(name: &str) -> String {
+    format!("Confirmed by {name}'s computer")
+}
+
+pub fn bytes(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{out} bytes")
+}
+
+pub const COMPARE_IDS: &str = "Compare these IDs with the ones you know.";
+pub const RECEIPT_VERIFIED: &str = "The receipt is signed by the serving device.";
+pub const ACK_VERIFIED: &str = "The receiving device confirmed it.";
+pub const ACK_MISSING: &str = "The receipt verifies, but the receiving device has not confirmed it.";
+pub const BAD_RECEIPT_DIRECTION: &str = "Use issued or received as the direction.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,5 +620,13 @@ mod tests {
         assert_eq!(visible_to(false, &n(&["Ben"])), "Visible to Ben");
         assert_eq!(visible_to(false, &n(&["Ben", "Anna"])), "Visible to Ben and Anna");
         assert_eq!(visible_to(false, &n(&["Ben", "Anna", "Carl"])), "Visible to Ben, Anna and Carl");
+    }
+
+    #[test]
+    fn byte_counts_are_grouped_by_thousands() {
+        assert_eq!(bytes(0), "0 bytes");
+        assert_eq!(bytes(999), "999 bytes");
+        assert_eq!(bytes(48211), "48,211 bytes");
+        assert_eq!(bytes(10_485_760), "10,485,760 bytes");
     }
 }

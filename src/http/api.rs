@@ -37,6 +37,9 @@ pub struct Status {
     pub online: bool,
     pub pending_knocks: u64,
     pub unread: u64,
+    /// Reads that wait for the person's decision.
+    #[serde(default)]
+    pub approvals: u64,
     pub rev: u64,
 }
 
@@ -49,6 +52,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         online: shared.online(),
         pending_knocks: store.pending_knocks()?,
         unread: store.unread()?,
+        approvals: store.count_waiting_approvals()?,
         rev: shared.rev(),
     })
 }

@@ -115,7 +115,7 @@ pub struct Source {
 
 impl Source {
     pub fn target<'a>(&'a self, agent: &'a str) -> Target<'a> {
-        Target { contact: self.device, from: agent, to: &self.grant.peer_agent, grant: &self.grant.id }
+        Target { contact: self.device, from: agent, to: &self.grant.peer_agent, grant: &self.grant.id, deadline: None }
     }
 }
 
@@ -322,7 +322,13 @@ async fn run(shared: &Arc<Shared>, f: &Fetch) -> Result<Outcome> {
         }
     };
     let room = quota_bytes(shared).saturating_sub(inbox::usage(&inbox, &folder));
-    let t = Target { contact: device, from: &f.own_agent, to: &grant.peer_agent, grant: &f.grant_id };
+    let t = Target {
+        contact: device,
+        from: &f.own_agent,
+        to: &grant.peer_agent,
+        grant: &f.grant_id,
+        deadline: Some(&f.deadline),
+    };
     let tries = f.tries + 1;
     let read = tokio::time::timeout(ATTEMPT_TIMEOUT, documents::read(shared, &t, f.wire_id(), &f.path, room)).await;
     let read = match read {

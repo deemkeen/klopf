@@ -147,26 +147,33 @@ pub enum StoredRead {
 impl Store {
     /// Records a read that ended with an error, once per pair of contact and `id`. Returns the
     /// outcome that was stored before, if there was one.
-    pub fn store_read_error(&self, contact: &str, id: &str, code: &str) -> Result<Option<String>> {
+    ///
+    /// `replacing` names the outcome a read after an approval replaces, `approval:<seq>`.
+    pub fn store_read_error(
+        &self,
+        contact: &str,
+        id: &str,
+        code: &str,
+        replacing: Option<&str>,
+    ) -> Result<Option<String>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let known = seen(&tx, contact, id)?;
-        if known.is_none() {
-            tx.execute(
-                "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![contact, id, format!("{ERROR_PREFIX}{code}"), now()],
-            )?;
+        if let Some(k) = known.filter(|k| Some(k.as_str()) != replacing) {
+            return Ok(Some(k));
         }
+        set_outcome(&tx, contact, id, &format!("{ERROR_PREFIX}{code}"))?;
         tx.commit()?;
-        Ok(known)
+        Ok(None)
     }
 
     /// Stores the receipt of a served read and its outcome, in one transaction.
-    pub fn store_served_read(&self, r: &NewReceipt<'_>) -> Result<StoredRead> {
+    /// `replacing` names the outcome a read after an approval replaces, `approval:<seq>`.
+    pub fn store_served_read(&self, r: &NewReceipt<'_>, replacing: Option<&str>) -> Result<StoredRead> {
         let now = now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        if let Some(known) = seen(&tx, r.contact, r.request_id)? {
+        if let Some(known) = seen(&tx, r.contact, r.request_id)?.filter(|k| Some(k.as_str()) != replacing) {
             return Ok(StoredRead::Known(known));
         }
         tx.execute(
@@ -184,20 +191,18 @@ impl Store {
                 now
             ],
         )?;
-        tx.execute(
-            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![r.contact, r.request_id, format!("{RECEIPT_PREFIX}{}", r.id), now],
-        )?;
+        set_outcome(&tx, r.contact, r.request_id, &format!("{RECEIPT_PREFIX}{}", r.id))?;
         tx.commit()?;
         Ok(StoredRead::New)
     }
 
     /// Stores a receipt we received with the acknowledgement we signed. Once per ID.
+    /// `acked_at` stays empty until the acknowledgement is known to have arrived.
     pub fn store_received_receipt(&self, r: &NewReceipt<'_>, ack: &str) -> Result<bool> {
         let now = now();
         let n = self.conn().execute(
             &format!(
-                "INSERT OR IGNORE INTO receipts ({RECEIPT_COLUMNS}) VALUES ('received', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)"
+                "INSERT OR IGNORE INTO receipts ({RECEIPT_COLUMNS}) VALUES ('received', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11)"
             ),
             params![
                 r.id,
@@ -251,6 +256,55 @@ impl Store {
                 receipt_row,
             )
             .optional()?)
+    }
+
+    /// The receipt received from a contact for one request.
+    pub fn received_receipt_for(&self, contact: &str, request_id: &str) -> Result<Option<Receipt>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {RECEIPT_COLUMNS} FROM receipts WHERE direction = 'received' AND contact = ?1 AND request_id = ?2"
+                ),
+                params![contact, request_id],
+                receipt_row,
+            )
+            .optional()?)
+    }
+
+    /// Received receipts whose acknowledgement has not been seen to arrive, stored since `since`.
+    pub fn unconfirmed_acks(&self, since: &str) -> Result<Vec<Receipt>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {RECEIPT_COLUMNS} FROM receipts
+             WHERE direction = 'received' AND acked_at IS NULL AND ack IS NOT NULL AND created_at >= ?1
+             ORDER BY created_at"
+        ))?;
+        Ok(stmt.query_map([since], receipt_row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Notes that our acknowledgement of a received receipt arrived.
+    pub fn ack_delivered(&self, id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE receipts SET acked_at = ?2 WHERE direction = 'received' AND id = ?1 AND acked_at IS NULL",
+            params![id, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Receipts of either direction whose ID starts with `prefix`, at most `limit`.
+    pub fn receipts_by_prefix(&self, prefix: &str, limit: u32) -> Result<Vec<Receipt>> {
+        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(vec![]);
+        }
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {RECEIPT_COLUMNS} FROM receipts WHERE substr(id, 1, ?2) = ?1 ORDER BY created_at DESC LIMIT ?3"
+        ))?;
+        let prefix = prefix.to_ascii_lowercase();
+        Ok(stmt
+            .query_map(params![prefix, prefix.len() as i64, limit], receipt_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Stores the acknowledgement of an issued receipt. The first one counts.
@@ -317,6 +371,16 @@ impl Store {
     }
 }
 
+/// Records or replaces the outcome of a request.
+fn set_outcome(tx: &rusqlite::Transaction<'_>, contact: &str, id: &str, outcome: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (contact, request_id) DO UPDATE SET outcome = excluded.outcome",
+        params![contact, id, outcome, now()],
+    )?;
+    Ok(())
+}
+
 fn seen(tx: &rusqlite::Transaction<'_>, contact: &str, id: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -381,8 +445,8 @@ mod tests {
             sha256: "00",
             signed: &signed,
         };
-        assert_eq!(s.store_served_read(&r).unwrap(), StoredRead::New);
-        assert_eq!(s.store_served_read(&r).unwrap(), StoredRead::Known("receipt:abc".into()));
+        assert_eq!(s.store_served_read(&r, None).unwrap(), StoredRead::New);
+        assert_eq!(s.store_served_read(&r, None).unwrap(), StoredRead::Known("receipt:abc".into()));
         assert_eq!(s.seen_outcome("anna", "r1").unwrap().as_deref(), Some("receipt:abc"));
         let got = s.issued_receipt_for("anna", "r1").unwrap().unwrap();
         assert_eq!((got.id.as_str(), got.size, got.ack.as_deref()), ("abc", 3, None));
@@ -390,8 +454,20 @@ mod tests {
         assert!(!s.set_receipt_ack("abc", "ed25519:22").unwrap(), "the first acknowledgement counts");
         assert_eq!(s.receipt(ReceiptDirection::Issued, "abc").unwrap().unwrap().ack.as_deref(), Some("ed25519:11"));
         // An error for a known id changes nothing.
-        assert_eq!(s.store_read_error("anna", "r1", "not_found").unwrap().as_deref(), Some("receipt:abc"));
-        assert_eq!(s.store_read_error("anna", "r2", "not_found").unwrap(), None);
+        assert_eq!(s.store_read_error("anna", "r1", "not_found", None).unwrap().as_deref(), Some("receipt:abc"));
+        assert_eq!(s.store_read_error("anna", "r2", "not_found", None).unwrap(), None);
         assert_eq!(s.seen_outcome("anna", "r2").unwrap().as_deref(), Some("error:not_found"));
+        // An outcome is replaced only when it is the one named.
+        assert_eq!(
+            s.store_read_error("anna", "r2", "denied", Some("approval:1")).unwrap().as_deref(),
+            Some("error:not_found")
+        );
+        s.conn().execute("UPDATE seen_requests SET outcome = 'approval:1' WHERE request_id = 'r2'", []).unwrap();
+        assert_eq!(s.store_read_error("anna", "r2", "not_found", Some("approval:1")).unwrap(), None);
+        assert_eq!(s.seen_outcome("anna", "r2").unwrap().as_deref(), Some("error:not_found"));
+        s.conn().execute("UPDATE seen_requests SET outcome = 'approval:1' WHERE request_id = 'r2'", []).unwrap();
+        let r2 = NewReceipt { id: "def", request_id: "r2", ..r };
+        assert_eq!(s.store_served_read(&r2, Some("approval:1")).unwrap(), StoredRead::New);
+        assert_eq!(s.seen_outcome("anna", "r2").unwrap().as_deref(), Some("receipt:def"));
     }
 }

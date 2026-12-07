@@ -170,11 +170,41 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
+    /// List the reads that wait for your OK.
+    Approvals,
+    /// Allow one waiting read, once. The number comes from `klopf approvals`.
+    Allow { n: i64 },
+    /// Decline one waiting read. The number comes from `klopf approvals`.
+    Deny { n: i64 },
+    /// List receipts of files you served and fetched.
+    Receipts {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
+    /// Show, export or check one receipt.
+    Receipt {
+        #[command(subcommand)]
+        command: ReceiptCommand,
+    },
     /// Add an agent, or choose who sees it.
     Agent {
         #[command(subcommand)]
         command: AgentCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum ReceiptCommand {
+    /// Show one receipt. With --json, save it to a file for `klopf receipt verify`.
+    Show {
+        /// The receipt ID, or its first 8 or more characters.
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check an exported receipt. Needs no daemon and no contact.
+    Verify { file: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -216,6 +246,10 @@ fn main() {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    // Checking a receipt needs nothing of this computer's Klopf.
+    if let Command::Receipt { command: ReceiptCommand::Verify { file } } = &cli.command {
+        return verify_receipt(file);
+    }
     let data_dir = match cli.data_dir {
         Some(d) => d,
         None => files::default_data_dir()?,
@@ -321,6 +355,44 @@ async fn run(cli: Cli) -> Result<()> {
             share(&client()?, &body).await
         }
         Command::Shares { received } => shares(&client()?, received).await,
+        Command::Approvals => {
+            let list = client()?.approvals().await?;
+            if list.is_empty() {
+                println!("{}", text::NO_APPROVALS);
+            }
+            for a in list {
+                println!("{}  {}", a.seq, a.text);
+            }
+            Ok(())
+        }
+        Command::Allow { n } => {
+            client()?.decide_approval(n, true).await?;
+            println!("{}", text::ALLOWED_ONCE);
+            Ok(())
+        }
+        Command::Deny { n } => {
+            client()?.decide_approval(n, false).await?;
+            println!("{}", text::APPROVAL_DECLINED);
+            Ok(())
+        }
+        Command::Receipts { contact } => {
+            for r in client()?.receipts(contact.as_deref()).await? {
+                let file = r.path.rsplit('/').next().unwrap_or(&r.path);
+                let sentence = if r.direction == "issued" {
+                    text::served_sentence(&format!("{}/{}", r.contact, r.from), file, &r.share)
+                } else {
+                    text::fetched_sentence(&r.from, file, &format!("{}/{}", r.contact, r.to), &r.share)
+                };
+                let state = if r.confirmed { text::CONFIRMED } else { text::DELIVERED_NOT_CONFIRMED };
+                println!("{}  {sentence}  ({}, {state})", &r.id[..16.min(r.id.len())], day(&r.at));
+            }
+            Ok(())
+        }
+        Command::Receipt { command: ReceiptCommand::Show { id, json } } => {
+            let export = client()?.receipt(&id).await?;
+            if json { save_receipt(&export) } else { print_receipt(&export, false) }
+        }
+        Command::Receipt { command: ReceiptCommand::Verify { .. } } => unreachable!("handled first"),
         Command::Extend { label, with, days, agent } => {
             let c = client()?;
             let g = find_share(&c, &label, &with, agent.as_deref()).await?;
@@ -624,6 +696,66 @@ async fn status(data_dir: PathBuf, port: u16) -> Result<()> {
         println!("Endpoint   online. Others can reach this computer.");
     } else {
         println!("Endpoint   offline. Messages wait in the outbox.");
+    }
+    Ok(())
+}
+
+// ---------- receipts ----------
+
+/// Saves an exported receipt as `klopf-receipt-<first 16 of the ID>.json` in the current
+/// folder. An existing file is not overwritten.
+fn save_receipt(export: &klopf::proto::receipt::Export) -> Result<()> {
+    use std::io::Write;
+    let checked = klopf::proto::receipt::check(export).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let name = format!("klopf-receipt-{}.json", &checked.id[..16]);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&name)
+        .map_err(|e| anyhow::anyhow!("Cannot write {name}: {e}"))?;
+    file.write_all((serde_json::to_string_pretty(export)? + "\n").as_bytes())?;
+    println!("Saved the receipt to {name}.");
+    Ok(())
+}
+
+/// Reads an exported receipt from a file and checks it.
+fn verify_receipt(path: &std::path::Path) -> Result<()> {
+    let raw = std::fs::read(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
+    let export: klopf::proto::receipt::Export = serde_json::from_slice(&raw)
+        .map_err(|_| anyhow::anyhow!("{}", klopf::proto::receipt::CheckError::NotAReceipt))?;
+    print_receipt(&export, true)
+}
+
+/// Checks a receipt and prints it in words, with both device IDs. Fails if a signature does
+/// not verify, and with `strict` also if the acknowledgement is missing.
+fn print_receipt(export: &klopf::proto::receipt::Export, strict: bool) -> Result<()> {
+    let checked = klopf::proto::receipt::check(export).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let b = &checked.body;
+    let local = chrono::DateTime::parse_from_rfc3339(&b.at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y, %H:%M:%S").to_string())
+        .unwrap_or_else(|_| b.at.clone());
+    println!("Receipt {}", checked.id);
+    println!("  File:        {}/{}", b.label, b.path);
+    println!("  Size:        {}", text::bytes(b.size));
+    println!("  SHA-256:     {}", b.sha256);
+    println!("  Served by:   agent {}", b.to);
+    println!("  Read by:     agent {}", b.from);
+    println!("  Time:        {local}");
+    println!("  By hand:     {}", if b.approved { "yes, the person allowed this read" } else { "no" });
+    println!();
+    println!("{}", text::RECEIPT_VERIFIED);
+    if checked.acknowledged {
+        println!("{}", text::ACK_VERIFIED);
+    }
+    println!();
+    println!("  Serving device:   {}", b.server);
+    println!("  Receiving device: {}", b.client);
+    println!("{}", text::COMPARE_IDS);
+    if !checked.acknowledged {
+        if strict {
+            anyhow::bail!("{}", text::ACK_MISSING);
+        }
+        println!("{}", text::ACK_MISSING);
     }
     Ok(())
 }

@@ -141,7 +141,7 @@ async fn main() -> Result<()> {
         tokio::time::sleep(Duration::from_secs(1)).await;
     };
     println!("The share arrived after {:?}: {LABEL} from {name}/{}.\n", started.elapsed(), grant.peer_agent);
-    let t = Target { contact: ben, from: AGENT, to: &grant.peer_agent, grant: &grant.id };
+    let t = Target { contact: ben, from: AGENT, to: &grant.peer_agent, grant: &grant.id, deadline: None };
 
     let mut report = Report::default();
     println!("1. Every file arrives byte for byte");

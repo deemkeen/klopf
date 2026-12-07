@@ -1,6 +1,7 @@
 //! The SQLite store: one file, `klopf.sqlite`, in the data directory.
 
 mod agents;
+mod approvals;
 mod contacts;
 mod documents;
 mod fetches;
@@ -14,6 +15,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
+pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
 pub use documents::{
     ERROR_PREFIX, Event, EventKind, NewEvent, NewReceipt, RECEIPT_PREFIX, Receipt, ReceiptDirection, StoredRead,

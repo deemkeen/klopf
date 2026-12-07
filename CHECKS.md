@@ -1164,3 +1164,207 @@ Code reads `~/Klopf` without asking is not checked: Claude Code may not be run h
 - **A fetch for a grant that has ended meanwhile** is still sent; Ben's side answers
   `no_grant`, which ends it with that sentence.
 - **The skill** was extended now, so Claude Code learns the new tools with them.
+
+## M11 Approvals and receipts
+
+Check from SPEC-STAGE2: a file from an "Ask me first" folder arrives after one click. Its
+exported receipt verifies on a computer that has only the file.
+
+New in M11:
+
+- **Approvals** (`src/store/approvals.rs`, `src/daemon/approvals.rs`): a read at or below an
+  "Ask me first" exception stores an approval as the outcome of its request and answers
+  `needs_approval`. A repeat while it waits gets the same `status`; after Allow once the read
+  goes on, and its receipt says `"approved": true`; after Decline it gets `denied`; after the
+  request's deadline `deadline_passed`. At most 20 wait per contact; the next read gets
+  `busy` with `retryAfter` 60. Allow once covers that request only.
+- **The deadline of a read** is now the fetch's own, 24 hours, so an approval waits as long
+  as the fetch. Before, a read carried two minutes.
+- **Waiting for you:** a card on top of Home, one row per approval, oldest first, with
+  "Allow once" and "Decline". The Home link has a badge with the number, and the tab title
+  counts it.
+- **Receipts:** both sides keep them. The fetching side notes when its acknowledgement got
+  through; one that did not is sent again as `receipt.ack` on its own, with the outbox
+  backoff, for 24 hours (`src/daemon/acks.rs`).
+- **Receipt page:** a fetched or served file row in Activity opens `/receipts/{id}`: file,
+  size, checksum, time, "Signed by Ben's computer", "Confirmed by Anna's computer" or
+  "Delivered, not confirmed", and **Export**.
+- **Export and check** (`src/proto/receipt.rs`): `{ "body", "sig", "ack" }`. The check needs
+  no daemon: the receipt must verify against `server` in the body, the acknowledgement
+  against `client`.
+- **API:** `GET /approvals`, `POST /approvals/{seq}/allow` and `/decline`, `GET /receipts`,
+  `GET /receipts/{id}`. `GET /status` gains `approvals`.
+- **CLI:** `klopf approvals`, `klopf allow <n>`, `klopf deny <n>`, `klopf receipts
+  [--contact]`, `klopf receipt show <id> [--json]`, `klopf receipt verify <file>`.
+- **Skill:** what `needs_approval` means, and not to fetch the same file again meanwhile.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 297 tests pass, the 282 up to M10 included.
+New:
+
+- Unit tests, `src/store/approvals.rs`: an approval is the outcome of its request once; at
+  most 20 wait per contact, another contact has its own 20, a decided one makes room; a
+  decision counts once and only before the deadline; expiry.
+- Unit tests, `src/proto/receipt.rs`: a receipt with its acknowledgement verifies, also as a
+  file and back; one changed byte in the body, the signature or the acknowledgement breaks
+  it; a receipt signed by the client, an acknowledgement by the server, or a body that names
+  Ben signed by someone else does not verify; a missing acknowledgement is reported; a grant
+  or no base64 is "not a receipt".
+- Unit test, `src/store/documents.rs`: an approval's outcome is replaced by the read's
+  receipt or error, and only that outcome.
+- `tests/approvals.rs`, two daemons:
+  - an "Ask me first" file arrives after one click: the sentence "Anna's agent tax wants to
+    read private/bank-2026.pdf from receipts.", the card, the badge and "(1) Klopf" on Ben's
+    Home; Allow once as one form; the fetch ends `done` with the bytes; both receipts say
+    `approved`; the next fetch of the same file asks again
+  - Decline gives `denied`; a repeat while it waits makes no second approval; the same `id`
+    for another path gets `bad_request`; a decision counts once; no answer until the deadline
+    gives `deadline_passed`; a file outside the exception needs no one
+  - the 21st waiting read gets `busy` with `retryAfter` 60
+  - an ended share takes its approvals off Home, and they can no longer be allowed
+  - an acknowledgement left out on the stream arrives as its own exchange, and Anna's side
+    notes it arrived
+  - the receipt page on both sides, the row's link, Export with its file name, and
+    `klopf receipt verify` with an empty home and no environment: it passes, prints both
+    device IDs and writes nothing; one changed byte fails
+  - the new API paths and the form need the token
+
+### 2. By hand: Ben allows one file, Anna checks the receipt
+
+This uses Ben on 7557 and Anna on 7558 with the agents `books` and `tax`, as in M8 to M10.
+Allow 10 minutes. The fetched file goes to `~/Klopf`, as in M10.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. In a third terminal, make a folder with an "Ask me first" part and share it:
+
+       mkdir -p ~/Desktop/klopf-m11/statements/private
+       echo "Bank statement 2026: 1,234.56 EUR" > /tmp/bank.txt
+       cupsfilter /tmp/bank.txt > ~/Desktop/klopf-m11/statements/private/bank-2026.pdf 2>/dev/null
+       cp ~/Desktop/klopf-m11/statements/private/bank-2026.pdf ~/Desktop/klopf-m11/statements/private/other.pdf
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m11/statements --as statements --with Anna/tax --ask private --days 7
+
+   Pass: "Shared. …".
+
+3. Open Ben's `http://klopf.localhost:7557/` in the browser. Then, in the third terminal,
+   Anna's agent fetches the file. The command waits:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/statements/private/bank-2026.pdf
+
+4. Look at Ben's Home. Do not reload.
+
+   Pass: within seconds a card "Waiting for you" on top: "Anna's agent tax wants to read
+   private/bank-2026.pdf from statements." with **Allow once** and **Decline**. The Home link
+   has a badge 1, the tab title reads "(1) Klopf".
+
+5. Click **Allow once**, once. Do it within a minute: Anna's side asks again after 5, 10,
+   20, 40 seconds and so on, so a late click means a longer wait.
+
+   Pass: the card says "Allowed once." and "Nothing waits for your OK."; the badge is gone.
+   Within about 10 seconds the terminal of step 3 prints a path like
+   `/Users/you/Klopf/Ben-xxxxxxxx/books/statements/private/bank-2026.pdf`.
+
+6. Export the receipt on Anna's side. List her receipts and copy the first 16 characters of
+   the newest line, the one for `bank-2026.pdf`:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 receipts --contact ben
+       cd /tmp && "$OLDPWD/target/release/klopf" --data-dir /tmp/klopf-anna --port 7558 receipt show <the 16 characters> --json && cd -
+
+   Pass: the line reads "tax fetched bank-2026.pdf from ben/books, statements (…,
+   Confirmed)", and the second command prints "Saved the receipt to
+   klopf-receipt-<16 characters>.json."
+
+7. Check it as on a computer that has only the file: an empty home, no Klopf data, no
+   daemon, no settings.
+
+       mkdir /tmp/klopf-m11-empty && cp /tmp/klopf-receipt-*.json /tmp/klopf-m11-empty/receipt.json
+       env -i HOME=/tmp/klopf-m11-empty ./target/release/klopf receipt verify /tmp/klopf-m11-empty/receipt.json
+
+   Pass: it prints the file `statements/private/bank-2026.pdf`, its size and checksum,
+   "By hand: yes, the person allowed this read", "The receipt is signed by the serving
+   device.", "The receiving device confirmed it.", the two device IDs and "Compare these IDs
+   with the ones you know." Compare them: `klopf status` on each side prints its own
+   Device ID; the serving device is Ben's, the receiving device Anna's.
+
+   To use a real second computer instead: copy the binary and the JSON file there and run
+   `./klopf receipt verify receipt.json`.
+
+8. A changed receipt fails:
+
+       python3 -c "import json,base64;f='/tmp/klopf-m11-empty/receipt.json';d=json.load(open(f));b=bytearray(base64.b64decode(d['body']));b[b.find(b'bank')]=66;d['body']=base64.b64encode(bytes(b)).decode();json.dump(d,open('/tmp/klopf-m11-empty/changed.json','w'))"
+       env -i HOME=/tmp/klopf-m11-empty ./target/release/klopf receipt verify /tmp/klopf-m11-empty/changed.json
+
+   Pass: "The receipt's signature does not match the serving device. Do not trust it." and
+   exit code 1 (`echo $?`).
+
+9. The receipt in the web UI: on Ben's `http://klopf.localhost:7557/activity`, Show:
+   **Files**, click "anna/tax read bank-2026.pdf from statements".
+
+   Pass: a page "Receipt" with file, size, checksum, time and receipt ID, "Signed by Ben's
+   computer", "Confirmed by Anna's computer" and **Export**. Export downloads
+   `klopf-receipt-<16 characters>.json`; `receipt verify` on that file passes as in step 7.
+
+10. Optional, Decline and the CLI:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/statements/private/other.pdf
+
+    In another terminal:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 approvals
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 deny 2
+
+    with the number the first command printed. Pass: the first prints "2  Anna's agent tax
+    wants to read private/other.pdf from statements.", the second "Declined.", and within a
+    minute the fetch ends with "Not fetched: Ben declined." and exit code 1.
+
+11. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare statements --with Anna
+        rm -r ~/Desktop/klopf-m11 /tmp/klopf-m11-empty /tmp/klopf-receipt-*.json /tmp/bank.txt
+        rm -r ~/Klopf/Ben-*/books/statements
+
+I ran steps 2 to 9 myself on 7560 and 7561, with my own data directories and inbox folder,
+over the public network: the card and the badge appeared, one click on Allow once, and the
+fetch printed its path 15 seconds after it started. The exported receipt verified with
+`env -i` and an empty home; with one changed byte it was refused with exit code 1. Ben's
+receipt page showed both lines.
+
+### Choices where the spec is silent
+
+- **An allowed read checks the grant again.** The spec says the read "goes on with the last
+  step". Before that last step, steps 1 to 5 run again: the grant must still be active and
+  the file still shared and at most 10 MiB. A share ended after the click gets `no_grant`.
+  Without this an ended share could still serve a file.
+- **A repeat must ask for what was approved:** the same `id` with another path, grant or
+  `from` gets `bad_request`, and nothing is stored for it.
+- **Home shows only approvals whose share is still active.** Allow once on one whose share
+  ended answers "There is no waiting approval with that number."
+- **`denied` is not recorded as an event**: the person's own decision is not a refusal of
+  the contact. `busy` for the 21st approval is not stored, as every `busy`.
+- **Sentences the spec does not give:** "Allowed once.", "Declined.", "Nothing waits for your
+  OK.", "There is no waiting approval with that number.", the labels of the receipt page
+  (File, Size, Checksum (SHA-256), Time, Receipt ID), and the lines of `klopf receipt verify`.
+  They are in `src/http/text.rs`.
+- **The export** of `klopf receipt show <id> --json` goes to `klopf-receipt-<first 16 of the
+  ID>.json` in the current folder and never overwrites a file. Export in the web UI
+  downloads the same name. A receipt ID can be given by its first 8 or more characters.
+- **`klopf receipt verify` fails without an acknowledgement**, with "The receipt verifies, but
+  the receiving device has not confirmed it." and exit code 1, because it can check only one
+  of the two signatures. `klopf receipt show` says the same and exits with 0.
+- **Device IDs** in `receipt verify` are hex, as `klopf status` and the contact page show
+  them.
+- **Sending an acknowledgement again:** the tries are counted in memory, so after a restart
+  each open one is tried once more. One the other side refuses (`not_found`, `bad_request`)
+  is not sent again. On the fetching side `acked_at` now means "arrived at the other side".
+- **A test switch:** `Shared::skip_ack_on_stream` leaves the acknowledgement out of the
+  stream, so the test can see it arrive on its own. Nothing sets it outside the tests.
+- **`GET /status`** gains `approvals` now; `held`, `asks` and `endingGrants` come with M12.
+- **Approvals are not rows in Activity**: the table in "Activity" does not list them, and
+  the allowed read appears there as a served file.

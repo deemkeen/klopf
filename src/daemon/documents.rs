@@ -31,7 +31,8 @@ use crate::{
         signed::{Context, Signed, sign_ack, verify_ack},
     },
     store::{
-        ERROR_PREFIX, EventKind, Grant, GrantState, NewEvent, NewReceipt, RECEIPT_PREFIX, ReceiptDirection, StoredRead,
+        APPROVAL_PREFIX, Approval, ApprovalState, ERROR_PREFIX, EventKind, Grant, GrantState, NewApproval, NewEvent,
+        NewReceipt, Opened, RECEIPT_PREFIX, ReceiptDirection, StoredRead,
     },
 };
 
@@ -41,6 +42,8 @@ pub const MAX_READS: usize = 2;
 pub const READS_RETRY_AFTER: u64 = 2;
 /// Events are kept this long.
 pub const EVENTS_KEPT_DAYS: i64 = 90;
+/// The `retryAfter` of a read when 20 approvals of the contact wait already, in seconds.
+pub const APPROVALS_RETRY_AFTER: u64 = 60;
 
 /// What the responder sends back for a request.
 pub enum Reply {
@@ -186,12 +189,18 @@ pub fn serve_list(shared: &Shared, remote: EndpointId, req: &Request) -> Msg {
 
 /// `documents.read`, after the common checks.
 pub fn serve_read(shared: &Shared, remote: EndpointId, req: &Request) -> Reply {
+    serve_read_with(shared, remote, req, None)
+}
+
+/// `documents.read`. With `allowed`, the stored outcome `approval:<seq>` of a read the person
+/// allowed: step 6 is passed, the receipt says `approved`, and the outcome is replaced.
+fn serve_read_with(shared: &Shared, remote: EndpointId, req: &Request, allowed: Option<&str>) -> Reply {
     let device = remote.to_string();
     let ReadArgs { path: file } = req.read_args().expect("checked in step 1");
     // A refusal is the outcome of this `id`: a repeat gets the same error.
     let refuse = |code: ErrorCode| {
         record(shared, &device, req, EventKind::Refused, &file, Some(code));
-        match shared.store.store_read_error(&device, &req.id, code.as_str()) {
+        match shared.store.store_read_error(&device, &req.id, code.as_str(), allowed) {
             Ok(None) => Reply::Frame(error(code, &req.id)),
             Ok(Some(known)) => repeat(shared, remote, req, &known),
             Err(e) => Reply::Frame(internal(e, &req.id)),
@@ -210,11 +219,10 @@ pub fn serve_read(shared: &Shared, remote: EndpointId, req: &Request) -> Reply {
     if meta.len() > MAX_READ {
         return refuse(ErrorCode::TooLarge);
     }
-    // 6. Approvals come with M11: until then a read of an "Ask me first" file waits, and
-    // nothing is stored for it.
+    // 6. Without a decision the person is asked: the approval is the outcome of this `id`.
     let segs = path::segments(&file).expect("resolved");
-    if rules.asks(&segs) {
-        return Reply::Frame(Msg::Status(StatusMsg::new(&req.id, "needs_approval")));
+    if allowed.is_none() && rules.asks(&segs) {
+        return ask_person(shared, remote, req, &grant, &file);
     }
     let Some(slot) = shared.reads.take(&device) else {
         let mut e = ErrorMsg::new(ErrorCode::Busy, Some(req.id.clone()));
@@ -245,7 +253,7 @@ pub fn serve_read(shared: &Shared, remote: EndpointId, req: &Request) -> Reply {
         path: file.clone(),
         size: bytes.len() as u64,
         sha256: sha256.clone(),
-        approved: false,
+        approved: allowed.is_some(),
         at: crate::proto::msg::now(),
     };
     let body = match serde_json::to_vec(&body) {
@@ -255,16 +263,19 @@ pub fn serve_read(shared: &Shared, remote: EndpointId, req: &Request) -> Reply {
     let receipt = Signed::new(shared.endpoint.secret_key(), Context::Receipt, &body);
     let hash: [u8; 32] = Sha256::digest(&body).into();
     let receipt_id = HEXLOWER.encode(&hash);
-    let stored = shared.store.store_served_read(&NewReceipt {
-        id: &receipt_id,
-        contact: &device,
-        request_id: &req.id,
-        grant_id: &grant.id,
-        path: &file,
-        size: bytes.len() as u64,
-        sha256: &sha256,
-        signed: &receipt,
-    });
+    let stored = shared.store.store_served_read(
+        &NewReceipt {
+            id: &receipt_id,
+            contact: &device,
+            request_id: &req.id,
+            grant_id: &grant.id,
+            path: &file,
+            size: bytes.len() as u64,
+            sha256: &sha256,
+            signed: &receipt,
+        },
+        allowed,
+    );
     match stored {
         Ok(StoredRead::New) => {}
         // The same request arrived twice at once: the first one's outcome counts.
@@ -292,10 +303,71 @@ pub fn serve_read(shared: &Shared, remote: EndpointId, req: &Request) -> Reply {
     })
 }
 
+/// Step 6 without a decision: stores an approval for the person and answers `needs_approval`.
+/// Its deadline is the request's.
+fn ask_person(shared: &Shared, remote: EndpointId, req: &Request, grant: &Grant, file: &str) -> Reply {
+    let device = remote.to_string();
+    let Some(deadline) = normalize_time(&req.deadline) else {
+        return Reply::Frame(error(ErrorCode::BadRequest, &req.id));
+    };
+    let deadline = deadline.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let opened = shared.store.open_approval(&NewApproval {
+        contact: &device,
+        request_id: &req.id,
+        grant_id: &grant.id,
+        peer_agent: &req.from,
+        path: file,
+        deadline: &deadline,
+    });
+    match opened {
+        Ok(Opened::New(seq)) => {
+            shared.bump();
+            tracing::info!(peer = %remote.fmt_short(), seq, "a read waits for the person's decision");
+            Reply::Frame(Msg::Status(StatusMsg::new(&req.id, "needs_approval")))
+        }
+        // The same request arrived twice at once: the first one's outcome counts.
+        Ok(Opened::Known(known)) => repeat(shared, remote, req, &known),
+        Ok(Opened::Full) => {
+            let mut e = ErrorMsg::new(ErrorCode::Busy, Some(req.id.clone()));
+            e.retry_after = Some(APPROVALS_RETRY_AFTER);
+            Reply::Frame(Msg::Error(e))
+        }
+        Err(e) => Reply::Frame(internal(e, &req.id)),
+    }
+}
+
+/// A repeat of a read that waited for the person. Waiting: the same `status`. Declined:
+/// `denied`. No decision before the deadline: `deadline_passed`. Allowed: the read goes on.
+fn repeat_approval(shared: &Shared, remote: EndpointId, req: &Request, outcome: &str, approval: Approval) -> Reply {
+    // The repeat must ask for what was approved. Another path under the same `id` is not.
+    let same = req.read_args().is_some_and(|a| a.path == approval.path)
+        && req.grant.as_deref() == Some(approval.grant_id.as_str())
+        && req.from == approval.peer_agent;
+    if !same {
+        tracing::info!(peer = %remote.fmt_short(), "a repeat asked for something other than its approval");
+        return Reply::Frame(error(ErrorCode::BadRequest, &req.id));
+    }
+    match approval.state {
+        ApprovalState::Waiting if approval.is_open() => {
+            Reply::Frame(Msg::Status(StatusMsg::new(&req.id, "needs_approval")))
+        }
+        ApprovalState::Waiting | ApprovalState::Expired => Reply::Frame(error(ErrorCode::DeadlinePassed, &req.id)),
+        ApprovalState::Declined => Reply::Frame(error(ErrorCode::Denied, &req.id)),
+        ApprovalState::Allowed => serve_read_with(shared, remote, req, Some(outcome)),
+    }
+}
+
 /// The answer to a request whose `id` is known, from its stored outcome. A served read is read
 /// again: the same bytes get the same receipt, other bytes get `changed`.
 pub fn repeat(shared: &Shared, remote: EndpointId, req: &Request, outcome: &str) -> Reply {
     let device = remote.to_string();
+    if let Some(seq) = outcome.strip_prefix(APPROVAL_PREFIX) {
+        return match seq.parse().map(|seq| shared.store.approval(seq)) {
+            Ok(Ok(Some(a))) if a.contact == device => repeat_approval(shared, remote, req, outcome, a),
+            Ok(Ok(_)) | Err(_) => Reply::Frame(internal(anyhow::anyhow!("a stored approval is missing"), &req.id)),
+            Ok(Err(e)) => Reply::Frame(internal(e, &req.id)),
+        };
+    }
     if let Some(code) = outcome.strip_prefix(ERROR_PREFIX) {
         let code: ErrorCode = serde_json::from_value(serde_json::Value::from(code)).unwrap_or(ErrorCode::Internal);
         return Reply::Frame(error(code, &req.id));
@@ -442,6 +514,9 @@ pub struct Target<'a> {
     /// The contact's agent.
     pub to: &'a str,
     pub grant: &'a str,
+    /// The deadline of a read: a fetch's own, so that an approval waits as long as the fetch.
+    /// Without it, two minutes from now.
+    pub deadline: Option<&'a str>,
 }
 
 fn deadline() -> String {
@@ -468,7 +543,7 @@ pub fn read_request(t: &Target<'_>, id: &str, file: &str) -> Msg {
         action: DOCUMENTS_READ.into(),
         grant: Some(t.grant.to_owned()),
         args: ReadArgs { path: file.to_owned() }.into(),
-        deadline: deadline(),
+        deadline: t.deadline.map_or_else(deadline, str::to_owned),
     })
 }
 
@@ -601,10 +676,26 @@ async fn read_on(
     if let Err(e) = stored {
         tracing::error!("storing a received receipt: {e:#}");
     }
-    // The file is here and checked. An acknowledgement that does not get through now is the
-    // other side's "Delivered, not confirmed"; sending it again comes with M11.
-    if let Err(e) = stream.finish_with(&Msg::ReceiptAck(ReceiptAck { id: id.to_owned(), sig })).await {
-        tracing::info!("the acknowledgement did not get through: {e}");
+    // The file is here and checked. An acknowledgement that does not get through now goes
+    // out again as its own exchange.
+    let delivered = if shared.skip_ack_on_stream.load(std::sync::atomic::Ordering::Relaxed) {
+        stream.abandon();
+        false
+    } else {
+        match stream.finish_with(&Msg::ReceiptAck(ReceiptAck { id: id.to_owned(), sig })).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::info!("the acknowledgement did not get through: {e}");
+                false
+            }
+        }
+    };
+    if delivered {
+        if let Err(e) = shared.store.ack_delivered(&receipt_id) {
+            tracing::error!("noting an acknowledgement: {e:#}");
+        }
+    } else {
+        shared.wake_acks();
     }
     Ok(Read::Done { bytes, sha256, receipt, receipt_id })
 }

@@ -60,6 +60,9 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
+        .route("/approvals/{seq}/{decision}", post(approval_action))
+        .route("/receipts/{id}", get(files_ui::receipt_page))
+        .route("/receipts/{id}/export", get(files_ui::receipt_export))
         .route("/static/app.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
         .route("/static/app.js", get(|| async { asset("text/javascript; charset=utf-8", JS) }))
         .route("/static/theme.js", get(|| async { asset("text/javascript; charset=utf-8", THEME_JS) }))
@@ -178,6 +181,8 @@ struct HomeView {
     invite: Option<Invite>,
     link: Option<LinkFeedback>,
     invite_only_saved: bool,
+    /// The answer to Allow once or Decline.
+    approval: Option<(String, bool)>,
 }
 
 async fn home(State(shared): State<Arc<Shared>>) -> Response {
@@ -256,6 +261,8 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         String::new()
     };
 
+    let waiting = waiting_card(shared, view.approval.as_ref())?;
+
     Ok(Page {
         nav: Nav::Home,
         kind: "home",
@@ -263,7 +270,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         live: true,
         top_bar: true,
         body: format!(
-            r#"<section class="card hero" id="invite-card">
+            r#"{waiting}<section class="card hero" id="invite-card">
 <h2>{invite_title}</h2>
 <p class="lead">{invite_lead}</p>
 {create}
@@ -304,6 +311,65 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
             ),
         ),
     })
+}
+
+/// The card "Waiting for you": one row per approval, oldest first, each decided with one
+/// click. Shown only when something waits, or to answer a decision.
+fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> anyhow::Result<String> {
+    let waiting = crate::daemon::approvals::waiting(shared)?;
+    if waiting.is_empty() && notice.is_none() {
+        return Ok(String::new());
+    }
+    let token = shared.token();
+    let rows: String = waiting
+        .iter()
+        .map(|w| {
+            let seq = w.approval.seq;
+            format!(
+                r#"<li class="row" id="approval-{seq}"><div class="grow">{sentence}<br><span class="muted small">{ago}</span></div><div class="actions">{allow}{decline}</div></li>"#,
+                sentence = esc(&w.sentence()),
+                ago = esc(&ago(&w.approval.created_at)),
+                allow = button_form(&format!("/approvals/{seq}/allow"), token, text::ALLOW_ONCE, "", &[]),
+                decline = button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
+            )
+        })
+        .collect();
+    let list = if rows.is_empty() {
+        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_APPROVALS))
+    } else {
+        format!(r#"<ul class="rows">{rows}</ul>"#)
+    };
+    let notice = notice.map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    Ok(format!(
+        r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
+"#,
+        title = esc(text::WAITING_FOR_YOU),
+    ))
+}
+
+/// Allow once or Decline, from the card on Home.
+async fn approval_action(
+    State(shared): State<Arc<Shared>>,
+    Path((seq, decision)): Path<(i64, String)>,
+    Form(f): Fields,
+) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let allow = match decision.as_str() {
+        "allow" => true,
+        "decline" => false,
+        _ => return render(&shared, home_page(&shared, HomeView::default())),
+    };
+    let page = crate::daemon::approvals::decide(&shared, seq, allow).and_then(|done| {
+        let notice = match (done, allow) {
+            (true, true) => (text::ALLOWED_ONCE.to_owned(), true),
+            (true, false) => (text::APPROVAL_DECLINED.to_owned(), true),
+            (false, _) => (text::NO_SUCH_APPROVAL.to_owned(), false),
+        };
+        home_page(&shared, HomeView { approval: Some(notice), ..Default::default() })
+    });
+    render(&shared, page)
 }
 
 fn paste_form(token: &str) -> String {
@@ -1300,7 +1366,7 @@ impl MessageWords {
     }
 }
 
-fn when(timestamp: &str) -> String {
+pub(super) fn when(timestamp: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(timestamp)
         .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y, %H:%M:%S").to_string())
         .unwrap_or_default()

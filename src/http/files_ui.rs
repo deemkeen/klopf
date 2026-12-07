@@ -4,14 +4,28 @@
 //! Names, labels and paths in these rows come from another device or name its files: every
 //! one is escaped.
 
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+
 use super::{
-    html::{direction, esc, switch},
+    html::{Nav, Page, direction, esc, switch},
+    receipts::{Found, find_receipt},
     text,
+    ui::render,
 };
 use crate::{
     daemon::{Shared, fetches, inbox, messages::contact_handle, settings, typecheck::Group},
-    proto::{msg::ReceiptBody, signed::Context},
-    store::{Contact, Event, Fetch, FetchState, Receipt, ReceiptDirection},
+    proto::{
+        msg::ReceiptBody,
+        receipt::{self, Export},
+        signed::Context,
+    },
+    store::{Contact, Event, Fetch, FetchState, Receipt, ReceiptDirection, keys},
 };
 
 // ---------- contact page ----------
@@ -192,8 +206,16 @@ impl FileWords {
         format!("{}/{agent}", contact_handle(&self.contacts, device_id))
     }
 
-    /// The row as HTML: the sentence, the label and its class, and a reason or a counter.
+    /// The row as HTML: the sentence, the label and its class, and a reason or a counter. A
+    /// fetched or served file links to its receipt.
     pub fn row(&self, shared: &Shared, item: &FileItem, ago: &str) -> anyhow::Result<String> {
+        let receipt = match item {
+            FileItem::Fetch(f) if f.state == FetchState::Done => {
+                shared.store.received_receipt_for(&f.contact, f.wire_id())?.map(|r| r.id)
+            }
+            FileItem::Served(served) => Some(served.0.id.clone()),
+            _ => None,
+        };
         let (incoming, sentence, label, class, below) = match item {
             FileItem::Fetch(f) => {
                 let grant = shared.store.received_grant(&f.contact, &f.grant_id)?;
@@ -248,11 +270,122 @@ impl FileWords {
             format!(r#"<span class="state {class}">{}</span>"#, esc(&label))
         };
         let below = below.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
-        Ok(format!(
-            r#"<li class="row file">{dir}<span class="rowtext"><span class="line"><strong>{sentence}</strong></span><span class="line muted small">{ago}</span></span>{label}{below}</li>"#,
+        let inner = format!(
+            r#"{dir}<span class="rowtext"><span class="line"><strong>{sentence}</strong></span><span class="line muted small">{ago}</span></span>"#,
             dir = direction(incoming),
             sentence = esc(&sentence),
             ago = esc(ago),
-        ))
+        );
+        let inner = match receipt {
+            Some(id) => format!(r#"<a class="rowlink" href="/receipts/{}">{inner}</a>"#, esc(&id)),
+            None => inner,
+        };
+        Ok(format!(r#"<li class="row file">{inner}{label}{below}</li>"#))
+    }
+}
+
+// ---------- receipts ----------
+
+/// The name of the person whose computer has this device ID: our own, or a contact's.
+fn computer_of(shared: &Shared, contacts: &[Contact], device_id: &str) -> anyhow::Result<String> {
+    if device_id == shared.id().to_string() {
+        return Ok(shared.store.setting(keys::NAME)?.unwrap_or_default());
+    }
+    Ok(contacts
+        .iter()
+        .find(|c| c.device_id == device_id)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| super::html::short(device_id).to_owned()))
+}
+
+/// The detail page of a file row: the receipt, with Export.
+pub async fn receipt_page(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    render(&shared, receipt_page_for(&shared, &id))
+}
+
+fn receipt_page_for(shared: &Shared, id: &str) -> anyhow::Result<Page> {
+    let back = format!(r#"<p class="back"><a href="/activity?show=files">{}</a></p>"#, esc(text::BACK_TO_ACTIVITY));
+    let page = |body: String| Page {
+        nav: Nav::Activity,
+        kind: "receipt",
+        url: format!("/receipts/{id}"),
+        live: true,
+        top_bar: true,
+        body,
+    };
+    let found = match find_receipt(shared, id)? {
+        Found::One(r) => *r,
+        Found::None | Found::Several => {
+            return Ok(page(format!(r#"<section class="card"><p>{}</p>{back}</section>"#, esc(text::RECEIPT_GONE))));
+        }
+    };
+    let Ok(checked) = receipt::check(&Export::new(&found.signed, found.ack.as_deref())) else {
+        return Ok(page(format!(r#"<section class="card"><p>{}</p>{back}</section>"#, esc(text::RECEIPT_GONE))));
+    };
+    let b = &checked.body;
+    let contacts = shared.store.contacts()?;
+    let server = computer_of(shared, &contacts, &b.server)?;
+    let client = computer_of(shared, &contacts, &b.client)?;
+    let file = b.path.rsplit('/').next().unwrap_or(&b.path);
+    let sentence = match found.direction {
+        ReceiptDirection::Issued => {
+            text::served_sentence(&format!("{}/{}", contact_handle(&contacts, &found.contact), b.from), file, &b.label)
+        }
+        ReceiptDirection::Received => text::fetched_sentence(
+            &b.from,
+            file,
+            &format!("{}/{}", contact_handle(&contacts, &found.contact), b.to),
+            &b.label,
+        ),
+    };
+    let fields = [
+        (text::FIELD_FILE, format!("<code>{}/{}</code>", esc(&b.label), esc(&b.path))),
+        (text::FIELD_SIZE, esc(&text::bytes(b.size))),
+        (text::FIELD_CHECKSUM, format!("<code>{}</code>", esc(&b.sha256))),
+        (text::FIELD_TIME, esc(&super::ui::when(&b.at))),
+        (text::FIELD_RECEIPT_ID, format!("<code>{}</code>", esc(&found.id))),
+    ];
+    let fields: String = fields.iter().map(|(k, v)| format!("<dt>{}</dt><dd>{v}</dd>", esc(k))).collect();
+    let confirmed = if checked.acknowledged {
+        format!(r#"<p><span class="state done">{}</span></p>"#, esc(&text::confirmed_by(&client)))
+    } else {
+        format!(r#"<p><span class="state waiting">{}</span></p>"#, esc(text::DELIVERED_NOT_CONFIRMED))
+    };
+    Ok(page(format!(
+        r#"<section class="card" id="receipt"><h2>{title}</h2>
+<p><strong>{sentence}</strong></p>
+<dl class="fields">{fields}</dl>
+<p><span class="state done">{signed}</span></p>
+{confirmed}
+<p><a class="button" href="/receipts/{id}/export" download>{export}</a></p>
+{back}</section>"#,
+        title = esc(text::RECEIPT_TITLE),
+        sentence = esc(&sentence),
+        signed = esc(&text::signed_by(&server)),
+        id = esc(&found.id),
+        export = esc(text::EXPORT),
+    )))
+}
+
+/// The file name of an exported receipt.
+pub fn export_name(id: &str) -> String {
+    format!("klopf-receipt-{}.json", &id[..16.min(id.len())])
+}
+
+/// Export: `{ "body", "sig", "ack" }` as a file to download.
+pub async fn receipt_export(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    match find_receipt(&shared, &id) {
+        Ok(Found::One(r)) => {
+            let export = Export::new(&r.signed, r.ack.as_deref());
+            let body = serde_json::to_string_pretty(&export).unwrap_or_default() + "\n";
+            let disposition = format!("attachment; filename=\"{}\"", export_name(&r.id));
+            ([(header::CONTENT_TYPE, "application/json".to_owned()), (header::CONTENT_DISPOSITION, disposition)], body)
+                .into_response()
+        }
+        Ok(_) => (StatusCode::NOT_FOUND, text::RECEIPT_GONE).into_response(),
+        Err(e) => {
+            tracing::error!("export: {e:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL).into_response()
+        }
     }
 }

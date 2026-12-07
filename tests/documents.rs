@@ -85,7 +85,7 @@ async fn world() -> World {
 }
 
 fn target(w: &World) -> Target<'_> {
-    Target { contact: w.ben.id(), from: "tax", to: "books", grant: &w.grant }
+    Target { contact: w.ben.id(), from: "tax", to: "books", grant: &w.grant, deadline: None }
 }
 
 async fn read(w: &World, t: &Target<'_>, file: &str) -> Result<Read, DocError> {
@@ -364,7 +364,8 @@ async fn a_peer_without_the_feature_gets_no_document_request() {
     let old_id = old.id().to_string();
     anna.shared().store.start_knock(&old_id, klopf::store::LinkedVia::Address, None).unwrap();
     anna.shared().store.accept(&old_id, None).unwrap();
-    let t = Target { contact: old.id(), from: "tax", to: "books", grant: "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X" };
+    let t =
+        Target { contact: old.id(), from: "tax", to: "books", grant: "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X", deadline: None };
     assert!(matches!(documents::list(anna.shared(), &t, "", None).await, Err(DocError::NeedsUpdate)));
     assert!(matches!(
         documents::read(anna.shared(), &t, &new_id(), "a.pdf", u64::MAX).await,

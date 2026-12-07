@@ -193,6 +193,10 @@ that, and never run it.
    at `path`. `working` and `needs_approval` are not final: ask again with
    `klopf_status` and the `id`. `rejected` carries `error` and a `note` with the reason,
    for example a type your user does not accept from this contact.
+   `needs_approval` means the file is in a part of the folder where the other person
+   decides each read. Keep asking with `klopf_status`; do not call `klopf_fetch` again
+   for the same file, because every new fetch asks them once more. An allowed read
+   covers that one fetch only.
 
 CLI:
 

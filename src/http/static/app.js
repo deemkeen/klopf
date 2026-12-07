@@ -183,7 +183,8 @@
     knocks = s.pendingKnocks;
     sessionStorage.setItem('klopf-knocks', String(knocks));
     setBadge('badge-activity', s.unread);
-    const n = s.pendingKnocks + s.unread;
+    setBadge('badge-home', s.approvals || 0);
+    const n = s.pendingKnocks + s.unread + (s.approvals || 0);
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
     if (rev !== null && s.rev !== rev && !(await refresh())) return;
     rev = s.rev;

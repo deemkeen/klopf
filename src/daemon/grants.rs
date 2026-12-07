@@ -518,6 +518,9 @@ pub fn spawn_sweeper(shared: Arc<Shared>) {
             if let Err(e) = expire_due(&shared) {
                 tracing::warn!("ending shares: {e:#}");
             }
+            if let Err(e) = super::approvals::expire(&shared) {
+                tracing::warn!("ending approvals: {e:#}");
+            }
         }
     });
 }

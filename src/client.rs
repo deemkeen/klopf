@@ -185,6 +185,33 @@ impl Client {
         self.post("/fetches", body).await
     }
 
+    /// The approvals that wait, oldest first.
+    pub async fn approvals(&self) -> Result<Vec<crate::http::receipts::ApprovalView>, ClientError> {
+        self.get("/approvals").await
+    }
+
+    /// Allow once, or decline.
+    pub async fn decide_approval(&self, seq: i64, allow: bool) -> Result<crate::http::receipts::Decision, ClientError> {
+        let what = if allow { "allow" } else { "decline" };
+        self.post(&format!("/approvals/{seq}/{what}"), &serde_json::json!({})).await
+    }
+
+    /// Receipts, of one contact or of all, newest first.
+    pub async fn receipts(
+        &self,
+        contact: Option<&str>,
+    ) -> Result<Vec<crate::http::receipts::ReceiptView>, ClientError> {
+        match contact {
+            Some(c) => self.get(&format!("/receipts?contact={}", percent_encode(c))).await,
+            None => self.get("/receipts").await,
+        }
+    }
+
+    /// One receipt as `{ body, sig, ack }`, by its ID or the start of it.
+    pub async fn receipt(&self, id: &str) -> Result<crate::proto::receipt::Export, ClientError> {
+        self.get(&format!("/receipts/{}", percent_encode(id))).await
+    }
+
     /// An outgoing message or a fetch, by its `id`.
     pub async fn request(&self, id: &str) -> Result<crate::http::files::RequestView, ClientError> {
         self.get(&format!("/requests/{}", percent_encode(id))).await

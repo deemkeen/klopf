@@ -1,6 +1,8 @@
 //! The daemon: the only process that touches the device key, the store and the network.
 
+pub mod acks;
 pub mod agents;
+pub mod approvals;
 pub mod documents;
 pub mod fetches;
 pub mod files;
@@ -85,6 +87,13 @@ pub struct Shared {
     /// Grows with every change to a fetch's state.
     fetch_changed: tokio::sync::watch::Sender<u64>,
     fetching: fetches::Running,
+    ack_wakeup: tokio::sync::Notify,
+    /// The tries of acknowledgements sent again.
+    acks: acks::Pending,
+    /// For tests only: the fetching side leaves out the acknowledgement on the stream of a
+    /// read, as if the stream broke there, so that it goes out as its own exchange.
+    #[doc(hidden)]
+    pub skip_ack_on_stream: AtomicBool,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -187,6 +196,11 @@ impl Shared {
         self.outbox_wakeup.notify_one();
     }
 
+    /// Makes the sender of acknowledgements look at what is open now.
+    pub fn wake_acks(&self) {
+        self.ack_wakeup.notify_one();
+    }
+
     /// Listens for changes to fetches.
     pub fn fetch_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.fetch_changed.subscribe()
@@ -256,6 +270,9 @@ impl Daemon {
             fetch_wakeup: Default::default(),
             fetch_changed: tokio::sync::watch::Sender::new(0),
             fetching: Default::default(),
+            ack_wakeup: Default::default(),
+            acks: Default::default(),
+            skip_ack_on_stream: AtomicBool::new(false),
             me: me.clone(),
         });
 
@@ -264,6 +281,7 @@ impl Daemon {
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());
         fetches::spawn_fetcher(shared.clone());
+        acks::spawn_ack_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {

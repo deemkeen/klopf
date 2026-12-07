@@ -12,6 +12,7 @@ pub mod api;
 pub mod files;
 mod files_ui;
 pub mod html;
+pub mod receipts;
 mod share;
 pub mod text;
 mod ui;
@@ -124,6 +125,11 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/fetches", post(files::post_fetch))
         .route("/requests/{id}", get(files::get_request))
         .route("/events", get(files::events))
+        .route("/approvals", get(receipts::list_approvals))
+        .route("/approvals/{seq}/allow", post(receipts::allow))
+        .route("/approvals/{seq}/decline", post(receipts::decline))
+        .route("/receipts", get(receipts::list_receipts))
+        .route("/receipts/{id}", get(receipts::get_receipt))
         .layer(middleware::from_fn_with_state(shared.clone(), require_token));
 
     ui::routes()
