@@ -19,9 +19,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, Watcher,
-    address_lookup::memory::MemoryLookup,
-    endpoint::presets,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, Watcher, address_lookup::memory::MemoryLookup, endpoint::presets,
     protocol::Router,
 };
 
@@ -158,9 +156,9 @@ impl Daemon {
 
         let builder = match &cfg.network {
             Network::Public => Endpoint::builder(presets::N0),
-            Network::Local(lookup) => Endpoint::builder(presets::Minimal)
-                .relay_mode(RelayMode::Disabled)
-                .address_lookup(lookup.clone()),
+            Network::Local(lookup) => {
+                Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).address_lookup(lookup.clone())
+            }
         };
         let endpoint = builder.secret_key(key).bind().await.context("binding the iroh endpoint")?;
         if let Network::Local(lookup) = &cfg.network {
@@ -186,9 +184,7 @@ impl Daemon {
             rate: Default::default(),
         });
 
-        let router = Router::builder(endpoint)
-            .accept(ALPN, responder::Responder::new(shared.clone()))
-            .spawn();
+        let router = Router::builder(endpoint).accept(ALPN, responder::Responder::new(shared.clone())).spawn();
         spawn_online_watch(shared.clone());
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());

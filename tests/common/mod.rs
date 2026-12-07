@@ -4,8 +4,7 @@
 #![allow(dead_code)]
 
 use iroh::{
-    Endpoint, EndpointId, RelayMode, address_lookup::memory::MemoryLookup, endpoint::Connection,
-    endpoint::presets,
+    Endpoint, EndpointId, RelayMode, address_lookup::memory::MemoryLookup, endpoint::Connection, endpoint::presets,
 };
 use klopf::{
     daemon::{Config, Daemon, Network},

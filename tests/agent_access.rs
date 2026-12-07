@@ -38,7 +38,11 @@ fn klopf(d: &TestDaemon) -> Command {
 
 async fn run(d: &TestDaemon, args: &[&str]) -> (bool, String, String) {
     let out = klopf(d).args(args).output().await.unwrap();
-    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 // ---------- CLI ----------
@@ -161,7 +165,8 @@ impl Mcp {
                 .expect("an answer in time")
                 .unwrap()
                 .expect("the server is still running");
-            let v: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("stdout carries only JSON-RPC: {line}"));
+            let v: Value =
+                serde_json::from_str(&line).unwrap_or_else(|_| panic!("stdout carries only JSON-RPC: {line}"));
             if v["id"] == id {
                 return v;
             }
@@ -191,7 +196,8 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     // Anna's agent starts: `tax` is registered, hidden.
     let mut tax = Mcp::start(&anna, "tax").await;
     let tools = tax.call("tools/list", json!({})).await;
-    let mut names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let mut names: Vec<&str> =
+        tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["klopf_contacts", "klopf_inbox", "klopf_request", "klopf_status"]);
     let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();
@@ -207,7 +213,10 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     assert_eq!(contacts[0]["agents"], json!([{ "to": "ben/books", "description": "Bookkeeping questions" }]));
 
     // Send.
-    let sent = tax.tool("klopf_request", json!({ "to": "ben/books", "text": "Do you have the November receipts?" })).await.unwrap();
+    let sent = tax
+        .tool("klopf_request", json!({ "to": "ben/books", "text": "Do you have the November receipts?" }))
+        .await
+        .unwrap();
     assert_eq!(sent["state"], "done", "{sent}");
     let id = sent["id"].as_str().unwrap().to_owned();
     assert_eq!(tax.tool("klopf_status", json!({ "id": id })).await.unwrap()["state"], "done");
@@ -255,15 +264,19 @@ async fn mcp_without_a_daemon_explains_instead_of_failing() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = Command::new(KLOPF);
     c.arg("--data-dir").arg(dir.path()).arg("--port").arg("1").args(["mcp", "--agent", "tax"]);
-    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+    let mut child =
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
     let mut mcp = Mcp {
         stdin: child.stdin.take().unwrap(),
         stdout: BufReader::new(child.stdout.take().unwrap()).lines(),
         child,
         next_id: 1,
     };
-    mcp.call("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }))
-        .await;
+    mcp.call(
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }),
+    )
+    .await;
     mcp.notify("notifications/initialized").await;
     let err = mcp.tool("klopf_contacts", json!({})).await.unwrap_err();
     assert!(err.contains("klopf daemon"), "{err}");

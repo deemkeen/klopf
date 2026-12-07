@@ -239,9 +239,12 @@ async fn the_answer_is_lost_and_the_retry_is_stored_once() {
     // Anna sends the request and drops the connection before the result can arrive.
     let conn = conn_as(&anna, &ben).await;
     let (mut send_stream, _recv) = conn.open_bi().await.unwrap();
-    klopf::proto::frame::write_frame(&mut send_stream, &encode(&Msg::Request(request(&id, "tax", "books", "lost answer"))))
-        .await
-        .unwrap();
+    klopf::proto::frame::write_frame(
+        &mut send_stream,
+        &encode(&Msg::Request(request(&id, "tax", "books", "lost answer"))),
+    )
+    .await
+    .unwrap();
     send_stream.finish().unwrap();
     assert!(eventually(10, || inbox_count(&ben, "books") == 1).await, "Ben stored it");
     conn.close(0u32.into(), b"gone");
@@ -249,7 +252,15 @@ async fn the_answer_is_lost_and_the_retry_is_stored_once() {
     // Anna's outbox never saw a result, so it sends the same frame again.
     anna.shared()
         .store
-        .queue_message(&id, &ben.id().to_string(), "tax", "books", "lost answer", None, &klopf::daemon::linking::after(Duration::from_secs(3600)))
+        .queue_message(
+            &id,
+            &ben.id().to_string(),
+            "tax",
+            "books",
+            "lost answer",
+            None,
+            &klopf::daemon::linking::after(Duration::from_secs(3600)),
+        )
         .unwrap();
     anna.shared().wake_outbox();
     assert!(eventually(10, || state(&anna, &id) == "done").await);
@@ -436,7 +447,10 @@ async fn a_message_and_its_reply_show_as_one_conversation_on_both_sides() {
 
     let anna_seq = |id: &str| {
         let s = &anna.shared().store;
-        s.outgoing(id).unwrap().map(|m| m.seq).unwrap_or_else(|| s.inbox("tax", 0, 50).unwrap().into_iter().find(|x| x.id == id).unwrap().seq)
+        s.outgoing(id)
+            .unwrap()
+            .map(|m| m.seq)
+            .unwrap_or_else(|| s.inbox("tax", 0, 50).unwrap().into_iter().find(|x| x.id == id).unwrap().seq)
     };
     let (asked, answered, strayed) = (anna_seq(&m.id), anna_seq(&reply.id), anna_seq(&stray.id));
 

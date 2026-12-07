@@ -270,9 +270,7 @@ impl ErrorCode {
     pub fn retry(self) -> Retry {
         match self {
             ErrorCode::Busy | ErrorCode::Internal => Retry::Later,
-            ErrorCode::UnsupportedVersion | ErrorCode::UnknownContact | ErrorCode::UnknownAction => {
-                Retry::AfterFix
-            }
+            ErrorCode::UnsupportedVersion | ErrorCode::UnknownContact | ErrorCode::UnknownAction => Retry::AfterFix,
             ErrorCode::NotFound
             | ErrorCode::DeadlinePassed
             | ErrorCode::TooLarge

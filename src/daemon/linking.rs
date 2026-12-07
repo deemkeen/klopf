@@ -20,7 +20,10 @@ use chrono::Utc;
 use iroh::EndpointId;
 use serde::Serialize;
 
-use super::{Shared, peer::{PeerConn, PeerError}};
+use super::{
+    Shared,
+    peer::{PeerConn, PeerError},
+};
 use crate::{
     proto::{
         link::{Secret, Target, invite_link, invite_text, parse_device_id},

@@ -16,15 +16,17 @@ use axum::{
 
 use super::{
     api::{self, read_status},
-    html::{Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch},
+    html::{
+        Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
+    },
     text,
 };
 use crate::{
     DEFAULT_PORT,
     daemon::{
-        Shared, agents, files, messages,
+        Shared, agents, files,
         linking::{self, Invite, LinkError, LinkOutcome},
-        running,
+        messages, running,
         settings::{self, SettingsUpdate},
     },
     proto::link::{address_link, address_text, parse_device_id, parse_target},
@@ -103,7 +105,8 @@ fn ago(timestamp: &str) -> String {
 // ---------- first run ----------
 
 fn setup_page(token: &str, next: &str, error: Option<&str>, typed: Option<(&str, &str)>) -> Page {
-    let (name, label) = typed.map_or((String::new(), settings::default_device_label()), |(n, l)| (n.to_owned(), l.to_owned()));
+    let (name, label) =
+        typed.map_or((String::new(), settings::default_device_label()), |(n, l)| (n.to_owned(), l.to_owned()));
     let error = error.map(|e| feedback(e, false)).unwrap_or_default();
     Page {
         nav: Nav::None,
@@ -392,7 +395,9 @@ async fn landing_for(shared: &Arc<Shared>, path: &str) -> Page {
 fn landing_page(token: &str, path: &str, own_id: &str, others: &[running::Running]) -> Page {
     let buttons: String = others
         .iter()
-        .map(|r| format!(r#"<a class="button secondary" data-port="{}">{}</a> "#, r.port, esc(&text::open_with(&r.label()))))
+        .map(|r| {
+            format!(r#"<a class="button secondary" data-port="{}">{}</a> "#, r.port, esc(&text::open_with(&r.label())))
+        })
         .collect();
     Page {
         nav: Nav::None,
@@ -502,7 +507,8 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
             format!(
                 r#"<li class="row"><div class="grow">{sentence}</div><div class="actions">{cancel}</div></li>"#,
                 sentence = esc(&text::you_knocked_at(&c.display_name(), &ago(&c.created_at))),
-                cancel = button_form(&format!("/contacts/{}/cancel", c.device_id), token, text::CANCEL, "secondary", &[]),
+                cancel =
+                    button_form(&format!("/contacts/{}/cancel", c.device_id), token, text::CANCEL, "secondary", &[]),
             )
         })
         .collect();
@@ -602,7 +608,9 @@ fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<
         _ => c.device_label.clone().unwrap_or_default(),
     };
     let state_line = match c.state {
-        ContactState::Accepted => text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at)),
+        ContactState::Accepted => {
+            text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at))
+        }
         ContactState::PendingIn => text::STATE_PENDING_IN.into(),
         ContactState::PendingOut => text::STATE_PENDING_OUT.into(),
         ContactState::Declined => text::STATE_DECLINED.into(),
@@ -732,7 +740,8 @@ fn what_they_show(token: &str, c: &Contact, remote: Option<&Result<Vec<AgentInfo
         error = esc(&text::not_reachable(&name)),
         loaded = if loaded { " data-loaded" } else { "" },
         title = esc(&text::what_they_show(&name)),
-        refresh = button_form(&format!("/contacts/{}/refresh", c.device_id), token, text::REFRESH, "secondary small", &[]),
+        refresh =
+            button_form(&format!("/contacts/{}/refresh", c.device_id), token, text::REFRESH, "secondary small", &[]),
     )
 }
 
@@ -742,7 +751,13 @@ fn remote_agents_html(agents: &[AgentInfo], name: &str) -> String {
     }
     let rows: String = agents
         .iter()
-        .map(|a| format!(r#"<li class="row"><div class="grow"><strong>{}</strong><br><span class="muted">{}</span></div></li>"#, esc(&a.name), esc(&a.description)))
+        .map(|a| {
+            format!(
+                r#"<li class="row"><div class="grow"><strong>{}</strong><br><span class="muted">{}</span></div></li>"#,
+                esc(&a.name),
+                esc(&a.description)
+            )
+        })
         .collect();
     format!(r#"<ul class="rows">{rows}</ul>"#)
 }
@@ -889,7 +904,8 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
             for c in &linked {
                 let on = a.visible_to_contact(&c.device_id);
                 let label = c.display_name();
-                let row = switch(&action, token, &[("contact", &c.device_id)], &label, on, everyone, saved(&c.device_id));
+                let row =
+                    switch(&action, token, &[("contact", &c.device_id)], &label, on, everyone, saved(&c.device_id));
                 switches.push_str(&format!("<li>{row}</li>"));
             }
             switches.push_str("</ul>");
@@ -898,7 +914,13 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
             format!(
                 r#"<div class="ask" role="alert"><p>{q}</p><div class="actions">{yes} <a class="button secondary" href="/agents">{cancel}</a></div></div>"#,
                 q = esc(&text::ask_delete_agent(&a.name)),
-                yes = button_form(&format!("/agents/{}/delete", a.name), token, text::DELETE, "danger", &[("step", "do")]),
+                yes = button_form(
+                    &format!("/agents/{}/delete", a.name),
+                    token,
+                    text::DELETE,
+                    "danger",
+                    &[("step", "do")]
+                ),
                 cancel = esc(text::CANCEL),
             )
         } else {
@@ -923,7 +945,13 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
             sentence = esc(&visibility_sentence(a, &linked)),
             connect_title = esc(text::CONNECT_TITLE),
             connect = connect.render(&a.name),
-            delete = button_form(&format!("/agents/{}/delete", a.name), token, text::DELETE, "secondary", &[("step", "ask")]),
+            delete = button_form(
+                &format!("/agents/{}/delete", a.name),
+                token,
+                text::DELETE,
+                "secondary",
+                &[("step", "ask")]
+            ),
         ));
     }
 
@@ -1013,7 +1041,9 @@ fn program() -> String {
         return "klopf".into();
     };
     let on_path = std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("klopf").canonicalize().ok().as_ref() == Some(&me)))
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| dir.join("klopf").canonicalize().ok().as_ref() == Some(&me))
+        })
         .unwrap_or(false);
     if on_path { "klopf".into() } else { me.display().to_string() }
 }
@@ -1194,8 +1224,9 @@ impl MessageWords {
             "done" => (text::DELIVERED.into(), "done", None),
             "expired" => (text::GAVE_UP.into(), "bad", None),
             _ => {
-                let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
-                    .unwrap_or(ErrorCode::Unknown);
+                let code: ErrorCode =
+                    serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
+                        .unwrap_or(ErrorCode::Unknown);
                 (text::NOT_DELIVERED.into(), "bad", Some(text::reason(code, &self.name(&m.contact))))
             }
         })
@@ -1255,8 +1286,16 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
         agent_options.push_str(&option(&a.name, &a.name, filter.agent.as_deref() == Some(&a.name)));
     }
     let mut contact_options = option("", text::FILTER_ANY_CONTACT, filter.contact.is_none());
-    for c in words.contacts.iter().filter(|c| c.state == ContactState::Accepted || filter.contact.as_deref() == Some(&c.device_id)) {
-        contact_options.push_str(&option(&c.device_id, &c.display_name(), filter.contact.as_deref() == Some(&c.device_id)));
+    for c in words
+        .contacts
+        .iter()
+        .filter(|c| c.state == ContactState::Accepted || filter.contact.as_deref() == Some(&c.device_id))
+    {
+        contact_options.push_str(&option(
+            &c.device_id,
+            &c.display_name(),
+            filter.contact.as_deref() == Some(&c.device_id),
+        ));
     }
     let filters = format!(
         r#"<form method="get" action="/activity" class="filters">
@@ -1366,7 +1405,11 @@ fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
     }
     fields.push((text::FIELD_REQUEST_ID, format!("<code>{}</code>", esc(&m.id))));
     let fields: String = fields.iter().map(|(k, v)| format!("<dt>{}</dt><dd>{v}</dd>", esc(k))).collect();
-    let note = if m.direction.is_in() { format!(r#"<p class="hint">{}</p>"#, esc(text::UNTRUSTED_NOTE)) } else { String::new() };
+    let note = if m.direction.is_in() {
+        format!(r#"<p class="hint">{}</p>"#, esc(text::UNTRUSTED_NOTE))
+    } else {
+        String::new()
+    };
     let conversation = if conversation.len() > 1 {
         // A chat: own agents on the right, the other side on the left.
         let mut rows = String::new();
@@ -1375,7 +1418,8 @@ fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
             let here = c.seq == m.seq;
             let side = if c.direction.is_in() { "in" } else { "out" };
             let who = if c.direction.is_in() { words.remote(c) } else { c.from_agent.clone() };
-            let this = if here { format!(r#"<span class="this">{}</span>"#, esc(text::THIS_MESSAGE)) } else { String::new() };
+            let this =
+                if here { format!(r#"<span class="this">{}</span>"#, esc(text::THIS_MESSAGE)) } else { String::new() };
             let inner = format!(
                 r#"<span class="visually-hidden">{sentence}: </span><span class="body">{snippet}</span>"#,
                 sentence = esc(&words.sentence(c)),

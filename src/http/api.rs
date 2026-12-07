@@ -15,8 +15,8 @@ use crate::{
     daemon::{
         Shared,
         agents::{self, AddError, FetchError},
-        messages::{self, SendError, contact_handle},
         linking::{self, LinkError, LinkOutcome, LinkResult},
+        messages::{self, SendError, contact_handle},
         settings::{self, SettingsUpdate},
     },
     proto::link::{parse_device_id, parse_target},
@@ -234,7 +234,11 @@ pub async fn patch_contact(
 }
 
 /// Shared by the API and the web UI.
-pub fn set_nickname(shared: &Shared, device_id: &str, nickname: Option<&str>) -> anyhow::Result<Result<(), &'static str>> {
+pub fn set_nickname(
+    shared: &Shared,
+    device_id: &str,
+    nickname: Option<&str>,
+) -> anyhow::Result<Result<(), &'static str>> {
     let nick: Option<String> = nickname
         .map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned())
         .filter(|n| !n.is_empty());
@@ -399,9 +403,11 @@ pub struct OutgoingView {
 
 pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingView> {
     let contacts = shared.store.contacts()?;
-    let name = contacts.iter().find(|c| c.device_id == m.contact).map(Contact::display_name).unwrap_or_else(|| {
-        crate::http::html::short(&m.contact).to_owned()
-    });
+    let name = contacts
+        .iter()
+        .find(|c| c.device_id == m.contact)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| crate::http::html::short(&m.contact).to_owned());
     let reason = match m.state.as_str() {
         "rejected" => {
             let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
@@ -433,8 +439,12 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
     let queued = messages::send(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), None);
     let m = match queued {
         Ok(Ok(m)) => m,
-        Ok(Err(e @ (SendError::NoSuchAgent | SendError::NoSuchContact))) => return error(StatusCode::NOT_FOUND, &e.to_string()),
-        Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => return error(StatusCode::CONFLICT, &e.to_string()),
+        Ok(Err(e @ (SendError::NoSuchAgent | SendError::NoSuchContact))) => {
+            return error(StatusCode::NOT_FOUND, &e.to_string());
+        }
+        Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => {
+            return error(StatusCode::CONFLICT, &e.to_string());
+        }
         Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e) => return internal(e),
     };

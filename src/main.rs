@@ -13,7 +13,11 @@ use klopf::{
 };
 
 #[derive(Parser)]
-#[command(name = "klopf", version, about = "Link your computer with another person's and let your agents exchange messages.")]
+#[command(
+    name = "klopf",
+    version,
+    about = "Link your computer with another person's and let your agents exchange messages."
+)]
 struct Cli {
     /// Data directory. Default: the platform's data directory for Klopf.
     #[arg(long, env = "KLOPF_DATA_DIR", global = true)]
@@ -167,7 +171,9 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Agent { command } => agent(&client()?, command).await,
-        Command::Send { from, to, text, reply_to } => send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref()).await,
+        Command::Send { from, to, text, reply_to } => {
+            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref()).await
+        }
         Command::Inbox { agent, wait } => {
             for item in client()?.inbox(&agent, wait).await? {
                 println!("{}", serde_json::to_string(&item)?);
@@ -253,7 +259,9 @@ fn visibility_sentence(agent: &Agent, contacts: &[Contact]) -> String {
 async fn contacts(client: &Client) -> Result<()> {
     let all = client.contacts().await?;
     let short = |id: &str| id.chars().take(8).collect::<String>();
-    let label = |c: &Contact| c.device_label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" ({l})")).unwrap_or_default();
+    let label = |c: &Contact| {
+        c.device_label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" ({l})")).unwrap_or_default()
+    };
     let knocking: Vec<_> = all.iter().filter(|c| c.state == ContactState::PendingIn).collect();
     let waiting: Vec<_> = all.iter().filter(|c| c.state == ContactState::PendingOut).collect();
     let linked: Vec<_> = all.iter().filter(|c| c.state == ContactState::Accepted).collect();
@@ -264,7 +272,13 @@ async fn contacts(client: &Client) -> Result<()> {
     if !knocking.is_empty() {
         println!("{}", text::KNOCKING_TITLE);
         for c in knocking {
-            println!("  {}{}  {}  answer with: klopf accept {}", c.display_name(), label(c), short(&c.device_id), short(&c.device_id));
+            println!(
+                "  {}{}  {}  answer with: klopf accept {}",
+                c.display_name(),
+                label(c),
+                short(&c.device_id),
+                short(&c.device_id)
+            );
         }
     }
     if !waiting.is_empty() {
@@ -286,8 +300,7 @@ async fn contacts(client: &Client) -> Result<()> {
 async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "klopf=info,iroh=warn".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "klopf=info,iroh=warn".into()),
         )
         .with_writer(std::io::stderr)
         .init();
@@ -297,7 +310,8 @@ async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
         http_port: port,
         network: Network::Public,
         running_dir: klopf::daemon::running::default_dir().ok(),
-    }).await?;
+    })
+    .await?;
     println!("Klopf is running.");
     println!("Open the web UI: http://klopf.localhost:{}/", daemon.http_port());
     println!("Press Ctrl-C to stop.");

@@ -58,13 +58,23 @@ pub fn copy_block(label: &str, value: &str) -> String {
 }
 
 /// A switch: a checkbox that saves at once with the script, and a Save button without it.
-pub fn switch(action: &str, token: &str, hidden: &[(&str, &str)], label: &str, on: bool, disabled: bool, saved: bool) -> String {
-    let fields: String = hidden
-        .iter()
-        .map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v)))
-        .collect();
+pub fn switch(
+    action: &str,
+    token: &str,
+    hidden: &[(&str, &str)],
+    label: &str,
+    on: bool,
+    disabled: bool,
+    saved: bool,
+) -> String {
+    let fields: String =
+        hidden.iter().map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v))).collect();
     let dis = if disabled { " disabled" } else { "" };
-    let saved = if saved { format!(r#" <span class="feedback ok" role="status">{}</span>"#, esc(text::SAVED)) } else { String::new() };
+    let saved = if saved {
+        format!(r#" <span class="feedback ok" role="status">{}</span>"#, esc(text::SAVED))
+    } else {
+        String::new()
+    };
     form(
         action,
         token,
@@ -131,10 +141,8 @@ pub fn form(action: &str, token: &str, inner: &str) -> String {
 
 /// A one-button form.
 pub fn button_form(action: &str, token: &str, label: &str, class: &str, hidden: &[(&str, &str)]) -> String {
-    let fields: String = hidden
-        .iter()
-        .map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v)))
-        .collect();
+    let fields: String =
+        hidden.iter().map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v))).collect();
     form(action, token, &format!(r#"{fields}<button class="{}">{}</button>"#, esc(class), esc(label)))
 }
 
@@ -218,7 +226,8 @@ fn top_bar(status: &Status, nav: Nav) -> String {
         (Some(n), _) => format!(r#"<span class="me-name">{}</span>"#, esc(n)),
         _ => String::new(),
     };
-    let (dot_class, dot_text) = if status.online { ("dot online", text::ONLINE) } else { ("dot offline", text::OFFLINE) };
+    let (dot_class, dot_text) =
+        if status.online { ("dot online", text::ONLINE) } else { ("dot offline", text::OFFLINE) };
     let link = |target: Nav, href: &str, label: &str, badge: Option<(u64, &str, &str)>| {
         let current = if nav == target { r#" aria-current="page""# } else { "" };
         let badge = badge
@@ -265,13 +274,19 @@ mod tests {
 
     #[test]
     fn escapes_everything_dangerous() {
-        assert_eq!(esc(r#"<script>alert("x")</script> & 'y'"#), "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;");
+        assert_eq!(
+            esc(r#"<script>alert("x")</script> & 'y'"#),
+            "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"
+        );
     }
 
     #[test]
     fn abbreviates_links_and_lines() {
         let id = "3f9a2c1e".repeat(8);
-        assert_eq!(abbreviate(&format!("http://klopf.localhost:7557/i#{id}.abcdefghijklmnopqrstuvk7qm")), "http://klopf.localhost:7557/i#3f9a...k7qm");
+        assert_eq!(
+            abbreviate(&format!("http://klopf.localhost:7557/i#{id}.abcdefghijklmnopqrstuvk7qm")),
+            "http://klopf.localhost:7557/i#3f9a...k7qm"
+        );
         assert_eq!(abbreviate(&format!("klopf:{id}")), "klopf:3f9a...2c1e");
         assert_eq!(abbreviate("short"), "short");
     }

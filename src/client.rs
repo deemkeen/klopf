@@ -71,9 +71,11 @@ impl Client {
     }
 
     async fn send<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T, ClientError> {
-        let resp = req.bearer_auth(&self.token).send().await.map_err(|e| {
-            if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) }
-        })?;
+        let resp = req
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) })?;
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
@@ -133,8 +135,7 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<OutgoingView, ClientError> {
-        self.post("/messages", &serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to }))
-            .await
+        self.post("/messages", &serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to })).await
     }
 
     pub async fn message(&self, id: &str) -> Result<OutgoingView, ClientError> {

@@ -63,8 +63,7 @@ pub struct Message {
     pub error: Option<String>,
 }
 
-const COLUMNS: &str =
-    "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error";
+const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error";
 
 fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -181,7 +180,10 @@ impl Store {
     }
 
     pub fn message(&self, seq: i64) -> Result<Option<Message>> {
-        Ok(self.conn().query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row)
+            .optional()?)
     }
 
     /// Queued messages whose next try is due, oldest first.
@@ -258,7 +260,11 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let known: Option<String> = tx
-            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .query_row(
+                "SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2",
+                params![contact, id],
+                |r| r.get(0),
+            )
             .optional()?;
         if known.is_some() {
             return Ok(Stored::Known);
@@ -282,7 +288,11 @@ impl Store {
     pub fn seen_outcome(&self, contact: &str, id: &str) -> Result<Option<String>> {
         Ok(self
             .conn()
-            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .query_row(
+                "SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2",
+                params![contact, id],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 
@@ -375,9 +385,12 @@ impl Store {
     pub fn conversation(&self, m: &Message, limit: usize) -> Result<Vec<Message>> {
         let half = (limit / 2) as i64;
         let conn = self.conn();
-        let thread: i64 = conn.query_row("SELECT COALESCE(thread, seq) FROM messages WHERE seq = ?1", [m.seq], |r| r.get(0))?;
+        let thread: i64 =
+            conn.query_row("SELECT COALESCE(thread, seq) FROM messages WHERE seq = ?1", [m.seq], |r| r.get(0))?;
         let mut before = conn
-            .prepare(&format!("SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"))?
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"
+            ))?
             .query_map(params![thread, m.seq, limit as i64], from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let after = conn

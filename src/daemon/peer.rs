@@ -29,10 +29,7 @@ pub struct PeerConn {
 impl PeerConn {
     /// Connects to `remote` by device ID alone and exchanges `hello`.
     pub async fn open(endpoint: &Endpoint, remote: EndpointId) -> Result<Self, PeerError> {
-        let conn = endpoint
-            .connect(remote, ALPN)
-            .await
-            .map_err(|e| PeerError::Unreachable(e.to_string()))?;
+        let conn = endpoint.connect(remote, ALPN).await.map_err(|e| PeerError::Unreachable(e.to_string()))?;
         match exchange_on(&conn, &Msg::Hello(Hello::request())).await? {
             Msg::Hello(hello) if hello.common_version().is_some() => Ok(PeerConn { conn, hello }),
             Msg::Hello(_) => {

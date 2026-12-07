@@ -43,7 +43,8 @@ pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
 pub const ADDRESS_KNOCK: &str = "Anyone with this address can knock.";
 pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
 pub const INVITE_ONLY: &str = "Only accept invites";
-pub const INVITE_LEAD: &str = "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
+pub const INVITE_LEAD: &str =
+    "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
 pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";

@@ -91,7 +91,9 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
         Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
         // Answers are never requests.
-        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_)) => Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None)),
+        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_)) => {
+            Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None))
+        }
         Err(e) => Msg::Error(e),
     };
     respond(send, recv, &reply).await;

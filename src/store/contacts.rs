@@ -273,20 +273,17 @@ impl Store {
     /// Our own knocks whose next try is due.
     pub fn due_knocks(&self, now: &str) -> Result<Vec<Contact>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM contacts WHERE state = 'pending_out' AND next_knock_at <= ?1"
-        ))?;
+        let mut stmt = conn
+            .prepare(&format!("SELECT {COLUMNS} FROM contacts WHERE state = 'pending_out' AND next_knock_at <= ?1"))?;
         let rows = stmt.query_map([now], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 
     /// When the next of our own knocks is due.
     pub fn next_knock_due(&self) -> Result<Option<String>> {
-        Ok(self.conn().query_row(
-            "SELECT min(next_knock_at) FROM contacts WHERE state = 'pending_out'",
-            [],
-            |r| r.get(0),
-        )?)
+        Ok(self
+            .conn()
+            .query_row("SELECT min(next_knock_at) FROM contacts WHERE state = 'pending_out'", [], |r| r.get(0))?)
     }
 
     pub fn reschedule_knock(&self, device_id: &str, next_at: &str, tries: u32, drop_invite: bool) -> Result<()> {

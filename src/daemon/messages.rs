@@ -100,7 +100,8 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Msg 
     // 1. The frame parsed; now every field must make sense.
     let deadline = normalize_time(&req.deadline);
     let reply_ok = req.args.reply_to.as_deref().is_none_or(valid_id);
-    let (Some(deadline), true, true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from), reply_ok) else {
+    let (Some(deadline), true, true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from), reply_ok)
+    else {
         return err(ErrorCode::BadRequest);
     };
     // 2. A known request gets its stored outcome and nothing else happens. It was handled

@@ -11,9 +11,9 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
-pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
 pub use invites::invite_key;
+pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -164,10 +164,7 @@ impl Store {
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn()
-            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?)
+        Ok(self.conn().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
