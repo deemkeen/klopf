@@ -53,7 +53,8 @@
     const f = e.target;
     if (!(f instanceof HTMLFormElement) || f.method.toLowerCase() !== 'post') return;
     e.preventDefault();
-    const body = new URLSearchParams(new FormData(f));
+    // The button that was pressed sends its name and value, as without the script.
+    const body = new URLSearchParams(new FormData(f, e.submitter));
     f.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
       const r = await fetch(f.action, { method: 'POST', body });
@@ -182,7 +183,9 @@
     knocks = s.pendingKnocks;
     sessionStorage.setItem('klopf-knocks', String(knocks));
     setBadge('badge-activity', s.unread);
-    const n = s.pendingKnocks + s.unread;
+    const waiting = (s.approvals || 0) + (s.held || 0) + (s.asks || 0) + (s.endingGrants || 0);
+    setBadge('badge-home', waiting);
+    const n = s.pendingKnocks + s.unread + waiting;
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
     if (rev !== null && s.rev !== rev && !(await refresh())) return;
     rev = s.rev;

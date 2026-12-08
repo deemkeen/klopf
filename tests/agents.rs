@@ -176,7 +176,8 @@ async fn unreachable_contact() {
 async fn api_manages_agents() {
     let (ben, anna, lookup) = linked("Ben", "Anna").await;
 
-    let (status, body) = api(&ben, Method::POST, "/agents", Some(json!({ "name": "books", "description": "Bookkeeping" }))).await;
+    let (status, body) =
+        api(&ben, Method::POST, "/agents", Some(json!({ "name": "books", "description": "Bookkeeping" }))).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["name"], "books");
     assert_eq!(body["visibleTo"], json!([]), "new agents are hidden");
@@ -189,7 +190,8 @@ async fn api_manages_agents() {
     }
 
     // Contacts by name, nickname or ID prefix; `*` for all.
-    let (status, body) = api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["Anna"] }))).await;
+    let (status, body) =
+        api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["Anna"] }))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["visibleTo"], json!([anna.id().to_string()]));
     assert_eq!(seen(&anna, &ben).await, ["books"]);
@@ -197,7 +199,8 @@ async fn api_manages_agents() {
     let (_, body) = api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["*"] }))).await;
     assert_eq!(body["visibleTo"], json!(["*"]));
 
-    let (status, body) = api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["nobody"] }))).await;
+    let (status, body) =
+        api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["nobody"] }))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], text::NO_SUCH_CONTACT);
     let (_, body) = api(&ben, Method::GET, "/agents", None).await;
@@ -212,7 +215,8 @@ async fn api_manages_agents() {
     )
     .await
     .unwrap();
-    let (status, body) = api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["Carl"] }))).await;
+    let (status, body) =
+        api(&ben, Method::PUT, "/agents/books/visibility", Some(json!({ "contacts": ["Carl"] }))).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["error"], text::ONLY_LINKED);
 
@@ -245,7 +249,8 @@ async fn agents_page_add_switch_and_delete() {
     assert!(html.contains("feedback bad"));
     assert!(html.contains(r#"value="Books!""#));
 
-    let (_, html) = post_form(&ben, "/agents/add", &[("token", &t), ("name", "books"), ("description", "Bookkeeping")]).await;
+    let (_, html) =
+        post_form(&ben, "/agents/add", &[("token", &t), ("name", "books"), ("description", "Bookkeeping")]).await;
     assert!(html.contains(&text::agent_added("books")));
     assert!(html.contains("Visible to nobody"));
     assert!(html.contains(r#""args": ["#) || html.contains("&quot;args&quot;"), "the MCP configuration");
@@ -295,7 +300,10 @@ async fn contact_page_switches_and_what_they_show() {
     let (_, html) = page(&ben, &format!("/contacts/{anna_id}")).await;
     assert!(html.contains("What Anna sees"));
     assert!(html.contains("What Anna shows you"));
-    assert!(html.contains(r#"id="what-they-show""#) && !html.contains("data-loaded"), "the script asks, the page does not wait");
+    assert!(
+        html.contains(r#"id="what-they-show""#) && !html.contains("data-loaded"),
+        "the script asks, the page does not wait"
+    );
 
     let (_, html) = post_form(
         &ben,
@@ -333,7 +341,10 @@ async fn linking_again_after_the_other_side_removed_us() {
     let anna_id = anna.id().to_string();
     // Ben removes Anna. Anna does not know.
     ben.shared().store.delete_contact(&anna_id).unwrap();
-    assert!(matches!(agents::fetch(anna.shared(), ben.id()).await, Err(FetchError::Rejected(ErrorCode::UnknownContact))));
+    assert!(matches!(
+        agents::fetch(anna.shared(), ben.id()).await,
+        Err(FetchError::Rejected(ErrorCode::UnknownContact))
+    ));
 
     // By address: Anna learns that she is knocking now, and Ben sees her knock.
     let r = klopf::daemon::linking::link(

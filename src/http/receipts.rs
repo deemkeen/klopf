@@ -1,0 +1,210 @@
+//! The API paths for approvals and receipts (SPEC-STAGE2, "Local HTTP API"): `/approvals`,
+//! `/approvals/{seq}/allow` and `/decline`, `/receipts` and `/receipts/{id}`.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+
+use super::{api::error, text};
+use crate::{
+    daemon::{Shared, approvals, messages::contact_handle},
+    proto::receipt::{self, Export},
+    store::{Contact, Lookup, Receipt, ReceiptDirection},
+};
+
+fn internal(e: anyhow::Error) -> Response {
+    tracing::error!("api: {e:#}");
+    error(StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL)
+}
+
+// ---------- approvals ----------
+
+/// A read that waits for the person's decision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalView {
+    pub seq: i64,
+    /// The contact, as an agent writes it.
+    pub contact: String,
+    /// The contact's agent that asks.
+    pub agent: String,
+    pub share: String,
+    pub path: String,
+    pub deadline: String,
+    pub created_at: String,
+    /// The sentence the web UI shows.
+    pub text: String,
+}
+
+pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
+    Ok(approvals::waiting(shared)?
+        .into_iter()
+        .map(|w| ApprovalView {
+            text: w.sentence(),
+            seq: w.approval.seq,
+            contact: w.handle,
+            agent: w.approval.peer_agent,
+            share: w.label,
+            path: w.approval.path,
+            deadline: w.approval.deadline,
+            created_at: w.approval.created_at,
+        })
+        .collect())
+}
+
+/// `GET /approvals`: the waiting approvals, oldest first.
+pub async fn list_approvals(State(shared): State<Arc<Shared>>) -> Response {
+    match approval_views(&shared) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Decision {
+    pub seq: i64,
+    pub state: String,
+}
+
+async fn decide(shared: &Shared, seq: i64, allow: bool) -> Response {
+    match approvals::decide(shared, seq, allow) {
+        Ok(true) => {
+            let state = if allow { "allowed" } else { "declined" };
+            Json(Decision { seq, state: state.into() }).into_response()
+        }
+        Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+        Err(e) => internal(e),
+    }
+}
+
+/// `POST /approvals/{seq}/allow`: Allow once.
+pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
+    decide(&shared, seq, true).await
+}
+
+/// `POST /approvals/{seq}/decline`.
+pub async fn decline(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
+    decide(&shared, seq, false).await
+}
+
+// ---------- receipts ----------
+
+/// One receipt, as listed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptView {
+    pub id: String,
+    /// `issued` or `received`.
+    pub direction: String,
+    /// The contact, as an agent writes it.
+    pub contact: String,
+    /// The agent that read, and the agent that served.
+    pub from: String,
+    pub to: String,
+    pub share: String,
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    /// The person allowed this read by hand.
+    pub approved: bool,
+    /// Issued: the acknowledgement is here. Received: ours arrived at the other side.
+    pub confirmed: bool,
+    pub at: String,
+}
+
+pub fn receipt_view(contacts: &[Contact], r: &Receipt) -> Option<ReceiptView> {
+    let checked = receipt::check(&Export::new(&r.signed, r.ack.as_deref())).ok()?;
+    let b = checked.body;
+    Some(ReceiptView {
+        id: r.id.clone(),
+        direction: r.direction.as_str().into(),
+        contact: contact_handle(contacts, &r.contact),
+        from: b.from,
+        to: b.to,
+        share: b.label,
+        path: b.path,
+        size: b.size,
+        sha256: b.sha256,
+        approved: b.approved,
+        confirmed: match r.direction {
+            ReceiptDirection::Issued => r.ack.is_some(),
+            ReceiptDirection::Received => r.acked_at.is_some(),
+        },
+        at: b.at,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReceiptsQuery {
+    pub contact: Option<String>,
+    pub direction: Option<String>,
+}
+
+/// `GET /receipts?contact=<id>&direction=issued`: newest first. Without `direction`, both.
+pub async fn list_receipts(State(shared): State<Arc<Shared>>, Query(q): Query<ReceiptsQuery>) -> Response {
+    let contact = match q.contact.as_deref().filter(|c| !c.is_empty()) {
+        Some(reference) => match shared.store.find_contact(reference) {
+            Ok(Lookup::Found(c)) => Some(c.device_id),
+            Ok(Lookup::NotFound) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT),
+            Ok(Lookup::Ambiguous) => return error(StatusCode::CONFLICT, text::AMBIGUOUS_CONTACT),
+            Err(e) => return internal(e),
+        },
+        None => None,
+    };
+    let directions = match q.direction.as_deref() {
+        None | Some("") => vec![ReceiptDirection::Issued, ReceiptDirection::Received],
+        Some("issued") => vec![ReceiptDirection::Issued],
+        Some("received") => vec![ReceiptDirection::Received],
+        Some(_) => return error(StatusCode::BAD_REQUEST, text::BAD_RECEIPT_DIRECTION),
+    };
+    let list = (|| -> anyhow::Result<Vec<ReceiptView>> {
+        let contacts = shared.store.contacts()?;
+        let mut all = vec![];
+        for d in directions {
+            all.extend(shared.store.receipts(d, contact.as_deref(), 500)?);
+        }
+        all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(all.iter().filter_map(|r| receipt_view(&contacts, r)).collect())
+    })();
+    match list {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// Finds one receipt by its ID or by the start of it, at least 8 characters.
+pub enum Found {
+    One(Box<Receipt>),
+    None,
+    Several,
+}
+
+pub fn find_receipt(shared: &Shared, id: &str) -> anyhow::Result<Found> {
+    if id.len() < 8 {
+        return Ok(Found::None);
+    }
+    let mut hits = shared.store.receipts_by_prefix(id, 3)?;
+    // A receipt we served to ourselves is the same receipt twice; one is enough.
+    hits.dedup_by(|a, b| a.id == b.id);
+    Ok(match hits.len() {
+        0 => Found::None,
+        1 => Found::One(Box::new(hits.remove(0))),
+        _ => Found::Several,
+    })
+}
+
+/// `GET /receipts/{id}`: `body`, `sig` and `ack`, the form that `klopf receipt verify` checks.
+pub async fn get_receipt(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    match find_receipt(&shared, &id) {
+        Ok(Found::One(r)) => Json(Export::new(&r.signed, r.ack.as_deref())).into_response(),
+        Ok(Found::None) => error(StatusCode::NOT_FOUND, text::RECEIPT_GONE),
+        Ok(Found::Several) => error(StatusCode::CONFLICT, text::RECEIPT_AMBIGUOUS),
+        Err(e) => internal(e),
+    }
+}

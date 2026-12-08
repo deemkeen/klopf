@@ -8,7 +8,7 @@ use crate::{
     daemon::files,
     http::api::{self, InboxItem, LinkAnswer, OutgoingView},
     proto::msg::AgentInfo,
-    store::{Agent, Contact},
+    store::{Agent, Contact, Grant, GrantDirection},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +41,8 @@ pub struct InviteView {
     pub url: String,
     pub text: String,
     pub expires_at: String,
+    #[serde(default)]
+    pub pin: Option<String>,
 }
 
 pub struct Client {
@@ -70,10 +72,22 @@ impl Client {
         self.send(req).await
     }
 
+    pub async fn patch<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
+        let req = self.http.patch(format!("{}{path}", self.base)).json(body);
+        self.send(req).await
+    }
+
+    pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let req = self.http.delete(format!("{}{path}", self.base));
+        self.send(req).await
+    }
+
     async fn send<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T, ClientError> {
-        let resp = req.bearer_auth(&self.token).send().await.map_err(|e| {
-            if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) }
-        })?;
+        let resp = req
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|e| if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) })?;
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
@@ -90,6 +104,48 @@ impl Client {
 
     pub async fn invite(&self) -> Result<InviteView, ClientError> {
         self.post("/invites", &serde_json::json!({})).await
+    }
+
+    /// An invite that needs a PIN: the answer carries `pin`.
+    pub async fn invite_with_pin(&self) -> Result<InviteView, ClientError> {
+        self.post("/invites", &serde_json::json!({ "pin": true })).await
+    }
+
+    /// A PIN for a linked contact, valid for 10 minutes.
+    pub async fn contact_pin(&self, contact: &str) -> Result<crate::http::asks::PinAnswer, ClientError> {
+        self.post(&format!("/contacts/{}/pin", percent_encode(contact)), &serde_json::json!({})).await
+    }
+
+    /// Checks a PIN the contact told the person.
+    pub async fn verify(&self, contact: &str, pin: &str) -> Result<crate::http::asks::VerifyAnswer, ClientError> {
+        self.post(&format!("/contacts/{}/verify", percent_encode(contact)), &serde_json::json!({ "pin": pin })).await
+    }
+
+    /// Asks a contact's agent for a folder.
+    pub async fn ask_share(
+        &self,
+        from: &str,
+        to: &str,
+        note: &str,
+    ) -> Result<crate::http::asks::AskAnswer, ClientError> {
+        self.post("/asks", &serde_json::json!({ "from": from, "to": to, "note": note })).await
+    }
+
+    /// Held messages and asks, oldest first.
+    pub async fn held(&self) -> Result<Vec<crate::http::asks::HeldItem>, ClientError> {
+        self.get("/held").await
+    }
+
+    /// Send or Discard for a held item.
+    pub async fn decide_held(
+        &self,
+        kind: &str,
+        seq: i64,
+        send: bool,
+    ) -> Result<crate::http::asks::HeldDecision, ClientError> {
+        let path = if kind == "ask" { "asks" } else { "messages" };
+        let what = if send { "send" } else { "discard" };
+        self.post(&format!("/{path}/{seq}/{what}"), &serde_json::json!({})).await
     }
 
     pub async fn link(&self, target: &str) -> Result<LinkAnswer, ClientError> {
@@ -133,8 +189,76 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<OutgoingView, ClientError> {
-        self.post("/messages", &serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to }))
-            .await
+        self.send_message_with_ref(from, to, text, reply_to, None).await
+    }
+
+    /// A message that points to a file `(share, path)` in a folder `from` shares with the receiver.
+    pub async fn send_message_with_ref(
+        &self,
+        from: &str,
+        to: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+    ) -> Result<OutgoingView, ClientError> {
+        let mut body = serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to });
+        if let Some((share, path)) = file_ref {
+            body["ref"] = serde_json::json!({ "share": share, "path": path });
+        }
+        self.post("/messages", &body).await
+    }
+
+    /// The folders others share with an agent, and the ones it shares.
+    pub async fn shares(&self, agent: &str) -> Result<crate::http::files::Shares, ClientError> {
+        self.get(&format!("/shares?agent={}", percent_encode(agent))).await
+    }
+
+    /// One page of a folder a contact shares.
+    pub async fn list(
+        &self,
+        body: &crate::http::files::ListBody,
+    ) -> Result<crate::http::files::ListAnswer, ClientError> {
+        self.post("/list", body).await
+    }
+
+    /// Starts a fetch. The answer comes once it is final, or after 30 seconds.
+    pub async fn fetch(
+        &self,
+        body: &crate::http::files::FetchBody,
+    ) -> Result<crate::http::files::FetchView, ClientError> {
+        self.post("/fetches", body).await
+    }
+
+    /// The approvals that wait, oldest first.
+    pub async fn approvals(&self) -> Result<Vec<crate::http::receipts::ApprovalView>, ClientError> {
+        self.get("/approvals").await
+    }
+
+    /// Allow once, or decline.
+    pub async fn decide_approval(&self, seq: i64, allow: bool) -> Result<crate::http::receipts::Decision, ClientError> {
+        let what = if allow { "allow" } else { "decline" };
+        self.post(&format!("/approvals/{seq}/{what}"), &serde_json::json!({})).await
+    }
+
+    /// Receipts, of one contact or of all, newest first.
+    pub async fn receipts(
+        &self,
+        contact: Option<&str>,
+    ) -> Result<Vec<crate::http::receipts::ReceiptView>, ClientError> {
+        match contact {
+            Some(c) => self.get(&format!("/receipts?contact={}", percent_encode(c))).await,
+            None => self.get("/receipts").await,
+        }
+    }
+
+    /// One receipt as `{ body, sig, ack }`, by its ID or the start of it.
+    pub async fn receipt(&self, id: &str) -> Result<crate::proto::receipt::Export, ClientError> {
+        self.get(&format!("/receipts/{}", percent_encode(id))).await
+    }
+
+    /// An outgoing message or a fetch, by its `id`.
+    pub async fn request(&self, id: &str) -> Result<crate::http::files::RequestView, ClientError> {
+        self.get(&format!("/requests/{}", percent_encode(id))).await
     }
 
     pub async fn message(&self, id: &str) -> Result<OutgoingView, ClientError> {
@@ -150,6 +274,24 @@ impl Client {
     pub async fn set_visibility(&self, agent: &str, contacts: &[String]) -> Result<Agent, ClientError> {
         self.put(&format!("/agents/{}/visibility", percent_encode(agent)), &serde_json::json!({ "contacts": contacts }))
             .await
+    }
+
+    /// Grants given or received, for one contact or all.
+    pub async fn grants(&self, direction: GrantDirection, contact: Option<&str>) -> Result<Vec<Grant>, ClientError> {
+        let contact = contact.map(|c| format!("&contact={}", percent_encode(c))).unwrap_or_default();
+        self.get(&format!("/grants?direction={}{contact}", direction.as_str())).await
+    }
+
+    pub async fn create_grant(&self, body: &api::CreateGrantBody) -> Result<api::CreatedGrant, ClientError> {
+        self.post("/grants", body).await
+    }
+
+    pub async fn change_grant(&self, id: &str, body: &api::ChangeGrantBody) -> Result<Grant, ClientError> {
+        self.patch(&format!("/grants/{}", percent_encode(id)), body).await
+    }
+
+    pub async fn end_grant(&self, id: &str) -> Result<Grant, ClientError> {
+        self.delete(&format!("/grants/{}", percent_encode(id))).await
     }
 
     /// `accept`, `decline` or `block`.

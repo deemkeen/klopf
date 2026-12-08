@@ -82,6 +82,14 @@ pub struct Contact {
     pub next_knock_at: Option<String>,
     #[serde(skip)]
     pub knock_tries: u32,
+    /// When a PIN check with this contact succeeded.
+    #[serde(default)]
+    pub verified_at: Option<String>,
+    #[serde(default)]
+    pub verified: bool,
+    /// "Ask me before anything is sent to Anna".
+    #[serde(default)]
+    pub hold_outgoing: bool,
 }
 
 impl Contact {
@@ -101,7 +109,7 @@ impl Contact {
 }
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
-                       created_at, updated_at, invite, next_knock_at, knock_tries";
+                       created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -119,6 +127,9 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         invite: r.get(9)?,
         next_knock_at: r.get(10)?,
         knock_tries: r.get(11)?,
+        verified: r.get::<_, Option<String>>(12)?.is_some(),
+        verified_at: r.get(12)?,
+        hold_outgoing: r.get::<_, i64>(13)? != 0,
     })
 }
 
@@ -252,6 +263,24 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The switch "Ask me before anything is sent to Anna".
+    /// Own knocks that still carry an invite are due now. At start: whether an invite waits for
+    /// a PIN is known only from its answer, and that is kept in memory.
+    pub fn knock_with_invites_now(&self) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE contacts SET next_knock_at = ?1 WHERE state = 'pending_out' AND invite IS NOT NULL",
+            [crate::proto::msg::now()],
+        )?)
+    }
+
+    pub fn set_hold_outgoing(&self, device_id: &str, on: bool) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET hold_outgoing = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, on as i64, now()],
+        )?;
+        Ok(n == 1)
+    }
+
     pub fn set_nickname(&self, device_id: &str, nickname: Option<&str>) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET nickname = ?2, updated_at = ?3 WHERE device_id = ?1",
@@ -260,11 +289,50 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The groups of files accepted from a contact, as stored: `documents`, `images`, `code`.
+    /// Unknown words are left out.
+    pub fn contact_types(&self, device_id: &str) -> Result<Vec<String>> {
+        let raw: Option<String> = self
+            .conn()
+            .query_row("SELECT types FROM contacts WHERE device_id = ?1", [device_id], |r| r.get(0))
+            .optional()?;
+        Ok(raw.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    pub fn set_contact_types(&self, device_id: &str, types: &[&str]) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET types = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, serde_json::to_string(types)?, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The name of the contact's folder in the inbox, fixed at the first fetch.
+    pub fn inbox_name(&self, device_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT inbox_name FROM contacts WHERE device_id = ?1", [device_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Fixes the name of the contact's inbox folder unless it has one. Returns the one that holds.
+    pub fn fix_inbox_name(&self, device_id: &str, name: &str) -> Result<Option<String>> {
+        self.conn().execute(
+            "UPDATE contacts SET inbox_name = ?2 WHERE device_id = ?1 AND inbox_name IS NULL",
+            params![device_id, name],
+        )?;
+        self.inbox_name(device_id)
+    }
+
     /// Deletes a contact and what it could see, so a new link starts with everything hidden.
     pub fn delete_contact(&self, device_id: &str) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM visibility WHERE contact = ?1", [device_id])?;
+        // Shared folders in both directions go with the contact: linking again starts over.
+        tx.execute("DELETE FROM grants WHERE contact = ?1", [device_id])?;
+        tx.execute("DELETE FROM pins WHERE device_id = ?1", [device_id])?;
         let n = tx.execute("DELETE FROM contacts WHERE device_id = ?1", [device_id])?;
         tx.commit()?;
         Ok(n == 1)
@@ -273,20 +341,17 @@ impl Store {
     /// Our own knocks whose next try is due.
     pub fn due_knocks(&self, now: &str) -> Result<Vec<Contact>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM contacts WHERE state = 'pending_out' AND next_knock_at <= ?1"
-        ))?;
+        let mut stmt = conn
+            .prepare(&format!("SELECT {COLUMNS} FROM contacts WHERE state = 'pending_out' AND next_knock_at <= ?1"))?;
         let rows = stmt.query_map([now], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 
     /// When the next of our own knocks is due.
     pub fn next_knock_due(&self) -> Result<Option<String>> {
-        Ok(self.conn().query_row(
-            "SELECT min(next_knock_at) FROM contacts WHERE state = 'pending_out'",
-            [],
-            |r| r.get(0),
-        )?)
+        Ok(self
+            .conn()
+            .query_row("SELECT min(next_knock_at) FROM contacts WHERE state = 'pending_out'", [], |r| r.get(0))?)
     }
 
     pub fn reschedule_knock(&self, device_id: &str, next_at: &str, tries: u32, drop_invite: bool) -> Result<()> {

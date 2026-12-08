@@ -58,7 +58,8 @@ fn request(id: &str, from: &str, to: &str, text: &str) -> Request {
         from: from.into(),
         to: to.into(),
         action: MESSAGE_SEND.into(),
-        args: RequestArgs { text: text.into(), reply_to: None },
+        grant: None,
+        args: RequestArgs { text: text.into(), reply_to: None, file_ref: None }.into(),
         deadline: klopf::daemon::linking::after(Duration::from_secs(3600)),
     }
 }
@@ -239,9 +240,12 @@ async fn the_answer_is_lost_and_the_retry_is_stored_once() {
     // Anna sends the request and drops the connection before the result can arrive.
     let conn = conn_as(&anna, &ben).await;
     let (mut send_stream, _recv) = conn.open_bi().await.unwrap();
-    klopf::proto::frame::write_frame(&mut send_stream, &encode(&Msg::Request(request(&id, "tax", "books", "lost answer"))))
-        .await
-        .unwrap();
+    klopf::proto::frame::write_frame(
+        &mut send_stream,
+        &encode(&Msg::Request(request(&id, "tax", "books", "lost answer"))),
+    )
+    .await
+    .unwrap();
     send_stream.finish().unwrap();
     assert!(eventually(10, || inbox_count(&ben, "books") == 1).await, "Ben stored it");
     conn.close(0u32.into(), b"gone");
@@ -249,7 +253,15 @@ async fn the_answer_is_lost_and_the_retry_is_stored_once() {
     // Anna's outbox never saw a result, so it sends the same frame again.
     anna.shared()
         .store
-        .queue_message(&id, &ben.id().to_string(), "tax", "books", "lost answer", None, &klopf::daemon::linking::after(Duration::from_secs(3600)))
+        .queue_message(
+            &id,
+            &ben.id().to_string(),
+            "tax",
+            "books",
+            "lost answer",
+            None,
+            &klopf::daemon::linking::after(Duration::from_secs(3600)),
+        )
         .unwrap();
     anna.shared().wake_outbox();
     assert!(eventually(10, || state(&anna, &id) == "done").await);
@@ -271,7 +283,12 @@ async fn a_message_past_its_deadline_ends_as_expired() {
 #[tokio::test]
 async fn the_61st_request_in_a_minute_gets_busy() {
     let (ben, anna, _l) = setup().await;
-    let conn = conn_as(&anna, &ben).await;
+    // Since Stage 2 a new connection from a device with the feature `grants` makes both sides
+    // pull with `grants.list`, which counts toward the same limit. Connect as a Stage 1 device,
+    // so only the requests below count.
+    let conn = anna.shared().endpoint.connect(ben.id(), ALPN).await.unwrap();
+    let stage_1 = Hello { features: vec![], ..Hello::request() };
+    assert!(matches!(raw_exchange(&conn, &framed(&encode(&Msg::Hello(stage_1)))).await, Some(Msg::Hello(_))));
     for i in 0..60 {
         let answer = ask(&conn, &request(&format!("r{i}"), "tax", "books", "x")).await;
         assert!(matches!(answer, Msg::Result(_)), "request {i}: {answer:?}");
@@ -431,12 +448,15 @@ async fn a_message_and_its_reply_show_as_one_conversation_on_both_sides() {
     // A replyTo from another of Ben's agents names Anna's message, and links nothing.
     let conn = conn_as(&ben, &anna).await;
     let mut stray = request(&new_id(), "legal", "tax", "Me too.");
-    stray.args.reply_to = Some(m.id.clone());
+    stray.args["replyTo"] = m.id.clone().into();
     assert!(matches!(ask(&conn, &stray).await, Msg::Result(_)));
 
     let anna_seq = |id: &str| {
         let s = &anna.shared().store;
-        s.outgoing(id).unwrap().map(|m| m.seq).unwrap_or_else(|| s.inbox("tax", 0, 50).unwrap().into_iter().find(|x| x.id == id).unwrap().seq)
+        s.outgoing(id)
+            .unwrap()
+            .map(|m| m.seq)
+            .unwrap_or_else(|| s.inbox("tax", 0, 50).unwrap().into_iter().find(|x| x.id == id).unwrap().seq)
     };
     let (asked, answered, strayed) = (anna_seq(&m.id), anna_seq(&reply.id), anna_seq(&stray.id));
 

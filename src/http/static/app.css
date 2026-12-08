@@ -322,7 +322,7 @@ button:active, .button:active { transform: translateY(1px); }
 button.secondary, .button.secondary { background: transparent; color: var(--ink); border-color: var(--line); font-weight: 500; }
 button.secondary:hover, .button.secondary:hover { background: var(--sunk); filter: none; }
 button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
-button.small { padding: 3px 12px; font-size: 14px; font-weight: 500; }
+button.small, .button.small { padding: 3px 12px; font-size: 14px; font-weight: 500; }
 button:disabled { opacity: 0.55; cursor: default; filter: none; transform: none; }
 .setup button { margin-top: 20px; }
 
@@ -600,3 +600,69 @@ select {
 
 .filters label:not(:first-child) { margin-left: 8px; }
 .fields a { color: var(--door-text); }
+
+/* ---------- shared folders ---------- */
+
+/* The first button of the share form takes Enter in a text field: it only updates the page. */
+.default-submit { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+.share fieldset { margin: 18px 0 0; padding: 0; border: none; }
+.share legend { margin: 0 0 6px; padding: 0; font-weight: 600; font-size: 15px; }
+.share .rows { margin-bottom: 6px; }
+.share .rows code { word-break: break-all; }
+.radios { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 4px 0; }
+label.radio { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; cursor: pointer; }
+label.radio input { accent-color: var(--door); width: 17px; height: 17px; margin: 0; }
+input[type="date"] {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--sunk);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+.pair { display: flex; flex-wrap: wrap; gap: 0 22px; }
+.pair select { min-width: 12em; }
+.field { margin: 14px 0 0; }
+.field-label { display: inline-block; min-width: 5em; font-weight: 600; font-size: 15px; }
+.field code, .path { word-break: break-all; }
+.hint.warn { color: var(--ink); font-weight: 600; }
+.summary { margin: 22px 0 14px; padding: 12px 14px; border-left: 3px solid var(--door); background: var(--sunk); border-radius: 0 var(--radius-s) var(--radius-s) 0; }
+
+.picker { margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--sunk); }
+.picker-path { margin: 0 0 10px; }
+.picker-path code { word-break: break-all; font-weight: 600; }
+.picker-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 18em; overflow-y: auto; }
+.picker-list li { border-top: 1px solid var(--line); }
+.picker-list li:first-child { border-top: none; }
+button.linklike {
+  display: block;
+  width: 100%;
+  padding: 7px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--door-text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+button.linklike:hover { background: var(--panel); filter: none; text-decoration: underline; text-underline-offset: 3px; }
+button.linklike.file { color: var(--ink); }
+.share-row.ended strong { color: var(--muted); }
+.shares { margin: 4px 0 0; }
+
+/* M12: held text and notes, the PIN, the check mark of a verified contact. */
+.held-text {
+  margin: 0.4rem 0 0;
+  padding: 0.4rem 0.7rem;
+  border-left: 3px solid var(--line, #ccc);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+}
+.pin strong, p.pin { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.check-mark { color: var(--ok, #2a7a3a); font-weight: 600; }

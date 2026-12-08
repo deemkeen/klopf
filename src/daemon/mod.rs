@@ -1,27 +1,37 @@
 //! The daemon: the only process that touches the device key, the store and the network.
 
+pub mod acks;
 pub mod agents;
+pub mod approvals;
+pub mod asks;
+pub mod documents;
+pub mod fetches;
 pub mod files;
+pub mod grants;
+pub mod inbox;
 pub mod linking;
 pub mod messages;
 pub mod peer;
+pub mod pin;
 mod responder;
 pub mod running;
+pub mod scanner;
+pub mod serve;
 pub mod settings;
+pub mod typecheck;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
 use anyhow::{Context, Result};
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, Watcher,
-    address_lookup::memory::MemoryLookup,
-    endpoint::presets,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, Watcher, address_lookup::memory::MemoryLookup, endpoint::presets,
     protocol::Router,
 };
 
@@ -67,6 +77,34 @@ pub struct Shared {
     /// The `seq` of the newest incoming message, for inbox calls that wait.
     pub inbox_seq: tokio::sync::watch::Sender<i64>,
     rate: messages::RateLimiter,
+    /// The features each device listed in its last `hello`, in either direction.
+    peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
+    /// The time of the last `grants.list` per contact.
+    pulls: grants::Pulls,
+    /// The reads running per contact.
+    reads: documents::ReadSlots,
+    /// The scanner from `config.json`, read at the start.
+    pub scanner: Option<scanner::Scanner>,
+    fetch_wakeup: tokio::sync::Notify,
+    /// Grows with every change to a fetch's state.
+    fetch_changed: tokio::sync::watch::Sender<u64>,
+    fetching: fetches::Running,
+    /// One fetch per contact at a time, so that each sees the quota the others took.
+    fetch_locks: linking::KnockLocks,
+    ack_wakeup: tokio::sync::Notify,
+    ask_wakeup: tokio::sync::Notify,
+    /// The tries of acknowledgements sent again.
+    acks: acks::Pending,
+    /// For tests only: the fetching side leaves out the acknowledgement on the stream of a
+    /// read, as if the stream broke there, so that it goes out as its own exchange.
+    #[doc(hidden)]
+    pub skip_ack_on_stream: AtomicBool,
+    /// What contacts listed, for the hold switch.
+    pub(crate) listings: documents::Listings,
+    /// PIN checks: B's runs, A's tries.
+    pub pins: pin::PinState,
+    /// This value itself, so that a new connection can start a pull in the background.
+    me: Weak<Shared>,
 }
 
 impl Shared {
@@ -120,11 +158,64 @@ impl Shared {
         if self.store.retry_now(Some(device_id)).unwrap_or(0) > 0 {
             self.outbox_wakeup.notify_one();
         }
+        if self.store.retry_asks_now(device_id).unwrap_or(0) > 0 {
+            self.ask_wakeup.notify_one();
+        }
+    }
+
+    /// Opens a connection to another device, exchanges `hello` and notes its features.
+    pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
+        let peer = PeerConn::open(&self.endpoint, remote).await?;
+        self.note_features(remote, &peer.remote_hello().known_features());
+        self.pull_grants_soon(remote);
+        Ok(peer)
+    }
+
+    /// Notes the features a device listed in its `hello`. The last `hello` counts, so a device
+    /// that went back to an older build loses them.
+    pub(crate) fn note_features(&self, remote: EndpointId, features: &[&'static str]) {
+        let mut map = self.peer_features.lock().unwrap_or_else(|e| e.into_inner());
+        let before = map.insert(remote, features.to_vec());
+        if before.as_deref() != Some(features) {
+            tracing::info!(peer = %remote.fmt_short(), features = %features.join(","), "peer features");
+        }
+    }
+
+    /// The features a device listed in its last `hello`, or `None` if it has not sent one
+    /// since this daemon started.
+    pub fn peer_features(&self, remote: EndpointId) -> Option<Vec<&'static str>> {
+        self.peer_features.lock().unwrap_or_else(|e| e.into_inner()).get(&remote).cloned()
+    }
+
+    /// Whether a device listed `feature` in its last `hello`. A Stage 2 message goes only to a
+    /// device for which this is true.
+    pub fn peer_has(&self, remote: EndpointId, feature: &str) -> bool {
+        self.peer_features(remote).is_some_and(|f| f.contains(&feature))
+    }
+
+    /// Asks a contact for the folders it shares with us, if the last time was over a minute
+    /// ago. Runs in the background.
+    pub(crate) fn pull_grants_soon(&self, remote: EndpointId) {
+        if let Some(me) = self.me.upgrade()
+            && self.peer_has(remote, crate::proto::feature::GRANTS)
+        {
+            grants::pull_soon(&me, remote);
+        }
     }
 
     /// Makes the outbox look at its queue now.
     pub fn wake_outbox(&self) {
         self.outbox_wakeup.notify_one();
+    }
+
+    /// Makes the sender of acknowledgements look at what is open now.
+    pub fn wake_acks(&self) {
+        self.ack_wakeup.notify_one();
+    }
+
+    /// Listens for changes to fetches.
+    pub fn fetch_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.fetch_changed.subscribe()
     }
 
     /// Listens for changes to outgoing messages.
@@ -158,9 +249,9 @@ impl Daemon {
 
         let builder = match &cfg.network {
             Network::Public => Endpoint::builder(presets::N0),
-            Network::Local(lookup) => Endpoint::builder(presets::Minimal)
-                .relay_mode(RelayMode::Disabled)
-                .address_lookup(lookup.clone()),
+            Network::Local(lookup) => {
+                Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).address_lookup(lookup.clone())
+            }
         };
         let endpoint = builder.secret_key(key).bind().await.context("binding the iroh endpoint")?;
         if let Network::Local(lookup) = &cfg.network {
@@ -168,7 +259,7 @@ impl Daemon {
         }
 
         let start_ms = chrono::Utc::now().timestamp_millis().max(0) as u64;
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|me| Shared {
             endpoint: endpoint.clone(),
             store,
             data_dir: cfg.data_dir.clone(),
@@ -184,14 +275,31 @@ impl Daemon {
             outbox_changed: tokio::sync::watch::Sender::new(0),
             inbox_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
+            peer_features: Default::default(),
+            pulls: Default::default(),
+            reads: Default::default(),
+            scanner: scanner::load(&cfg.data_dir),
+            fetch_wakeup: Default::default(),
+            fetch_changed: tokio::sync::watch::Sender::new(0),
+            fetching: Default::default(),
+            fetch_locks: Default::default(),
+            ack_wakeup: Default::default(),
+            ask_wakeup: Default::default(),
+            acks: Default::default(),
+            skip_ack_on_stream: AtomicBool::new(false),
+            pins: pin::PinState::default(),
+            listings: Default::default(),
+            me: me.clone(),
         });
 
-        let router = Router::builder(endpoint)
-            .accept(ALPN, responder::Responder::new(shared.clone()))
-            .spawn();
+        let router = Router::builder(endpoint).accept(ALPN, responder::Responder::new(shared.clone())).spawn();
         spawn_online_watch(shared.clone());
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());
+        fetches::spawn_fetcher(shared.clone());
+        acks::spawn_ack_sender(shared.clone());
+        asks::spawn_ask_sender(shared.clone());
+        grants::spawn_sweeper(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {
             tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");
@@ -220,7 +328,7 @@ impl Daemon {
 
     /// Opens a connection to another device and exchanges `hello`.
     pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
-        PeerConn::open(&self.shared.endpoint, remote).await
+        self.shared.connect(remote).await
     }
 
     pub async fn shutdown(self) {

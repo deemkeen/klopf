@@ -32,7 +32,7 @@ async fn pair(a: &str, b: &str) -> (TestDaemon, TestDaemon, MemoryLookup) {
 async fn link_by_invite() {
     let (ben, anna, _l) = pair("Ben", "Anna").await;
 
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     assert!(invite.url.starts_with("http://klopf.localhost:7557/i#"));
     assert!(invite.text.starts_with("klopf:"));
 
@@ -62,7 +62,7 @@ async fn used_invite_is_refused_and_becomes_a_knock() {
     let eve = start(&lookup).await;
     set_up(&eve, "Eve", "Phone");
 
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let target = parse_target(&invite.text).unwrap();
     assert_eq!(linking::link(anna.shared(), target.clone()).await.unwrap().outcome, LinkOutcome::Linked);
 
@@ -130,7 +130,7 @@ async fn declined_knock_stops_the_knocker() {
     assert_eq!(r.outcome, LinkOutcome::Declined);
 
     // An invite overrides a decline.
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let r = linking::link(anna.shared(), parse_target(&invite.url).unwrap()).await.unwrap();
     assert_eq!(r.outcome, LinkOutcome::Linked);
 }
@@ -147,7 +147,7 @@ async fn blocked_device_gets_no_answer() {
     assert_eq!(state_of(&anna, &ben), Some(ContactState::PendingOut));
 
     // Not even an invite helps.
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let r = linking::link(anna.shared(), parse_target(&invite.url).unwrap()).await.unwrap();
     assert_eq!(r.outcome, LinkOutcome::Knocked);
     assert_eq!(state_of(&ben, &anna), Some(ContactState::Blocked));
@@ -164,7 +164,7 @@ async fn knock_arrives_once_the_other_side_is_back() {
     set_up(&ben, "Ben", "Office Mac");
     let anna = start(&lookup).await;
     set_up(&anna, "Anna", "Office laptop");
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let ben_id = ben.id();
     let ben_dir = ben.dir.path().to_path_buf();
     let TestDaemon { daemon, dir: ben_tmp } = ben;
@@ -178,12 +178,18 @@ async fn knock_arrives_once_the_other_side_is_back() {
     assert!(waiting.invite.is_some());
 
     // Ben comes back. Anna's next retry uses the invite.
-    let ben = Daemon::start(Config { data_dir: ben_dir, http_port: 0, network: Network::Local(lookup.clone()), running_dir: None })
-        .await
-        .unwrap();
+    let ben = Daemon::start(Config {
+        data_dir: ben_dir,
+        http_port: 0,
+        network: Network::Local(lookup.clone()),
+        running_dir: None,
+    })
+    .await
+    .unwrap();
     let id = ben_id.to_string();
     assert!(
-        eventually(30, || anna.shared().store.contact(&id).unwrap().map(|c| c.state) == Some(ContactState::Accepted)).await,
+        eventually(30, || anna.shared().store.contact(&id).unwrap().map(|c| c.state) == Some(ContactState::Accepted))
+            .await,
         "Anna's retry did not link"
     );
     let anna_at_ben = ben.shared().store.contact(&anna.id().to_string()).unwrap().unwrap();
@@ -203,7 +209,7 @@ async fn invite_only_drops_address_knocks() {
     assert_eq!(r.outcome, LinkOutcome::Knocked, "no answer looks like offline");
     assert_eq!(state_of(&ben, &anna), None);
 
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let r = linking::link(anna.shared(), parse_target(&invite.url).unwrap()).await.unwrap();
     assert_eq!(r.outcome, LinkOutcome::Linked);
 }
@@ -267,13 +273,16 @@ async fn links_survive_a_restart() {
     set_up(&ben, "Ben", "Office Mac");
     let anna = start(&lookup).await;
     set_up(&anna, "Anna", "Office laptop");
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     linking::link(anna.shared(), parse_target(&invite.url).unwrap()).await.unwrap();
 
     let dir = anna.dir.path().to_path_buf();
     let TestDaemon { daemon, dir: tmp } = anna;
     daemon.shutdown().await;
-    let anna = Daemon::start(Config { data_dir: dir, http_port: 0, network: Network::Local(lookup), running_dir: None }).await.unwrap();
+    let anna =
+        Daemon::start(Config { data_dir: dir, http_port: 0, network: Network::Local(lookup), running_dir: None })
+            .await
+            .unwrap();
     let c = anna.shared().store.contact(&ben.id().to_string()).unwrap().unwrap();
     assert_eq!((c.state, c.name.as_deref()), (ContactState::Accepted, Some("Ben")));
     anna.shutdown().await;

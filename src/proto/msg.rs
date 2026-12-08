@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{SOFTWARE, VERSIONS};
+use super::{SOFTWARE, VERSIONS, feature, signed::Signed};
 
 /// The current time in UTC, as the protocol writes it: `2026-12-06T16:40:00Z`.
 pub fn now() -> String {
@@ -33,6 +33,26 @@ pub enum Msg {
     Request(Request),
     #[serde(rename = "result")]
     Result(ResultMsg),
+    #[serde(rename = "status")]
+    Status(StatusMsg),
+    #[serde(rename = "grant.offer")]
+    GrantOffer(GrantOffer),
+    #[serde(rename = "grant.revoke")]
+    GrantRevoke(GrantRevoke),
+    #[serde(rename = "grants.list")]
+    GrantsList(GrantsList),
+    #[serde(rename = "grants")]
+    Grants(Grants),
+    #[serde(rename = "receipt.ack")]
+    ReceiptAck(ReceiptAck),
+    #[serde(rename = "grant.ask")]
+    GrantAsk(GrantAsk),
+    #[serde(rename = "pin.start")]
+    PinStart(PinStart),
+    #[serde(rename = "pin.reply")]
+    PinReply(PinReply),
+    #[serde(rename = "pin.confirm")]
+    PinConfirm(PinConfirm),
 }
 
 impl Msg {
@@ -46,6 +66,16 @@ impl Msg {
             Msg::Agents(_) => "agents",
             Msg::Request(_) => "request",
             Msg::Result(_) => "result",
+            Msg::Status(_) => "status",
+            Msg::GrantOffer(_) => "grant.offer",
+            Msg::GrantRevoke(_) => "grant.revoke",
+            Msg::GrantsList(_) => "grants.list",
+            Msg::Grants(_) => "grants",
+            Msg::ReceiptAck(_) => "receipt.ack",
+            Msg::GrantAsk(_) => "grant.ask",
+            Msg::PinStart(_) => "pin.start",
+            Msg::PinReply(_) => "pin.reply",
+            Msg::PinConfirm(_) => "pin.confirm",
         }
     }
 }
@@ -65,12 +95,23 @@ pub struct Hello {
 impl Hello {
     /// The hello that opens a connection.
     pub fn request() -> Self {
-        Hello { versions: VERSIONS.to_vec(), features: vec![], software: SOFTWARE.into(), now: None }
+        Hello {
+            versions: VERSIONS.to_vec(),
+            features: feature::ALL.iter().map(|f| (*f).to_owned()).collect(),
+            software: SOFTWARE.into(),
+            now: None,
+        }
     }
 
     /// The hello that answers one.
     pub fn response() -> Self {
         Hello { now: Some(now()), ..Self::request() }
+    }
+
+    /// The features of the other side that this build knows, once each. Anything else the
+    /// other side lists is dropped, so the list stays short whatever it sends.
+    pub fn known_features(&self) -> Vec<&'static str> {
+        feature::ALL.iter().copied().filter(|f| self.features.iter().any(|g| g == f)).collect()
     }
 
     /// The highest version both sides speak.
@@ -116,6 +157,8 @@ pub enum KnockState {
     Accepted,
     Pending,
     Declined,
+    /// Stage 2: the invite needs a PIN. The knocking device runs the PIN check next.
+    Pin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,6 +176,45 @@ impl KnockReply {
         KnockReply { state, now: now(), card }
     }
 }
+
+/// Asks a contact's agent for a folder. Its `id` makes a retry harmless, as for a request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantAsk {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl GrantAsk {
+    /// The longest note, in bytes.
+    pub const MAX_NOTE: usize = 280;
+}
+
+/// Step 1 of the PIN check: A's SPAKE2 message as hex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinStart {
+    pub msg: String,
+}
+
+/// Step 2: B's SPAKE2 message and B's confirmation, as hex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinReply {
+    pub msg: String,
+    pub confirm: String,
+    #[serde(default)]
+    pub now: String,
+}
+
+/// Step 4: A's confirmation, as hex. Answered with a `result` whose `id` is `pin`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinConfirm {
+    pub confirm: String,
+}
+
+/// The `id` of the `result` that answers `pin.confirm`.
+pub const PIN_RESULT_ID: &str = "pin";
 
 /// Asks a contact which of its agents we may see.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -177,6 +259,10 @@ impl Agents {
 
 /// The one action of Stage 1.
 pub const MESSAGE_SEND: &str = "message.send";
+/// Stage 2: one directory of a shared folder.
+pub const DOCUMENTS_LIST: &str = "documents.list";
+/// Stage 2: one file of a shared folder, sent as raw bytes after the `result`.
+pub const DOCUMENTS_READ: &str = "documents.read";
 
 /// A request from one agent to another. Its `id` is chosen by the sender and makes a retry
 /// harmless: the responder stores the pair of device ID and `id` once.
@@ -187,35 +273,223 @@ pub struct Request {
     pub to: String,
     #[serde(rename = "do")]
     pub action: String,
-    pub args: RequestArgs,
+    /// The grant a document action uses. Not sent for `message.send`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+    /// Read through [`Request::message_args`], [`Request::list_args`] or
+    /// [`Request::read_args`], as its `do` says. Which fields it needs depends on `do`, so a
+    /// missing one is found by the responder's first check, not when the frame is read.
+    pub args: Value,
     pub deadline: String,
 }
 
+/// The arguments of `message.send`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestArgs {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// A file in a folder the sender shares with the receiver.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub file_ref: Option<FileRef>,
+}
+
+/// `args.ref` of `message.send`: a file in a folder the sender shares with the receiver.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub label: String,
+    pub path: String,
+}
+
+impl FileRef {
+    /// A valid label and a non-empty path that passes the path rules.
+    pub fn is_valid(&self) -> bool {
+        crate::proto::grant::valid_label(&self.label)
+            && !self.path.is_empty()
+            && crate::proto::path::valid_path(&self.path)
+    }
+}
+
+impl From<RequestArgs> for Value {
+    fn from(a: RequestArgs) -> Value {
+        serde_json::to_value(a).expect("arguments always serialize")
+    }
+}
+
+/// The arguments of `documents.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListArgs {
+    pub path: String,
+    /// The last name of the page before. Sent as `null` for the first page.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+impl From<ListArgs> for Value {
+    fn from(a: ListArgs) -> Value {
+        serde_json::to_value(a).expect("arguments always serialize")
+    }
+}
+
+/// The arguments of `documents.read`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadArgs {
+    pub path: String,
+}
+
+impl From<ReadArgs> for Value {
+    fn from(a: ReadArgs) -> Value {
+        serde_json::to_value(a).expect("arguments always serialize")
+    }
 }
 
 impl Request {
     /// The longest `id` and `replyTo` accepted, in bytes.
     pub const MAX_ID: usize = 64;
+
+    pub fn message_args(&self) -> Option<RequestArgs> {
+        serde_json::from_value(self.args.clone()).ok()
+    }
+
+    pub fn list_args(&self) -> Option<ListArgs> {
+        serde_json::from_value(self.args.clone()).ok()
+    }
+
+    pub fn read_args(&self) -> Option<ReadArgs> {
+        serde_json::from_value(self.args.clone()).ok()
+    }
 }
 
 /// The answer to a request that was carried out.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResultMsg {
+    pub id: String,
+    pub state: String,
+    #[serde(default)]
+    pub now: String,
+    /// `documents.list`: one page of the directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<Vec<Entry>>,
+    /// `documents.list`: the last name of this page if there are more, else `null`. A list
+    /// always sends the field; a reader treats a missing one as `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Option<String>>,
+    /// `documents.read`: the number of raw bytes that follow the frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// `documents.read`: the SHA-256 of those bytes, as lowercase hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// `documents.read`: the receipt the serving device signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<Signed>,
+}
+
+impl ResultMsg {
+    pub fn done(id: &str) -> Self {
+        ResultMsg { id: id.to_owned(), state: "done".into(), now: now(), ..Default::default() }
+    }
+}
+
+/// One entry of a listed directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    #[serde(default)]
+    pub ask: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    File,
+    Dir,
+    /// A kind this build does not know. Never sent; the requester drops such entries.
+    #[serde(other)]
+    Other,
+}
+
+/// The fetching device acknowledges a receipt. `id` is the request's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReceiptAck {
+    pub id: String,
+    pub sig: String,
+}
+
+/// The body of a receipt, in the order of the spec. It is signed as the exact bytes that are
+/// sent, and parsed only after the signature verified.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptBody {
+    pub v: u32,
+    pub kind: String,
+    pub request: String,
+    pub grant: String,
+    pub grant_version: u64,
+    pub server: String,
+    pub client: String,
+    pub from: String,
+    pub to: String,
+    #[serde(rename = "do")]
+    pub action: String,
+    pub label: String,
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    pub approved: bool,
+    pub at: String,
+}
+
+/// An answer that reports a state that is not final yet, such as `needs_approval`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatusMsg {
     pub id: String,
     pub state: String,
     #[serde(default)]
     pub now: String,
 }
 
-impl ResultMsg {
-    pub fn done(id: &str) -> Self {
-        ResultMsg { id: id.to_owned(), state: "done".into(), now: now() }
+impl StatusMsg {
+    pub fn new(id: &str, state: &str) -> Self {
+        StatusMsg { id: id.to_owned(), state: state.to_owned(), now: now() }
+    }
+}
+
+/// The grantor tells the grantee of a new or changed grant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantOffer {
+    pub grant: Signed,
+}
+
+/// The grantor tells the grantee that a grant ended. `version` is the version of the ended
+/// grant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantRevoke {
+    pub id: String,
+    pub version: u64,
+}
+
+/// The grantee asks for the full set of active grants it holds from the responder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GrantsList {}
+
+/// The answer to `grants.list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Grants {
+    #[serde(default)]
+    pub now: String,
+    pub grants: Vec<Signed>,
+}
+
+impl Grants {
+    pub fn new(grants: Vec<Signed>) -> Self {
+        Grants { now: now(), grants }
     }
 }
 
@@ -260,6 +534,14 @@ pub enum ErrorCode {
     TooLarge,
     BadRequest,
     Internal,
+    /// Stage 2: there is no valid grant for this request.
+    NoGrant,
+    /// Stage 2: the grant has passed its end date.
+    GrantExpired,
+    /// Stage 2: the person declined.
+    Denied,
+    /// Stage 2: the file changed after the first answer to this `id`.
+    Changed,
     /// A code this build does not know. Never sent.
     #[serde(other)]
     Unknown,
@@ -270,9 +552,9 @@ impl ErrorCode {
     pub fn retry(self) -> Retry {
         match self {
             ErrorCode::Busy | ErrorCode::Internal => Retry::Later,
-            ErrorCode::UnsupportedVersion | ErrorCode::UnknownContact | ErrorCode::UnknownAction => {
-                Retry::AfterFix
-            }
+            ErrorCode::UnsupportedVersion | ErrorCode::UnknownContact | ErrorCode::UnknownAction => Retry::AfterFix,
+            ErrorCode::NoGrant | ErrorCode::GrantExpired => Retry::AfterNewGrant,
+            ErrorCode::Denied | ErrorCode::Changed => Retry::Never,
             ErrorCode::NotFound
             | ErrorCode::DeadlinePassed
             | ErrorCode::TooLarge
@@ -292,6 +574,10 @@ impl ErrorCode {
             ErrorCode::TooLarge => "too_large",
             ErrorCode::BadRequest => "bad_request",
             ErrorCode::Internal => "internal",
+            ErrorCode::NoGrant => "no_grant",
+            ErrorCode::GrantExpired => "grant_expired",
+            ErrorCode::Denied => "denied",
+            ErrorCode::Changed => "changed",
             ErrorCode::Unknown => "unknown",
         }
     }
@@ -302,6 +588,8 @@ impl ErrorCode {
 pub enum Retry {
     Later,
     AfterFix,
+    /// Only a new grant can change the answer.
+    AfterNewGrant,
     /// Also the reading of a value this build does not know.
     #[serde(other)]
     Never,
@@ -350,10 +638,102 @@ mod tests {
     }
 
     #[test]
+    fn pin_and_ask_frames_from_spec_parse() {
+        let Msg::PinStart(s) = decode(br#"{ "v": 1, "type": "pin.start", "msg": "41c3" }"#).unwrap() else { panic!() };
+        assert_eq!(s.msg, "41c3");
+        let body =
+            br#"{ "v": 1, "type": "pin.reply", "msg": "42a9", "confirm": "e07b", "now": "2026-12-07T10:00:01Z" }"#;
+        let Msg::PinReply(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!((r.msg.as_str(), r.confirm.as_str()), ("42a9", "e07b"));
+        let Msg::PinConfirm(c) = decode(br#"{ "v": 1, "type": "pin.confirm", "confirm": "19fd" }"#).unwrap() else {
+            panic!()
+        };
+        assert_eq!(c.confirm, "19fd");
+        let body = br#"{ "v": 1, "type": "grant.ask", "id": "01JF31A", "from": "tax", "to": "books",
+            "note": "The receipts for November 2026, please." }"#;
+        let Msg::GrantAsk(a) = decode(body).unwrap() else { panic!() };
+        assert_eq!((a.id.as_str(), a.from.as_str(), a.to.as_str()), ("01JF31A", "tax", "books"));
+        let reply: Value =
+            serde_json::from_slice(&encode(&Msg::KnockReply(KnockReply::new(KnockState::Pin, None)))).unwrap();
+        assert_eq!(reply["state"], "pin");
+    }
+
+    #[test]
     fn hello_from_spec_parses() {
         let body = br#"{ "v": 1, "type": "hello", "versions": [1], "features": [], "software": "klopf/0.1.0" }"#;
         let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
         assert_eq!(h.common_version(), Some(1));
+    }
+
+    #[test]
+    fn hello_lists_the_stage_2_features() {
+        let v: Value = serde_json::from_slice(&encode(&Msg::Hello(Hello::request()))).unwrap();
+        assert_eq!(v["features"], serde_json::json!(["grants", "pin"]));
+        let Msg::Hello(h) = decode(&encode(&Msg::Hello(Hello::response()))).unwrap() else { panic!() };
+        assert_eq!(h.known_features(), ["grants", "pin"]);
+    }
+
+    #[test]
+    fn only_known_features_are_kept() {
+        let body = br#"{"v":1,"type":"hello","versions":[1],"features":["pin","teleport","pin","grants"]}"#;
+        let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
+        assert_eq!(h.known_features(), ["grants", "pin"]);
+        // A Stage 1 peer lists none.
+        let body = br#"{ "v": 1, "type": "hello", "versions": [1], "features": [], "software": "klopf/0.1.0" }"#;
+        let Msg::Hello(h) = decode(body).unwrap() else { panic!() };
+        assert!(h.known_features().is_empty());
+        // Nor does one that leaves the field out.
+        let Msg::Hello(h) = decode(br#"{"v":1,"type":"hello","versions":[1]}"#).unwrap() else { panic!() };
+        assert!(h.known_features().is_empty());
+    }
+
+    #[test]
+    fn status_matches_spec() {
+        let body = br#"{ "v": 1, "type": "status", "id": "01JF33C...", "state": "needs_approval",
+            "now": "2026-12-07T10:01:02Z" }"#;
+        let Msg::Status(st) = decode(body).unwrap() else { panic!() };
+        assert_eq!(
+            st,
+            StatusMsg { id: "01JF33C...".into(), state: "needs_approval".into(), now: "2026-12-07T10:01:02Z".into() }
+        );
+        let again: Value = serde_json::from_slice(&encode(&Msg::Status(st))).unwrap();
+        assert_eq!(again, serde_json::from_slice::<Value>(body).unwrap());
+        // id and state are needed.
+        assert!(decode(br#"{"v":1,"type":"status","state":"needs_approval"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"status","id":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn after_new_grant_is_a_retry_value() {
+        let body = br#"{"v":1,"type":"error","id":"x","code":"not_found","retry":"after_new_grant","now":"n"}"#;
+        let Msg::Error(e) = decode(body).unwrap() else { panic!() };
+        assert_eq!(e.retry, Retry::AfterNewGrant);
+        let mut e = ErrorMsg::new(ErrorCode::NotFound, None);
+        e.retry = Retry::AfterNewGrant;
+        let v: Value = serde_json::from_slice(&encode(&Msg::Error(e))).unwrap();
+        assert_eq!(v["retry"], "after_new_grant");
+    }
+
+    #[test]
+    fn grant_messages_match_spec() {
+        let body = br#"{ "v": 1, "type": "grant.offer",
+            "grant": { "body": "eyJ2IjoxLCJraW5kIjoiZ3JhbnQi...", "sig": "ed25519:9f2c..." } }"#;
+        let Msg::GrantOffer(o) = decode(body).unwrap() else { panic!() };
+        assert_eq!(o.grant.sig, "ed25519:9f2c...");
+        let body = br#"{ "v": 1, "type": "grant.revoke", "id": "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X", "version": 3 }"#;
+        let Msg::GrantRevoke(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!((r.id.as_str(), r.version), ("g-01JF2Z8K3M5N7P9Q1R3S5T7V9X", 3));
+        let body = br#"{ "v": 1, "type": "grants", "now": "2026-12-07T10:00:05Z",
+            "grants": [ { "body": "eyJ2IjoxLCJraW5kIjoiZ3JhbnQi...", "sig": "ed25519:9f2c..." } ] }"#;
+        let Msg::Grants(g) = decode(body).unwrap() else { panic!() };
+        assert_eq!(g.grants.len(), 1);
+        let list = encode(&Msg::GrantsList(GrantsList {}));
+        assert_eq!(serde_json::from_slice::<Value>(&list).unwrap(), serde_json::json!({"v": 1, "type": "grants.list"}));
+        // Missing fields are bad requests.
+        assert!(decode(br#"{"v":1,"type":"grant.offer"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.offer","grant":{"body":"x"}}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.revoke","id":"g-1"}"#).is_err());
+        assert!(decode(br#"{"v":1,"type":"grant.revoke","id":"g-1","version":-1}"#).is_err());
     }
 
     #[test]
@@ -498,7 +878,8 @@ mod tests {
             "deadline": "2026-12-07T16:42:00Z" }"#;
         let Msg::Request(r) = decode(body).unwrap() else { panic!() };
         assert_eq!(r.action, MESSAGE_SEND);
-        assert_eq!(r.args.reply_to, None);
+        assert_eq!(r.grant, None);
+        assert_eq!(r.message_args().unwrap().reply_to, None);
         assert_eq!(r.to, "books");
         // Without replyTo is the same.
         let body = br#"{"v":1,"type":"request","id":"x","from":"a","to":"b","do":"message.send","args":{"text":""},"deadline":"d"}"#;
@@ -518,6 +899,106 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_message_request_keeps_its_stage_1_form() {
+        let r = Request {
+            id: "x".into(),
+            from: "a".into(),
+            to: "b".into(),
+            action: MESSAGE_SEND.into(),
+            grant: None,
+            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None }.into(),
+            deadline: "d".into(),
+        };
+        let v: Value = serde_json::from_slice(&encode(&Msg::Request(r))).unwrap();
+        let want = serde_json::json!({"v":1,"type":"request","id":"x","from":"a","to":"b","do":"message.send",
+            "args":{"text":"hi","replyTo":null},"deadline":"d"});
+        assert_eq!(v, want);
+    }
+
+    #[test]
+    fn document_messages_match_spec() {
+        let body = br#"{ "v": 1, "type": "request", "id": "01JF32B...", "from": "tax", "to": "books",
+            "do": "documents.list", "grant": "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X",
+            "args": { "path": "2026/11", "after": null },
+            "deadline": "2026-12-07T10:02:00Z" }"#;
+        let Msg::Request(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!(r.grant.as_deref(), Some("g-01JF2Z8K3M5N7P9Q1R3S5T7V9X"));
+        assert_eq!(r.list_args(), Some(ListArgs { path: "2026/11".into(), after: None }));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&encode(&Msg::Request(r))).unwrap(),
+            serde_json::from_slice::<Value>(body).unwrap()
+        );
+
+        let body = br#"{ "v": 1, "type": "result", "id": "01JF32B...", "state": "done", "now": "2026-12-07T10:01:01Z",
+            "entries": [
+              { "name": "invoice-114.pdf", "kind": "file", "size": 48211,
+                "modified": "2026-11-14T09:12:00Z", "ask": false },
+              { "name": "private", "kind": "dir", "ask": true } ],
+            "next": null }"#;
+        let Msg::Result(res) = decode(body).unwrap() else { panic!() };
+        let entries = res.entries.clone().unwrap();
+        assert_eq!(entries[0].size, Some(48211));
+        assert_eq!(entries[1].kind, EntryKind::Dir);
+        // A list sends `next` as null.
+        let list = ResultMsg {
+            now: "2026-12-07T10:01:01Z".into(),
+            entries: Some(entries),
+            next: Some(None),
+            ..ResultMsg::done("01JF32B...")
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&encode(&Msg::Result(list))).unwrap(),
+            serde_json::from_slice::<Value>(body).unwrap()
+        );
+
+        let body = br#"{ "v": 1, "type": "request", "id": "01JF33C...", "from": "tax", "to": "books",
+            "do": "documents.read", "grant": "g-01JF2Z8K3M5N7P9Q1R3S5T7V9X",
+            "args": { "path": "2026/11/invoice-114.pdf" },
+            "deadline": "2026-12-08T10:01:00Z" }"#;
+        let Msg::Request(r) = decode(body).unwrap() else { panic!() };
+        assert_eq!(r.read_args(), Some(ReadArgs { path: "2026/11/invoice-114.pdf".into() }));
+
+        let body = br#"{ "v": 1, "type": "result", "id": "01JF33C...", "state": "done", "now": "2026-12-07T10:01:02Z",
+            "size": 48211, "sha256": "9c1e...",
+            "receipt": { "body": "eyJ2IjoxLCJraW5kIjoicmVjZWlwdCI...", "sig": "ed25519:41d0..." } }"#;
+        let Msg::Result(res) = decode(body).unwrap() else { panic!() };
+        assert_eq!((res.size, res.sha256.as_deref()), (Some(48211), Some("9c1e...")));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&encode(&Msg::Result(res))).unwrap(),
+            serde_json::from_slice::<Value>(body).unwrap()
+        );
+
+        let body = br#"{ "v": 1, "type": "receipt.ack", "id": "01JF33C...", "sig": "ed25519:7be3..." }"#;
+        let Msg::ReceiptAck(a) = decode(body).unwrap() else { panic!() };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&encode(&Msg::ReceiptAck(a))).unwrap(),
+            serde_json::from_slice::<Value>(body).unwrap()
+        );
+        assert!(decode(br#"{"v":1,"type":"receipt.ack","id":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn an_unknown_entry_kind_is_read_as_other() {
+        let body = br#"{"v":1,"type":"result","id":"x","state":"done","entries":[{"name":"p","kind":"pipe"}]}"#;
+        let Msg::Result(res) = decode(body).unwrap() else { panic!() };
+        assert_eq!(res.entries.unwrap()[0].kind, EntryKind::Other);
+    }
+
+    #[test]
+    fn stage_2_codes_have_their_retry() {
+        for (code, name, retry) in [
+            (ErrorCode::NoGrant, "no_grant", Retry::AfterNewGrant),
+            (ErrorCode::GrantExpired, "grant_expired", Retry::AfterNewGrant),
+            (ErrorCode::Denied, "denied", Retry::Never),
+            (ErrorCode::Changed, "changed", Retry::Never),
+        ] {
+            let v: Value = serde_json::from_slice(&encode(&Msg::Error(ErrorMsg::new(code, None)))).unwrap();
+            assert_eq!((v["code"].as_str(), v["retry"].clone()), (Some(name), serde_json::to_value(retry).unwrap()));
+            assert_eq!(code.as_str(), name);
+        }
     }
 
     #[test]

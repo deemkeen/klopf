@@ -43,7 +43,8 @@ pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
 pub const ADDRESS_KNOCK: &str = "Anyone with this address can knock.";
 pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
 pub const INVITE_ONLY: &str = "Only accept invites";
-pub const INVITE_LEAD: &str = "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
+pub const INVITE_LEAD: &str =
+    "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
 pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
@@ -220,7 +221,115 @@ pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
         TooLarge => "The message is too long.".into(),
         BadRequest | Unknown => format!("{name}'s computer could not read the message. This is a bug in Klopf."),
         Busy | Internal => not_reachable(name),
+        // SPEC-STAGE2, "Activity": the reasons of a fetch.
+        NoGrant => format!("{name} does not share this folder with you."),
+        GrantExpired => format!("{name}'s share has ended. Ask {name} to extend it."),
+        Denied => format!("{name} declined."),
+        Changed => "The file changed while it was fetched. Try again.".into(),
     }
+}
+
+/// Why a fetch ended without the file, from the fixed table of SPEC-STAGE2, "Activity".
+/// `code` is a wire code or a local one. Never text from the other device.
+pub fn fetch_reason(code: &str, name: &str) -> String {
+    match code {
+        "not_found" => "There is no such file in the shared folder.".into(),
+        "too_large" => "The file is larger than 10 MB.".into(),
+        "quota" => format!("Your folder for files from {name} is full."),
+        "corrupt" => "The file arrived damaged, or its receipt did not match. Nothing was kept.".into(),
+        "type_blocked" => format!("You do not accept this type of file from {name}."),
+        "scanner" => "Your scanner rejected the file. Nothing was kept.".into(),
+        "discarded" => "You discarded it.".into(),
+        "bad_path" => "The path breaks the path rules.".into(),
+        "needs_update" => needs_update(name),
+        "not_listed" => NOT_LISTED.into(),
+        "agent_hidden" => AGENT_HIDDEN.into(),
+        other => {
+            let code: crate::proto::msg::ErrorCode =
+                serde_json::from_value(serde_json::Value::from(other)).unwrap_or(crate::proto::msg::ErrorCode::Unknown);
+            reason(code, name)
+        }
+    }
+}
+
+/// Why a message or an ask was rejected. `code` is a wire code or a local one (`discarded`,
+/// `needs_update`). Never text from the other device.
+pub fn message_reason(code: &str, name: &str) -> String {
+    match code {
+        "discarded" => "You discarded it.".into(),
+        "needs_update" => needs_update(name),
+        "agent_hidden" => AGENT_HIDDEN.into(),
+        other => {
+            let code: crate::proto::msg::ErrorCode =
+                serde_json::from_value(serde_json::Value::from(other)).unwrap_or(crate::proto::msg::ErrorCode::Unknown);
+            reason(code, name)
+        }
+    }
+}
+
+// ---------- files (M10) ----------
+
+pub const TYPES_DOCUMENTS: &str = "Documents and text";
+pub const TYPES_IMAGES: &str = "Images";
+pub const TYPES_CODE: &str = "Code as plain text";
+pub const CONFIRMED: &str = "Confirmed";
+pub const DELIVERED_NOT_CONFIRMED: &str = "Delivered, not confirmed";
+pub const FILTER_SHOW: &str = "Show";
+pub const SHOW_EVERYTHING: &str = "All";
+pub const SHOW_MESSAGES: &str = "Messages";
+pub const SHOW_FILES: &str = "Files";
+pub const NO_FILES: &str = "No files yet. Ask your agent to fetch one from a folder someone shares with you.";
+
+pub fn files_from_title(name: &str) -> String {
+    format!("Files from {name}")
+}
+/// "Files from Anna are in", followed by the path.
+pub fn files_are_in(name: &str) -> String {
+    format!("Files from {name} are in")
+}
+pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
+    format!("{used_mb} MB of {quota_mb} MB used.")
+}
+/// "tax fetched invoice-114.pdf from ben/books, receipts".
+pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
+    format!("{agent} fetched {file} from {from}, {label}")
+}
+/// "anna/tax read invoice-114.pdf from receipts".
+pub fn served_sentence(who: &str, file: &str, label: &str) -> String {
+    format!("{who} read {file} from {label}")
+}
+/// "anna/tax listed receipts/2026/11".
+pub fn listed_sentence(who: &str, place: &str) -> String {
+    format!("{who} listed {place}")
+}
+/// "anna/tax asked for something in receipts and got no."
+pub fn refused_sentence(who: &str, label: &str) -> String {
+    format!("{who} asked for something in {label} and got no.")
+}
+pub fn times(n: u64) -> String {
+    format!("{n} times")
+}
+/// Why this computer refused a list or a read. The spec's reason table speaks to the fetching
+/// side, so the serving side has its own words.
+pub fn refusal_reason(code: &str) -> String {
+    match code {
+        "no_grant" => "No share fits the request.".into(),
+        "grant_expired" => "The share has ended.".into(),
+        "not_found" => "There is no such file in the shared folder.".into(),
+        "too_large" => "The file is larger than 10 MB.".into(),
+        "denied" => "You declined.".into(),
+        "busy" => "Too many requests at once.".into(),
+        other => other.into(),
+    }
+}
+
+/// What an agent sees with a state that is not final (SPEC-STAGE2, "MCP tools").
+pub const AGENT_HELD: &str = "Your user has to confirm this in Klopf.";
+pub const AGENT_WORKING: &str = "The other computer has not answered yet. Ask again with klopf_status.";
+pub const AGENT_NEEDS_APPROVAL: &str = "The other person has to allow this file. Ask again with klopf_status.";
+
+pub fn waiting_for_ok(name: &str) -> String {
+    format!("Waiting for {name} to allow it.")
 }
 
 // ---------- activity ----------
@@ -239,9 +348,16 @@ pub const OLDER: &str = "Older";
 pub const DELIVERED: &str = "Delivered";
 pub const NOT_DELIVERED: &str = "Not delivered";
 pub const GAVE_UP: &str = "Gave up after 24 hours";
+pub const FETCHED: &str = "Fetched";
+pub const NOT_FETCHED: &str = "Not fetched";
+pub const REF_FORM: &str = "Write --ref as label/path, for example results/report-2026.pdf.";
+pub const TARGET_FORM: &str =
+    "Write the folder as contact/agent/label/path, for example ben/books/receipts/2026/11/invoice-114.pdf.";
 pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
 pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
+pub const BAD_TYPES: &str = "Use documents, images and code as the types.";
+pub const NO_SUCH_REQUEST: &str = "There is no outgoing message, fetch or ask with that ID.";
 pub const FIELD_FROM: &str = "From";
 pub const FIELD_TO: &str = "To";
 pub const FIELD_SENT: &str = "Sent";
@@ -304,6 +420,326 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
+// ---------- shared folders (M8) ----------
+
+pub const BAD_DIRECTION: &str = "Use given or received as the direction.";
+
+/// After Share. The spec's example says "her computer"; the contact's pronoun is not known, so
+/// the sentence says "their", as Stage 1 does.
+pub fn shared_folder(name: &str) -> String {
+    format!("Shared. {name}'s Klopf learns of it within seconds if their computer is online.")
+}
+
+pub fn agent_hidden_from(agent: &str, name: &str) -> String {
+    format!("{agent} is hidden from {name}. Sharing makes it visible to them.")
+}
+
+pub fn left_out(n: u64) -> String {
+    if n == 1 {
+        "1 file is left out because of its name.".into()
+    } else {
+        format!("{n} files are left out because of their names.")
+    }
+}
+
+pub fn shares_title(name: &str) -> String {
+    format!("Folders you share with {name}")
+}
+
+pub fn shared_by_title(name: &str) -> String {
+    format!("Folders {name} shares with you")
+}
+
+pub fn shares_none(name: &str) -> String {
+    format!("You share no folders with {name}.")
+}
+
+pub fn shared_by_none(name: &str) -> String {
+    format!("{name} shares no folders with you.")
+}
+
+/// "through books, for tax", or "for all of Anna's agents".
+pub fn through_for(own: &str, peer: &str, name: &str) -> String {
+    if peer == "*" {
+        format!("through {own}, for all of {name}'s agents")
+    } else {
+        format!("through {own}, for {peer}")
+    }
+}
+
+/// "until 6 January 2027", or "no end".
+pub fn until(date: Option<&str>) -> String {
+    match date {
+        Some(d) => format!("until {d}"),
+        None => "no end".into(),
+    }
+}
+
+pub fn exceptions_count(n: usize) -> String {
+    if n == 1 { "1 exception".into() } else { format!("{n} exceptions") }
+}
+
+pub fn ended_on(date: &str) -> String {
+    format!("Ended on {date}")
+}
+
+/// "receipts from books, for tax, until 6 January 2027".
+pub fn received_share(label: &str, from: &str, for_agent: &str, until_part: &str) -> String {
+    let for_agent = if for_agent == "*" { "for all your agents".to_owned() } else { format!("for {for_agent}") };
+    format!("{label} from {from}, {for_agent}, {until_part}")
+}
+
+pub fn needs_ok(name: &str) -> String {
+    format!("Some files need {name}'s OK.")
+}
+
+pub fn needs_update(name: &str) -> String {
+    format!("{name} needs to update Klopf.")
+}
+
+pub fn ask_end_share(label: &str, name: &str) -> String {
+    format!("End sharing {label} with {name} now? Their agents cannot read it anymore.")
+}
+
+pub fn share_ended(label: &str) -> String {
+    format!("{label} is no longer shared.")
+}
+
+pub fn share_title(name: &str) -> String {
+    format!("Share a folder with {name}")
+}
+
+pub fn change_share_title(label: &str, name: &str) -> String {
+    format!("Change {label} for {name}")
+}
+
+pub fn all_agents_of(name: &str) -> String {
+    format!("all of {name}'s agents")
+}
+
+/// "tax can list and read 214 files in 9 folders."
+pub fn share_summary(who: &str, files: u64, folders: u64, more: bool) -> String {
+    let files = if more {
+        "more than 10,000 files".to_owned()
+    } else if files == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{files} files")
+    };
+    let folders = if folders == 1 { "1 folder".to_owned() } else { format!("{folders} folders") };
+    format!("{who} can list and read {files} in {folders}.")
+}
+
+pub fn shares_n(n: usize) -> String {
+    if n == 1 { "Shares 1 folder".into() } else { format!("Shares {n} folders") }
+}
+
+pub const SHARES_TITLE_CLI: &str = "Folders you share";
+pub const SHARED_WITH_YOU_CLI: &str = "Folders others share with you";
+pub const NO_SHARES: &str = "You share no folders. Share one with `klopf share`.";
+pub const NO_RECEIVED_SHARES: &str = "Nobody shares a folder with you yet.";
+pub const NO_SUCH_SHARE: &str = "You share no folder with this name with this contact.";
+pub const CHOOSE_SHARE_AGENT: &str = "You share more than one folder with this name with this contact. Add --agent.";
+pub const SHARE_A_FOLDER: &str = "Share a folder";
+pub const CHANGE: &str = "Change";
+pub const END_NOW: &str = "End now";
+pub const SHARE_AGAIN: &str = "Share again";
+pub const SHARE: &str = "Share";
+pub const SHARE_CANT_CHANGE: &str = "It cannot change anything.";
+pub const FOLDER: &str = "Folder";
+pub const CHOOSE: &str = "Choose";
+pub const NAME: &str = "Name";
+pub const THROUGH: &str = "Through";
+pub const FOR: &str = "For";
+pub const UNTIL: &str = "Until";
+pub const DAYS_30: &str = "30 days";
+pub const DAYS_7: &str = "7 days";
+pub const DAYS_90: &str = "90 days";
+pub const A_DATE: &str = "a date";
+pub const NO_END: &str = "no end";
+pub const EXCEPTIONS: &str = "Exceptions";
+pub const ADD_EXCEPTION: &str = "Add an exception";
+pub const ASK_ME_FIRST: &str = "Ask me first";
+pub const NOT_SHARED: &str = "Not shared";
+pub const REMOVE_EXCEPTION: &str = "Remove";
+pub const UP: &str = "Up";
+pub const USE_THIS_FOLDER: &str = "Use this folder";
+pub const CLOSE_PICKER: &str = "Close";
+pub const EMPTY_FOLDER: &str = "This folder has no sub-folders.";
+pub const PICK_FOLDER_FIRST: &str = "Choose a folder first.";
+pub const FOLDER_NOT_FOUND: &str = "Folder not found";
+
+// ---------- M11: approvals and receipts ----------
+
+pub const WAITING_FOR_YOU: &str = "Waiting for you";
+pub const WAITING_ITEMS: &str = "waiting for you";
+pub const ALLOW_ONCE: &str = "Allow once";
+
+pub fn approval_sentence(name: &str, agent: &str, path: &str, label: &str) -> String {
+    format!("{name}'s agent {agent} wants to read {path} from {label}.")
+}
+
+pub const NO_SUCH_APPROVAL: &str = "There is no waiting approval with that number.";
+pub const ALLOWED_ONCE: &str = "Allowed once.";
+pub const APPROVAL_DECLINED: &str = "Declined.";
+pub const NO_APPROVALS: &str = "Nothing waits for your OK.";
+
+pub const RECEIPT_TITLE: &str = "Receipt";
+pub const RECEIPT_GONE: &str = "There is no such receipt.";
+pub const RECEIPT_AMBIGUOUS: &str = "Several receipts start with that. Give more of the ID.";
+pub const FIELD_FILE: &str = "File";
+pub const FIELD_SIZE: &str = "Size";
+pub const FIELD_CHECKSUM: &str = "Checksum (SHA-256)";
+pub const FIELD_TIME: &str = "Time";
+pub const FIELD_RECEIPT_ID: &str = "Receipt ID";
+pub const EXPORT: &str = "Export";
+pub const SHOW_RECEIPT: &str = "Receipt";
+
+pub fn signed_by(name: &str) -> String {
+    format!("Signed by {name}'s computer")
+}
+
+pub fn confirmed_by(name: &str) -> String {
+    format!("Confirmed by {name}'s computer")
+}
+
+pub fn bytes(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{out} bytes")
+}
+
+pub const COMPARE_IDS: &str = "Compare these IDs with the ones you know.";
+pub const RECEIPT_VERIFIED: &str = "The receipt is signed by the serving device.";
+pub const ACK_VERIFIED: &str = "The receiving device confirmed it.";
+pub const ACK_MISSING: &str = "The receipt verifies, but the receiving device has not confirmed it.";
+pub const BAD_RECEIPT_DIRECTION: &str = "Use issued or received as the direction.";
+
+// ---------- asking, holding, PIN (M12) ----------
+
+// The PIN.
+pub const INVITE_CREATE_PIN: &str = "Create invite with PIN";
+/// "PIN: 482 913. Tell it by phone. Do not send it in the same chat."
+pub fn invite_pin(spaced: &str) -> String {
+    format!("PIN: {spaced}. Tell it by phone. Do not send it in the same chat.")
+}
+/// The PIN for a contact. Not in the spec, which has the invite's sentence only: there is no
+/// chat to warn about here.
+pub fn contact_pin(spaced: &str) -> String {
+    format!("PIN: {spaced}. Tell it by phone.")
+}
+pub const PIN_NEEDED: &str = "This invite needs a PIN.";
+pub fn pin_wrong(left: u32) -> String {
+    match left {
+        1 => "That PIN is not right. 1 try left.".into(),
+        n => format!("That PIN is not right. {n} tries left."),
+    }
+}
+pub const INVITE_ENDED: &str = "This invite has ended. Ask for a new one.";
+pub const PIN_FAILED_THREE_TIMES: &str =
+    "Someone tried a wrong PIN three times. Create a new invite and hand it over another way.";
+/// "Verified with a PIN on 7 December 2026".
+pub fn verified_on(date: &str) -> String {
+    format!("Verified with a PIN on {date}")
+}
+pub const NOT_VERIFIED: &str = "Not verified";
+pub const VERIFY_WITH_PIN: &str = "Verify with a PIN";
+pub const ENTER_PIN: &str = "Enter a PIN";
+pub const PIN_LABEL: &str = "PIN";
+pub const CHECK_PIN: &str = "Check";
+pub const VERIFIED_MARK: &str = "Verified";
+pub const TYPE_SIX_DIGITS: &str = "Type the six digits.";
+/// Not in the spec: the other side has no open PIN for us, or it ended.
+pub fn no_open_pin(name: &str) -> String {
+    format!("{name} has no open PIN for you. Ask {name} to click Verify with a PIN.")
+}
+/// Not in the spec: a contact's PIN failed three times.
+pub fn pin_ended(name: &str) -> String {
+    format!("That PIN is not right, and it has ended. Ask {name} for a new one.")
+}
+pub fn verified_with(name: &str) -> String {
+    format!("{name} is verified.")
+}
+pub fn not_verified_yet(name: &str) -> String {
+    format!("You have not verified {name} yet.")
+}
+pub fn verify_first(name: &str) -> String {
+    format!("Verify {name} first.")
+}
+
+// Asking for a folder.
+/// "Anna's agent tax asks books for a folder."
+pub fn incoming_ask(name: &str, peer_agent: &str, own_agent: &str) -> String {
+    format!("{name}'s agent {peer_agent} asks {own_agent} for a folder.")
+}
+pub const DISMISS: &str = "Dismiss";
+pub const ASK_FOR_FOLDER: &str = "Ask for a folder";
+pub fn ask_in_return(name: &str) -> String {
+    format!("Ask {name} for a folder in return")
+}
+pub fn ask_title(name: &str) -> String {
+    format!("Ask {name} for a folder")
+}
+pub const NOTE: &str = "Note";
+pub const ASK: &str = "Ask";
+pub const ASK_SENT: &str = "Asked. The other person decides.";
+pub const ASK_DISMISSED: &str = "Dismissed.";
+pub const NO_SUCH_ASK: &str = "There is no open ask with that number.";
+pub const BAD_ASK_DIRECTION: &str = "Use in or out as the direction.";
+/// Not in the spec: an ask refused with `busy` by check 3, an open ask between the two agents
+/// or five from this contact.
+pub fn ask_busy(name: &str) -> String {
+    format!("{name} has an open ask from you already. Klopf sends no second one.")
+}
+pub const NOTE_TOO_LONG: &str = "The note is too long. Use at most 280 bytes.";
+
+// Holding outgoing messages.
+pub fn hold_switch(name: &str) -> String {
+    format!("Ask me before anything is sent to {name}")
+}
+pub const HOLD_LINE: &str = "Messages from your agents wait until you click Send.";
+/// "books wants to send a message to anna/tax"
+pub fn held_message(own_agent: &str, to: &str) -> String {
+    format!("{own_agent} wants to send a message to {to}")
+}
+/// "books wants to ask anna/tax for a folder"
+pub fn held_ask(own_agent: &str, to: &str) -> String {
+    format!("{own_agent} wants to ask {to} for a folder")
+}
+pub const SEND: &str = "Send";
+pub const DISCARD: &str = "Discard";
+pub const WAITING_FOR_YOUR_OK: &str = "Waiting for your OK";
+pub const RELEASED: &str = "Sent.";
+pub const DISCARDED: &str = "You discarded it.";
+/// Not in the spec: `klopf held` with nothing held.
+pub const NOTHING_HELD: &str = "Nothing waits for your OK.";
+pub const NO_SUCH_HELD: &str = "There is no held item with that number.";
+pub const NOT_LISTED: &str =
+    "The contact has not listed this path. With the hold switch on, an agent can only use names the contact listed.";
+pub const AGENT_HIDDEN: &str = "This agent is hidden from this contact. Your user can show it on the Agents page.";
+
+// The reminder before an end date.
+/// "The folder receipts for Anna ends in 3 days."
+pub fn share_ends_in(label: &str, name: &str, days: i64) -> String {
+    match days {
+        d if d <= 0 => format!("The folder {label} for {name} ends today."),
+        1 => format!("The folder {label} for {name} ends in 1 day."),
+        d => format!("The folder {label} for {name} ends in {d} days."),
+    }
+}
+pub const EXTEND_30: &str = "Extend by 30 days";
+pub const LET_IT_END: &str = "Let it end";
+pub fn extended_until(date: &str) -> String {
+    format!("Extended until {date}.")
+}
+pub const LETTING_IT_END: &str = "It ends as planned.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,5 +756,13 @@ mod tests {
         assert_eq!(visible_to(false, &n(&["Ben"])), "Visible to Ben");
         assert_eq!(visible_to(false, &n(&["Ben", "Anna"])), "Visible to Ben and Anna");
         assert_eq!(visible_to(false, &n(&["Ben", "Anna", "Carl"])), "Visible to Ben, Anna and Carl");
+    }
+
+    #[test]
+    fn byte_counts_are_grouped_by_thousands() {
+        assert_eq!(bytes(0), "0 bytes");
+        assert_eq!(bytes(999), "999 bytes");
+        assert_eq!(bytes(48211), "48,211 bytes");
+        assert_eq!(bytes(10_485_760), "10,485,760 bytes");
     }
 }

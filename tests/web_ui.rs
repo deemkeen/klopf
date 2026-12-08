@@ -34,7 +34,9 @@ async fn first_run_then_an_invite_in_three_clicks() {
     assert!(!html.contains(text::INVITE_CREATE));
 
     // Click 1: Start.
-    let (status, html) = post_form(&ben, "/setup", &[("token", &t), ("name", "Ben"), ("device_label", "Office Mac"), ("next", "/")]).await;
+    let (status, html) =
+        post_form(&ben, "/setup", &[("token", &t), ("name", "Ben"), ("device_label", "Office Mac"), ("next", "/")])
+            .await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(text::INVITE_CREATE));
     assert!(html.contains(r#"<span class="me-name">Ben</span><span class="me-device">Office Mac</span>"#));
@@ -54,7 +56,8 @@ async fn first_run_then_an_invite_in_three_clicks() {
     let link = html[start + 11..].split('"').next().unwrap();
     assert!(parse_target(link).is_some_and(|t| t.secret.is_some()));
     // The full ID is only in the Copy buttons, never shown as text.
-    let shown: String = html.split("data-copy=").map(|part| part.split_once('>').map_or("", |(_, rest)| rest)).collect();
+    let shown: String =
+        html.split("data-copy=").map(|part| part.split_once('>').map_or("", |(_, rest)| rest)).collect();
     assert!(!shown.contains(&ben.id().to_string()), "a full device ID is visible on the page");
     assert!(!shown.contains(&device_in_link(ben.id())), "a full device ID is visible on the page");
 }
@@ -73,7 +76,8 @@ async fn home_says_who_used_the_invite() {
     // The answer to Create invite marks its lines, so a reload keeps them.
     let (_, html) = post_form(&ben, "/invite", &[("token", &t)]).await;
     let key = html.split(r#"data-invite=""#).nth(1).and_then(|r| r.split('"').next()).expect("marked lines").to_owned();
-    let link = html.split(r#"data-copy=""#).find(|p| p.starts_with("klopf:")).unwrap().split('"').next().unwrap().to_owned();
+    let link =
+        html.split(r#"data-copy=""#).find(|p| p.starts_with("klopf:")).unwrap().split('"').next().unwrap().to_owned();
     assert!(!html.contains(&text::linked_with("Anna")));
 
     // Anna uses it. The reload names it as used and says who is linked now.
@@ -119,7 +123,8 @@ async fn daemons_on_one_computer_offer_each_other_on_the_landing_page() {
     let _dir = stop(anna).await;
     assert!(running::others(ben.shared()).is_empty());
     assert!(!shared_dir.path().join(format!("{anna_port}.json")).exists());
-    std::fs::write(shared_dir.path().join("1.json"), br#"{"port":1,"deviceId":"x","name":"","deviceLabel":""}"#).unwrap();
+    std::fs::write(shared_dir.path().join("1.json"), br#"{"port":1,"deviceId":"x","name":"","deviceLabel":""}"#)
+        .unwrap();
     assert!(running::others(ben.shared()).is_empty());
     assert!(!shared_dir.path().join("1.json").exists(), "stale");
     let (_, html) = page(&ben, "/i").await;
@@ -129,7 +134,9 @@ async fn daemons_on_one_computer_offer_each_other_on_the_landing_page() {
 #[tokio::test]
 async fn setup_rejects_an_empty_name() {
     let (ben, _anna, _l) = start_pair().await;
-    let (_, html) = post_form(&ben, "/setup", &[("token", &token(&ben)), ("name", "  "), ("device_label", "Mac"), ("next", "/")]).await;
+    let (_, html) =
+        post_form(&ben, "/setup", &[("token", &token(&ben)), ("name", "  "), ("device_label", "Mac"), ("next", "/")])
+            .await;
     assert!(html.contains("Enter a name."));
     assert!(html.contains(text::SETUP_NAME));
 }
@@ -151,7 +158,7 @@ async fn get_on_landing_pages_changes_nothing() {
     let (ben, anna, _l) = start_pair().await;
     set_up(&ben, "Ben", "Mac");
     set_up(&anna, "Anna", "Laptop");
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let rev = anna.shared().rev();
 
     // The fragment never reaches the server; even if a client sent it, GET must not act.
@@ -173,7 +180,9 @@ async fn landing_before_setup_asks_for_setup_first() {
     assert!(html.contains(text::SETUP_NAME));
     assert!(html.contains(r#"name="next" value="/i""#));
     // After setup, the landing page follows.
-    let (_, html) = post_form(&ben, "/setup", &[("token", &token(&ben)), ("name", "Ben"), ("device_label", "Mac"), ("next", "/i")]).await;
+    let (_, html) =
+        post_form(&ben, "/setup", &[("token", &token(&ben)), ("name", "Ben"), ("device_label", "Mac"), ("next", "/i")])
+            .await;
     assert!(html.contains(text::LANDING_CONFIRM));
 }
 
@@ -187,7 +196,7 @@ async fn paste_box_answers_with_the_four_sentences() {
     let (_, html) = post_form(&anna, "/link", &[("token", &t), ("target", "hello")]).await;
     assert!(html.contains(text::NOT_A_LINK));
 
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     let (_, html) = post_form(&anna, "/link", &[("token", &t), ("target", &invite.url)]).await;
     assert!(html.contains(&text::linked_with("Ben")));
     assert!(html.contains(&text::choose_what_they_see("Ben")));
@@ -234,10 +243,14 @@ async fn contacts_page_actions() {
 
     // Block Eve: asks once, then acts.
     let eve_id = eve.id().to_string();
-    let (_, html) = post_form(&ben, &format!("/contacts/{eve_id}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")]).await;
+    let (_, html) =
+        post_form(&ben, &format!("/contacts/{eve_id}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")])
+            .await;
     assert!(html.contains(&text::ask_block("Eve")));
     assert_eq!(state_of(&ben, &eve), Some(ContactState::PendingIn), "asking changes nothing");
-    let (_, html) = post_form(&ben, &format!("/contacts/{eve_id}/block"), &[("token", &t), ("step", "do"), ("page", "contacts")]).await;
+    let (_, html) =
+        post_form(&ben, &format!("/contacts/{eve_id}/block"), &[("token", &t), ("step", "do"), ("page", "contacts")])
+            .await;
     assert!(html.contains(&text::blocked("Eve")));
     assert_eq!(state_of(&ben, &eve), Some(ContactState::Blocked));
 
@@ -245,7 +258,8 @@ async fn contacts_page_actions() {
     let (status, html) = page(&ben, &format!("/contacts/{anna_id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Linked by address on"));
-    let (_, html) = post_form(&ben, &format!("/contacts/{anna_id}/rename"), &[("token", &t), ("nickname", "Annie")]).await;
+    let (_, html) =
+        post_form(&ben, &format!("/contacts/{anna_id}/rename"), &[("token", &t), ("nickname", "Annie")]).await;
     assert!(html.contains(text::SAVED));
     assert!(html.contains("<h1>Annie</h1>"));
     let (_, html) = post_form(&ben, &format!("/contacts/{anna_id}/remove"), &[("token", &t), ("step", "ask")]).await;
@@ -287,8 +301,18 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     let mut pages = vec![];
     pages.push(page(&ben, "/contacts").await.1);
     pages.push(page(&ben, &format!("/contacts/{mid}")).await.1);
-    pages.push(post_form(&ben, &format!("/contacts/{mid}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")]).await.1);
+    pages.push(
+        post_form(&ben, &format!("/contacts/{mid}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")])
+            .await
+            .1,
+    );
     pages.push(post_form(&ben, &format!("/contacts/{mid}/open"), &[("token", &t)]).await.1);
+    // The share page and the folder sections name the contact too.
+    pages.push(page(&ben, &format!("/contacts/{mid}/share")).await.1);
+    pages.push(
+        post_form(&ben, &format!("/contacts/{mid}/share"), &[("token", &t), ("op", "share"), ("until", "30")]).await.1,
+    );
+    pages.push(post_form(&ben, &format!("/contacts/{mid}/refresh-shares"), &[("token", &t)]).await.1);
     pages.push(page(&ben, "/contacts").await.1);
     pages.push(page(&ben, &format!("/contacts/{mid}")).await.1);
     pages.push(post_form(&ben, &format!("/contacts/{mid}/remove"), &[("token", &t), ("step", "ask")]).await.1);
@@ -296,7 +320,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     assert_eq!(state_of(&ben, &mallory), Some(ContactState::Accepted));
 
     // And Ben's own invite page on Mallory's side shows Ben's name escaped too.
-    let invite = linking::create_invite(ben.shared()).unwrap();
+    let invite = linking::create_invite(ben.shared(), false).unwrap();
     pages.push(post_form(&mallory, "/link", &[("token", &token(&mallory)), ("target", &invite.url)]).await.1);
 
     for html in &pages {
@@ -389,12 +413,17 @@ async fn pages_need_no_inline_script_or_style() {
     set_up(&ben, "Ben", "Office Mac");
     set_up(&anna, "Anna", "Laptop");
     link_by_invite(&ben, &anna).await;
-    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &format!("/contacts/{}", anna.id())] {
+    let contact = format!("/contacts/{}", anna.id());
+    let share = format!("/contacts/{}/share", anna.id());
+    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &contact, &share] {
         let (_, html) = page(&ben, path).await;
         assert!(!html.contains("<script>"), "{path}: inline script");
         assert!(!html.contains("<style"), "{path}: style element");
         assert!(!html.contains(" style="), "{path}: style attribute");
-        assert!(!html.contains(" onclick=") && !html.contains(" onload=") && !html.contains(" onsubmit="), "{path}: inline handler");
+        assert!(
+            !html.contains(" onclick=") && !html.contains(" onload=") && !html.contains(" onsubmit="),
+            "{path}: inline handler"
+        );
         for script in html.split("<script").skip(1) {
             assert!(script.trim_start().starts_with("src=\"/static/"), "{path}: script not from /static/");
         }

@@ -8,12 +8,23 @@ use klopf::{
     DEFAULT_PORT,
     client::{Client, ClientError},
     daemon::{Config, Daemon, Network, files},
-    http::text,
-    store::{ALL, Agent, Contact, ContactState, LinkedVia, Lookup, find_in},
+    http::{
+        api::{ChangeGrantBody, CreateGrantBody},
+        files::{FetchBody, ListBody, RequestView},
+        text,
+    },
+    store::{
+        ALL, Agent, Contact, ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, LinkedVia,
+        Lookup, find_in,
+    },
 };
 
 #[derive(Parser)]
-#[command(name = "klopf", version, about = "Link your computer with another person's and let your agents exchange messages.")]
+#[command(
+    name = "klopf",
+    version,
+    about = "Link your computer with another person's and let your agents exchange messages."
+)]
 struct Cli {
     /// Data directory. Default: the platform's data directory for Klopf.
     #[arg(long, env = "KLOPF_DATA_DIR", global = true)]
@@ -34,7 +45,41 @@ enum Command {
     /// Show the own device ID and the state of the endpoint.
     Status,
     /// Create an invite and print the link and the text line.
-    Invite,
+    Invite {
+        /// The invite also needs a PIN, told by phone.
+        #[arg(long)]
+        pin: bool,
+    },
+    /// Create a PIN for a linked contact, valid for 10 minutes. Tell it by phone.
+    Pin {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+    /// Check a PIN the contact told you.
+    Verify {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// The six digits.
+        #[arg(long)]
+        pin: String,
+    },
+    /// Ask a contact's agent for a folder.
+    Ask {
+        /// Your agent that asks.
+        #[arg(long)]
+        from: String,
+        /// The contact's agent as contact/agent, for example ben/books.
+        to: String,
+        /// What the folder is for. Several words are joined with spaces.
+        #[arg(num_args = 0.., trailing_var_arg = true)]
+        note: Vec<String>,
+    },
+    /// List the messages and asks that wait for your OK.
+    Held,
+    /// Send one held item. The number comes from `klopf held`, for example m12 or a3.
+    Release { n: String },
+    /// Discard one held item. The number comes from `klopf held`.
+    Discard { n: String },
     /// Link with an invite, or knock at an address.
     Link {
         /// An invite or address, as a link or as a text line.
@@ -42,6 +87,16 @@ enum Command {
     },
     /// List contacts and pending knocks.
     Contacts,
+    /// List the agents a contact shows you, as JSON lines. Asks the contact's computer.
+    Agents {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+    /// Print the state of a message, fetch or ask you sent, as one JSON line.
+    Request {
+        /// The ID that send, fetch or ask printed.
+        id: String,
+    },
     /// Open the door for someone who knocked.
     Accept {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -70,6 +125,25 @@ enum Command {
         /// The ID of the message this one answers.
         #[arg(long)]
         reply_to: Option<String>,
+        /// Point to a file in a folder `--from` shares with the receiver: <label>/<path>.
+        #[arg(long = "ref", value_name = "LABEL/PATH")]
+        file_ref: Option<String>,
+    },
+    /// List a folder a contact shares, as JSON lines.
+    Ls {
+        /// Your agent the folder is shared with.
+        #[arg(long)]
+        agent: String,
+        /// contact/agent/label, then a path inside the folder if you like.
+        target: String,
+    },
+    /// Fetch one file from a folder a contact shares and print its local path.
+    Fetch {
+        /// Your agent the folder is shared with.
+        #[arg(long)]
+        agent: String,
+        /// contact/agent/label/path.
+        target: String,
     },
     /// Print new messages for an agent as JSON lines.
     Inbox {
@@ -84,11 +158,100 @@ enum Command {
         #[arg(long)]
         agent: String,
     },
+    /// Share a folder with a contact's agent, for 30 days unless you choose otherwise.
+    Share {
+        /// The folder to share.
+        folder: PathBuf,
+        /// The folder's name for the other side: lowercase letters, digits and dashes.
+        #[arg(long = "as", value_name = "LABEL")]
+        label: String,
+        /// contact/agent, or the contact alone for all of its agents.
+        #[arg(long, value_name = "CONTACT[/AGENT]")]
+        with: String,
+        /// Your agent that shares. Needed when this computer has more than one.
+        #[arg(long)]
+        agent: Option<String>,
+        /// End after this many days.
+        #[arg(long, conflicts_with_all = ["until", "no_end"])]
+        days: Option<u32>,
+        /// End at the end of this day, written as 2027-01-06.
+        #[arg(long, conflicts_with = "no_end")]
+        until: Option<String>,
+        /// Share without an end date.
+        #[arg(long)]
+        no_end: bool,
+        /// A path inside the folder that needs your OK before it is read. Any number of times.
+        #[arg(long, value_name = "PATH")]
+        ask: Vec<String>,
+        /// A path inside the folder that is not shared. Any number of times.
+        #[arg(long, value_name = "PATH")]
+        hide: Vec<String>,
+    },
+    /// List the folders you share, or with --received the ones others share with you.
+    Shares {
+        #[arg(long)]
+        received: bool,
+        /// Print what klopf_shares gives this agent, as one JSON line.
+        #[arg(long, conflicts_with = "received")]
+        agent: Option<String>,
+    },
+    /// Set a new end date for a shared folder.
+    Extend {
+        label: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        with: String,
+        #[arg(long)]
+        days: u32,
+        /// Your agent that shares, when two of them share a folder under this name.
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Stop sharing a folder now.
+    Unshare {
+        label: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        with: String,
+        /// Your agent that shares, when two of them share a folder under this name.
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// List the reads that wait for your OK.
+    Approvals,
+    /// Allow one waiting read, once. The number comes from `klopf approvals`.
+    Allow { n: i64 },
+    /// Decline one waiting read. The number comes from `klopf approvals`.
+    Deny { n: i64 },
+    /// List receipts of files you served and fetched.
+    Receipts {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
+    /// Show, export or check one receipt.
+    Receipt {
+        #[command(subcommand)]
+        command: ReceiptCommand,
+    },
     /// Add an agent, or choose who sees it.
     Agent {
         #[command(subcommand)]
         command: AgentCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum ReceiptCommand {
+    /// Show one receipt. With --json, save it to a file for `klopf receipt verify`.
+    Show {
+        /// The receipt ID, or its first 8 or more characters.
+        id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check an exported receipt. Needs no daemon and no contact.
+    Verify { file: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -130,6 +293,10 @@ fn main() {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    // Checking a receipt needs nothing of this computer's Klopf.
+    if let Command::Receipt { command: ReceiptCommand::Verify { file } } = &cli.command {
+        return verify_receipt(file);
+    }
     let data_dir = match cli.data_dir {
         Some(d) => d,
         None => files::default_data_dir()?,
@@ -138,19 +305,72 @@ async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Daemon => daemon(data_dir.clone(), cli.port).await,
         Command::Status => status(data_dir.clone(), cli.port).await,
-        Command::Invite => {
-            let i = client()?.invite().await?;
+        Command::Invite { pin } => {
+            let c = client()?;
+            let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
             println!("Send one of these to the other person, through any messenger:\n");
             println!("  {}", i.url);
             println!("  {}\n", i.text);
             println!("{}", text::INVITE_VALID);
+            if let Some(pin) = i.pin.as_deref() {
+                println!("\n{}", text::invite_pin(&klopf::proto::pin::spaced(pin)));
+            }
             Ok(())
         }
-        Command::Link { target } => {
-            println!("{}", client()?.link(&target).await?.message);
+        Command::Link { target } => link(&client()?, &target).await,
+        Command::Pin { contact } => {
+            let p = client()?.contact_pin(&contact).await?;
+            println!("{}", text::contact_pin(&klopf::proto::pin::spaced(&p.pin)));
+            Ok(())
+        }
+        Command::Verify { contact, pin } => {
+            let v = client()?.verify(&contact, &pin).await?;
+            println!("{}", v.message);
+            if v.state == "verified" { Ok(()) } else { std::process::exit(1) }
+        }
+        Command::Ask { from, to, note } => {
+            let a = client()?.ask_share(&from, &to, &note.join(" ")).await?;
+            match a.state.as_str() {
+                "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
+                _ => println!("{}", text::ASK_SENT),
+            }
+            println!("ID {}", a.id);
+            Ok(())
+        }
+        Command::Held => {
+            let list = client()?.held().await?;
+            if list.is_empty() {
+                println!("{}", text::NOTHING_HELD);
+            }
+            for h in list {
+                let n = format!("{}{}", if h.kind == "ask" { "a" } else { "m" }, h.seq);
+                println!("{n}  {}", h.sentence);
+                for line in h.text.lines() {
+                    println!("      {line}");
+                }
+            }
+            Ok(())
+        }
+        Command::Release { n } => {
+            let (kind, seq) = held_number(&n)?;
+            client()?.decide_held(kind, seq, true).await?;
+            println!("{}", text::RELEASED);
+            Ok(())
+        }
+        Command::Discard { n } => {
+            let (kind, seq) = held_number(&n)?;
+            client()?.decide_held(kind, seq, false).await?;
+            println!("{}", text::DISCARDED);
             Ok(())
         }
         Command::Contacts => contacts(&client()?).await,
+        Command::Agents { contact } => contact_agents(&client()?, &contact).await,
+        Command::Request { id } => {
+            // Through a JSON value, so `kind` appears once.
+            let view = serde_json::to_value(client()?.request(&id).await?)?;
+            println!("{}", serde_json::to_string(&view)?);
+            Ok(())
+        }
         Command::Accept { contact } => {
             let answer = client()?.decide(&contact, "accept").await?;
             println!("{}", answer["message"].as_str().unwrap_or_default());
@@ -167,7 +387,40 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Agent { command } => agent(&client()?, command).await,
-        Command::Send { from, to, text, reply_to } => send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref()).await,
+        Command::Send { from, to, text, reply_to, file_ref } => {
+            let file_ref = match file_ref.as_deref().map(|r| r.split_once('/')) {
+                None => None,
+                Some(Some((label, path))) => Some((label, path)),
+                Some(None) => return Err(ClientError::Api(text::REF_FORM.into()).into()),
+            };
+            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref).await
+        }
+        Command::Ls { agent, target } => {
+            let (from, share, path) = split_target(&target, false)?;
+            let mut after = None;
+            let client = client()?;
+            loop {
+                let body = ListBody {
+                    agent: agent.clone(),
+                    from: from.clone(),
+                    share: share.clone(),
+                    path: path.clone(),
+                    after,
+                };
+                let page = client.list(&body).await?;
+                for entry in &page.entries {
+                    println!("{}", serde_json::to_string(entry)?);
+                }
+                match page.next {
+                    Some(next) => after = Some(next),
+                    None => break Ok(()),
+                }
+            }
+        }
+        Command::Fetch { agent, target } => {
+            let (from, share, path) = split_target(&target, true)?;
+            fetch(&client()?, FetchBody { agent, from, share, path }).await
+        }
         Command::Inbox { agent, wait } => {
             for item in client()?.inbox(&agent, wait).await? {
                 println!("{}", serde_json::to_string(&item)?);
@@ -175,13 +428,295 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Mcp { agent } => klopf::mcp::run(data_dir.clone(), cli.port, agent).await,
+        Command::Share { folder, label, with, agent, days, until, no_end, ask, hide } => {
+            let expires = match (days, until, no_end) {
+                (_, _, true) => Some(None),
+                (_, Some(date), _) => Some(Some(date)),
+                (Some(n), _, _) => Some(Some(in_days(n))),
+                _ => None,
+            };
+            let mut exceptions: Vec<Exception> =
+                ask.into_iter().map(|path| Exception { path, mode: ExceptionMode::Ask }).collect();
+            exceptions.extend(hide.into_iter().map(|path| Exception { path, mode: ExceptionMode::Hide }));
+            let (contact, to_agent) = match with.rsplit_once('/') {
+                Some((c, a)) => (c.to_owned(), a.to_owned()),
+                None => (with, "*".to_owned()),
+            };
+            let body = CreateGrantBody {
+                agent,
+                contact,
+                to_agent,
+                label,
+                path: std::path::absolute(&folder)?.to_string_lossy().into_owned(),
+                exceptions,
+                expires,
+                ask_in_return: false,
+            };
+            share(&client()?, &body).await
+        }
+        Command::Shares { agent: Some(agent), .. } => {
+            println!("{}", serde_json::to_string(&client()?.shares(&agent).await?)?);
+            Ok(())
+        }
+        Command::Shares { received, agent: None } => shares(&client()?, received).await,
+        Command::Approvals => {
+            let list = client()?.approvals().await?;
+            if list.is_empty() {
+                println!("{}", text::NO_APPROVALS);
+            }
+            for a in list {
+                println!("{}  {}", a.seq, a.text);
+            }
+            Ok(())
+        }
+        Command::Allow { n } => {
+            client()?.decide_approval(n, true).await?;
+            println!("{}", text::ALLOWED_ONCE);
+            Ok(())
+        }
+        Command::Deny { n } => {
+            client()?.decide_approval(n, false).await?;
+            println!("{}", text::APPROVAL_DECLINED);
+            Ok(())
+        }
+        Command::Receipts { contact } => {
+            for r in client()?.receipts(contact.as_deref()).await? {
+                let file = r.path.rsplit('/').next().unwrap_or(&r.path);
+                let sentence = if r.direction == "issued" {
+                    text::served_sentence(&format!("{}/{}", r.contact, r.from), file, &r.share)
+                } else {
+                    text::fetched_sentence(&r.from, file, &format!("{}/{}", r.contact, r.to), &r.share)
+                };
+                let state = if r.confirmed { text::CONFIRMED } else { text::DELIVERED_NOT_CONFIRMED };
+                println!("{}  {sentence}  ({}, {state})", &r.id[..16.min(r.id.len())], day(&r.at));
+            }
+            Ok(())
+        }
+        Command::Receipt { command: ReceiptCommand::Show { id, json } } => {
+            let export = client()?.receipt(&id).await?;
+            if json { save_receipt(&export) } else { print_receipt(&export, false) }
+        }
+        Command::Receipt { command: ReceiptCommand::Verify { .. } } => unreachable!("handled first"),
+        Command::Extend { label, with, days, agent } => {
+            let c = client()?;
+            let g = find_share(&c, &label, &with, agent.as_deref()).await?;
+            let body = ChangeGrantBody { expires: Some(Some(in_days(days))), exceptions: None };
+            let g = c.change_grant(&g.id, &body).await?;
+            println!("{}: {}.", g.label, text::until(g.expires_at.as_deref().map(day).as_deref()));
+            Ok(())
+        }
+        Command::Unshare { label, with, agent } => {
+            let c = client()?;
+            let g = find_share(&c, &label, &with, agent.as_deref()).await?;
+            let g = c.end_grant(&g.id).await?;
+            println!("{}", text::share_ended(&g.label));
+            Ok(())
+        }
     }
 }
 
-async fn send(client: &Client, from: &str, to: &str, text: &str, reply_to: Option<&str>) -> Result<()> {
-    let m = client.send_message(from, to, text, reply_to).await?;
+/// `m12` or `a3` from `klopf held` as the kind and the number.
+fn held_number(n: &str) -> Result<(&'static str, i64)> {
+    let (kind, digits) = match n.split_at_checked(1) {
+        Some(("m", d)) => ("message", d),
+        Some(("a", d)) => ("ask", d),
+        _ => return Err(ClientError::Api(text::NO_SUCH_HELD.into()).into()),
+    };
+    let seq = digits.parse().map_err(|_| ClientError::Api(text::NO_SUCH_HELD.into()))?;
+    Ok((kind, seq))
+}
+
+/// `klopf link`: asks for the digits when the invite needs a PIN.
+async fn link(client: &Client, target: &str) -> Result<()> {
+    let answer = client.link(target).await?;
+    println!("{}", answer.message);
+    if answer.outcome != "pin_needed" {
+        return Ok(());
+    }
+    loop {
+        eprint!("{}: ", text::PIN_LABEL);
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line)? == 0 {
+            std::process::exit(1);
+        }
+        let v = client.verify(&answer.device_id, line.trim()).await?;
+        println!("{}", v.message);
+        match (v.state.as_str(), v.tries_left) {
+            ("verified", _) => return Ok(()),
+            ("pin_wrong", Some(left)) if left > 0 => continue,
+            _ => std::process::exit(1),
+        }
+    }
+}
+
+/// The local date `n` days from today, as the API takes it.
+fn in_days(n: u32) -> String {
+    (chrono::Local::now().date_naive() + chrono::Days::new(n as u64)).format("%Y-%m-%d").to_string()
+}
+
+/// A time as a local date, "6 January 2027".
+fn day(timestamp: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
+        .unwrap_or_default()
+}
+
+async fn share(client: &Client, body: &CreateGrantBody) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let created = client.create_grant(body).await?;
+    let g = &created.grant;
+    let name = name_of(&contacts, &g.contact);
+    if created.made_visible {
+        println!("{}", text::agent_hidden_from(&g.own_agent, &name));
+    }
+    println!("{}", text::shared_folder(&name));
+    println!(
+        "  {}  {}  {}, {}",
+        g.label,
+        g.path.as_deref().unwrap_or_default(),
+        text::through_for(&g.own_agent, &g.peer_agent, &name),
+        text::until(g.expires_at.as_deref().map(day).as_deref())
+    );
+    if created.skipped > 0 {
+        println!("{}", text::left_out(created.skipped));
+    }
+    Ok(())
+}
+
+fn name_of(contacts: &[Contact], device_id: &str) -> String {
+    contacts
+        .iter()
+        .find(|c| c.device_id == device_id)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| device_id.chars().take(8).collect())
+}
+
+async fn shares(client: &Client, received: bool) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let direction = if received { GrantDirection::Received } else { GrantDirection::Given };
+    let list: Vec<Grant> =
+        client.grants(direction, None).await?.into_iter().filter(|g| g.state == GrantState::Active).collect();
+    if list.is_empty() {
+        println!("{}", if received { text::NO_RECEIVED_SHARES } else { text::NO_SHARES });
+        return Ok(());
+    }
+    println!("{}", if received { text::SHARED_WITH_YOU_CLI } else { text::SHARES_TITLE_CLI });
+    for g in list {
+        let name = name_of(&contacts, &g.contact);
+        let until = text::until(g.expires_at.as_deref().map(day).as_deref());
+        if received {
+            let from = format!("{}/{}", name, g.peer_agent);
+            println!("  {}", text::received_share(&g.label, &from, &g.own_agent, &until));
+        } else {
+            let exceptions = g.exceptions.as_ref().map_or(0, Vec::len);
+            let extra =
+                if exceptions > 0 { format!(", {}", text::exceptions_count(exceptions)) } else { String::new() };
+            println!(
+                "  {}  {}  with {}, {}, {until}{extra}",
+                g.label,
+                g.path.as_deref().unwrap_or_default(),
+                name,
+                text::through_for(&g.own_agent, &g.peer_agent, &name),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The given grant with this label to this contact: an active one first, else the newest.
+async fn find_share(client: &Client, label: &str, with: &str, agent: Option<&str>) -> Result<Grant> {
+    let mut list: Vec<Grant> = client
+        .grants(GrantDirection::Given, Some(with))
+        .await?
+        .into_iter()
+        .filter(|g| g.label == label && agent.is_none_or(|a| a == g.own_agent))
+        .collect();
+    let active: Vec<&Grant> = list.iter().filter(|g| g.state == GrantState::Active).collect();
+    match active.len() {
+        1 => return Ok(active[0].clone()),
+        0 => {}
+        _ => return Err(ClientError::Api(text::CHOOSE_SHARE_AGENT.into()).into()),
+    }
+    list.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
+    list.pop().ok_or_else(|| ClientError::Api(text::NO_SUCH_SHARE.into()).into())
+}
+
+/// `contact/agent/label[/path]` as the source `contact/agent`, the label and the path.
+fn split_target(target: &str, needs_path: bool) -> Result<(String, String, String)> {
+    let mut parts = target.splitn(4, '/');
+    let (Some(contact), Some(agent), Some(label)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(ClientError::Api(text::TARGET_FORM.into()).into());
+    };
+    let path = parts.next().unwrap_or_default().to_owned();
+    if needs_path && path.is_empty() {
+        return Err(ClientError::Api(text::TARGET_FORM.into()).into());
+    }
+    Ok((format!("{contact}/{agent}"), label.to_owned(), path))
+}
+
+/// Starts a fetch and waits until it is final, then prints the local path.
+/// `klopf agents`: one JSON line per agent the contact shows, with the `to` that `klopf send`
+/// takes. A sentence on stderr when it shows none, so stdout stays JSON.
+async fn contact_agents(client: &Client, reference: &str) -> Result<()> {
+    let contacts = client.contacts().await?;
+    let contact = match find_in(&contacts, reference) {
+        Lookup::Found(c) => c,
+        Lookup::NotFound => return Err(ClientError::Api(text::NO_SUCH_CONTACT.into()).into()),
+        Lookup::Ambiguous => return Err(ClientError::Api(text::AMBIGUOUS_CONTACT.into()).into()),
+    };
+    let list = client.contact_agents(&contact.device_id).await?;
+    if list.is_empty() {
+        eprintln!("{}", text::shows_nothing(&contact.display_name()));
+    }
+    /// One line, `to` first, as `klopf_contacts` writes it.
+    #[derive(serde::Serialize)]
+    struct Line {
+        to: String,
+        description: String,
+    }
+    let handle = klopf::daemon::messages::contact_handle(&contacts, &contact.device_id);
+    for a in list {
+        let line = Line { to: format!("{handle}/{}", a.name), description: a.description };
+        println!("{}", serde_json::to_string(&line)?);
+    }
+    Ok(())
+}
+
+async fn fetch(client: &Client, body: FetchBody) -> Result<()> {
+    let mut f = client.fetch(&body).await?;
+    let mut told = None;
+    while !matches!(f.state.as_str(), "done" | "rejected" | "expired") {
+        if told.as_ref() != Some(&f.state) {
+            eprintln!("{} {} ID {}", f.reason.clone().unwrap_or_default(), text::KEEPS_TRYING, f.id);
+            told = Some(f.state.clone());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        f = match client.request(&f.id).await? {
+            RequestView::Fetch(f) => f,
+            RequestView::Message(_) | RequestView::Ask(_) => return Err(ClientError::Api(text::INTERNAL.into()).into()),
+        };
+    }
+    match (f.state.as_str(), f.path) {
+        ("done", Some(path)) => {
+            println!("{path}");
+            Ok(())
+        }
+        _ => Err(ClientError::Api(format!("{}: {}", text::NOT_FETCHED, f.reason.unwrap_or_default())).into()),
+    }
+}
+
+async fn send(
+    client: &Client,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
+) -> Result<()> {
+    let m = client.send_message_with_ref(from, to, text, reply_to, file_ref).await?;
     match m.state.as_str() {
         "done" => println!("{} {}.", text::DELIVERED, text::to_whom(&m.to)),
+        "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
         "rejected" => {
             return Err(ClientError::Api(format!("{}: {}", text::NOT_DELIVERED, m.reason.unwrap_or_default())).into());
         }
@@ -253,7 +788,9 @@ fn visibility_sentence(agent: &Agent, contacts: &[Contact]) -> String {
 async fn contacts(client: &Client) -> Result<()> {
     let all = client.contacts().await?;
     let short = |id: &str| id.chars().take(8).collect::<String>();
-    let label = |c: &Contact| c.device_label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" ({l})")).unwrap_or_default();
+    let label = |c: &Contact| {
+        c.device_label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" ({l})")).unwrap_or_default()
+    };
     let knocking: Vec<_> = all.iter().filter(|c| c.state == ContactState::PendingIn).collect();
     let waiting: Vec<_> = all.iter().filter(|c| c.state == ContactState::PendingOut).collect();
     let linked: Vec<_> = all.iter().filter(|c| c.state == ContactState::Accepted).collect();
@@ -264,7 +801,13 @@ async fn contacts(client: &Client) -> Result<()> {
     if !knocking.is_empty() {
         println!("{}", text::KNOCKING_TITLE);
         for c in knocking {
-            println!("  {}{}  {}  answer with: klopf accept {}", c.display_name(), label(c), short(&c.device_id), short(&c.device_id));
+            println!(
+                "  {}{}  {}  answer with: klopf accept {}",
+                c.display_name(),
+                label(c),
+                short(&c.device_id),
+                short(&c.device_id)
+            );
         }
     }
     if !waiting.is_empty() {
@@ -286,8 +829,7 @@ async fn contacts(client: &Client) -> Result<()> {
 async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "klopf=info,iroh=warn".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "klopf=info,iroh=warn".into()),
         )
         .with_writer(std::io::stderr)
         .init();
@@ -297,7 +839,8 @@ async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
         http_port: port,
         network: Network::Public,
         running_dir: klopf::daemon::running::default_dir().ok(),
-    }).await?;
+    })
+    .await?;
     println!("Klopf is running.");
     println!("Open the web UI: http://klopf.localhost:{}/", daemon.http_port());
     println!("Press Ctrl-C to stop.");
@@ -319,6 +862,66 @@ async fn status(data_dir: PathBuf, port: u16) -> Result<()> {
         println!("Endpoint   online. Others can reach this computer.");
     } else {
         println!("Endpoint   offline. Messages wait in the outbox.");
+    }
+    Ok(())
+}
+
+// ---------- receipts ----------
+
+/// Saves an exported receipt as `klopf-receipt-<first 16 of the ID>.json` in the current
+/// folder. An existing file is not overwritten.
+fn save_receipt(export: &klopf::proto::receipt::Export) -> Result<()> {
+    use std::io::Write;
+    let checked = klopf::proto::receipt::check(export).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let name = format!("klopf-receipt-{}.json", &checked.id[..16]);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&name)
+        .map_err(|e| anyhow::anyhow!("Cannot write {name}: {e}"))?;
+    file.write_all((serde_json::to_string_pretty(export)? + "\n").as_bytes())?;
+    println!("Saved the receipt to {name}.");
+    Ok(())
+}
+
+/// Reads an exported receipt from a file and checks it.
+fn verify_receipt(path: &std::path::Path) -> Result<()> {
+    let raw = std::fs::read(path).map_err(|e| anyhow::anyhow!("Cannot read {}: {e}", path.display()))?;
+    let export: klopf::proto::receipt::Export = serde_json::from_slice(&raw)
+        .map_err(|_| anyhow::anyhow!("{}", klopf::proto::receipt::CheckError::NotAReceipt))?;
+    print_receipt(&export, true)
+}
+
+/// Checks a receipt and prints it in words, with both device IDs. Fails if a signature does
+/// not verify, and with `strict` also if the acknowledgement is missing.
+fn print_receipt(export: &klopf::proto::receipt::Export, strict: bool) -> Result<()> {
+    let checked = klopf::proto::receipt::check(export).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let b = &checked.body;
+    let local = chrono::DateTime::parse_from_rfc3339(&b.at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%-d %B %Y, %H:%M:%S").to_string())
+        .unwrap_or_else(|_| b.at.clone());
+    println!("Receipt {}", checked.id);
+    println!("  File:        {}/{}", b.label, b.path);
+    println!("  Size:        {}", text::bytes(b.size));
+    println!("  SHA-256:     {}", b.sha256);
+    println!("  Served by:   agent {}", b.to);
+    println!("  Read by:     agent {}", b.from);
+    println!("  Time:        {local}");
+    println!("  By hand:     {}", if b.approved { "yes, the person allowed this read" } else { "no" });
+    println!();
+    println!("{}", text::RECEIPT_VERIFIED);
+    if checked.acknowledged {
+        println!("{}", text::ACK_VERIFIED);
+    }
+    println!();
+    println!("  Serving device:   {}", b.server);
+    println!("  Receiving device: {}", b.client);
+    println!("{}", text::COMPARE_IDS);
+    if !checked.acknowledged {
+        if strict {
+            anyhow::bail!("{}", text::ACK_MISSING);
+        }
+        println!("{}", text::ACK_MISSING);
     }
     Ok(())
 }

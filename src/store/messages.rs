@@ -22,6 +22,8 @@ pub enum Direction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutState {
+    /// The contact's hold switch is on: waits for the person's Send.
+    Held,
     Queued,
     Done,
     Rejected,
@@ -31,6 +33,7 @@ pub enum OutState {
 impl OutState {
     pub fn as_str(self) -> &'static str {
         match self {
+            OutState::Held => "held",
             OutState::Queued => "queued",
             OutState::Done => "done",
             OutState::Rejected => "rejected",
@@ -61,10 +64,12 @@ pub struct Message {
     pub tries: u32,
     /// The error code that rejected an outgoing message.
     pub error: Option<String>,
+    /// The label of the shared folder a message points to, and the path in it.
+    pub ref_label: Option<String>,
+    pub ref_path: Option<String>,
 }
 
-const COLUMNS: &str =
-    "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error";
+const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path";
 
 fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -84,6 +89,8 @@ fn from_row(r: &Row) -> rusqlite::Result<Message> {
         done_at: r.get(12)?,
         tries: r.get::<_, i64>(13)? as u32,
         error: r.get(14)?,
+        ref_label: r.get(15)?,
+        ref_path: r.get(16)?,
     })
 }
 
@@ -161,12 +168,42 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Message> {
+        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, None, deadline, false)
+    }
+
+    /// Queues an outgoing message that may point to a shared file: `(label, path)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn queue_message_with_ref(
+        &self,
+        id: &str,
+        contact: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+        deadline: &str,
+        held: bool,
+    ) -> Result<Message> {
         let now = now();
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at)
-             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, 'queued', ?7, ?8, ?8)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, ref_label, ref_path)
+             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, ?11, ?7, ?8, ?12, ?9, ?10)",
+            params![
+                id,
+                contact,
+                from_agent,
+                to_agent,
+                text,
+                reply_to,
+                deadline,
+                (!held).then_some(&now),
+                file_ref.map(|r| r.0),
+                file_ref.map(|r| r.1),
+                if held { OutState::Held.as_str() } else { OutState::Queued.as_str() },
+                now
+            ],
         )?;
         let seq = conn.last_insert_rowid();
         set_thread(&conn, seq)?;
@@ -181,7 +218,10 @@ impl Store {
     }
 
     pub fn message(&self, seq: i64) -> Result<Option<Message>> {
-        Ok(self.conn().query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row).optional()?)
+        Ok(self
+            .conn()
+            .query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row)
+            .optional()?)
     }
 
     /// Queued messages whose next try is due, oldest first.
@@ -209,6 +249,44 @@ impl Store {
             "UPDATE messages SET state = 'expired', done_at = ?1, next_try_at = NULL
              WHERE direction = 'out' AND state = 'queued' AND deadline <= ?1",
             [now],
+        )?)
+    }
+
+    /// Outgoing messages that wait for the person's Send, oldest first.
+    pub fn held_messages(&self) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND state = 'held' ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map([], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Send or Discard for a held message. Send starts its deadline. Returns false if it is
+    /// not held.
+    pub fn decide_held_message(&self, seq: i64, send: bool, deadline: &str) -> Result<bool> {
+        let now = now();
+        let n = if send {
+            self.conn().execute(
+                "UPDATE messages SET state = 'queued', deadline = ?2, next_try_at = ?3
+                 WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
+                params![seq, deadline, now],
+            )?
+        } else {
+            self.conn().execute(
+                "UPDATE messages SET state = 'rejected', error = 'discarded', done_at = ?2
+                 WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
+                params![seq, now],
+            )?
+        };
+        Ok(n == 1)
+    }
+
+    /// Ends held messages created before `before`.
+    pub fn expire_held_messages(&self, before: &str) -> Result<usize> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET state = 'expired', done_at = ?2
+             WHERE direction = 'out' AND state = 'held' AND created_at <= ?1",
+            params![before, now()],
         )?)
     }
 
@@ -254,19 +332,39 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Stored> {
+        self.store_incoming_with_ref(contact, id, from_agent, to_agent, text, reply_to, None, deadline)
+    }
+
+    /// As [`Store::store_incoming`], for a message that may point to a shared file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_incoming_with_ref(
+        &self,
+        contact: &str,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        file_ref: Option<(&str, &str)>,
+        deadline: &str,
+    ) -> Result<Stored> {
         let now = now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let known: Option<String> = tx
-            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .query_row(
+                "SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2",
+                params![contact, id],
+                |r| r.get(0),
+            )
             .optional()?;
         if known.is_some() {
             return Ok(Stored::Known);
         }
         tx.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at)
-             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8, ?9, ?10)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1)],
         )?;
         let seq = tx.last_insert_rowid();
         set_thread(&tx, seq)?;
@@ -282,7 +380,11 @@ impl Store {
     pub fn seen_outcome(&self, contact: &str, id: &str) -> Result<Option<String>> {
         Ok(self
             .conn()
-            .query_row("SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2", params![contact, id], |r| r.get(0))
+            .query_row(
+                "SELECT outcome FROM seen_requests WHERE contact = ?1 AND request_id = ?2",
+                params![contact, id],
+                |r| r.get(0),
+            )
             .optional()?)
     }
 
@@ -344,7 +446,7 @@ impl Store {
         ))?;
         let mut rows = stmt
             .query_map(params![filter.agent, filter.contact, limit + 1, offset], |r| {
-                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(15)? as u32 })
+                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(17)? as u32 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let more = rows.len() > limit as usize;
@@ -375,9 +477,12 @@ impl Store {
     pub fn conversation(&self, m: &Message, limit: usize) -> Result<Vec<Message>> {
         let half = (limit / 2) as i64;
         let conn = self.conn();
-        let thread: i64 = conn.query_row("SELECT COALESCE(thread, seq) FROM messages WHERE seq = ?1", [m.seq], |r| r.get(0))?;
+        let thread: i64 =
+            conn.query_row("SELECT COALESCE(thread, seq) FROM messages WHERE seq = ?1", [m.seq], |r| r.get(0))?;
         let mut before = conn
-            .prepare(&format!("SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"))?
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM messages WHERE thread = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"
+            ))?
             .query_map(params![thread, m.seq, limit as i64], from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let after = conn

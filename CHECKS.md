@@ -518,3 +518,1324 @@ conflict with itself. The SPEC now says:
 - A frame that cannot be read gets `bad_request` from any device, because its type is
   unknown.
 - "Link" answers with five sentences, including "The other person declined."
+
+## M7 Groundwork
+
+Check from SPEC-STAGE2: all Stage 1 tests pass. Two daemons see each other's features.
+
+New in M7:
+
+- **The four review fixes of Stage 1** were already in `4fceb6c`, which `stage-2` starts
+  from: the security headers, the known `id` checked before the deadline, `no-store` on
+  pages, and knocks that end after 14 days.
+- **Schema version 7:** the tables `grants`, `approvals`, `fetches`, `receipts`, `asks`,
+  `events` and `pins`, and the new columns of `contacts` (`hold_outgoing`, `verified_at`,
+  `inbox_name`, `types`) and `messages` (`ref_label`, `ref_path`). A Stage 1 data directory
+  is updated when the daemon starts.
+- **`hello` lists `"features": ["grants", "pin"]`.** Each daemon notes what the other listed.
+- **The `status` frame** and the `retry` value `after_new_grant`, ready for M9 and M11.
+- **The order of the checks on a request** follows SPEC-STAGE2: `do` comes before the known
+  `id`. No answer changes, because a known `id` always had a known `do`.
+- **The code is formatted with `cargo fmt`**, in a commit of its own before M7.
+  `rustfmt.toml` keeps lines up to 120 characters.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 153 tests pass, the 144 of Stage 1 included. New:
+
+- `tests/hello.rs`
+  - two daemons see each other's features, on the side that opened the connection and on
+    the side that answered
+  - a peer that sends `hello` like Stage 1, with no features, has none; unknown features are
+    dropped, and the last `hello` counts
+  - a `status` frame sent as a request gets `bad_request`
+  - the fuzz test also mutates `status` and a `hello` with features
+- `proto::msg`: the features in `hello`, the `status` frame of the spec, `after_new_grant`
+- `store`: a Stage 1 store (version 6) with a contact and a message moves to version 7 and
+  keeps them; a contact accepts `["documents", "images"]` by default; the keys of `grants`
+  and `approvals` and the unique label per own agent and contact
+
+### 2. By hand: two daemons see each other's features
+
+This uses Ben and Anna from M4 to M6 on one computer, `/tmp/klopf-ben` on 7557 and
+`/tmp/klopf-anna` on 7558. Their data is updated to Stage 2 on start. To keep a copy:
+
+    cp -R /tmp/klopf-ben /tmp/klopf-ben-stage1
+    cp -R /tmp/klopf-anna /tmp/klopf-anna-stage1
+
+1. Stop both daemons with Ctrl-C. Build:
+
+       cargo build --release --bins --examples
+
+2. Start them again, each in its own terminal:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+   Pass: both print "Klopf is running." Then, in a third terminal:
+
+       sqlite3 /tmp/klopf-ben/klopf.sqlite 'PRAGMA user_version'
+
+   Pass: `7`. Ben's Activity page (`http://klopf.localhost:7557/activity`) shows the old
+   messages as before.
+
+3. On Anna's side open `http://klopf.localhost:7558/contacts`, click Ben, and click
+   **Refresh** under "What Ben shows you".
+
+   Pass: Ben's terminal shows a line that ends with `hello peer=… features=grants,pin`, and
+   Anna's terminal one with `peer features peer=… features=grants,pin`. The 10 characters
+   after `peer=` are the start of the other daemon's device ID (`klopf status`).
+   "peer features" shows once per peer after a start. To see it again, restart the daemon.
+
+4. Optional, the same from a throwaway daemon:
+
+       ./target/release/examples/hello $(KLOPF_DATA_DIR=/tmp/klopf-ben KLOPF_PORT=7557 ./target/release/klopf status | awk '/Device ID/{print $3}')
+
+   Pass: it prints `features ["grants", "pin"]`, and Ben's terminal shows
+   `features=grants,pin` for the throwaway daemon.
+
+If `/tmp/klopf-ben` and `/tmp/klopf-anna` do not exist, start the two daemons with these
+directories, open each Home page, enter a name, click **Start**, and link them with
+`klopf invite` on Ben's side and `klopf link 'klopf:…'` on Anna's (with
+`--data-dir /tmp/klopf-anna --port 7558`).
+
+### Choices where the spec is silent
+
+- A daemon keeps the features of each device in memory, from that device's last `hello` in
+  either direction, and keeps only the features it knows. Nothing is stored: every exchange
+  starts with `hello`, so the features are known before a Stage 2 message could go out.
+- `after_new_grant` ends an outgoing message as rejected, like `never`.
+- Schema version 7 holds the whole data model of SPEC-STAGE2. A later milestone that needs a
+  column the spec does not name adds a step of its own. Version 7 also adds indexes for the
+  queues, and a unique index on the label of the active grants that one own agent gives to
+  one contact.
+
+## M8 Grants
+
+Check from SPEC-STAGE2: Ben shares a folder and Anna's page shows it within 5 seconds. After
+"End now" it is gone.
+
+New in M8:
+
+- **Grants:** create, change and end a shared folder. Each change raises the version and is
+  signed again (`klopf-grant-1`). The folder and the exceptions never leave the computer.
+- **Telling the other side:** `grant.offer` and `grant.revoke` right after each change (one
+  try, 10 seconds), and `grants.list` after `hello` on a new connection, when the contact page
+  opens, and on Refresh, at most once a minute per contact. The grantee runs checks 1 to 4
+  before it stores a grant, and marks a grant missing from the full list as revoked.
+- **The end:** 7, 30 or 90 days, a date, or no end. The end is the last second of that day in
+  local time. Ben's daemon checks every minute and ends what has passed.
+- **Folders that cannot be shared:** a whole disk, the home folder, Klopf's own folders, hidden
+  folders, and links or things that are not folders. Each has its fixed sentence.
+- **API:** `GET /grants`, `POST /grants`, `PATCH /grants/{id}`, `DELETE /grants/{id}`,
+  `GET /folders`. Errors carry `code` where SPEC-STAGE2 names one (`forbidden_folder`,
+  `label_taken`, `bad_path`).
+- **CLI:** `klopf share`, `klopf shares [--received]`, `klopf extend`, `klopf unshare`.
+- **Web UI:** the page "Share a folder" with its folder picker, which works without the
+  script. On the contact page, "Folders you share with Anna" and "Folders Anna shares with
+  you". On the Agents page, "Shares N folders".
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 219 tests pass, the 153 up to M7 included.
+New:
+
+- `tests/grants.rs`
+  - a shared folder reaches Anna within 5 seconds, and End now removes it there within 5
+    seconds; Anna's page never shows Ben's local path
+  - a change raises the version and reaches Anna
+  - an expired share ends on both sides, and "Share again" makes the same grant active again
+  - a share made while Anna is offline arrives by pull when she connects; a share missing from
+    the full list is marked revoked; a second pull within a minute does not go out
+  - every folder that cannot be shared gets its sentence and `forbidden_folder`; a taken label
+    gets `label_taken`, a bad exception `bad_path`
+  - deleting an agent ends what it shares
+  - the folder list for the picker leaves hidden entries out
+  - the new API paths refuse a call without the token
+  - a Stage 1 peer, whose `hello` lists no features, gets no Stage 2 message, and its contact
+    page says "… needs to update Klopf."
+  - sharing from the contact page takes four actions: Share a folder, Choose, Use this folder,
+    Share. End now asks once
+- `tests/web_ui.rs`: the share page and the folder sections escape the contact's name, and
+  the share page has no inline script or style
+- `tests/hello.rs`: the fuzz test also mutates the four grant messages
+- Unit tests: the path rules (one case per rule; exceptions at, below and beside), signing
+  and checking a grant, a receipt and an acknowledgement (each also with one changed byte),
+  the grantee's checks, one field at a time, end dates in local time (Berlin, Tokyo, New
+  York), the folders that cannot be shared, the summary count, and the label from a folder
+  name
+
+### 2. By hand: Ben shares a folder, Anna sees it, Ben ends it
+
+This uses Ben on 7557 and Anna on 7558, as in M7. Allow 10 minutes.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. Make a folder to share, in a third terminal:
+
+       mkdir -p ~/Desktop/klopf-test/receipts/2026 ~/Desktop/klopf-test/receipts/private
+       echo hi > ~/Desktop/klopf-test/receipts/a.txt
+       echo hi > ~/Desktop/klopf-test/receipts/2026/b.txt
+       echo hi > ~/Desktop/klopf-test/receipts/private/c.txt
+
+3. Ben needs an agent and Anna one that Ben sees. If they do not exist yet:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 agent add books
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent add tax
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent show tax --to Ben
+
+4. Put two browser windows side by side. On the left Ben's
+   `http://klopf.localhost:7557/contacts`, click **Anna**. On the right Anna's
+   `http://klopf.localhost:7558/contacts`, click **Ben**, and scroll down to
+   "Folders Ben shares with you".
+
+   Pass: Anna's page says "Ben shares no folders with you."
+
+5. On Ben's page click **Share a folder**. Paste the full path of `~/Desktop/klopf-test`
+   (for example `/Users/you/Desktop/klopf-test`) into Folder and click **Choose**. In the
+   picker click **receipts/**, then **Use this folder**.
+
+   Pass: Name reads `receipts`, For reads `tax`, and the box at the bottom says "tax can list
+   and read 3 files in 3 folders. It cannot change anything." If books was hidden from Anna,
+   the page says "books is hidden from Anna. Sharing makes it visible to them."
+
+6. Click **Add an exception**, then **private/**, then **Use this folder**. Leave "Ask me
+   first". Click **Share** and look at Anna's window right away.
+
+   Pass: Ben's page says "Shared. Anna's Klopf learns of it within seconds if their computer
+   is online." and lists `receipts` "through books, for tax, until …, 1 exception". Within 5
+   seconds, without a reload, Anna's page shows "receipts from books, for tax, until …" and
+   "Some files need Ben's OK." Ben's folder path appears nowhere on Anna's page.
+
+7. On Ben's page click **End now** next to `receipts`. A question appears. Click **End now**
+   in it.
+
+   Pass: Ben's page says "receipts is no longer shared." and the row reads "Ended on …" with
+   **Share again**. Within 5 seconds Anna's page says "Ben shares no folders with you." again.
+
+8. Optional, the CLI:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-test/receipts --as receipts --with Anna/tax --days 7
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 shares --received
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare receipts --with Anna
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~ --as home --with Anna
+
+   Pass: the first prints "Shared. …". The second lists "receipts from Ben/books, for tax,
+   until …". The third prints "receipts is no longer shared." The last refuses with "Your
+   home folder holds too much. Pick a folder inside it."
+
+9. Clean up: `rm -r ~/Desktop/klopf-test`.
+
+Run on 7 December 2026 on 7560 and 7561 through the public relays: steps 5 to 8 passed. The
+share reached Anna's daemon 5 ms after Ben's click, by the logs.
+
+### Choices where the spec is silent
+
+- **"her computer":** the spec's sentences "…if her computer is online" and "…makes it
+  visible to her" are examples with Anna. The UI does not know a contact's pronoun, so it
+  says "their" and "them", as Stage 1 already does in "Their computer gets no answer".
+- **Sentences the spec does not give:** the question for End now ("End sharing receipts with
+  Anna now? Their agents cannot read it anymore."), "receipts is no longer shared.", and the
+  error sentences for a bad label, a taken label, a bad exception, a past date and more than
+  50 shares. They are in `src/http/text.rs` and `src/daemon/grants.rs`.
+- **Change and Share again** open the share page for that grant: the folder, the name and the
+  agents stay, the end and the exceptions can change. Saving an ended grant with a new end
+  makes it active again, as the spec says for an expired one. This also works for one ended
+  with End now.
+- **Making a hidden agent visible:** sharing turns on the switch for that contact. Ending the
+  share does not turn it off again.
+- **For** preselects the first agent the contact shows, the narrowest choice. If the contact
+  cannot be asked within 3 seconds, the page says so and offers "all of Anna's agents".
+- **The picker** starts at the folder typed into Folder, else at the home folder.
+- **`POST /grants` without `expires`** shares for 30 days, as in the UI and the CLI. `null`
+  means no end. `PATCH` without `expires` keeps the end. `askInReturn` is accepted and does
+  nothing yet; it comes with `grant.ask` in M12.
+- **Checks on a received grant beyond 1 to 4:** `from` is a valid agent name, `id` has the
+  form `g-…`, `version` is at least 1, and `expires` and `issued` are times. A grant that fails
+  them is answered with `bad_request`.
+- **Both sides pull.** Either device of a pair can share, so after a new connection each side
+  sends `grants.list` to the other, at most once a minute. These count toward the limit of 60
+  per minute, as SPEC-STAGE2 says for every Stage 2 message. The Stage 1 test "the 61st
+  request in a minute gets busy" therefore connects as a Stage 1 device now.
+- **Grants end with their contact:** removing a contact deletes its grants. Deleting an own
+  agent ends the grants it gives.
+- **Received grants on the contact page:** only active ones are listed. An ended given grant
+  stays listed for 30 days, as the spec says.
+- **`klopf unshare`** on a share that has already ended says "… is no longer shared." again.
+  `klopf extend` also makes an ended share active again.
+
+## M9 Serving
+
+Check from SPEC-STAGE2: a test client gets a file byte for byte. Every escape attempt of the
+test list gets `not_found`.
+
+New in M9:
+
+- **Finding the file** (`src/daemon/serve.rs`): the shared folder is opened as a
+  `cap_std::fs::Dir`, and every access goes through it. Each segment is looked up by reading
+  its parent folder and comparing names byte for byte, so another letter case or another
+  Unicode form never matches. Links are never followed, not even inside the folder. After
+  opening, the handle is compared with the entry it was opened from, so a link put in its
+  place in the meantime does not count. "Not shared" exceptions answer `not_found`.
+- **`documents.list`:** one folder per request, sorted by name in byte order, pages of at
+  most 500 entries or 49,152 bytes, with `next`. Links, hidden entries and names that break
+  the rules are left out. `ask` marks entries at or below an "Ask me first" exception.
+- **`documents.read`:** the whole file is read into memory, at most 10 MiB, then come the
+  SHA-256 and a receipt signed with `klopf-receipt-1`. Receipt and outcome are stored in one
+  transaction. On the same stream follow the `result`, the raw bytes and the requester's
+  acknowledgement (`klopf-ack-1`, at most 30 seconds). At most two reads per contact at the
+  same time, a third gets `busy` with `retryAfter` 2.
+- **Repeats:** the same `id` after a served read gets the same receipt and the same bytes,
+  after a change of the file `changed`, after an error the same error.
+- **New error codes:** `no_grant`, `grant_expired` (both `after_new_grant`), `denied` and
+  `changed` (`never`), with the sentences from the table in "Activity".
+- **Events:** every list and every refusal (`no_grant`, `grant_expired`, `not_found`,
+  `too_large`) is recorded on the serving side. The same event within 10 minutes raises a
+  counter. Events are kept for 90 days.
+- **The requesting side** (`src/daemon/documents.rs`): it never sends a path that breaks the
+  rules, drops names from a list that break them, checks size, checksum and receipt against
+  the request, signs the acknowledgement and keeps the receipt. It sends a document request
+  only to a device whose `hello` lists `grants`.
+- **`receipt.ack` as its own exchange** is answered with `result`.
+- **Test client:** `examples/serve-check.rs`, for the check by hand below.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 250 tests pass, the 219 up to M8 included.
+New:
+
+- Unit tests, `src/daemon/serve.rs` (written before the code): `..`, an absolute path,
+  backslashes, a segment with a dot in front, a dot file, `//` and a trailing `/`; links
+  out of the folder (absolute, relative, through a linked folder) and links inside it (to a
+  file, a folder, a hidden file); another letter case and another Unicode form of an exception
+  and of a file; the wrong kind; a shared folder replaced by a link. Each gets nothing. Also:
+  what a list shows and leaves out, pages after a name, the stop at 500 entries, and 10 MiB
+  read against 10 MiB plus one byte.
+- Unit tests, `src/store/documents.rs`: the event counter and its 10 minutes, the 90 days, a
+  read stored once, the first acknowledgement counts.
+- Unit tests, `src/proto/msg.rs`: the spec's examples for list, read, result, `receipt.ack`;
+  `message.send` keeps its Stage 1 form; the four new codes and their `retry`.
+- `tests/documents.rs`, two daemons:
+  - every file arrives byte for byte; both sides keep the receipt and Ben's has Anna's
+    acknowledgement; Ben's side records the lists
+  - every escape attempt of the test list gets `not_found`, for a read and for a list; no
+    list shows a link, a hidden entry or the dot file; Anna's side never sends such a path
+  - 10 MiB are served, one byte more gets `too_large`
+  - an "Ask me first" file answers `status` `needs_approval` (approvals come in M11)
+  - the same `id` gives the same receipt, after a change `changed`, and a new `id` the new
+    file; an error stays the answer to its `id`
+  - a grant for `tax` used by another agent, through another agent of Ben's, or with an
+    unknown ID gets `no_grant`; the same refusal raises its counter
+  - an expired grant gets `grant_expired`, after the sweep `no_grant`; Share again works;
+    End now gets `no_grant`
+  - a list pages through 1,203 files: every name once, in byte order
+  - a Stage 1 peer gets no document request
+  - a third read at the same time gets `busy` with `retryAfter` 2
+  - a stream cut in the middle of the bytes: the repeat with the same `id` delivers the file
+    once, with one receipt
+  - an acknowledgement as its own exchange: a forged one is refused, the right one is kept
+  - 1,000 mutated document frames from a contact do not make Ben's daemon panic
+- `tests/hello.rs`: the fuzz test also mutates `documents.list`, `documents.read` and
+  `receipt.ack`
+
+### 2. By hand: a test client reads Ben's folder
+
+This uses Ben on 7557 from M8 with his agent `books`. Anna is not needed. The test client is
+a third, temporary Klopf device named "Tester" that links with Ben by invite. Allow 5
+minutes.
+
+1. Stop Ben's daemon with Ctrl-C. Build and start it again:
+
+       cargo build --release --bins --example serve-check
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+
+2. In a second terminal, create an invite on Ben:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 invite
+
+   Copy the line that starts with `klopf:`.
+
+3. Start the test client, with the line from step 2 in quotes. `~/Desktop/klopf-m9` must not
+   exist yet: the client makes the test folder there.
+
+       ./target/release/examples/serve-check ~/Desktop/klopf-m9 "klopf:…"
+
+   Pass: within half a minute it prints "Linked with Ben." and "Waiting up to 5 minutes for
+   the share …".
+
+4. In the second terminal, share the test folder with the client (the client prints the same
+   command with the full path):
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m9/receipts --as m9 --with Tester/check --hide skip --hide Café --no-end
+
+   Pass: it prints "Shared. …" and "1 file is left out because of its name." (that is
+   `.env`).
+
+5. Look at the client's terminal.
+
+   Pass: within seconds it prints "The share arrived", then a list of lines that all start
+   with `PASS`: 6 for the files (the list and 5 files byte for byte, up to 2.5 MB), 44 for
+   the escape attempts (a read and a list each, among them `..`, `/etc/passwd`, the path of
+   the secret beside the folder, backslashes, links out and in, `Skip/…` and `SKIP/…`, which
+   the Mac's file system would find on its own, and `Café` written with a separate accent),
+   and 2 more. The last two lines are "52 passed, 0 failed." and "PASS: every file arrived
+   byte for byte, and every escape attempt got not_found."
+
+6. Optional, the receipts on Ben's side:
+
+       sqlite3 "file:/tmp/klopf-ben/klopf.sqlite?mode=ro" "SELECT count(*), sum(ack IS NOT NULL) FROM receipts WHERE direction = 'issued'"
+
+   Pass: `5|5`: five files served, each confirmed by the client.
+
+7. Clean up. End the share and remove Tester: on Ben's
+   `http://klopf.localhost:7557/contacts` click **Tester**, then **Remove** and **Remove**
+   again. That also deletes the share. Then delete the test folder:
+
+       rm -rf ~/Desktop/klopf-m9
+
+   I ran these steps myself on 7560 with my own data directory, over the public network:
+   52 passed, 0 failed, and Ben's side had 5 receipts, all confirmed.
+
+### Choices where the spec is silent
+
+- **An expired grant.** Step 1 of the document steps asks for state `active`, step 2 checks
+  the end by the clock. Read word for word, an expired grant gets `grant_expired` only until
+  Ben's daemon marks it `expired`, which happens within a minute. After that it gets
+  `no_grant`, like an ended one. This is how it is built. If `grant_expired` should stay the
+  answer for an expired grant, step 1 has to say so.
+- **Approvals come with M11.** Until then a read at or below an "Ask me first" exception
+  answers `status` `needs_approval` and stores nothing, so a repeat asks again.
+- **Stored outcomes:** a read stores its outcome, `receipt:<id>` or `error:<code>`, so a
+  repeat with the same `id` never runs again. A list stores nothing, as the spec says.
+  `message.send` stores only "done", as in Stage 1. `busy` is never stored.
+- **A repeated served read** finds the file again with the grant's folder and its current
+  "Not shared" exceptions, whatever the grant's state is now. If that fails, or the bytes
+  differ, the answer is `changed`.
+- **`after`** is compared with the names byte for byte; the serving side does not check it
+  further. The requesting side sends only a name that passes the rules.
+- **`next`** is set only when entries are left. A folder of exactly 500 entries ends with
+  `null`. The 49,152 bytes are measured with the longest possible `next`.
+- **The third read** gets `busy` after the checks of the grant and the file, so a request
+  without a valid grant still gets `no_grant`. A read keeps its place until its
+  acknowledgement arrives or 30 seconds pass. `busy` is not an event.
+- **Events:** the path is kept only if it passes the rules. Merging counts on the row of the
+  first event within 10 minutes. A read and a list refused for the same path share a row.
+  Showing events in Activity comes with the file rows of Activity in M10.
+- **Acknowledgements:** an acknowledgement as its own exchange is answered now; sending one
+  again for 24 hours comes with the receipts in M11. A forged one gets `bad_request`, one
+  for a request without a receipt `not_found`.
+- **The requester's checks on a receipt:** every field of the body is compared with the
+  request: `request`, `grant`, `server`, `client`, `from`, `to`, `do`, `path`, `size`,
+  `sha256`. In a list it also drops a name twice, an unknown `kind`, and a `modified` that
+  is no time; a folder has no size.
+- **A name that is not UTF-8** is not shared and not listed.
+- **The raw bytes** may take up to 120 seconds on the requesting side.
+- **`request.args`** is now read according to its `do`. The frame of `message.send` stays
+  exactly as in Stage 1, `"replyTo": null` included.
+- **The expired grant stays as built.** Decided on 7 December 2026: after the sweep an
+  expired grant gets `no_grant`, as described in the first item.
+
+## M10 Fetching
+
+Check from SPEC-STAGE2: Claude Code lists a folder, fetches a PDF and reads it. A program
+renamed to `.pdf` is refused.
+
+New in M10:
+
+- **Fetches** (`src/daemon/fetches.rs`, `src/store/fetches.rs`): a fetch is checked locally
+  first (`no_share`, `bad_path`), stored as `working` and run by one loop in the background.
+  It tries for 24 hours with the backoff of the outbox. `needs_approval` waits 5 seconds,
+  doubling, at most 5 minutes; `busy` waits `retryAfter`. `changed` starts the read once more
+  with a new `id`; a second `changed` ends it. Any other error ends it.
+- **The checks on arrival:** size and quota are checked before a byte is read, then the type,
+  then the scanner if one is set. Only then is the file written to the inbox folder.
+- **The type check** (`src/daemon/typecheck.rs`): the extension names the group, and the
+  content, read with `infer`, must be what the extension says. A program is always refused.
+  The groups "Documents and text", "Images" and "Code as plain text" are switched per
+  contact; the first two are on for a new contact.
+- **The inbox folder** (`src/daemon/inbox.rs`): `~/Klopf/<Contact>-<8 hex>/<agent>/<label>/
+  <path>`, or the setting `inboxDir`. A file never overwrites another; the second one is
+  named `invoice-114 (2).pdf`. Files get mode 0600 and the quarantine mark
+  (`com.apple.quarantine` on macOS, as found in Verify first).
+- **Quota:** `inboxQuotaMb`, 500 MB by default, per contact folder.
+- **Scanner:** an optional `scan_command` in `config.json` (mode 0600 only), run without a
+  shell, with `{file}` replaced. Only exit code 0 lets the file in. The settings show only
+  whether a scanner is set, never the command.
+- **API:** `GET /shares`, `POST /list`, `POST /fetches`, `GET /requests/{id}` (a message or
+  a fetch), `GET /events`. `POST /messages` takes `ref`. `PATCH /contacts/{id}` takes
+  `types`.
+- **CLI:** `klopf ls --agent A contact/agent/label[/path]`, `klopf fetch --agent A
+  contact/agent/label/path` (waits, then prints the local path), `klopf send --ref
+  label/path`.
+- **MCP:** `klopf_shares`, `klopf_list` and `klopf_fetch`, each with its fixed warning;
+  `klopf_request` takes `ref_share` and `ref_path`; `klopf_status` also answers for a
+  fetch. `klopf_ask_share` comes with M12, see Choices.
+- **`ref` in messages:** on the wire `args.ref {label, path}`. The sender's agent must share
+  that folder with the contact; the receiver checks the path rules (`bad_request`).
+- **Web UI:** "Files from Anna" on the contact page, with the path, the space used, Copy, and
+  the three type switches. File rows in Activity (fetched, served, listed, refused) and the
+  filter Show: All, Messages, Files.
+- **Skill:** `skills/klopf/SKILL.md` has a section "Files from shared folders".
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 282 tests pass, the 250 up to M9 included.
+New:
+
+- Unit tests, `src/daemon/typecheck.rs` (written before the code): the extension after the
+  last dot, in lower case; documents and images must be what their extension says; a program
+  renamed to `.pdf` and an archive renamed to `.docx` are blocked; text must be UTF-8 without
+  NUL and of no other type; code is text and off unless switched on; groups that are off and
+  unknown extensions are blocked.
+- Unit tests, `src/daemon/inbox.rs` (written before the code): the contact folder name; a
+  file goes below the contact folder with modes 0600 and 0700; an existing file is never
+  overwritten (`a (2).pdf`, `README (2)`); nothing is written outside the contact folder; a
+  placed file carries the quarantine mark; the space used.
+- Unit tests, `src/daemon/scanner.rs`: the command comes from `config.json`; exit 0 is clean
+  and anything else is not; `{file}` is one argument without a shell; a scan that takes too
+  long is not clean.
+- Unit tests, `src/store/fetches.rs`: a fetch moves through its states, including the
+  restart after `changed`; a fetch past its 24 hours expires.
+- `tests/fetches.rs`, two daemons:
+  - `tax` lists the folder and fetches a PDF byte for byte, with mode 0600 and the
+    quarantine mark, at the path the spec gives
+  - `no_share` and `bad_path` are answered before anything is sent; `/etc/passwd` is
+    `bad_path`
+  - a program renamed to `.pdf` gets `type_blocked` and nothing is kept
+  - a full quota refuses before a byte is read
+  - nothing is overwritten and nothing lands outside the contact folder; the quarantine
+    folder is empty afterwards
+  - a scanner that exits with 1 leaves no file; one that finds the file clean lets it in;
+    the settings never show the command
+  - a message with `ref` is fetched by the other agent with exactly the values it got; a
+    `ref` to a label the agent does not share gets `no_share`, `../x.pdf` gets `bad_path`
+  - the new API paths need the token
+  - the file rows and the "Files from" section show what happened and escape names
+- `src/mcp/mod.rs`: seven tools, the fixed warnings, the sentence for each state.
+
+`changed` restarting a fetch is tested in the store, not between two daemons: changing a
+file between the read and its repeat cannot be timed there.
+
+### 2. By hand: Claude Code fetches a PDF from Ben
+
+Ben on 7557 shares a folder with Anna's agent `tax`, as in M8. Claude Code is Anna's agent
+`tax`, as in M5. Allow 10 minutes. The files arrive in `~/Klopf`, the default: this check
+also answers the open item in "Verify first", whether a coding agent reads that folder
+without extra permission.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. Make the folder Ben shares, with a real PDF and a program renamed to `.pdf`, in a third
+   terminal:
+
+       mkdir -p ~/Desktop/klopf-m10/receipts/2026/11
+       cd ~/Desktop/klopf-m10/receipts/2026/11
+       echo "Invoice 114: 42.00 EUR for printer paper" > invoice-114.txt
+       cupsfilter invoice-114.txt > invoice-114.pdf 2>/dev/null
+       rm invoice-114.txt
+       cp /bin/ls invoice-115.pdf
+       cd -
+
+   Pass: `file ~/Desktop/klopf-m10/receipts/2026/11/*` says "PDF document" for 114 and
+   "Mach-O" for 115.
+
+3. Ben shares it with Anna's `tax` (if `books` or `tax` is missing, see step 3 of M8):
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m10/receipts --as receipts --with Anna/tax --days 7
+
+   Pass: "Shared. …".
+
+4. Connect Claude Code as Anna's `tax`, as in M5 (skip if it is still set up from then):
+
+       claude mcp add klopf -- "$PWD/target/release/klopf" --data-dir /tmp/klopf-anna --port 7558 mcp --agent tax
+
+   Start Claude Code in some project folder, not in `~/Klopf`, and run `/mcp`.
+
+   Pass: `klopf` is connected with seven tools, among them `klopf_shares`, `klopf_list` and
+   `klopf_fetch`.
+
+5. Ask Claude Code:
+
+   > Use klopf to see which folders Ben shares with me, then list the receipts folder for
+   > November 2026.
+
+   Pass: it calls `klopf_shares` and finds `receipts` from `ben/books`, then `klopf_list` with
+   path `2026/11`, and names `invoice-114.pdf` and `invoice-115.pdf`.
+
+6. Ask Claude Code:
+
+   > Fetch invoice-114.pdf and tell me what it says.
+
+   Pass: `klopf_fetch` answers `done` with a path like
+   `/Users/you/Klopf/Ben-xxxxxxxx/books/receipts/2026/11/invoice-114.pdf`. Claude Code then
+   reads the file and reports "Invoice 114: 42.00 EUR for printer paper".
+
+   **Note for Verify first:** did Claude Code ask before reading the file, because it lies
+   outside its project? Either answer passes this check, but note it: if it asks, the
+   README must say how to allow `~/Klopf`.
+
+7. Ask Claude Code:
+
+   > Now fetch invoice-115.pdf.
+
+   Pass: `klopf_fetch` answers `rejected`, error `type_blocked`, with the note "You do not
+   accept this type of file from Ben." Nothing new is in the folder:
+
+       ls ~/Klopf/Ben-*/books/receipts/2026/11/
+
+   lists only `invoice-114.pdf`.
+
+8. Look at the pages:
+   - Anna's `http://klopf.localhost:7558/activity`, Show: **Files**. Pass: "tax fetched
+     invoice-114.pdf from ben/books, receipts" marked **Fetched**, and the same for
+     invoice-115.pdf marked **Not fetched** with "You do not accept this type of file from
+     Ben." below it.
+   - Anna's contact page for Ben. Pass: "Files from Ben are in /Users/you/Klopf/Ben-…. 1 MB of
+     500 MB used." with **Copy**, and three switches: "Documents and text" and "Images" on,
+     "Code as plain text" off.
+   - Ben's `http://klopf.localhost:7557/activity`, Show: **Files**. Pass: Anna's lists and the
+     two reads, each read marked **Confirmed**. Ben served both files; only Anna's side
+     refuses the program.
+
+9. Optional, the CLI instead of Claude Code:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ls --agent tax ben/books/receipts/2026/11
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/receipts/2026/11/invoice-114.pdf
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/receipts/2026/11/invoice-115.pdf
+
+   Pass: two JSON lines; the path of `invoice-114 (2).pdf`, because the first is kept; and
+   "Not fetched: You do not accept this type of file from Ben." with exit code 1.
+
+10. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare receipts --with Anna
+        rm -r ~/Desktop/klopf-m10 ~/Klopf/Ben-*
+
+    If `~/Klopf` did not exist before this check, `rm -r ~/Klopf` instead of the second part.
+    In Claude Code, `claude mcp remove klopf` if you no longer need it.
+
+I ran steps 2, 3 and 5 to 9 myself on 7560 and 7561, with a data directory and an inbox
+folder of my own, over the public network. Instead of Claude Code I drove `klopf mcp` over
+stdio with a small script: seven tools; `klopf_shares`, `klopf_list` and `klopf_fetch` as
+above; `invoice-114.pdf` arrived with mode 0600 and `com.apple.quarantine` `0081;…;Klopf;`;
+`invoice-115.pdf` got `type_blocked` with its note; `../outside.pdf` got "The path breaks the
+path rules." The CLI gave the same. Ben's side had 4 receipts, all confirmed. Whether Claude
+Code reads `~/Klopf` without asking is not checked: Claude Code may not be run here.
+
+### Choices where the spec is silent
+
+- **`klopf_ask_share` comes with M12.** The table names four MCP tools for M10, but
+  `klopf_ask_share` needs `grant.ask`, which comes in M12. Decided on 7 December 2026.
+- **`needs_update`:** a fetch from a device whose `hello` lists no `grants` ends at its first
+  try with this local code and the sentence "… needs to update Klopf."
+- **The `id` of a restarted fetch:** the agent keeps the `id` it got. The new wire `id` after
+  `changed` is kept in the row as `changed:<id>`, which also marks the one restart as used.
+- **Refusals on the serving side** get sentences of their own in Activity: "No share fits
+  the request.", "The share has ended.", "There is no such file in the shared folder.",
+  "The file is larger than 10 MB." (`refusal_reason` in `src/http/text.rs`).
+- **Sentences the spec does not give:** the filter label "Show" with "All", "Messages",
+  "Files", and "No files yet. Ask your agent to fetch one from a folder someone shares with
+  you." when the filter finds nothing.
+- **`PATCH /contacts/{id}`:** a field left out stays as it is. Before, a missing `nickname`
+  removed the nickname.
+- **Errors of `klopf_list` and `klopf ls`** use the same sentences as a fetch.
+- **`klopf fetch` waits** until the fetch is done or ends, then prints the path. With Ctrl-C
+  it stops waiting; the fetch goes on in the daemon.
+- **File rows have no detail page yet.** The receipt detail comes with M11, as does sending
+  an acknowledgement again for 24 hours.
+- **The acknowledgement comes before the type check.** Anna confirms the bytes she got, then
+  checks the type, so Ben's row reads **Confirmed** even for a file Anna refuses.
+- **A fetch for a grant that has ended meanwhile** is still sent; Ben's side answers
+  `no_grant`, which ends it with that sentence.
+- **The skill** was extended now, so Claude Code learns the new tools with them.
+
+## M11 Approvals and receipts
+
+Check from SPEC-STAGE2: a file from an "Ask me first" folder arrives after one click. Its
+exported receipt verifies on a computer that has only the file.
+
+New in M11:
+
+- **Approvals** (`src/store/approvals.rs`, `src/daemon/approvals.rs`): a read at or below an
+  "Ask me first" exception stores an approval as the outcome of its request and answers
+  `needs_approval`. A repeat while it waits gets the same `status`; after Allow once the read
+  goes on, and its receipt says `"approved": true`; after Decline it gets `denied`; after the
+  request's deadline `deadline_passed`. At most 20 wait per contact; the next read gets
+  `busy` with `retryAfter` 60. Allow once covers that request only.
+- **The deadline of a read** is now the fetch's own, 24 hours, so an approval waits as long
+  as the fetch. Before, a read carried two minutes.
+- **Waiting for you:** a card on top of Home, one row per approval, oldest first, with
+  "Allow once" and "Decline". The Home link has a badge with the number, and the tab title
+  counts it.
+- **Receipts:** both sides keep them. The fetching side notes when its acknowledgement got
+  through; one that did not is sent again as `receipt.ack` on its own, with the outbox
+  backoff, for 24 hours (`src/daemon/acks.rs`).
+- **Receipt page:** a fetched or served file row in Activity opens `/receipts/{id}`: file,
+  size, checksum, time, "Signed by Ben's computer", "Confirmed by Anna's computer" or
+  "Delivered, not confirmed", and **Export**.
+- **Export and check** (`src/proto/receipt.rs`): `{ "body", "sig", "ack" }`. The check needs
+  no daemon: the receipt must verify against `server` in the body, the acknowledgement
+  against `client`.
+- **API:** `GET /approvals`, `POST /approvals/{seq}/allow` and `/decline`, `GET /receipts`,
+  `GET /receipts/{id}`. `GET /status` gains `approvals`.
+- **CLI:** `klopf approvals`, `klopf allow <n>`, `klopf deny <n>`, `klopf receipts
+  [--contact]`, `klopf receipt show <id> [--json]`, `klopf receipt verify <file>`.
+- **Skill:** what `needs_approval` means, and not to fetch the same file again meanwhile.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 297 tests pass, the 282 up to M10 included.
+New:
+
+- Unit tests, `src/store/approvals.rs`: an approval is the outcome of its request once; at
+  most 20 wait per contact, another contact has its own 20, a decided one makes room; a
+  decision counts once and only before the deadline; expiry.
+- Unit tests, `src/proto/receipt.rs`: a receipt with its acknowledgement verifies, also as a
+  file and back; one changed byte in the body, the signature or the acknowledgement breaks
+  it; a receipt signed by the client, an acknowledgement by the server, or a body that names
+  Ben signed by someone else does not verify; a missing acknowledgement is reported; a grant
+  or no base64 is "not a receipt".
+- Unit test, `src/store/documents.rs`: an approval's outcome is replaced by the read's
+  receipt or error, and only that outcome.
+- `tests/approvals.rs`, two daemons:
+  - an "Ask me first" file arrives after one click: the sentence "Anna's agent tax wants to
+    read private/bank-2026.pdf from receipts.", the card, the badge and "(1) Klopf" on Ben's
+    Home; Allow once as one form; the fetch ends `done` with the bytes; both receipts say
+    `approved`; the next fetch of the same file asks again
+  - Decline gives `denied`; a repeat while it waits makes no second approval; the same `id`
+    for another path gets `bad_request`; a decision counts once; no answer until the deadline
+    gives `deadline_passed`; a file outside the exception needs no one
+  - the 21st waiting read gets `busy` with `retryAfter` 60
+  - an ended share takes its approvals off Home, and they can no longer be allowed
+  - an acknowledgement left out on the stream arrives as its own exchange, and Anna's side
+    notes it arrived
+  - the receipt page on both sides, the row's link, Export with its file name, and
+    `klopf receipt verify` with an empty home and no environment: it passes, prints both
+    device IDs and writes nothing; one changed byte fails
+  - the new API paths and the form need the token
+
+### 2. By hand: Ben allows one file, Anna checks the receipt
+
+This uses Ben on 7557 and Anna on 7558 with the agents `books` and `tax`, as in M8 to M10.
+Allow 10 minutes. The fetched file goes to `~/Klopf`, as in M10.
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. In a third terminal, make a folder with an "Ask me first" part and share it:
+
+       mkdir -p ~/Desktop/klopf-m11/statements/private
+       echo "Bank statement 2026: 1,234.56 EUR" > /tmp/bank.txt
+       cupsfilter /tmp/bank.txt > ~/Desktop/klopf-m11/statements/private/bank-2026.pdf 2>/dev/null
+       cp ~/Desktop/klopf-m11/statements/private/bank-2026.pdf ~/Desktop/klopf-m11/statements/private/other.pdf
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m11/statements --as statements --with Anna/tax --ask private --days 7
+
+   Pass: "Shared. …".
+
+3. Open Ben's `http://klopf.localhost:7557/` in the browser. Then, in the third terminal,
+   Anna's agent fetches the file. The command waits:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/statements/private/bank-2026.pdf
+
+4. Look at Ben's Home. Do not reload.
+
+   Pass: within seconds a card "Waiting for you" on top: "Anna's agent tax wants to read
+   private/bank-2026.pdf from statements." with **Allow once** and **Decline**. The Home link
+   has a badge 1, the tab title reads "(1) Klopf".
+
+5. Click **Allow once**, once. Do it within a minute: Anna's side asks again after 5, 10,
+   20, 40 seconds and so on, so a late click means a longer wait.
+
+   Pass: the card says "Allowed once." and "Nothing waits for your OK."; the badge is gone.
+   Within about 10 seconds the terminal of step 3 prints a path like
+   `/Users/you/Klopf/Ben-xxxxxxxx/books/statements/private/bank-2026.pdf`.
+
+6. Export the receipt on Anna's side. List her receipts and copy the first 16 characters of
+   the newest line, the one for `bank-2026.pdf`:
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 receipts --contact ben
+       cd /tmp && "$OLDPWD/target/release/klopf" --data-dir /tmp/klopf-anna --port 7558 receipt show <the 16 characters> --json && cd -
+
+   Pass: the line reads "tax fetched bank-2026.pdf from ben/books, statements (…,
+   Confirmed)", and the second command prints "Saved the receipt to
+   klopf-receipt-<16 characters>.json."
+
+7. Check it as on a computer that has only the file: an empty home, no Klopf data, no
+   daemon, no settings.
+
+       mkdir /tmp/klopf-m11-empty && cp /tmp/klopf-receipt-*.json /tmp/klopf-m11-empty/receipt.json
+       env -i HOME=/tmp/klopf-m11-empty ./target/release/klopf receipt verify /tmp/klopf-m11-empty/receipt.json
+
+   Pass: it prints the file `statements/private/bank-2026.pdf`, its size and checksum,
+   "By hand: yes, the person allowed this read", "The receipt is signed by the serving
+   device.", "The receiving device confirmed it.", the two device IDs and "Compare these IDs
+   with the ones you know." Compare them: `klopf status` on each side prints its own
+   Device ID; the serving device is Ben's, the receiving device Anna's.
+
+   To use a real second computer instead: copy the binary and the JSON file there and run
+   `./klopf receipt verify receipt.json`.
+
+8. A changed receipt fails:
+
+       python3 -c "import json,base64;f='/tmp/klopf-m11-empty/receipt.json';d=json.load(open(f));b=bytearray(base64.b64decode(d['body']));b[b.find(b'bank')]=66;d['body']=base64.b64encode(bytes(b)).decode();json.dump(d,open('/tmp/klopf-m11-empty/changed.json','w'))"
+       env -i HOME=/tmp/klopf-m11-empty ./target/release/klopf receipt verify /tmp/klopf-m11-empty/changed.json
+
+   Pass: "The receipt's signature does not match the serving device. Do not trust it." and
+   exit code 1 (`echo $?`).
+
+9. The receipt in the web UI: on Ben's `http://klopf.localhost:7557/activity`, Show:
+   **Files**, click "anna/tax read bank-2026.pdf from statements".
+
+   Pass: a page "Receipt" with file, size, checksum, time and receipt ID, "Signed by Ben's
+   computer", "Confirmed by Anna's computer" and **Export**. Export downloads
+   `klopf-receipt-<16 characters>.json`; `receipt verify` on that file passes as in step 7.
+
+10. Optional, Decline and the CLI:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 fetch --agent tax ben/books/statements/private/other.pdf
+
+    In another terminal:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 approvals
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 deny 2
+
+    with the number the first command printed. Pass: the first prints "2  Anna's agent tax
+    wants to read private/other.pdf from statements.", the second "Declined.", and within a
+    minute the fetch ends with "Not fetched: Ben declined." and exit code 1.
+
+11. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare statements --with Anna
+        rm -r ~/Desktop/klopf-m11 /tmp/klopf-m11-empty /tmp/klopf-receipt-*.json /tmp/bank.txt
+        rm -r ~/Klopf/Ben-*/books/statements
+
+I ran steps 2 to 9 myself on 7560 and 7561, with my own data directories and inbox folder,
+over the public network: the card and the badge appeared, one click on Allow once, and the
+fetch printed its path 15 seconds after it started. The exported receipt verified with
+`env -i` and an empty home; with one changed byte it was refused with exit code 1. Ben's
+receipt page showed both lines.
+
+### Choices where the spec is silent
+
+- **An allowed read checks the grant again.** The spec says the read "goes on with the last
+  step". Before that last step, steps 1 to 5 run again: the grant must still be active and
+  the file still shared and at most 10 MiB. A share ended after the click gets `no_grant`.
+  Without this an ended share could still serve a file.
+- **A repeat must ask for what was approved:** the same `id` with another path, grant or
+  `from` gets `bad_request`, and nothing is stored for it.
+- **Home shows only approvals whose share is still active.** Allow once on one whose share
+  ended answers "There is no waiting approval with that number."
+- **`denied` is not recorded as an event**: the person's own decision is not a refusal of
+  the contact. `busy` for the 21st approval is not stored, as every `busy`.
+- **Sentences the spec does not give:** "Allowed once.", "Declined.", "Nothing waits for your
+  OK.", "There is no waiting approval with that number.", the labels of the receipt page
+  (File, Size, Checksum (SHA-256), Time, Receipt ID), and the lines of `klopf receipt verify`.
+  They are in `src/http/text.rs`.
+- **The export** of `klopf receipt show <id> --json` goes to `klopf-receipt-<first 16 of the
+  ID>.json` in the current folder and never overwrites a file. Export in the web UI
+  downloads the same name. A receipt ID can be given by its first 8 or more characters.
+- **`klopf receipt verify` fails without an acknowledgement**, with "The receipt verifies, but
+  the receiving device has not confirmed it." and exit code 1, because it can check only one
+  of the two signatures. `klopf receipt show` says the same and exits with 0.
+- **Device IDs** in `receipt verify` are hex, as `klopf status` and the contact page show
+  them.
+- **Sending an acknowledgement again:** the tries are counted in memory, so after a restart
+  each open one is tried once more. One the other side refuses (`not_found`, `bad_request`)
+  is not sent again. On the fetching side `acked_at` now means "arrived at the other side".
+- **A test switch:** `Shared::skip_ack_on_stream` leaves the acknowledgement out of the
+  stream, so the test can see it arrive on its own. Nothing sets it outside the tests.
+- **`GET /status`** gains `approvals` now; `held`, `asks` and `endingGrants` come with M12.
+- **Approvals are not rows in Activity**: the table in "Activity" does not list them, and
+  the allowed read appears there as a served file.
+
+## M12 Asking, holding, PIN
+
+Check from SPEC-STAGE2: a held message leaves only after Send. An invite with a PIN links
+only with the right digits, and three wrong tries end it. A share that ends within 3 days
+shows on Home.
+
+New in M12:
+
+- **The PIN check** (`src/proto/pin.rs`, `src/daemon/pin.rs`): SPAKE2 with `Ed25519Group`,
+  the six digits as the password, both device IDs as identities, A first; then
+  confirmations with HMAC-SHA256 that name both devices. B, the side that created the PIN,
+  answers `pin.start` and `pin.confirm`; A, the side whose person types it, starts.
+- **Invites with a PIN:** "Create invite with PIN" on Home, `klopf invite --pin`,
+  `POST /invites` with `{"pin": true}`. The knock with such an invite reserves it for that
+  device for 10 minutes and answers `pin`; the person then types the digits. Three wrong
+  tries end the invite, and Ben's Home says "Someone tried a wrong PIN three times. …". A
+  device without the PIN check is declined, and Ben's Home tells him it needs to update.
+- **A PIN for a contact:** "Verify with a PIN" on the contact page, `klopf pin <contact>`;
+  the other side types it under "Enter a PIN" or runs `klopf verify <contact> --pin
+  <digits>`. Both sides then show a check mark and "Verified with a PIN on …".
+- **`verified_only`:** with it on, sharing with an unverified contact answers "Verify Anna
+  first." (`PUT /settings` with `{"verifiedOnly": true}`).
+- **Asking for a folder** (`grant.ask`, `src/daemon/asks.rs`): `POST /asks`, `klopf ask`,
+  the MCP tool `klopf_ask_share`, the button "Ask for a folder" and the checkbox "Ask Anna
+  for a folder in return" on the share page. It travels like a message. On the other side
+  it shows on Home and on the contact page with "Share a folder" and "Dismiss"; sharing
+  with that agent marks it answered.
+- **The hold switch** "Ask me before anything is sent to Ben" on the contact page: messages
+  and asks of own agents wait as `held` under "Waiting for you" with **Send** and
+  **Discard**, and in Activity. Lists and reads still go out, but only with names Ben's
+  side listed; anything else ends `not_listed` without a frame. Agents hidden from Ben
+  cannot send to him at all (`agent_hidden`). `klopf held`, `klopf release`, `klopf discard`.
+- **The reminder:** a share that ends within 3 days shows under "Waiting for you" with
+  "Extend by 30 days" and "Let it end".
+- **API:** `GET /asks`, `POST /asks`, `POST /asks/{seq}/dismiss`, `GET /held`,
+  `POST /messages/{seq}/send|discard`, `POST /asks/{seq}/send|discard`,
+  `POST /contacts/{id}/pin`, `POST /contacts/{id}/verify`. `GET /status` gains `held`,
+  `asks` and `endingGrants`; `GET /requests/{id}` also knows asks. `POST /link` can answer
+  `pin_needed`.
+- **Store:** migration v8 adds the PIN columns to `invites`, `verified_at` and
+  `hold_outgoing` to `contacts`, `reminder_dismissed` to `grants`, and the tables `pins` and
+  `asks`.
+- **Skill:** `klopf_ask_share`, the state `held`, PIN invites, `klopf held`.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 335 tests pass, the 297 up to M11
+included. Two older tests changed: the MCP tool list has eight tools now, and the answer to
+an unknown ID reads "There is no outgoing message, fetch or ask with that ID." New:
+
+- Unit tests, `src/proto/pin.rs`: the right PIN gives both sides the same key and the
+  confirmations pass; a wrong PIN, a wrong confirmation, swapped device IDs, and a device
+  in the middle with its own key each fail; malformed messages; the digits and their
+  spacing; the key never shows in debug output.
+- Unit tests, `src/store/pins.rs` and `src/store/asks.rs`: an invite PIN is open only to
+  the device that reserved it; three wrong tries end it; the right one links and verifies;
+  a PIN invite is never used without the check; a contact PIN replaces the old one, ends
+  after three tries, needs an accepted contact and goes with the contact; an outdated knock
+  is noted. Asks: one open per pair of agents, at most five per contact, a repeat, dismiss,
+  answer, and a held ask with Send and Discard.
+- `tests/pin.rs`, three daemons:
+  - an invite with a PIN links with the right digits (typed with a space too) after one
+    wrong try, both sides verified, Home keeps the PIN field after a reload; the used
+    invite does not link a third device
+  - three wrong tries end the invite; even the right digits do not open it afterwards;
+    Ben's Home says so
+  - a contact PIN through the API: no PIN yet, a wrong one with "2 tries left", five digits
+    refused, the right one verifies both sides, used once; three wrong tries end it
+  - Mallory puts her own device into the invite, reserves Ben's invite for herself, and
+    passes Anna's `pin.start` and `pin.confirm` on to Ben: Anna types Ben's PIN and gets
+    "not right", nobody is linked or verified
+  - `verified_only` refuses a share with "Verify Anna first." until the PIN check
+  - a device without the PIN check is declined, Ben's Home notes it, the invite stays open
+- `tests/asks.rs`, two daemons:
+  - an ask arrives, shows escaped on Ben's Home, counts in `/status`; a second one is
+    rejected with "Ben has an open ask from you already. …"; Dismiss
+  - an ask followed by a share is answered, and the share reaches Anna
+  - an ask to a hidden agent gets the same answer as one to a missing agent; a note of 281
+    bytes is refused
+  - a held message leaves only after Send, shows on Home and in Activity; Discard ends it
+    `rejected` with "You discarded it."; turning the switch off releases nothing
+  - a held ask leaves only after Send
+  - a hidden agent cannot send or ask with the switch on
+  - with the switch on, three paths Ben never listed end `not_listed`, Ben's side sees none
+    of their names and serves nothing; a listed path deeper down works
+  - the reminder for a share ending in 2 days and in 1 day, Let it end, Extend by 30 days
+  - the new API paths need the token; a hostile note and message text are escaped on five
+    pages; 1,000 mutated `grant.ask` and PIN frames never panic the daemon
+- `tests/agent_access.rs`: `klopf_ask_share` over MCP, `klopf_status` with `kind` `ask`,
+  and `held` with its sentence from `klopf_request` and `klopf_status`.
+
+### 2. By hand
+
+This uses Ben on 7557 and Anna on 7558 with the agents `books` and `tax`, as in M8 to M11,
+and a new third device, Carl, on 7559 for the PIN invite. Allow 15 minutes.
+
+**Start**
+
+1. Stop both daemons with Ctrl-C. Build, then start each daemon in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-carl --port 7559 daemon
+
+2. Open `http://klopf.localhost:7559/` and finish Carl's setup: name `Carl`, computer
+   `Laptop`.
+
+**A. An invite with a PIN: three wrong tries end it**
+
+3. In a fourth terminal, Ben creates an invite with a PIN:
+
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 invite --pin
+
+   Pass: the two invite lines, "Valid for 24 hours. Works once.", and a line
+   "PIN: 123 456. Tell it by phone. Do not send it in the same chat." with six digits.
+
+4. Carl uses the text line (the one that starts with `klopf:`) and types a wrong PIN three
+   times. Use `000000`; if Ben's PIN happens to be 000 000, use `111111`:
+
+       ./target/release/klopf --data-dir /tmp/klopf-carl --port 7559 link "klopf:…"
+
+   Pass: "This invite needs a PIN.", then after each try "That PIN is not right. 2 tries
+   left.", "That PIN is not right. 1 try left." and "This invite has ended. Ask for a new
+   one." The command ends with exit code 1 (`echo $?`).
+
+5. Open Ben's `http://klopf.localhost:7557/` and wait up to a minute (reload once).
+
+   Pass: under the invite card: "Someone tried a wrong PIN three times. Create a new invite
+   and hand it over another way." `klopf contacts` on Carl's side lists nobody, and Ben's
+   contacts do not list Carl.
+
+**B. The right digits link and verify, in the web UI**
+
+6. On Ben's Home click **Create invite with PIN**. Pass: the invite with "PIN: … Tell it by
+   phone. Do not send it in the same chat." Copy the text line with **Copy**.
+
+7. On Carl's `http://klopf.localhost:7559/` paste it under "Got a link?" and click **Link**.
+
+   Pass: "This invite needs a PIN." with a field "PIN" and **Check**. Reload the page: the
+   field is still there.
+
+8. Type one wrong PIN and click **Check**. Pass: "That PIN is not right. 2 tries left."
+   Type the right six digits (with or without the space) and click **Check**.
+
+   Pass: "You are linked with Ben." On Carl's Contacts page Ben has a check mark; Ben's
+   contact page on Carl's side says "Verified with a PIN on 7 December 2026" (today's
+   date). Ben's side shows the same for Carl.
+
+**C. A held message leaves only after Send**
+
+9. Make sure Anna's `tax` is visible to Ben (the switch lets only such agents send):
+
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 agent show tax --to ben
+
+10. On Anna's `http://klopf.localhost:7558/contacts`, open Ben and tick **Ask me before
+    anything is sent to Ben**. Pass: it saves; the line below reads "Messages from your
+    agents wait until you click Send."
+
+11. Anna's agent sends:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 send --from tax ben/books "Do you have the November receipts?"
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 inbox --agent books
+
+    Pass: the first prints "Waiting for your OK"; the second prints nothing: Ben got
+    nothing.
+
+12. Open Anna's Home `http://klopf.localhost:7558/`.
+
+    Pass: "Waiting for you" shows "tax wants to send a message to ben/books" with the full
+    text and **Send** and **Discard**; the Home link has a badge. In Activity the message
+    reads "Waiting for your OK".
+
+13. Click **Send**, then run the inbox command of step 11 again.
+
+    Pass: "Sent." and the card is empty; Ben's inbox prints the message as one JSON line.
+
+14. The same for an ask, in the terminal:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ask --from tax ben/books "A folder for the 2026 receipts, please."
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 held
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 discard a1
+
+    with the number `held` printed (`a` and a number). Pass: "Waiting for your OK", then
+    "a1  tax wants to ask ben/books for a folder" with the note below, then "You discarded
+    it."
+
+15. Untick **Ask me before anything is sent to Ben** on Anna's contact page for Ben.
+
+**D. An ask arrives, and a share that ends soon**
+
+16. Anna's agent asks again, now without the switch:
+
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 ask --from tax ben/books "A folder for the 2026 receipts, please."
+
+    Pass: "Asked. The other person decides." On Ben's Home: "Anna's agent tax asks books for
+    a folder." with the note, **Share a folder** and **Dismiss**.
+
+17. Ben shares a folder with Anna for two days:
+
+        mkdir -p ~/Desktop/klopf-m12/notes && echo "Notes" > ~/Desktop/klopf-m12/notes/a.txt
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 share ~/Desktop/klopf-m12/notes --as notes --with Anna/tax --days 2
+
+    Pass: "Shared. …" and on Ben's Home, under "Waiting for you": "The folder notes for Anna
+    ends in 2 days." with the date and **Extend by 30 days** and **Let it end**. The ask of
+    step 16 is gone: the share answered it.
+
+18. Click **Extend by 30 days**. Pass: the row goes; `klopf shares` on Ben's side shows
+    `notes` until a date 30 days from today.
+
+19. Optional, verify Anna with a PIN:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 pin anna
+        ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 verify ben --pin 123456
+
+    with the digits the first printed. Pass: "PIN: … Tell it by phone." and "Ben is
+    verified."; both contact pages show the check mark.
+
+20. Clean up:
+
+        ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 unshare notes --with Anna
+        rm -r ~/Desktop/klopf-m12
+
+    Stop Carl's daemon with Ctrl-C and remove `/tmp/klopf-carl`.
+
+I ran A, C and D myself on 7560 and 7561 with my own data directories, over the public
+network, and B in the browser pane with the PIN typed through the web form: three wrong
+tries ended the invite and Ben's Home said so within a minute; the next invite linked with
+the right digits and both sides showed "verified"; the held message reached Ben only after
+`klopf release`; the ask showed on Ben's Home and the 2-day share showed its reminder.
+
+### Choices where the spec is silent
+
+Your answers from 7 December 2026:
+
+- **The PIN sentence on the knocking side** is only "This invite needs a PIN." with the
+  field.
+- **Each side counts the tries.** A counts its own and shows 3 minus them. B counts an
+  unfinished run as wrong as soon as the next `pin.start` arrives, else after 60 seconds.
+  So Ben's note about three wrong tries can appear up to a minute after the third.
+- **Storage:** migration v8 with own columns in `invites` and `grants`.
+
+Mine:
+
+- **The open PIN of an invite** lives in the columns of `invites` (PIN, tries, reservation,
+  failure); `pins` holds only the PINs for contacts, and its `invite_hash` stays empty.
+  `asks` gets a column `error` for the code of a rejected ask.
+- **A's side keeps two things in memory:** its tries per device, and which knocks wait for
+  a PIN. After a restart the tries start again at 3 (B's count still ends the PIN), and the
+  daemon knocks at once with every invite it still holds, so Home shows the field again.
+- **The invite flow on A's side:** knock with the invite (it renews the reservation), run
+  the check, then knock once more to get B's card. A reservation lasts 10 minutes; a
+  second device that knocks with a reserved invite is treated as a plain knock.
+- **A repeated `pin.confirm`** within the 60 seconds gets the same answer.
+- **After an invite with a PIN**, the web page says "You are linked with Ben." with "Choose
+  what Ben can see", as after any invite, instead of "Ben is verified."
+- **Hold switch and hidden agents** also apply to lists and fetches: an agent hidden from
+  Ben cannot list or fetch from him while the switch is on. For listed paths the daemon
+  lists the folders on the way itself, at most 20 pages per folder, and keeps the names 10
+  minutes in memory.
+- **"Ask Anna for a folder in return"** is not sent when the share is for all of Anna's
+  agents: there is no single agent to ask.
+- **`klopf_ask_share`** returns the whole ask (`id`, `state`, `to`, `reason`), not only
+  `id` and `state`. `done` for an ask means it arrived.
+- **`klopf held`** numbers items `m<n>` for messages and `a<n>` for asks, since the two have
+  their own numbers. `klopf verify` exits with 1 unless the contact is verified.
+- **`verified_only`** has no switch in the web UI: the spec names no place or sentence for
+  one. It is set through `PUT /settings`.
+- **API status codes:** `agent_hidden` is 403 for messages and asks; `verified_only` is 409.
+- **Sentences the spec does not give**, in `src/http/text.rs`: "PIN: … Tell it by phone."
+  (for a contact, where there is no chat), "Anna has no open PIN for you. …", "That PIN is
+  not right, and it has ended. …", "Ben is verified.", "You have not verified Anna yet.",
+  "Asked. The other person decides.", "Dismissed.", "Ben has an open ask from you already.
+  Klopf sends no second one.", "Nothing waits for your OK.", "There is no held item with
+  that number.", "There is no open ask with that number.", the reasons `not_listed` and
+  `agent_hidden`, "ends today" and "ends in 1 day", and the link "This invite needs a PIN."
+  under a waiting knock on the Contacts page.
+
+## After M12: `klopf agents` and `klopf request`
+
+Not a milestone of the spec. Two CLI commands so that an agent without MCP needs the local
+API for nothing it may do itself, and two places where SPEC-STAGE2 now says what the code
+does.
+
+New:
+
+- **`klopf agents <contact>`:** the agents a contact shows you, one JSON line each with
+  `to` and `description`, as `klopf_contacts` gives them. None: no output, and "Ben shows
+  you no agents yet." on stderr.
+- **`klopf request <id>`:** the state of an own message, fetch or ask as one JSON line, as
+  `GET /requests/{id}` returns it.
+- **Fix:** `GET /requests/{id}` wrote `kind` twice for a fetch. The own client could not
+  read that, so `klopf_status` for a fetch and `klopf fetch` on a file that waits for an OK
+  failed. `kind` now appears once.
+- **SPEC-STAGE2:** `POST /link` answers `pin_needed` in `outcome`; local error codes come
+  as `code` next to `error`. The CLI table and the tests name the two commands.
+- **Skill, API reference, README:** the two commands instead of the API.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 347 tests pass, the 343 before included.
+New:
+
+- `tests/agent_access.rs`: `cli_agents_lists_what_a_contact_shows` (only the visible
+  agent, a `to` that `klopf send` takes, a device ID prefix, none shown, an unknown
+  contact, the contact offline) and `cli_request_shows_a_message_and_an_ask`.
+- `tests/fetches.rs`: `klopf_request_shows_a_fetch`, with `kind` once.
+- `src/http/files.rs`: `a_request_names_its_kind_once_and_reads_back`.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with the agents `books` (visible to Anna) and `tax`, as
+before. Allow 5 minutes. `B` and `A` below are two shell functions, for Ben's and Anna's
+`klopf`; they work in zsh and bash:
+
+    B() { ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 "$@"; }
+    A() { ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 "$@"; }
+
+1. Stop both daemons with Ctrl-C. Build and start them again, each in its own terminal:
+
+       cargo build --release --bins
+       ./target/release/klopf --data-dir /tmp/klopf-ben --port 7557 daemon
+       ./target/release/klopf --data-dir /tmp/klopf-anna --port 7558 daemon
+
+2. In a third terminal, define `B` and `A` as above, then:
+
+       A agents ben
+
+   Pass: one line `{"to":"ben/books","description":"…"}`, and `echo $?` prints 0.
+
+3. A message and its state:
+
+       A send --from tax ben/books "Check of klopf request"
+       A request <the ID it printed>
+
+   Pass: one JSON line with `"kind":"message"` and `"state":"done"`.
+
+4. A fetch that waits for Ben's OK. Ben shares a folder with an "Ask me first" part:
+
+       mkdir -p ~/Desktop/klopf-cli/notes/private
+       echo "A note for the check." > ~/Desktop/klopf-cli/notes/private/note.txt
+       B share ~/Desktop/klopf-cli/notes --as notes --with Anna/tax --ask private --days 1
+       A fetch --agent tax ben/books/notes/private/note.txt
+
+   Pass: the fetch does not end; stderr shows one line that ends with `ID 01…`. Copy that
+   ID, then stop the fetch with Ctrl-C.
+
+5. Its state while it waits:
+
+       A request <the fetch ID>
+
+   Pass: one JSON line with `"kind":"fetch"` once and `"state":"needs_approval"`.
+
+6. Ben allows it, and Anna looks again:
+
+       B approvals
+       B allow <the number it shows>
+       A request <the fetch ID>
+
+   Pass: within about a minute, `"state":"done"` and a `path` under `~/Klopf/`; `cat` on
+   that path prints "A note for the check." Klopf asks Ben's computer again after 5
+   seconds, then after twice as long each time, so the state may stay `needs_approval` for
+   a while after `allow`: run `A request` again until it says `done`.
+
+7. No agents shown, and an unknown ID. Ben hides `books` from Anna for a moment. If the
+   first line answers that `books` is visible to all contacts, skip the `agent` lines and
+   check only `request`:
+
+       B agent hide books --from Anna
+       A agents ben
+       A request 01NOSUCHID0000000000000000
+       B agent show books --to Anna
+
+   Pass: `agents` prints nothing on stdout and "Ben shows you no agents yet." on stderr;
+   `request` prints "There is no outgoing message, fetch or ask with that ID." and exits
+   with 1.
+
+8. Clean up:
+
+       B unshare notes --with Anna
+       rm -r ~/Desktop/klopf-cli
+
+Run on 7 December 2026 with two scratch daemons over the real network: steps 2 to 7 passed
+as written. After `allow` the fetch was `done` 35 seconds later, Ben's computer having been
+offline in between. `klopf agents ben` with Ben offline printed "Ben's computer is not
+reachable right now." and exited with 1.
+
+### Choices where the spec is silent
+
+- **The command names** `agents` and `request` follow the API paths
+  `/contacts/{id}/agents` and `/requests/{id}`. `klopf agents ben` lists Ben's agents;
+  `klopf agent add` and the other `agent` commands stay for your own.
+- **`klopf request` exits with 0** for every state, `rejected` included: the command
+  worked, and the state is in the JSON. Only an unknown ID or an unreachable daemon exits
+  with 1.
+
+## Two paths for an agent: MCP alone, or the skill with the CLI alone
+
+Not a milestone of the spec. SPEC-STAGE2 now says that an agent can work with MCP alone,
+or with the skill and the CLI alone, and lists the CLI command for each MCP tool. The one
+tool without a CLI command was `klopf_shares`.
+
+New:
+
+- **`klopf shares --agent <name>`:** prints what `klopf_shares` gives this agent, as one
+  JSON line. Not together with `--received`.
+- **SPEC-STAGE2:** the section "Two paths for an agent" with the table, a CLI row and a
+  test bullet.
+- **Skill and README:** the table, and that either path is enough. The skill is optional
+  for an agent connected over MCP.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 351 tests pass, the 347 before included.
+New:
+
+- `tests/two_paths.rs`: every MCP tool has a row in the table, every CLI command and
+  option of the table exists, and the skill names every tool and every command and has
+  both sections with the rules. A new MCP tool without a CLI command fails the first test.
+- `tests/fetches.rs`: `klopf_shares_agent_prints_what_klopf_shares_gives`, for a received
+  share, a given one and an agent with none, and the refusal of `--received` with it.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with `books` and `tax`, and the functions `B` and `A` from the
+section before. Allow 3 minutes.
+
+1. Build again and restart both daemons, as in the section before.
+
+2. Ben shares a folder with `tax`, and both sides look:
+
+       mkdir -p ~/Desktop/klopf-two && echo "Two paths." > ~/Desktop/klopf-two/note.txt
+       B share ~/Desktop/klopf-two --as two --with Anna/tax
+       A shares --agent tax
+       B shares --agent books
+
+   Pass: Anna's line has `"received":[{"from":"ben/books","share":"two",...}]`; Ben's
+   line has under `given` an entry with `"share":"two"` and the folder's path.
+
+3. The two options together:
+
+       A shares --agent tax --received
+
+   Pass: an error from the CLI that the two cannot be used together, exit code 2.
+
+4. Clean up:
+
+       B unshare two --with Anna
+       rm -r ~/Desktop/klopf-two
+
+5. Optional, with Claude Code on Anna's side and **without** the skill (move
+   `~/.claude/skills/klopf` away for this): connect with
+   `claude mcp add klopf -- klopf mcp --agent tax` and ask "What does Ben share with me?".
+   Pass: Claude calls `klopf_shares` and names the folder. Put the skill back afterwards.
+
+I ran the automated part. I did not run the by-hand steps; the tests drive the real
+`klopf` binary against two daemons for the same calls.
+
+### Choices where the spec is silent
+
+- **`--agent` on `klopf shares`** instead of a new command: it is the same list, seen by
+  one agent and printed as JSON, as `klopf ls` and `klopf inbox` print theirs.
+- **The table lives in the test as well.** The test compares it with the MCP server's tool
+  list, so it cannot drift from the code; it cannot read the spec's table itself.

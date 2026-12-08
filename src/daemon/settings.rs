@@ -14,6 +14,18 @@ pub struct Settings {
     pub name: Option<String>,
     pub device_label: Option<String>,
     pub invite_only: bool,
+    /// Where fetched files go.
+    #[serde(default)]
+    pub inbox_dir: String,
+    /// How much one contact's folder in the inbox may hold, in MiB.
+    #[serde(default)]
+    pub inbox_quota_mb: u64,
+    /// Whether `config.json` names a scanner. The command itself is never shown.
+    #[serde(default)]
+    pub scanner: bool,
+    /// Share folders only with contacts verified with a PIN.
+    #[serde(default)]
+    pub verified_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -22,6 +34,9 @@ pub struct SettingsUpdate {
     pub name: Option<String>,
     pub device_label: Option<String>,
     pub invite_only: Option<bool>,
+    pub inbox_dir: Option<String>,
+    pub inbox_quota_mb: Option<u64>,
+    pub verified_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -32,6 +47,10 @@ pub enum Invalid {
     NameTooLong,
     #[error("The computer name is too long. Use at most 64 characters.")]
     LabelTooLong,
+    #[error("Give the folder for received files as a full path.")]
+    InboxNotAbsolute,
+    #[error("Give the space per contact as a number of MB, at least 1.")]
+    QuotaInvalid,
 }
 
 pub fn read(shared: &Shared) -> Result<Settings> {
@@ -40,6 +59,10 @@ pub fn read(shared: &Shared) -> Result<Settings> {
         name: s.setting(keys::NAME)?,
         device_label: s.setting(keys::DEVICE_LABEL)?,
         invite_only: s.flag(keys::INVITE_ONLY)?,
+        inbox_dir: inbox_dir(s).to_string_lossy().into_owned(),
+        inbox_quota_mb: super::fetches::quota_bytes(shared) / (1024 * 1024),
+        scanner: shared.scanner.is_some(),
+        verified_only: s.flag(keys::VERIFIED_ONLY)?,
     })
 }
 
@@ -63,6 +86,14 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
         other => other,
     };
 
+    let inbox = update.inbox_dir.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    if inbox.is_some_and(|d| !std::path::Path::new(d).is_absolute()) {
+        return Ok(Err(Invalid::InboxNotAbsolute));
+    }
+    if update.inbox_quota_mb == Some(0) || update.inbox_quota_mb.is_some_and(|q| q > 1_000_000) {
+        return Ok(Err(Invalid::QuotaInvalid));
+    }
+
     let mut card_changed = false;
     if let Some(n) = name.filter(|n| current.name.as_ref() != Some(n)) {
         s.set_setting(keys::NAME, &n)?;
@@ -79,11 +110,33 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     if let Some(on) = update.invite_only {
         s.set_flag(keys::INVITE_ONLY, on)?;
     }
+    if let Some(on) = update.verified_only {
+        s.set_flag(keys::VERIFIED_ONLY, on)?;
+    }
+    if let Some(dir) = inbox {
+        s.set_setting(keys::INBOX_DIR, dir)?;
+    }
+    if let Some(q) = update.inbox_quota_mb {
+        s.set_setting(keys::INBOX_QUOTA_MB, &q.to_string())?;
+    }
     shared.bump();
     if card_changed && let Err(e) = super::running::announce(shared) {
         tracing::warn!("cannot tell other daemons on this computer about the new name: {e:#}");
     }
     Ok(Ok(read(shared)?))
+}
+
+/// The user's home directory.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf())
+}
+
+/// Where received files go: the setting `inbox_dir`, or `Klopf` in the home directory.
+pub fn inbox_dir(store: &crate::store::Store) -> std::path::PathBuf {
+    match store.setting(keys::INBOX_DIR).ok().flatten() {
+        Some(dir) if !dir.is_empty() => dir.into(),
+        _ => home_dir().unwrap_or_default().join("Klopf"),
+    }
 }
 
 /// A default for "Name of this computer": the host name without `.local`.

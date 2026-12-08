@@ -15,13 +15,14 @@ use crate::{
     daemon::{
         Shared,
         agents::{self, AddError, FetchError},
-        messages::{self, SendError, contact_handle},
+        grants::{self, GrantError},
         linking::{self, LinkError, LinkOutcome, LinkResult},
+        messages::{self, SendError, contact_handle},
         settings::{self, SettingsUpdate},
     },
     proto::link::{parse_device_id, parse_target},
-    proto::msg::{AgentInfo, ErrorCode},
-    store::{ALL, Contact, ContactState, Lookup, Message, keys},
+    proto::msg::AgentInfo,
+    store::{ALL, Contact, ContactState, Exception, Grant, GrantDirection, Lookup, Message, keys},
 };
 
 /// `GET /api/status`.
@@ -36,7 +37,26 @@ pub struct Status {
     pub online: bool,
     pub pending_knocks: u64,
     pub unread: u64,
+    /// Reads that wait for the person's decision.
+    #[serde(default)]
+    pub approvals: u64,
+    /// Messages and asks that wait for the person's Send.
+    #[serde(default)]
+    pub held: u64,
+    /// Incoming asks for a folder that are open.
+    #[serde(default)]
+    pub asks: u64,
+    /// Shares that end within three days.
+    #[serde(default)]
+    pub ending_grants: u64,
     pub rev: u64,
+}
+
+impl Status {
+    /// Everything that waits on Home: the number on the Home badge.
+    pub fn waiting(&self) -> u64 {
+        self.approvals + self.held + self.asks + self.ending_grants
+    }
 }
 
 pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
@@ -48,6 +68,10 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         online: shared.online(),
         pending_knocks: store.pending_knocks()?,
         unread: store.unread()?,
+        approvals: store.count_waiting_approvals()?,
+        held: (store.held_messages()?.len() + store.held_asks()?.len()) as u64,
+        asks: store.open_asks()?.len() as u64,
+        ending_grants: grants::ending(shared)?.len() as u64,
         rev: shared.rev(),
     })
 }
@@ -78,8 +102,17 @@ pub async fn put_settings(State(shared): State<Arc<Shared>>, Json(update): Json<
 
 // ---------- invites and links ----------
 
-pub async fn create_invite(State(shared): State<Arc<Shared>>) -> Response {
-    match linking::create_invite(&shared) {
+#[derive(Debug, Default, Deserialize)]
+pub struct InviteBody {
+    /// An invite with a PIN.
+    #[serde(default)]
+    pub pin: bool,
+}
+
+/// `POST /invites`, with an optional body `{ "pin": true }`.
+pub async fn create_invite(State(shared): State<Arc<Shared>>, body: Option<Json<InviteBody>>) -> Response {
+    let pin = body.is_some_and(|Json(b)| b.pin);
+    match linking::create_invite(&shared, pin) {
         Ok(invite) => (StatusCode::CREATED, Json(invite)).into_response(),
         Err(e) => internal(e),
     }
@@ -116,6 +149,7 @@ pub fn link_answer(device_id: &str, r: &LinkResult) -> LinkAnswer {
             LinkOutcome::Knocked => text::KNOCKED.into(),
             LinkOutcome::InviteRefused => text::INVITE_REFUSED.into(),
             LinkOutcome::Declined => text::DECLINED.into(),
+            LinkOutcome::PinNeeded => text::PIN_NEEDED.into(),
         },
     }
 }
@@ -213,8 +247,15 @@ fn contact_json(shared: &Shared, device_id: &str) -> Response {
 
 #[derive(Debug, Deserialize)]
 pub struct ContactUpdate {
-    /// Empty or null removes the nickname.
-    pub nickname: Option<String>,
+    /// Empty or null removes the nickname. Left out: unchanged.
+    #[serde(default, deserialize_with = "double_option")]
+    pub nickname: Option<Option<String>>,
+    /// The accepted groups of files: `documents`, `images`, `code`. Left out: unchanged.
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
+    /// "Ask me before anything is sent to Anna". Left out: unchanged.
+    #[serde(default, rename = "holdOutgoing")]
+    pub hold_outgoing: Option<bool>,
 }
 
 pub async fn patch_contact(
@@ -226,15 +267,42 @@ pub async fn patch_contact(
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    match set_nickname(&shared, &contact.device_id, update.nickname.as_deref()) {
-        Ok(Ok(())) => contact_json(&shared, &contact.device_id),
-        Ok(Err(msg)) => error(StatusCode::BAD_REQUEST, msg),
-        Err(e) => internal(e),
+    if let Some(types) = &update.types {
+        let mut groups = vec![];
+        for t in types {
+            match crate::daemon::typecheck::Group::parse(t) {
+                Some(g) if !groups.contains(&g.as_str()) => groups.push(g.as_str()),
+                Some(_) => {}
+                None => return error(StatusCode::BAD_REQUEST, text::BAD_TYPES),
+            }
+        }
+        if let Err(e) = shared.store.set_contact_types(&contact.device_id, &groups) {
+            return internal(e);
+        }
+        shared.bump();
     }
+    if let Some(on) = update.hold_outgoing {
+        if let Err(e) = shared.store.set_hold_outgoing(&contact.device_id, on) {
+            return internal(e);
+        }
+        shared.bump();
+    }
+    if let Some(nickname) = &update.nickname {
+        match set_nickname(&shared, &contact.device_id, nickname.as_deref()) {
+            Ok(Ok(())) => {}
+            Ok(Err(msg)) => return error(StatusCode::BAD_REQUEST, msg),
+            Err(e) => return internal(e),
+        }
+    }
+    contact_json(&shared, &contact.device_id)
 }
 
 /// Shared by the API and the web UI.
-pub fn set_nickname(shared: &Shared, device_id: &str, nickname: Option<&str>) -> anyhow::Result<Result<(), &'static str>> {
+pub fn set_nickname(
+    shared: &Shared,
+    device_id: &str,
+    nickname: Option<&str>,
+) -> anyhow::Result<Result<(), &'static str>> {
     let nick: Option<String> = nickname
         .map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned())
         .filter(|n| !n.is_empty());
@@ -376,6 +444,25 @@ pub struct NewMessage {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// A file in a folder the sending agent shares with the receiver.
+    #[serde(default, rename = "ref")]
+    pub file_ref: Option<NewRef>,
+}
+
+/// `ref` of `POST /messages`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewRef {
+    pub share: String,
+    pub path: String,
+}
+
+/// `ref` of an inbox item: a file the sender shares, to fetch with these values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InboxRef {
+    /// `contact/agent` that shares it.
+    pub from: String,
+    pub share: String,
+    pub path: String,
 }
 
 /// An outgoing message as the API shows it.
@@ -399,15 +486,13 @@ pub struct OutgoingView {
 
 pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingView> {
     let contacts = shared.store.contacts()?;
-    let name = contacts.iter().find(|c| c.device_id == m.contact).map(Contact::display_name).unwrap_or_else(|| {
-        crate::http::html::short(&m.contact).to_owned()
-    });
+    let name = contacts
+        .iter()
+        .find(|c| c.device_id == m.contact)
+        .map(Contact::display_name)
+        .unwrap_or_else(|| crate::http::html::short(&m.contact).to_owned());
     let reason = match m.state.as_str() {
-        "rejected" => {
-            let code: ErrorCode = serde_json::from_value(serde_json::Value::from(m.error.clone().unwrap_or_default()))
-                .unwrap_or(ErrorCode::Unknown);
-            Some(text::reason(code, &name))
-        }
+        "rejected" => Some(text::message_reason(m.error.as_deref().unwrap_or_default(), &name)),
         "queued" => Some(text::waiting_offline(&name)),
         "expired" => Some(text::GAVE_UP.into()),
         _ => None,
@@ -430,12 +515,23 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
 const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<NewMessage>) -> Response {
-    let queued = messages::send(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), None);
+    let file_ref = new.file_ref.as_ref().map(|r| (r.share.as_str(), r.path.as_str()));
+    let queued =
+        messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, None);
     let m = match queued {
         Ok(Ok(m)) => m,
-        Ok(Err(e @ (SendError::NoSuchAgent | SendError::NoSuchContact))) => return error(StatusCode::NOT_FOUND, &e.to_string()),
-        Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => return error(StatusCode::CONFLICT, &e.to_string()),
-        Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(
+            e @ (SendError::NoSuchAgent | SendError::NoSuchContact | SendError::NoShare | SendError::NotShared),
+        )) => {
+            return error_with_code(StatusCode::NOT_FOUND, &e.to_string(), e.code());
+        }
+        Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => {
+            return error(StatusCode::CONFLICT, &e.to_string());
+        }
+        Ok(Err(e @ SendError::AgentHidden)) => {
+            return error_with_code(StatusCode::FORBIDDEN, &e.to_string(), e.code());
+        }
+        Ok(Err(e)) => return error_with_code(StatusCode::BAD_REQUEST, &e.to_string(), e.code()),
         Err(e) => return internal(e),
     };
     let m = match messages::wait_for_outcome(&shared, m.seq, FIRST_TRY_WAIT).await {
@@ -483,6 +579,9 @@ pub struct InboxItem {
     /// Always true: the text comes from another person's agent.
     pub untrusted: bool,
     pub text: String,
+    /// A file the sender shares, to fetch with `klopf_fetch`.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub file_ref: Option<InboxRef>,
 }
 
 /// The most items one inbox call returns.
@@ -514,6 +613,11 @@ pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: 
         .into_iter()
         .map(|m| InboxItem {
             seq: m.seq,
+            file_ref: m.ref_label.clone().zip(m.ref_path.clone()).map(|(share, path)| InboxRef {
+                from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
+                share,
+                path,
+            }),
             from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
             id: m.id,
             reply_to: m.reply_to,
@@ -536,15 +640,187 @@ pub async fn inbox(State(shared): State<Arc<Shared>>, Query(q): Query<InboxQuery
     }
 }
 
+// ---------- grants ----------
+
+#[derive(Debug, Deserialize)]
+pub struct GrantsQuery {
+    pub direction: Option<String>,
+    pub contact: Option<String>,
+}
+
+/// `GET /grants?direction=given&contact=<id>`.
+pub async fn list_grants(State(shared): State<Arc<Shared>>, Query(q): Query<GrantsQuery>) -> Response {
+    let direction = match q.direction.as_deref() {
+        None | Some("given") => GrantDirection::Given,
+        Some("received") => GrantDirection::Received,
+        Some(_) => return error(StatusCode::BAD_REQUEST, text::BAD_DIRECTION),
+    };
+    let contact = match q.contact.as_deref().filter(|c| !c.is_empty()) {
+        Some(reference) => match lookup(&shared, reference) {
+            Ok(c) => Some(c.device_id),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
+    match shared.store.grants(direction, contact.as_deref()) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// A field that can be left out, or set to `null`.
+fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateGrantBody {
+    pub agent: Option<String>,
+    pub contact: String,
+    /// One agent name, or `*` for all agents of the contact.
+    pub to_agent: String,
+    pub label: String,
+    pub path: String,
+    #[serde(default)]
+    pub exceptions: Vec<Exception>,
+    /// A local date such as `2027-01-06`, or `null` for no end. Left out: 30 days.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub expires: Option<Option<String>>,
+    /// Sends a `grant.ask` in return. Comes with M12.
+    #[serde(default)]
+    pub ask_in_return: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedGrant {
+    pub grant: Grant,
+    /// Entries left out because of their names.
+    pub skipped: u64,
+    /// The own agent was hidden from the contact and is visible now.
+    pub made_visible: bool,
+}
+
+fn grant_error(e: GrantError) -> Response {
+    let status = match e {
+        GrantError::NoSuchContact | GrantError::NoSuchGrant | GrantError::NoSuchAgent => StatusCode::NOT_FOUND,
+        GrantError::Ambiguous | GrantError::LabelTaken | GrantError::TooMany | GrantError::NotVerified(_) => {
+            StatusCode::CONFLICT
+        }
+        _ => StatusCode::BAD_REQUEST,
+    };
+    error_with_code(status, &e.to_string(), e.code())
+}
+
+fn until_of(expires: Option<Option<&str>>) -> Result<grants::Until, GrantError> {
+    match expires {
+        None => Ok(grants::Until::Days(grants::DEFAULT_DAYS)),
+        Some(e) => grants::parse_until(e),
+    }
+}
+
+/// `POST /grants`.
+pub async fn create_grant(State(shared): State<Arc<Shared>>, Json(body): Json<CreateGrantBody>) -> Response {
+    let until = match until_of(body.expires.as_ref().map(|e| e.as_deref())) {
+        Ok(u) => u,
+        Err(e) => return grant_error(e),
+    };
+    let req = grants::CreateGrant {
+        agent: body.agent,
+        contact: body.contact,
+        to_agent: body.to_agent,
+        label: body.label,
+        folder: body.path,
+        exceptions: body.exceptions,
+        until,
+        ask_in_return: body.ask_in_return,
+    };
+    match grants::create(&shared, req) {
+        Ok(Ok(created)) => {
+            let folder = created.grant.path.clone().unwrap_or_default();
+            let exceptions = created.grant.exceptions.clone().unwrap_or_default();
+            let summary =
+                tokio::task::spawn_blocking(move || grants::summarize(std::path::Path::new(&folder), &exceptions))
+                    .await
+                    .unwrap_or_default();
+            let answer =
+                CreatedGrant { grant: created.grant, skipped: summary.skipped, made_visible: created.made_visible };
+            (StatusCode::CREATED, Json(answer)).into_response()
+        }
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeGrantBody {
+    /// A local date, or `null` for no end. Left out: unchanged.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub expires: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptions: Option<Vec<Exception>>,
+}
+
+/// `PATCH /grants/{id}`.
+pub async fn change_grant(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Json(body): Json<ChangeGrantBody>,
+) -> Response {
+    let until = match body.expires.as_ref().map(|e| grants::parse_until(e.as_deref())).transpose() {
+        Ok(u) => u,
+        Err(e) => return grant_error(e),
+    };
+    match grants::change(&shared, &id, grants::ChangeGrant { until, exceptions: body.exceptions }) {
+        Ok(Ok(g)) => Json(g).into_response(),
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /grants/{id}`: ends a given grant now.
+pub async fn end_grant(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    match grants::end(&shared, &id) {
+        Ok(Ok(g)) => Json(g).into_response(),
+        Ok(Err(e)) => grant_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FoldersQuery {
+    pub path: Option<String>,
+    pub files: Option<String>,
+}
+
+/// `GET /folders?path=<absolute path>&files=1`.
+pub async fn folders(Query(q): Query<FoldersQuery>) -> Response {
+    let files = q.files.as_deref() == Some("1");
+    let listing = tokio::task::spawn_blocking(move || grants::list_folder(q.path.as_deref(), files)).await;
+    match listing {
+        Ok(Some(l)) => Json(l).into_response(),
+        _ => error_with_code(StatusCode::BAD_REQUEST, grants::forbidden_sentence(grants::Forbidden::NotAFolder), None),
+    }
+}
+
 // ---------- errors ----------
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
+    /// A local error code of SPEC-STAGE2, where one applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(ApiError { error: message.into() })).into_response()
+    (status, Json(ApiError { error: message.into(), code: None })).into_response()
+}
+
+pub fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
+    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
 }
 
 fn internal(e: anyhow::Error) -> Response {

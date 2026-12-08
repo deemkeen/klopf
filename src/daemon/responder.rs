@@ -11,7 +11,11 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 
-use super::{Shared, agents, linking, messages};
+use super::{
+    Shared, agents, asks,
+    documents::{self, Reply},
+    grants, linking, messages, pin,
+};
 use crate::proto::{
     frame::{FrameError, read_frame, write_frame},
     msg::{ErrorCode, ErrorMsg, Hello, Msg, decode, encode},
@@ -41,17 +45,19 @@ impl ProtocolHandler for Responder {
         let Ok((send, mut recv)) = connection.accept_bi().await else {
             return Ok(());
         };
-        let refusal = match read_request(&mut recv).await {
-            Ok(Msg::Hello(h)) if h.common_version().is_some() => None,
-            Ok(Msg::Hello(_)) => Some(ErrorMsg::new(ErrorCode::UnsupportedVersion, None)),
-            Ok(_) => Some(ErrorMsg::new(ErrorCode::BadRequest, None)),
-            Err(e) => Some(e),
+        let (refusal, features) = match read_request(&mut recv).await {
+            Ok(Msg::Hello(h)) if h.common_version().is_some() => (None, h.known_features()),
+            Ok(Msg::Hello(_)) => (Some(ErrorMsg::new(ErrorCode::UnsupportedVersion, None)), vec![]),
+            Ok(_) => (Some(ErrorMsg::new(ErrorCode::BadRequest, None)), vec![]),
+            Err(e) => (Some(e), vec![]),
         };
         match refusal {
             None => {
+                self.shared.note_features(remote, &features);
                 respond(send, recv, &Msg::Hello(Hello::response())).await;
-                tracing::info!(peer = %remote.fmt_short(), "hello");
+                tracing::info!(peer = %remote.fmt_short(), features = %features.join(","), "hello");
                 self.shared.contact_is_back(&remote.to_string());
+                self.shared.pull_grants_soon(remote);
             }
             Some(err) => {
                 let reason = err.code.as_str().to_owned();
@@ -78,7 +84,10 @@ impl ProtocolHandler for Responder {
 /// which its handler checks first.
 async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendStream, mut recv: RecvStream) {
     let reply = match read_request(&mut recv).await {
-        Ok(Msg::Hello(_)) => Msg::Hello(Hello::response()),
+        Ok(Msg::Hello(h)) => {
+            shared.note_features(remote, &h.known_features());
+            Msg::Hello(Hello::response())
+        }
         Ok(Msg::Knock(knock)) => match linking::handle_knock(&shared, remote, knock) {
             Some(reply) => reply,
             None => {
@@ -89,9 +98,41 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
             }
         },
         Ok(Msg::AgentsList(_)) => agents::handle_agents_list(&shared, remote),
-        Ok(Msg::Request(req)) => messages::handle_request(&shared, remote, req),
+        Ok(Msg::Request(req)) => {
+            // The store and the file system block: not on the runtime's threads.
+            let worker = shared.clone();
+            let reply = tokio::task::spawn_blocking(move || messages::handle_request(&worker, remote, req)).await;
+            match reply {
+                Ok(Reply::Frame(msg)) => msg,
+                Ok(Reply::Read(served)) => {
+                    documents::send_served(&shared, remote, served, &mut send, &mut recv).await;
+                    let _ = send.finish();
+                    let _ = recv.stop(0u32.into());
+                    return;
+                }
+                Err(e) => {
+                    tracing::error!("handling a request: {e}");
+                    Msg::Error(ErrorMsg::new(ErrorCode::Internal, None))
+                }
+            }
+        }
+        Ok(Msg::ReceiptAck(ack)) => documents::handle_ack(&shared, remote, ack),
+        Ok(Msg::GrantOffer(offer)) => grants::handle_offer(&shared, remote, offer),
+        Ok(Msg::GrantRevoke(revoke)) => grants::handle_revoke(&shared, remote, revoke),
+        Ok(Msg::GrantsList(_)) => grants::handle_list(&shared, remote),
+        Ok(Msg::PinStart(start)) => pin::handle_start(&shared, remote, start),
+        Ok(Msg::PinConfirm(confirm)) => pin::handle_confirm(&shared, remote, confirm),
+        Ok(Msg::GrantAsk(ask)) => asks::handle_ask(&shared, remote, ask),
         // Answers are never requests.
-        Ok(Msg::Error(_) | Msg::KnockReply(_) | Msg::Agents(_) | Msg::Result(_)) => Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None)),
+        Ok(
+            Msg::Error(_)
+            | Msg::KnockReply(_)
+            | Msg::Agents(_)
+            | Msg::Result(_)
+            | Msg::Status(_)
+            | Msg::Grants(_)
+            | Msg::PinReply(_),
+        ) => Msg::Error(ErrorMsg::new(ErrorCode::BadRequest, None)),
         Err(e) => Msg::Error(e),
     };
     respond(send, recv, &reply).await;

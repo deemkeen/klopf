@@ -20,7 +20,7 @@ use chrono::Utc;
 use iroh::EndpointId;
 use serde::Serialize;
 
-use super::{Shared, peer::{PeerConn, PeerError}};
+use super::{Shared, peer::PeerError};
 use crate::{
     proto::{
         link::{Secret, Target, invite_link, invite_text, parse_device_id},
@@ -94,20 +94,29 @@ pub struct Invite {
     pub url: String,
     pub text: String,
     pub expires_at: String,
+    /// The PIN, for an invite created with one. Never logged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
     /// Tells the Home page when this invite was used. Not part of the API.
     #[serde(skip)]
     pub key: String,
 }
 
-pub fn create_invite(shared: &Shared) -> Result<Invite> {
+/// Creates an invite, with a PIN if `with_pin`. The PIN lives as long as the invite.
+pub fn create_invite(shared: &Shared, with_pin: bool) -> Result<Invite> {
     let secret = Secret::generate();
     let expires_at = after(INVITE_TTL);
-    shared.store.add_invite(&secret.hash(), &now(), &expires_at)?;
-    tracing::info!("invite created");
+    let pin = with_pin.then(crate::proto::pin::new_pin);
+    match &pin {
+        Some(pin) => shared.store.add_invite_with_pin(&secret.hash(), pin, &now(), &expires_at)?,
+        None => shared.store.add_invite(&secret.hash(), &now(), &expires_at)?,
+    }
+    tracing::info!(pin = with_pin, "invite created");
     Ok(Invite {
         url: invite_link(shared.id(), &secret),
         text: invite_text(shared.id(), &secret),
         expires_at,
+        pin,
         key: crate::store::invite_key(&secret.hash()),
     })
 }
@@ -151,8 +160,27 @@ fn answer_knock(shared: &Shared, remote: EndpointId, knock: Knock) -> Result<Opt
         Some(ContactState::PendingIn | ContactState::Declined) | None => {}
     }
 
+    let secret = knock.invite.as_deref().and_then(Secret::parse);
+    // An invite with a PIN: reserved for this device, which runs the PIN check next. A device
+    // without the PIN check is declined, and the person told it needs to update.
+    if let Some(secret) = &secret
+        && store.invite_needs_pin(&secret.hash(), &now())?
+    {
+        if !shared.peer_has(remote, crate::proto::feature::PIN) {
+            store.invite_outdated(&secret.hash(), &card.name, &now())?;
+            shared.bump();
+            tracing::info!(peer = %remote.fmt_short(), "knock with a PIN invite from a device without the PIN check");
+            return reply(KnockState::Declined);
+        }
+        let until = after(super::pin::RESERVATION);
+        if store.reserve_invite(&secret.hash(), &id, &card, &until, &now())? == crate::store::Reserve::Reserved {
+            tracing::info!(peer = %remote.fmt_short(), "invite reserved for the PIN check");
+            return reply(KnockState::Pin);
+        }
+    }
+
     // A wrong, used or expired secret is treated as a knock without invite.
-    if let Some(secret) = knock.invite.as_deref().and_then(Secret::parse)
+    if let Some(secret) = &secret
         && store.accept_by_invite(&secret.hash(), &id, &card, &now())?
     {
         shared.bump();
@@ -198,6 +226,8 @@ pub enum LinkOutcome {
     InviteRefused,
     /// They declined our knock.
     Declined,
+    /// The invite needs a PIN: "This invite needs a PIN."
+    PinNeeded,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,6 +251,7 @@ pub enum LinkError {
 
 enum Attempt {
     Accepted,
+    Pin,
     Pending { invite_refused: bool },
     Declined,
     NoAnswer,
@@ -265,6 +296,7 @@ async fn knock_and_report(shared: &Arc<Shared>, device: EndpointId) -> Result<Li
     let id = device.to_string();
     let outcome = match knock_now(shared, device).await? {
         Attempt::Accepted => LinkOutcome::Linked,
+        Attempt::Pin => LinkOutcome::PinNeeded,
         Attempt::Pending { invite_refused: true } => LinkOutcome::InviteRefused,
         Attempt::Pending { invite_refused: false } | Attempt::NoAnswer => LinkOutcome::Knocked,
         Attempt::Declined => LinkOutcome::Declined,
@@ -284,7 +316,7 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
     let _guard = lock.lock().await;
     let knock = Msg::Knock(Knock { invite: target.secret.as_ref().map(Secret::as_str), card: own_card(shared)? });
     let answer = tokio::time::timeout(KNOCK_TIMEOUT, async {
-        let peer = PeerConn::open(&shared.endpoint, device).await?;
+        let peer = shared.connect(device).await?;
         let answer = peer.exchange(&knock).await;
         peer.close();
         answer
@@ -314,6 +346,16 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
             shared.knock_wakeup.notify_one();
             let outcome = if target.secret.is_some() { LinkOutcome::InviteRefused } else { LinkOutcome::Knocked };
             result(shared, &id, outcome)
+        }
+        KnockState::Pin => {
+            // They removed us, and the invite needs a PIN: knock with it, wait for the digits.
+            shared.store.delete_contact(&id)?;
+            let secret = target.secret.as_ref().map(Secret::as_str);
+            shared.store.start_knock(&id, via, secret.as_deref())?;
+            shared.store.reschedule_knock(&id, &after(super::pin::RESERVATION), 1, false)?;
+            shared.pins.set_needed(&id, true);
+            shared.bump();
+            result(shared, &id, LinkOutcome::PinNeeded)
         }
         KnockState::Declined => {
             shared.store.delete_contact(&id)?;
@@ -352,7 +394,7 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
 
     let knock = Msg::Knock(Knock { invite: contact.invite.clone(), card: own_card(shared)? });
     let answer = tokio::time::timeout(KNOCK_TIMEOUT, async {
-        let peer = PeerConn::open(&shared.endpoint, device).await?;
+        let peer = shared.connect(device).await?;
         let answer = peer.exchange(&knock).await;
         peer.close();
         answer
@@ -365,9 +407,18 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
         Ok(Ok(Msg::KnockReply(reply))) => match reply.state {
             KnockState::Accepted => {
                 store.accept(&id, reply.card.map(Card::sanitized).as_ref())?;
+                shared.pins.set_needed(&id, false);
                 shared.bump();
                 tracing::info!(peer = %device.fmt_short(), "linked");
                 Ok(Attempt::Accepted)
+            }
+            KnockState::Pin => {
+                // The invite needs a PIN. Knock again when the reservation runs out, so it
+                // stays ours while the person asks for the digits.
+                retry_in(super::pin::RESERVATION, false)?;
+                shared.pins.set_needed(&id, true);
+                shared.bump();
+                Ok(Attempt::Pin)
             }
             KnockState::Pending => {
                 // Had the invite been valid, the answer would have been accepted.
@@ -414,6 +465,9 @@ pub fn drop_stale_knocks(shared: &Shared) -> Result<usize> {
 /// Repeats our own knocks until they are answered, for up to 14 days, and drops the knocks
 /// waiting here that nobody repeats.
 pub fn spawn_knocker(shared: Arc<Shared>) {
+    if let Err(e) = shared.store.knock_with_invites_now() {
+        tracing::error!("planning knocks with invites: {e:#}");
+    }
     tokio::spawn(async move {
         let mut last_sweep: Option<std::time::Instant> = None;
         loop {

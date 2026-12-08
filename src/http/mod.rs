@@ -9,9 +9,15 @@
 //!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
+pub mod asks;
+pub mod files;
+mod files_ui;
 pub mod html;
+pub mod receipts;
+mod share;
 pub mod text;
 mod ui;
+mod waiting_ui;
 
 use std::sync::Arc;
 
@@ -43,9 +49,9 @@ impl Listeners {
 
 /// Binds 127.0.0.1 and, if the machine has it, ::1. Port 0 picks a free port.
 pub async fn bind(port: u16) -> Result<Listeners> {
-    let v4 = TcpListener::bind(("127.0.0.1", port)).await.with_context(|| {
-        format!("port {port} on 127.0.0.1 is in use. Is another klopf daemon running?")
-    })?;
+    let v4 = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .with_context(|| format!("port {port} on 127.0.0.1 is in use. Is another klopf daemon running?"))?;
     let port = v4.local_addr()?.port();
     let v6 = match TcpListener::bind(("::1", port)).await {
         Ok(l) => Some(l),
@@ -113,6 +119,25 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
         .route("/inbox", get(api::inbox))
+        .route("/grants", get(api::list_grants).post(api::create_grant))
+        .route("/grants/{id}", axum::routing::patch(api::change_grant).delete(api::end_grant))
+        .route("/folders", get(api::folders))
+        .route("/shares", get(files::shares))
+        .route("/list", post(files::post_list))
+        .route("/fetches", post(files::post_fetch))
+        .route("/requests/{id}", get(files::get_request))
+        .route("/events", get(files::events))
+        .route("/approvals", get(receipts::list_approvals))
+        .route("/approvals/{seq}/allow", post(receipts::allow))
+        .route("/approvals/{seq}/decline", post(receipts::decline))
+        .route("/asks", get(asks::list_asks).post(asks::post_ask))
+        .route("/asks/{seq}/{decision}", post(asks::decide_ask))
+        .route("/held", get(asks::list_held))
+        .route("/messages/{seq}/{decision}", post(asks::decide_message))
+        .route("/contacts/{id}/pin", post(asks::create_pin))
+        .route("/contacts/{id}/verify", post(asks::verify))
+        .route("/receipts", get(receipts::list_receipts))
+        .route("/receipts/{id}", get(receipts::get_receipt))
         .layer(middleware::from_fn_with_state(shared.clone(), require_token));
 
     ui::routes()
@@ -133,10 +158,7 @@ async fn security_headers(mut resp: Response) -> Response {
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    let html = h
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/html"));
+    let html = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
     if html {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
@@ -146,18 +168,14 @@ async fn security_headers(mut resp: Response) -> Response {
 async fn host_check(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     if !allowed_hosts(shared.http_port()).iter().any(|a| a == host) {
-        return (StatusCode::MISDIRECTED_REQUEST, "This server only answers to klopf.localhost.\n")
-            .into_response();
+        return (StatusCode::MISDIRECTED_REQUEST, "This server only answers to klopf.localhost.\n").into_response();
     }
     next.run(req).await
 }
 
 async fn require_token(State(shared): State<Arc<Shared>>, req: Request, next: Next) -> Response {
-    let token = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "));
+    let token =
+        req.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer "));
     match token {
         Some(t) if shared.token_matches(t) => next.run(req).await,
         _ => api::error(StatusCode::UNAUTHORIZED, "missing or wrong API token"),
