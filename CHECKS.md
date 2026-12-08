@@ -2753,3 +2753,37 @@ By hand, on 7557/7558 after a run of `review`:
    Pass: the last lines of what the command printed, in a monospace box that scrolls;
    nothing in it can be edited.
 2. An agent whose command has not run yet has no such block.
+
+## "Share a folder" without waiting for the network
+
+Not a milestone. Branch `share-page-no-wait`.
+
+**What was slow.** The share page asked the contact for its agents (the list "For") on
+every visit, over a new connection, and waited up to 3 seconds for the answer. Between two
+computers that is a connection, a `hello` and `agents.list` over the network; with the
+contact offline or hard to reach it is the full 3 seconds. Measured with two daemons on
+7560/7561, Ben stopped: 3.0 s per visit.
+
+**Now.** Klopf keeps the last list per contact in memory, at most an hour:
+
+- The share page uses a known list at once. If it is older than a minute, Klopf asks again
+  in the background for the next visit. Only without any list does the page wait, as before.
+- Opening a contact's page, and Home with an incoming ask, ask in the background, at most
+  once a minute per contact, so the click on "Share a folder" finds the list ready.
+- Every answer to `agents.list` fills the list, also `klopf agents` and the API.
+  `GET /contacts/{id}/agents` still asks the contact every time.
+
+The list only fills a menu and decides nothing; a stale entry at worst offers an agent the
+contact has hidden since. Same measurement after the change: 1 to 4 ms, Ben's agent in the
+menu.
+
+Tests: `the_share_page_uses_the_agents_the_contact_page_asked_for`,
+`the_share_page_remembers_the_agents_it_was_told`. Without the cache both fail and take
+3.4 s. `cargo fmt`, `cargo clippy` and `cargo test` pass: 426 tests.
+
+By hand, on 7557/7558:
+
+1. Open Ben's contact page, then click "Share a folder". Pass: the page is there at once,
+   and "For" lists Ben's agents.
+2. Stop Ben's daemon. Open Anna's view of Ben again, click "Share a folder". Pass: at once,
+   with the agents from before.

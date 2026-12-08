@@ -400,6 +400,37 @@ fn grants_label(folder: &str) -> String {
     out.chars().take(32).collect::<String>().trim_end_matches('-').to_owned()
 }
 
+/// The share page does not wait for the network when Klopf already knows the contact's
+/// agents. Opening the contact page asks for them in the background; with that answer the
+/// share page lists them even when the contact is offline.
+#[tokio::test]
+async fn the_share_page_uses_the_agents_the_contact_page_asked_for() {
+    let World { ben, anna, lookup: _l, folder: _f } = world().await;
+    let anna_id = anna.id();
+    let (_, _) = page(&ben, &format!("/contacts/{anna_id}")).await;
+    assert!(
+        eventually(5, || agents::known_agents(ben.shared(), anna_id).is_some()).await,
+        "the contact page asked in the background"
+    );
+    anna.shutdown().await;
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "the known agents: {html}");
+}
+
+/// A second visit of the share page uses what the first one learned.
+#[tokio::test]
+async fn the_share_page_remembers_the_agents_it_was_told() {
+    let World { ben, anna, lookup: _l, folder: _f } = world().await;
+    let anna_id = anna.id();
+    let url = format!("/contacts/{anna_id}/share");
+    let (_, html) = page(&ben, &url).await;
+    assert!(html.contains(r#"<option value="tax" selected>tax</option>"#));
+    anna.shutdown().await;
+    let (_, html) = page(&ben, &url).await;
+    assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "remembered: {html}");
+}
+
 #[tokio::test]
 async fn the_share_page_says_why_a_folder_cannot_be_shared() {
     let w = world().await;

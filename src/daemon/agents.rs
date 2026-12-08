@@ -3,7 +3,11 @@
 //! The responder answers only an accepted contact, and only with the agents visible to it.
 //! A hidden agent never leaves this device.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use iroh::EndpointId;
 
@@ -22,6 +26,58 @@ use crate::{
 
 /// How long fetching a contact's list may take, connection included.
 pub const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a contact's list of agents counts as current. An older one is still shown, and
+/// asked for again in the background.
+pub const AGENTS_FRESH: Duration = Duration::from_secs(60);
+/// How long a list is kept at all. Without one, a page waits for the answer.
+pub const AGENTS_KEEP: Duration = Duration::from_secs(60 * 60);
+
+/// The agents each contact showed us lately, so that a page does not wait for the network.
+/// Only in memory: it fills a list to choose from and decides nothing.
+#[derive(Default)]
+pub struct KnownAgents {
+    lists: Mutex<HashMap<EndpointId, (Instant, Vec<AgentInfo>)>>,
+    asking: Mutex<HashSet<EndpointId>>,
+}
+
+impl KnownAgents {
+    fn remember(&self, device: EndpointId, list: &[AgentInfo]) {
+        self.lists.lock().unwrap_or_else(|e| e.into_inner()).insert(device, (Instant::now(), list.to_vec()));
+    }
+
+    fn age(&self, device: EndpointId) -> Option<Duration> {
+        self.lists.lock().unwrap_or_else(|e| e.into_inner()).get(&device).map(|(at, _)| at.elapsed())
+    }
+}
+
+/// The agents `device` showed us within [`AGENTS_KEEP`], from the last answer.
+pub fn known_agents(shared: &Shared, device: EndpointId) -> Option<Vec<AgentInfo>> {
+    let lists = shared.known_agents.lists.lock().unwrap_or_else(|e| e.into_inner());
+    lists.get(&device).filter(|(at, _)| at.elapsed() < AGENTS_KEEP).map(|(_, list)| list.clone())
+}
+
+/// Asks `device` for its agents in the background, unless the last answer is current or a
+/// question to it runs. A page that may need the list calls this, so that the next page has it.
+pub fn ask_soon(shared: &Shared, device: EndpointId) {
+    let known = &shared.known_agents;
+    if known.age(device).is_some_and(|age| age < AGENTS_FRESH) {
+        return;
+    }
+    if !known.asking.lock().unwrap_or_else(|e| e.into_inner()).insert(device) {
+        return;
+    }
+    let Some(shared) = shared.me.upgrade() else {
+        known.asking.lock().unwrap_or_else(|e| e.into_inner()).remove(&device);
+        return;
+    };
+    tokio::spawn(async move {
+        if let Err(e) = fetch(&shared, device).await {
+            tracing::debug!(peer = %device.fmt_short(), "agents.list in the background: {e:?}");
+        }
+        shared.known_agents.asking.lock().unwrap_or_else(|e| e.into_inner()).remove(&device);
+    });
+}
 
 /// Answers `agents.list` from `remote`.
 pub fn handle_agents_list(shared: &Shared, remote: EndpointId) -> Msg {
@@ -82,7 +138,11 @@ pub async fn fetch(shared: &Arc<Shared>, device: EndpointId) -> Result<Vec<Agent
     .await;
     match answer {
         Err(_elapsed) => Err(FetchError::Unreachable),
-        Ok(Ok(Msg::Agents(a))) => Ok(a.sanitized()),
+        Ok(Ok(Msg::Agents(a))) => {
+            let list = a.sanitized();
+            shared.known_agents.remember(device, &list);
+            Ok(list)
+        }
         Ok(Ok(other)) => {
             tracing::debug!(peer = %device.fmt_short(), "agents.list answered with {}", other.type_name());
             Err(FetchError::Rejected(ErrorCode::BadRequest))

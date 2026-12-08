@@ -82,6 +82,10 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
         ));
     }
     for a in shared.store.open_asks()? {
+        // "Share a folder" opens the share page: have the contact's agents ready for it.
+        if let Some(device) = crate::proto::link::parse_device_id(&a.contact) {
+            crate::daemon::agents::ask_soon(shared, device);
+        }
         let share = format!(
             "/contacts/{}/share?agent={}&to={}",
             a.contact,

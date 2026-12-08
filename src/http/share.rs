@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     daemon::{
-        Shared,
+        Shared, agents,
         grants::{self, ChangeGrant, CreateGrant, GrantError, Protected, Pulled, Summary, Until},
     },
     proto::{feature, grant::ALL_AGENTS, link::parse_device_id},
@@ -560,8 +560,17 @@ fn submit(shared: &Arc<Shared>, c: &Contact, form: &ShareForm, notes: &mut Notes
     }
 }
 
-/// Asks the contact which agents it shows us, for the list "For".
+/// The agents the contact shows us, for the list "For". A list Klopf already knows is used
+/// at once, and asked for again in the background when it is older than a minute; only
+/// without one does the page wait for the contact, at most [`PEER_AGENTS_WAIT`].
 async fn ask_peer_agents(shared: &Arc<Shared>, c: &Contact, form: &mut ShareForm) {
+    if let Some(device) = parse_device_id(&c.device_id)
+        && let Some(list) = agents::known_agents(shared, device)
+    {
+        agents::ask_soon(shared, device);
+        form.peer_agents = Some(list.into_iter().map(|a| a.name).collect());
+        return;
+    }
     let answer = tokio::time::timeout(PEER_AGENTS_WAIT, api::fetch_contact_agents(shared, c)).await;
     form.peer_agents = match answer {
         Ok(Ok(list)) => Some(list.into_iter().map(|a| a.name).collect()),

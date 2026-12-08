@@ -757,12 +757,14 @@ enum Ask {
 }
 
 async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
-    // Opening the page asks the contact for the folders it shares, at most once a minute.
+    // Opening the page asks the contact for the folders it shares, at most once a minute,
+    // and for its agents, so that "Share a folder" does not wait for the network.
     if let Ok(Some(c)) = shared.store.contact(&id)
         && c.state == ContactState::Accepted
         && let Some(device) = parse_device_id(&c.device_id)
     {
         grants::pull_soon(&shared, device);
+        crate::daemon::agents::ask_soon(&shared, device);
     }
     render(&shared, contact_page(&shared, &id, ContactView::default()))
 }

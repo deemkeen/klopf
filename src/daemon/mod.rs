@@ -117,6 +117,8 @@ pub struct Shared {
     inbox_waiters: Mutex<HashMap<String, usize>>,
     /// The runs of commands that wait or run.
     pub runner: runner::Runner,
+    /// The agents each contact showed us lately, for pages that list them.
+    pub(crate) known_agents: agents::KnownAgents,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -319,6 +321,7 @@ impl Daemon {
             inbox_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
             peer_features: Default::default(),
+            known_agents: Default::default(),
             pulls: Default::default(),
             reads: Default::default(),
             scanner: scanner::load(&cfg.data_dir),
