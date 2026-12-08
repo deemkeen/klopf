@@ -22,7 +22,7 @@ use crate::{
     },
     proto::link::{parse_device_id, parse_target},
     proto::msg::AgentInfo,
-    store::{ALL, Contact, ContactState, Exception, Grant, GrantDirection, Lookup, Message, keys},
+    store::{ALL, ChangedBy, Contact, ContactState, Exception, Grant, GrantDirection, Lookup, Message, keys},
 };
 
 /// `GET /api/status`.
@@ -49,13 +49,16 @@ pub struct Status {
     /// Shares that end within three days.
     #[serde(default)]
     pub ending_grants: u64,
+    /// Agents whose command the brake paused.
+    #[serde(default)]
+    pub paused_agents: Vec<String>,
     pub rev: u64,
 }
 
 impl Status {
     /// Everything that waits on Home: the number on the Home badge.
     pub fn waiting(&self) -> u64 {
-        self.approvals + self.held + self.asks + self.ending_grants
+        self.approvals + self.held + self.asks + self.ending_grants + self.paused_agents.len() as u64
     }
 }
 
@@ -72,6 +75,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         held: (store.held_messages()?.len() + store.held_asks()?.len()) as u64,
         asks: store.open_asks()?.len() as u64,
         ending_grants: grants::ending(shared)?.len() as u64,
+        paused_agents: store.paused_agents()?,
         rev: shared.rev(),
     })
 }
@@ -382,7 +386,7 @@ pub struct NewAgent {
 }
 
 pub async fn add_agent(State(shared): State<Arc<Shared>>, Json(new): Json<NewAgent>) -> Response {
-    match agents::add_with(&shared, &new.name, &new.description, new.on_message.as_ref()) {
+    match agents::add_with(&shared, &new.name, &new.description, new.on_message.as_ref(), ChangedBy::Api) {
         Ok(Ok(agent)) => (StatusCode::CREATED, Json(agent)).into_response(),
         Ok(Err(AgentError::Add(e @ AddError::BadName))) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Ok(Err(AgentError::Add(e @ AddError::Taken))) => error(StatusCode::CONFLICT, &e.to_string()),
@@ -397,11 +401,43 @@ pub async fn put_on_message(
     Path(name): Path<String>,
     Json(update): Json<OnMessageUpdate>,
 ) -> Response {
-    match agents::set_on_message(&shared, &name, &update) {
+    match agents::set_on_message(&shared, &name, &update, ChangedBy::Api) {
         Ok(Ok(agent)) => Json(agent).into_response(),
         Ok(Err(e)) => on_message_error(e),
         Err(e) => internal(e),
     }
+}
+
+/// `POST /api/agents/{name}/on-message/resume`: ends a pause. 409 if it was not paused.
+pub async fn resume_command(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
+    let run = || -> anyhow::Result<Response> {
+        if shared.store.agent(&name)?.is_none() {
+            return Ok(error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT));
+        }
+        if !crate::daemon::runner::resume(&shared, &name)? {
+            return Ok(error(StatusCode::CONFLICT, &text::command_not_paused(&name)));
+        }
+        Ok(Json(shared.store.agent(&name)?.expect("exists")).into_response())
+    };
+    run().unwrap_or_else(internal)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RunsQuery {
+    pub agent: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// `GET /api/runs?agent=<name>`: the runs of an agent, newest first.
+pub async fn list_runs(State(shared): State<Arc<Shared>>, Query(q): Query<RunsQuery>) -> Response {
+    let run = || -> anyhow::Result<Response> {
+        if shared.store.agent(&q.agent)?.is_none() {
+            return Ok(error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT));
+        }
+        Ok(Json(shared.store.runs(&q.agent, q.limit.unwrap_or(50).clamp(1, 500))?).into_response())
+    };
+    run().unwrap_or_else(internal)
 }
 
 fn on_message_error(e: OnMessageError) -> Response {

@@ -2185,5 +2185,225 @@ Notifications, Script Editor. Allow 10 minutes.
   settings page. "Only accept invites" is on Home too.
 - **A notice program** that runs longer than 10 seconds is ended. Its failure is logged
   without the sentence, because the sentence holds a contact's name.
-- **Not yet:** a held incoming message (M17), and a paused or changed command (M16). Their
-  notices come with those milestones.
+- **Not yet:** a held incoming message (M17). Its notice comes with that milestone. The
+  notices for a paused or changed command came with M16.
+
+## M16 Run a command (Stage 3)
+
+SPEC-STAGE3, M16: the runner with its seven rules, triggers, brakes, the table `runs`, the
+change record, and the Agents page.
+
+"My other agents" is left out: the local agents block is not built (SPEC-STAGE3, "Verify
+first", last item). So only contacts verified with a PIN can start a command, and
+`triggers.own` has no effect.
+
+New:
+
+- **The runner** (`src/daemon/runner.rs`). A message from a contact who may start the
+  command starts it 2 seconds later, without a shell, in its folder. The command gets the
+  daemon's own environment plus `KLOPF_AGENT` and `KLOPF_NEW`, and an empty standard input.
+  No message text, sender name or path, neither as an argument nor in the environment.
+  One run per agent at a time; messages during a run give exactly one more after it. After
+  the set minutes the process is ended (`timeout`). A program that cannot start is
+  `not_started`, and the page says "The command could not be started." The messages stay in
+  the inbox; the started agent fetches them itself. At its start the daemon starts a
+  command once if messages from someone who may start it wait unread.
+- **Output** goes to `runs/<agent>.log` in the data directory, mode 0600, cut at 1 MiB. It
+  holds the output of the newest run.
+- **Triggers:** only a contact chosen under "Started by", linked and verified with a PIN.
+  A contact that loses "verified" starts nothing any more, and gets a notice instead.
+- **Brakes:** the 21st start of an agent within an hour pauses its command, with the
+  notice "tax was started 20 times in the last hour. Its command is paused." Home shows the
+  same sentence under "Waiting for you" with "Resume". A conversation of more than 20
+  messages starts nothing; its page in Activity offers "Continue", which allows 20 more.
+- **Records:** every run is a row in `runs`; rows older than 90 days are deleted. Every
+  change of a command is an event (`page` or `api`), shown in Activity as "The command of
+  tax was changed.", with the same sentence as a notice that cannot be turned off.
+- **API:** `GET /agents` shows `paused` and `lastRun`; `POST
+  /agents/{name}/on-message/resume`; `GET /runs?agent=<name>`; `GET /status` gains
+  `pausedAgents`. **CLI:** `klopf agent runs <name> [--limit n]`, `klopf agent resume
+  <name>`.
+- **Web UI:** on the Agents page per agent and in "Add agent": "When a message arrives"
+  with "Nothing", "Notify me", "Run a command"; with "Run a command" a field for the command
+  (one argument per line), the folder, "Started by" with one box per verified contact (an
+  unverified one shows "Verify first"), and the minutes. Below: "Paused after 20 starts in
+  an hour" with "Resume", the last five runs, and "Changed on …". Home: "tax runs a command
+  when a message arrives." Activity: rows for runs and for changed and paused commands.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 403 tests pass, the 381 of M15 included.
+New:
+
+- `src/store/runs.rs`: runs, pauses, changes and the size of a conversation.
+- `tests/runs.rs`, with two linked daemons, Ben verified on Anna's side, and small
+  `/bin/sh -c` scripts as commands. Test daemons wait 300 ms before a start and count one
+  second as a minute of the time limit:
+  - security first: a script writes its arguments, folder, environment and standard input
+    to a file; a message with a marker arrives; the marker, the sender's name and its
+    device ID are not in the file; the environment is the test's own plus `KLOPF_AGENT` and
+    `KLOPF_NEW=1`; standard input is empty;
+  - the log is cut at 1 MiB and has mode 0600;
+  - five messages in a second give one start (with the real wait of 2 seconds);
+  - messages during a run give exactly one more after it;
+  - a run that takes too long ends as `timeout`;
+  - a program that does not exist is `not_started`, a failing one `failed` with its exit
+    code, and the messages stay;
+  - after a restart with waiting messages the command starts once; without them, not;
+  - a contact not chosen gives a notice and no start; a contact that is no longer verified
+    starts nothing;
+  - the 21st start in an hour pauses, gives the notice, starts nothing until "Resume";
+  - the 21st message of a conversation starts nothing; "Continue" allows more;
+  - a changed command is recorded with its source and always gives the notice;
+  - `GET /runs` and `lastRun`; the new paths answer 401 without the token;
+  - the Agents page, Home and Activity escape a hostile command, folder and contact name;
+    an unverified contact has no box; "My other agents" is not there;
+  - the form on the Agents page and "Add agent"; a wrong folder keeps what was typed;
+  - Home and Activity show runs and the pause; "Resume" on Home;
+  - the new forms answer 403 without the page token.
+- `tests/agent_access.rs`: no MCP tool mentions `onMessage`, `lastRun`, `runs`, `resume`,
+  `triggers` or `holdIncoming`.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with the agents `books` (Ben's, visible to Anna) and `tax`
+(Anna's, visible to Ben), and the functions `B` and `A` as in "After M12". The command is a
+small shell script that writes into `/tmp/klopf-m16`. Allow 15 minutes.
+
+1. **Build.** Stop both daemons with Ctrl-C, then:
+
+       git switch stage-3
+       cargo build --release --bins
+
+   Start both daemons again, each in its own terminal, as in "After M12".
+
+2. **Ben verified on Anna's side.** If Anna's contact page for Ben shows no check mark:
+
+       B pin anna
+       A verify ben --pin <the digits B printed>
+
+   Pass: "Ben is verified." and a check mark on both contact pages.
+
+3. **Set the command.**
+
+       mkdir -p /tmp/klopf-m16
+       A agent set tax --on-message --cwd /tmp/klopf-m16 --from ben --minutes 1 -- /bin/sh -c 'env | grep "^KLOPF_" > probe.txt; date >> starts.txt'
+
+   Pass: the command prints "tax runs a command when a message arrives." A notice "The
+   command of tax was changed." appears.
+
+4. **The milestone check: one start, no text.**
+
+       B send --from books anna/tax "M16 secret text"
+
+   Wait 5 seconds, then:
+
+       cat /tmp/klopf-m16/probe.txt
+       wc -l < /tmp/klopf-m16/starts.txt
+       grep -r "M16 secret" /tmp/klopf-m16 ; echo "grep exit $?"
+       A agent runs tax
+
+   Pass: `probe.txt` shows `KLOPF_AGENT=tax` and `KLOPF_NEW=1`, and any `KLOPF_` variable
+   the daemon's terminal had, nothing more; `starts.txt` has 1 line; `grep` finds nothing
+   (exit 1); `agent runs` prints one line "Started by a message from Ben. Ended after …
+   seconds." No notice "tax has a new message" appears. Then:
+
+       A inbox --agent tax
+
+   Pass: the message is still there for the agent.
+
+5. **A burst gives one start.**
+
+       for i in 1 2 3 4 5; do B send --from books anna/tax "burst $i" & done; wait
+
+   Wait 5 seconds. Pass: `wc -l < /tmp/klopf-m16/starts.txt` prints 2, or at most 3 if
+   the deliveries were spread over more than 2 seconds. `cat /tmp/klopf-m16/probe.txt`
+   shows the number of new messages in `KLOPF_NEW`.
+
+6. **The Agents page.** Open `http://klopf.localhost:7558/agents`.
+
+   Pass: under `tax`, "When a message arrives" has "Run a command" chosen; the command
+   shows as three lines; the folder is `/tmp/klopf-m16`; under "Started by" Ben is ticked
+   (a contact that is not verified shows "Verify first" and no box); the minutes are 1;
+   "Last runs" lists the runs; "Changed on" shows today. There is no "My other agents".
+   Home shows "tax runs a command when a message arrives."
+
+7. **The 21st start pauses the command.** Each message 3 seconds apart, so each gives its
+   own start:
+
+       for i in $(seq 1 20); do B send --from books anna/tax "brake $i"; sleep 3; done
+
+   Pass: once the 20th start of the hour is reached, a notice "tax was started 20 times in
+   the last hour. Its command is paused." appears; `wc -l < /tmp/klopf-m16/starts.txt`
+   prints 20 and grows no further. Home shows the same sentence under "Waiting for you"
+   with "Resume"; the Agents page shows "Paused after 20 starts in an hour". Messages
+   after the pause give a notice "tax has … new messages." instead.
+
+8. **Resume.** Click "Resume" on Home.
+
+   Pass: "The command of tax runs again when a message arrives." Then:
+
+       B send --from books anna/tax "after resume"
+
+   Pass: `starts.txt` gets one more line within 5 seconds.
+
+9. **A command that cannot start.**
+
+       A agent set tax --on-message --cwd /tmp/klopf-m16 --from ben -- /nonexistent/program
+       B send --from books anna/tax "lost?"
+
+   Pass: Ben's command prints "Delivered …" as always. The Agents page shows "The command
+   could not be started." under "Last runs". `A inbox --agent tax` prints "lost?".
+
+10. **Activity.** Open `http://klopf.localhost:7558/activity`.
+
+    Pass: rows "tax ran its command." with "Done" or "Not started", "The command of tax was
+    changed." twice (steps 3 and 9), and "tax was
+    started 20 times in the last hour. Its command is paused." With "Show: Files" they are
+    gone.
+
+11. **Back to "Nothing", clean up.**
+
+        A agent set tax --nothing
+        rm -r /tmp/klopf-m16
+
+    Pass: "Messages for tax wait in its inbox." and a notice "The command of tax was
+    changed."
+
+### Choices where the spec is silent
+
+- **A message that may not start the command gives the message notice:** from a contact
+  not chosen or not verified (as the spec says), and also while the command is paused and
+  in a conversation over its limit. So the person learns that messages wait.
+- **A conversation counts its messages in both directions,** as Activity shows them. The
+  21st message of a conversation starts nothing; "Continue" sets the limit to the current
+  size plus 20. The limit is kept in `settings` (`conversation_allow:<thread>`), so no
+  migration step was needed.
+- **"Resume" starts nothing by itself.** The next message from someone who may start it
+  does, and the count of starts begins anew at the pause.
+- **The environment** of a command is the daemon's own, as started from the terminal
+  (`PATH`, `HOME`, also a `KLOPF_DATA_DIR`), plus `KLOPF_AGENT` and `KLOPF_NEW`. That is
+  the person's environment, nothing from a message.
+- **The log holds the newest run** and is started anew with each run, so it never grows
+  past 1 MiB. Output that programs started by the command still write after it ended is
+  read for 2 seconds more.
+- **A change of the command** is any change of its text, folder, "Started by" or
+  minutes, and any change of the level to or from "Run a command". An agent added with a
+  command counts as a change too. Switching between "Nothing" and "Notify me" is not.
+- **The form keeps the command** when another level is chosen, so the person can switch
+  back. Empty lines in the command field are dropped.
+- **Runs and changed commands** show in Activity under "All" only, as they are neither
+  messages nor files. With a contact filter, runs that contact started show.
+- **Runs that were open when the daemon stopped** end as `failed` at the next start.
+- **The page reloads itself** when something changes, but not while the form "When a
+  message arrives" has changes that are not saved, so a run does not wipe a command being
+  typed.
+
+I looked at the Agents page once with a test daemon on 7560 in a scratch folder: an agent
+added with `--on-message` and one with `--notify`, the fields showing only with "Run a
+command", a CLI change arriving live, and an unsaved choice kept through it. No error in
+the log. I started no command there; the tests start real processes through the same code,
+and only the notices go to the test double.
+

@@ -184,7 +184,14 @@ pub fn file_items(
             items.push(FileItem::Served(Box::new((r, body))));
         }
     }
-    items.extend(shared.store.events(contact, limit)?.into_iter().filter(|e| fits(&e.own_agent)).map(FileItem::Event));
+    items.extend(
+        shared
+            .store
+            .events(contact, limit)?
+            .into_iter()
+            .filter(|e| matches!(e.kind.as_str(), "list" | "refused") && fits(&e.own_agent))
+            .map(FileItem::Event),
+    );
     Ok(items)
 }
 

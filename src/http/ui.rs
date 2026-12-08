@@ -20,7 +20,7 @@ use super::{
     html::{
         Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
     },
-    share, text,
+    run_ui, share, text,
     waiting_ui::{self, PinView},
 };
 use crate::{
@@ -60,9 +60,12 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents", get(agents))
         .route("/agents/add", post(add_agent))
         .route("/agents/{name}/visibility", post(agent_visibility))
+        .route("/agents/{name}/on-message", post(run_ui::save))
+        .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
+        .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
         .route("/approvals/{seq}/{decision}", post(approval_action))
         .route("/waiting/{kind}/{key}/{decision}", post(waiting_ui::waiting_action))
         .route("/receipts/{id}", get(files_ui::receipt_page))
@@ -309,6 +312,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
     };
 
     let waiting = waiting_card(shared, view.approval.as_ref())?;
+    let runs_lines = run_ui::home_lines(shared)?;
 
     let create_buttons = format!(
         r#"<div class="actions">{}{}</div>"#,
@@ -322,7 +326,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         live: true,
         top_bar: true,
         body: format!(
-            r#"{waiting}<section class="card hero" id="invite-card">
+            r#"{waiting}{runs_lines}<section class="card hero" id="invite-card">
 <h2>{invite_title}</h2>
 <p class="lead">{invite_lead}</p>
 {create}
@@ -1070,14 +1074,18 @@ async fn handle_contact_action(
 // ---------- agents ----------
 
 #[derive(Default)]
-struct AgentsView {
+pub(super) struct AgentsView {
     /// The answer to Add agent, and what was typed if it failed.
-    added: Option<(String, bool)>,
-    typed: Option<(String, String)>,
+    pub added: Option<(String, bool)>,
+    pub typed: Option<(String, String)>,
+    /// What was typed under "When a message arrives" in Add agent, if it failed.
+    pub typed_on_message: Option<run_ui::OnMessageForm>,
+    /// The answer to "When a message arrives" of one agent, and what was typed if it failed.
+    pub on_message: Option<(String, (String, bool), Option<run_ui::OnMessageForm>)>,
     /// The switch that was just saved: agent and contact (or `*`).
-    saved: Option<(String, String)>,
-    ask_delete: Option<String>,
-    deleted: Option<String>,
+    pub saved: Option<(String, String)>,
+    pub ask_delete: Option<String>,
+    pub deleted: Option<String>,
 }
 
 async fn agents(State(shared): State<Arc<Shared>>) -> Response {
@@ -1095,7 +1103,7 @@ fn linked_contacts(shared: &Shared) -> anyhow::Result<Vec<Contact>> {
     Ok(shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted).collect())
 }
 
-fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
+pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
     let token = shared.token();
     let linked = linked_contacts(shared)?;
     let all = shared.store.agents()?;
@@ -1151,6 +1159,14 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
             Some((_, n)) if *n > 0 => format!(r#"<p class="shares">{}</p>"#, esc(&text::shares_n(*n as usize))),
             _ => String::new(),
         };
+        let mine = view.on_message.as_ref().filter(|(n, _, _)| *n == a.name);
+        let on_message = run_ui::section(
+            shared,
+            a,
+            &linked,
+            mine.map(|(_, answer, _)| answer),
+            mine.and_then(|(_, _, t)| t.as_ref()),
+        )?;
         body.push_str(&format!(
             r#"<section class="card agent" id="agent-{name}">
 <h2>{name}</h2>
@@ -1158,6 +1174,7 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
 <p class="visibility"><strong>{sentence}</strong></p>
 {shares}
 {switches}
+{on_message}
 <details class="connect"><summary>{connect_title}</summary>{connect}</details>
 <div class="actions">{delete}</div>
 {ask}
@@ -1195,12 +1212,21 @@ fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
 <p class="hint rule" id="agent-name-rule">{rule}</p>
 <label for="agent-description">{description_label}</label>
 <input id="agent-description" name="description" value="{description}" maxlength="200">
+<div class="on-message">{on_message}</div>
 <p><button>{button}</button></p>"#,
                 name_label = esc(text::AGENT_NAME),
                 name = esc(&typed_name),
                 rule = esc(text::AGENT_NAME_RULE),
                 description_label = esc(text::AGENT_DESCRIPTION),
                 description = esc(&typed_description),
+                on_message = run_ui::fields(
+                    "new",
+                    &view.typed_on_message.clone().unwrap_or_else(|| run_ui::OnMessageForm {
+                        minutes: crate::store::DEFAULT_RUN_MINUTES.to_string(),
+                        ..Default::default()
+                    }),
+                    &linked
+                ),
                 button = esc(text::ADD_AGENT_BUTTON),
             )
         ),
@@ -1284,11 +1310,23 @@ async fn add_agent(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Respon
         return stale();
     }
     let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
-    let view = match agents::add(&shared, get("name"), get("description")) {
+    let typed = run_ui::OnMessageForm::from_fields(&f);
+    let added = match typed.update(true) {
+        Err(e) => Ok(Err(e)),
+        Ok(update) if update.level == crate::store::Level::Nothing => {
+            agents::add(&shared, get("name"), get("description")).map(|r| r.map_err(|e| e.to_string()))
+        }
+        Ok(update) => {
+            agents::add_with(&shared, get("name"), get("description"), Some(&update), crate::store::ChangedBy::Page)
+                .map(|r| r.map_err(|e| e.to_string()))
+        }
+    };
+    let view = match added {
         Ok(Ok(a)) => AgentsView { added: Some((text::agent_added(&a.name), true)), ..Default::default() },
         Ok(Err(e)) => AgentsView {
-            added: Some((e.to_string(), false)),
+            added: Some((e, false)),
             typed: Some((get("name").to_owned(), get("description").to_owned())),
+            typed_on_message: Some(typed),
             ..Default::default()
         },
         Err(e) => return render(&shared, Err(e)),
@@ -1471,10 +1509,12 @@ async fn activity(State(shared): State<Arc<Shared>>, Query(q): Query<ActivityQue
     render(&shared, activity_page(&shared, &q))
 }
 
-/// One row of Activity: a conversation or a file row.
+/// One row of Activity: a conversation, a file row, a run, or a changed or paused command.
 enum ActivityItem {
     Messages(Box<crate::store::ActivityRow>),
     File(Box<FileItem>),
+    Run(Box<crate::store::Run>),
+    Command(Box<crate::store::CommandEvent>),
 }
 
 impl ActivityItem {
@@ -1482,6 +1522,8 @@ impl ActivityItem {
         match self {
             ActivityItem::Messages(r) => &r.latest.created_at,
             ActivityItem::File(f) => f.at(),
+            ActivityItem::Run(r) => &r.started_at,
+            ActivityItem::Command(e) => &e.at,
         }
     }
 }
@@ -1504,6 +1546,20 @@ fn activity_items(
         let files = files_ui::file_items(shared, filter.agent.as_deref(), filter.contact.as_deref(), upto + 1)?;
         items.extend(files.into_iter().map(|f| ActivityItem::File(Box::new(f))));
     }
+    // Runs and commands show with everything: they are neither messages nor files.
+    if show == Show::All {
+        let fits = |agent: &str| filter.agent.as_deref().is_none_or(|a| a == agent);
+        let runs = shared.store.all_runs(upto + 1)?;
+        items.extend(
+            runs.into_iter()
+                .filter(|r| fits(&r.agent) && filter.contact.as_deref().is_none_or(|c| c == r.started_by))
+                .map(|r| ActivityItem::Run(Box::new(r))),
+        );
+        if filter.contact.is_none() {
+            let events = shared.store.command_events(filter.agent.as_deref(), upto + 1)?;
+            items.extend(events.into_iter().map(|e| ActivityItem::Command(Box::new(e))));
+        }
+    }
     items.sort_by(|a, b| b.at().cmp(a.at()));
     let more = items.len() > upto as usize;
     let items: Vec<ActivityItem> =
@@ -1525,6 +1581,14 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
             ActivityItem::Messages(row) => row,
             ActivityItem::File(f) => {
                 rows.push_str(&file_words.row(shared, f, &ago(f.at()))?);
+                continue;
+            }
+            ActivityItem::Run(r) => {
+                rows.push_str(&run_ui::run_row(r, &words.contacts));
+                continue;
+            }
+            ActivityItem::Command(e) => {
+                rows.push_str(&run_ui::command_row(e));
                 continue;
             }
         };
@@ -1640,7 +1704,7 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
 }
 
 async fn activity_item(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    render(&shared, activity_item_page(&shared, seq))
+    render(&shared, activity_item_page(&shared, seq, None))
 }
 
 /// The most lines in a conversation on the detail page.
@@ -1658,7 +1722,7 @@ fn snippet(text: &str) -> String {
     out
 }
 
-fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
+pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(String, bool)>) -> anyhow::Result<Page> {
     let url = format!("/activity/{seq}");
     let back = format!(r#"<p class="back"><a href="/activity">{}</a></p>"#, esc(text::BACK_TO_ACTIVITY));
     let Some(m) = shared.store.message(seq)? else {
@@ -1738,6 +1802,7 @@ fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
     } else {
         String::new()
     };
+    let brake = run_ui::conversation_section(shared, &m, notice.as_ref())?;
 
     Ok(Page {
         nav: Nav::Activity,
@@ -1755,6 +1820,7 @@ fn activity_item_page(shared: &Shared, seq: i64) -> anyhow::Result<Page> {
 <dl class="fields">{fields}</dl>
 {back}
 </section>
+{brake}
 {conversation}"#,
             sentence = esc(&words.sentence(&m)),
             side = if m.direction.is_in() { "in" } else { "out" },

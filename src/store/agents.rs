@@ -184,8 +184,9 @@ impl Store {
             )
             .optional()?;
         match row {
-            Some((name, description, created_at, on_message)) => {
+            Some((name, description, created_at, mut on_message)) => {
                 let visible_to = self.visibility_of(&name)?;
+                on_message.last_run = self.last_run(&name)?;
                 Ok(Some(Agent { name, description, created_at, visible_to, on_message }))
             }
             None => Ok(None),
@@ -235,6 +236,8 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM visibility WHERE agent = ?1", [name])?;
+        // A new agent with the same name starts without the old one's runs.
+        tx.execute("DELETE FROM runs WHERE agent = ?1", [name])?;
         let n = tx.execute("DELETE FROM agents WHERE name = ?1", [name])?;
         tx.commit()?;
         Ok(n == 1)

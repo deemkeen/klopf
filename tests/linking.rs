@@ -184,6 +184,7 @@ async fn knock_arrives_once_the_other_side_is_back() {
         network: Network::Local(lookup.clone()),
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
+        run_timing: Default::default(),
     })
     .await
     .unwrap();
@@ -286,6 +287,7 @@ async fn links_survive_a_restart() {
         network: Network::Local(lookup),
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
+        run_timing: Default::default(),
     })
     .await
     .unwrap();

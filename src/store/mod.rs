@@ -10,6 +10,7 @@ mod grants;
 mod invites;
 mod messages;
 mod pins;
+mod runs;
 
 use std::{path::Path, sync::Mutex};
 
@@ -34,6 +35,7 @@ pub use grants::{
 pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
+pub use runs::{CONVERSATION_LIMIT, ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"

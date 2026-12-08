@@ -145,12 +145,13 @@ async fn a_command_for_someone_else_gives_a_notice() {
     )
     .await;
     send(&ben, "dev", "anna/review", "hi").await;
-    assert!(eventually(5, || notices(&anna).len() == 1).await);
-    assert_eq!(sentences(&anna), ["review has a new message from Ben."]);
+    // The changed command takes the first notice; the next comes 5 seconds later.
+    assert!(eventually(10, || notices(&anna).len() == 2).await);
+    assert_eq!(sentences(&anna), ["The command of review was changed.", "review has a new message from Ben."]);
 }
 
-/// With "Run a command", a sender who may start it gives no notice. The start itself comes
-/// with M16.
+/// With "Run a command", a sender who may start it gives no notice: the command starts
+/// (tests/runs.rs). Only the notice about the changed command comes.
 #[tokio::test]
 async fn a_command_for_its_trigger_gives_no_notice() {
     let (ben, anna, _l) = setup().await;
@@ -164,7 +165,7 @@ async fn a_command_for_its_trigger_gives_no_notice() {
     .await;
     send(&ben, "dev", "anna/review", "hi").await;
     quiet().await;
-    assert!(notices(&anna).is_empty());
+    assert_eq!(sentences(&anna), ["The command of review was changed."]);
 }
 
 /// No level acts while a waiting inbox call of the agent is open: the call gets the message.

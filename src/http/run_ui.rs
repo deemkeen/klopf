@@ -1,0 +1,387 @@
+//! The web UI of M16: "When a message arrives" on the Agents page, with the command, its
+//! last runs, the pause and Resume; the brake of a conversation with Continue; and the rows
+//! of runs and changed or paused commands in Activity.
+//!
+//! A command and a folder are the person's own text. They are escaped like everything else.
+
+use std::{collections::HashMap, sync::Arc};
+
+use axum::{
+    Form,
+    extract::{Path, State},
+    response::Response,
+};
+
+use super::{
+    html::{button_form, esc, feedback},
+    text,
+    ui::{AgentsView, agents_page, ago, date, home_with_notice, render, stale, token_ok},
+};
+use crate::{
+    daemon::{
+        Shared,
+        agents::{self, OnMessageUpdate, TriggersUpdate},
+        runner,
+    },
+    store::{Agent, ChangedBy, CommandEvent, Contact, Level, Message, Run},
+};
+
+type Fields = Form<HashMap<String, String>>;
+
+/// The runs shown under an agent.
+const LAST_RUNS: u32 = 5;
+
+/// What the form "When a message arrives" holds, as typed.
+#[derive(Debug, Clone, Default)]
+pub(super) struct OnMessageForm {
+    pub level: Level,
+    /// One argument per line.
+    pub command: String,
+    pub cwd: String,
+    /// Device IDs of the contacts ticked under "Started by".
+    pub triggers: Vec<String>,
+    pub minutes: String,
+}
+
+impl OnMessageForm {
+    pub fn from_agent(a: &Agent) -> Self {
+        let on = &a.on_message;
+        OnMessageForm {
+            level: on.level,
+            command: on.command.join("\n"),
+            cwd: on.cwd.clone().unwrap_or_default(),
+            triggers: on.triggers.contacts.clone(),
+            minutes: on.run_minutes.to_string(),
+        }
+    }
+
+    pub fn from_fields(f: &HashMap<String, String>) -> Self {
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default();
+        let level = match f.get("level").map(String::as_str) {
+            Some("notify") => Level::Notify,
+            Some("command") => Level::Command,
+            _ => Level::Nothing,
+        };
+        let mut triggers: Vec<String> =
+            f.keys().filter_map(|k| k.strip_prefix("trigger-")).map(str::to_owned).collect();
+        triggers.sort();
+        // Browsers send the lines of a text area with CRLF.
+        let command = get("command").replace("\r\n", "\n");
+        OnMessageForm { level, command, cwd: get("cwd"), triggers, minutes: get("minutes") }
+    }
+
+    /// The update to store. Only "Run a command" changes the command block: the other levels
+    /// keep it, so the person can switch back.
+    pub fn update(&self, own: bool) -> Result<OnMessageUpdate, String> {
+        if self.level != Level::Command {
+            return Ok(OnMessageUpdate::level(self.level));
+        }
+        let command: Vec<String> = self
+            .command
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned())
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        let minutes = match self.minutes.trim() {
+            "" => i64::from(crate::store::DEFAULT_RUN_MINUTES),
+            m => m.parse::<i64>().map_err(|_| text::BAD_RUN_MINUTES.to_owned())?,
+        };
+        let cwd = self.cwd.trim();
+        Ok(OnMessageUpdate {
+            level: Level::Command,
+            command: Some(command),
+            cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
+            triggers: Some(TriggersUpdate { own, contacts: self.triggers.clone() }),
+            run_minutes: Some(minutes),
+        })
+    }
+}
+
+/// The three choices and the fields of a command. `key` makes the IDs unique on the page.
+pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact]) -> String {
+    let radio = |value: &str, label: &str, level: Level| {
+        format!(
+            r#"<label class="check level"><input type="radio" name="level" value="{value}"{checked}> {label}</label>"#,
+            checked = if typed.level == level { " checked" } else { "" },
+            label = esc(label),
+        )
+    };
+    let mut started_by = String::new();
+    if linked.is_empty() {
+        started_by.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACT_CAN_START)));
+    } else {
+        started_by.push_str(r#"<ul class="switches">"#);
+        for c in linked {
+            let name = c.display_name();
+            if c.verified {
+                started_by.push_str(&format!(
+                    r#"<li><label class="check"><input type="checkbox" name="trigger-{id}" value="1"{checked}> {name}</label></li>"#,
+                    id = esc(&c.device_id),
+                    checked = if typed.triggers.contains(&c.device_id) { " checked" } else { "" },
+                    name = esc(&name),
+                ));
+            } else {
+                started_by.push_str(&format!(
+                    r#"<li class="unverified">{name} <a href="/contacts/{id}">{verify}</a></li>"#,
+                    name = esc(&name),
+                    id = esc(&c.device_id),
+                    verify = esc(text::VERIFY_FIRST),
+                ));
+            }
+        }
+        started_by.push_str("</ul>");
+    }
+    let home = directories::BaseDirs::new().map(|b| b.home_dir().display().to_string()).unwrap_or_default();
+    format!(
+        r#"<fieldset class="levels"><legend>{title}</legend>{nothing}{notify}{command}</fieldset>
+<div class="command-fields">
+<label for="command-{key}">{command_label}</label>
+<textarea id="command-{key}" name="command" rows="{rows}" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="command-hint-{key}">{command_text}</textarea>
+<p class="hint" id="command-hint-{key}">{command_hint}</p>
+<label for="cwd-{key}">{cwd_label}</label>
+<input id="cwd-{key}" name="cwd" value="{cwd}" placeholder="{home}" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="cwd-hint-{key}">
+<p class="hint" id="cwd-hint-{key}">{cwd_hint}</p>
+<fieldset class="started-by"><legend>{started_title}</legend>{started_by}</fieldset>
+<label for="minutes-{key}">{minutes_label}</label>
+<input id="minutes-{key}" name="minutes" type="number" min="1" max="120" value="{minutes}" class="minutes">
+</div>"#,
+        title = esc(text::WHEN_MESSAGE_ARRIVES),
+        nothing = radio("nothing", text::LEVEL_NOTHING, Level::Nothing),
+        notify = radio("notify", text::LEVEL_NOTIFY, Level::Notify),
+        command = radio("command", text::LEVEL_COMMAND, Level::Command),
+        command_label = esc(text::COMMAND_FIELD),
+        command_text = esc(&typed.command),
+        rows = (typed.command.lines().count() + 1).clamp(3, 12),
+        command_hint = esc(text::COMMAND_HINT),
+        cwd_label = esc(text::CWD_FIELD),
+        cwd = esc(&typed.cwd),
+        home = esc(&home),
+        cwd_hint = esc(text::CWD_HINT),
+        started_title = esc(text::STARTED_BY),
+        minutes_label = esc(text::RUN_MINUTES_FIELD),
+        minutes = esc(&typed.minutes),
+    )
+}
+
+/// The section "When a message arrives" of one agent on the Agents page.
+pub(super) fn section(
+    shared: &Shared,
+    a: &Agent,
+    linked: &[Contact],
+    answer: Option<&(String, bool)>,
+    typed: Option<&OnMessageForm>,
+) -> anyhow::Result<String> {
+    let token = shared.token();
+    let typed = typed.cloned().unwrap_or_else(|| OnMessageForm::from_agent(a));
+    let answer = answer.map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    let form = super::html::form(
+        &format!("/agents/{}/on-message", a.name),
+        token,
+        &format!(
+            r#"{fields}<p><button>{save}</button></p>{answer}"#,
+            fields = fields(&a.name, &typed, linked),
+            save = esc(text::SAVE),
+        ),
+    );
+    let paused = if a.on_message.paused {
+        format!(
+            r#"<div class="paused" role="status"><p><strong>{}</strong></p>{}</div>"#,
+            esc(text::PAUSED_AFTER),
+            button_form(&format!("/agents/{}/resume", a.name), token, text::RESUME, "", &[])
+        )
+    } else {
+        String::new()
+    };
+    let runs = shared.store.runs(&a.name, LAST_RUNS)?;
+    let changed = shared
+        .store
+        .command_changed_at(&a.name)?
+        .map(|at| format!(r#"<p class="muted small">{}</p>"#, esc(&text::changed_on(&date(&at)))))
+        .unwrap_or_default();
+    let runs_html = if !runs.is_empty() {
+        let items: String = runs
+            .iter()
+            .map(|r| {
+                format!(
+                    r#"<li class="run {class}">{sentence} <span class="muted small">{ago}</span></li>"#,
+                    class = run_class(r.result.as_deref()),
+                    sentence = esc(&text::run_sentence(r, &name_of(linked, &r.started_by))),
+                    ago = esc(&ago(&r.started_at)),
+                )
+            })
+            .collect();
+        format!(r#"<h4>{}</h4><ul class="runs">{items}</ul>"#, esc(text::LAST_RUNS))
+    } else if a.on_message.level == Level::Command {
+        format!(r#"<p class="hint">{}</p>"#, esc(text::NO_RUNS))
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        r#"<div class="on-message" id="on-message-{name}">{form}{paused}{runs_html}{changed}</div>"#,
+        name = esc(&a.name),
+    ))
+}
+
+fn run_class(result: Option<&str>) -> &'static str {
+    match result {
+        None => "waiting",
+        Some("ok") => "done",
+        _ => "bad",
+    }
+}
+
+fn name_of(contacts: &[Contact], device_id: &str) -> String {
+    contacts.iter().find(|c| c.device_id == device_id).map(Contact::display_name).unwrap_or_default()
+}
+
+/// `POST /agents/{name}/on-message`: the form "When a message arrives".
+pub(super) async fn save(State(shared): State<Arc<Shared>>, Path(name): Path<String>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let typed = OnMessageForm::from_fields(&f);
+    let page = (|| {
+        let Some(agent) = shared.store.agent(&name)? else { return agents_page(&shared, AgentsView::default()) };
+        let answer = match typed.update(agent.on_message.triggers.own) {
+            Err(e) => Err(e),
+            Ok(update) => agents::set_on_message(&shared, &name, &update, ChangedBy::Page)?.map_err(|e| e.to_string()),
+        };
+        let view = match answer {
+            Ok(_) => {
+                AgentsView { on_message: Some((name.clone(), (text::SAVED.into(), true), None)), ..Default::default() }
+            }
+            Err(e) => AgentsView { on_message: Some((name.clone(), (e, false), Some(typed))), ..Default::default() },
+        };
+        agents_page(&shared, view)
+    })();
+    render(&shared, page)
+}
+
+/// `POST /agents/{name}/resume`: ends a pause, from the Agents page or from Home.
+pub(super) async fn resume(State(shared): State<Arc<Shared>>, Path(name): Path<String>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let page = (|| {
+        let answer = if runner::resume(&shared, &name)? {
+            (text::command_resumed(&name), true)
+        } else {
+            (text::command_not_paused(&name), false)
+        };
+        if f.get("back").map(String::as_str) == Some("home") {
+            home_with_notice(&shared, answer)
+        } else {
+            agents_page(&shared, AgentsView { on_message: Some((name.clone(), answer, None)), ..Default::default() })
+        }
+    })();
+    render(&shared, page)
+}
+
+/// The rows "Waiting for you" shows for paused commands.
+pub(super) fn paused_rows(shared: &Shared) -> anyhow::Result<String> {
+    let token = shared.token();
+    let mut rows = String::new();
+    for name in shared.store.paused_agents()? {
+        rows.push_str(&format!(
+            r#"<li class="row" id="paused-{id}"><div class="grow">{sentence}</div><div class="actions">{button}</div></li>"#,
+            id = esc(&name),
+            sentence = esc(&text::command_paused(&name)),
+            button = button_form(&format!("/agents/{name}/resume"), token, text::RESUME, "", &[("back", "home")]),
+        ));
+    }
+    Ok(rows)
+}
+
+/// The lines on Home for agents that run a command when a message arrives.
+pub(super) fn home_lines(shared: &Shared) -> anyhow::Result<String> {
+    let lines: String = shared
+        .store
+        .agents()?
+        .iter()
+        .filter(|a| a.on_message.level == Level::Command)
+        .map(|a| {
+            format!(
+                r#"<p class="runs-line"><a href="/agents#agent-{name}">{sentence}</a></p>"#,
+                name = esc(&a.name),
+                sentence = esc(&text::on_message_sentence(&a.name, Level::Command)),
+            )
+        })
+        .collect();
+    Ok(if lines.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<section class="card" id="runs-card">{lines}</section>"#)
+    })
+}
+
+// ---------- the brake of a conversation ----------
+
+/// On a message's page: the conversation reached its limit, with Continue.
+pub(super) fn conversation_section(
+    shared: &Shared,
+    m: &Message,
+    notice: Option<&(String, bool)>,
+) -> anyhow::Result<String> {
+    let notice = notice.map(|(t, ok)| feedback(t, *ok)).unwrap_or_default();
+    let Some((thread, size)) = shared.store.conversation_size(m.seq)? else { return Ok(notice) };
+    let own = if m.direction.is_in() { &m.to_agent } else { &m.from_agent };
+    let runs_a_command = shared.store.agent(own)?.is_some_and(|a| a.on_message.level == Level::Command);
+    if size < shared.store.conversation_limit(thread)? || !runs_a_command {
+        return Ok(if notice.is_empty() { notice } else { format!(r#"<section class="card">{notice}</section>"#) });
+    }
+    Ok(format!(
+        r#"<section class="card" id="conversation-brake"><p>{sentence}</p>{button}{notice}</section>"#,
+        sentence = esc(&text::conversation_braked(size)),
+        button = button_form(&format!("/activity/{}/continue", m.seq), shared.token(), text::CONTINUE, "", &[]),
+    ))
+}
+
+/// `POST /activity/{seq}/continue`: 20 more messages of the conversation may start a
+/// command.
+pub(super) async fn continue_conversation(
+    State(shared): State<Arc<Shared>>,
+    Path(seq): Path<i64>,
+    Form(f): Fields,
+) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let page = (|| {
+        let notice = match shared.store.conversation_size(seq)? {
+            Some((thread, _)) => {
+                shared.store.continue_conversation(thread)?;
+                tracing::info!(thread, "conversation continued");
+                shared.bump();
+                (text::CONVERSATION_CONTINUED.to_owned(), true)
+            }
+            None => (text::MESSAGE_GONE.to_owned(), false),
+        };
+        super::ui::activity_item_page(&shared, seq, Some(notice))
+    })();
+    render(&shared, page)
+}
+
+// ---------- Activity ----------
+
+/// A row of Activity for a run.
+pub(super) fn run_row(r: &Run, contacts: &[Contact]) -> String {
+    format!(
+        r#"<li class="row run"><span class="rowtext"><span class="line"><strong>{title}</strong></span><span class="line muted">{sentence}</span><span class="line muted small">{ago}</span></span><span class="state {class}">{label}</span></li>"#,
+        title = esc(&text::ran_command(&r.agent)),
+        sentence = esc(&text::run_sentence(r, &name_of(contacts, &r.started_by))),
+        ago = esc(&ago(&r.started_at)),
+        class = run_class(r.result.as_deref()),
+        label = esc(text::run_label(r.result.as_deref())),
+    )
+}
+
+/// A row of Activity for a changed or paused command.
+pub(super) fn command_row(e: &CommandEvent) -> String {
+    let sentence =
+        if e.kind == "command_paused" { text::command_paused(&e.agent) } else { text::command_changed(&e.agent) };
+    format!(
+        r#"<li class="row command"><span class="rowtext"><span class="line"><strong>{sentence}</strong></span><span class="line muted small">{ago}</span></span></li>"#,
+        sentence = esc(&sentence),
+        ago = esc(&ago(&e.at)),
+    )
+}

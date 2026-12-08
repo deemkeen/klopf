@@ -792,6 +792,109 @@ pub const NOTICES_TITLE: &str = "Notices";
 pub const NOTIFY_WAITING: &str = "Tell me when something waits for me";
 pub const NOTICES_NOT_AVAILABLE: &str = "Notices are not available on this system.";
 
+// ---------- Stage 3: running a command ----------
+
+/// The notice and the line on Home when the brake paused a command.
+pub fn command_paused(agent: &str) -> String {
+    format!("{agent} was started 20 times in the last hour. Its command is paused.")
+}
+/// The notice and the Activity row when a command was changed.
+pub fn command_changed(agent: &str) -> String {
+    format!("The command of {agent} was changed.")
+}
+pub fn command_resumed(agent: &str) -> String {
+    format!("The command of {agent} runs again when a message arrives.")
+}
+pub fn command_not_paused(agent: &str) -> String {
+    format!("The command of {agent} is not paused.")
+}
+pub const RESUME: &str = "Resume";
+pub const PAUSED_AFTER: &str = "Paused after 20 starts in an hour";
+pub const COMMAND_NOT_STARTED: &str = "The command could not be started.";
+pub const WHEN_MESSAGE_ARRIVES: &str = "When a message arrives";
+pub const LEVEL_NOTHING: &str = "Nothing";
+pub const LEVEL_NOTIFY: &str = "Notify me";
+pub const LEVEL_COMMAND: &str = "Run a command";
+pub const COMMAND_FIELD: &str = "Command, one argument per line";
+pub const COMMAND_HINT: &str = "The first line is the program. No shell reads it. The command gets KLOPF_AGENT and KLOPF_NEW, never the text of a message.";
+pub const CWD_FIELD: &str = "Folder";
+pub const CWD_HINT: &str = "The full path of a folder. Empty means your home folder.";
+pub const STARTED_BY: &str = "Started by";
+pub const VERIFY_FIRST: &str = "Verify first";
+pub const NO_CONTACT_CAN_START: &str = "Link with someone and verify them with a PIN. Then they can start the command.";
+pub const RUN_MINUTES_FIELD: &str = "End a run after this many minutes";
+pub const LAST_RUNS: &str = "Last runs";
+pub const NO_RUNS: &str = "The command has not run yet.";
+pub fn changed_on(date: &str) -> String {
+    format!("Changed on {date}")
+}
+pub const CONTINUE: &str = "Continue";
+pub fn conversation_braked(count: i64) -> String {
+    format!(
+        "This conversation holds {count} messages. Further messages in it are delivered and start no command until you continue."
+    )
+}
+pub const CONVERSATION_CONTINUED: &str = "The next 20 messages of this conversation can start a command again.";
+
+/// Seconds as "42 seconds" or "3 minutes".
+pub fn duration_words(secs: i64) -> String {
+    let secs = secs.max(0);
+    if secs < 120 { plural(secs as u64, "second", "seconds") } else { plural((secs / 60) as u64, "minute", "minutes") }
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+/// How a run started: "Started by a message from Ben."
+pub fn run_started(reason: &str, from: &str) -> String {
+    match reason {
+        "again" => "Started again for messages that came during the run before.".into(),
+        "startup" => "Started for messages that waited when Klopf started.".into(),
+        _ if from.is_empty() => "Started by one of your agents.".into(),
+        _ => format!("Started by a message from {from}."),
+    }
+}
+
+/// How a run ended: "Ended after 42 seconds."
+pub fn run_ended(result: Option<&str>, secs: i64, exit_code: Option<i32>) -> String {
+    match result {
+        None => "Still running.".into(),
+        Some("ok") => format!("Ended after {}.", duration_words(secs)),
+        Some("timeout") => format!("Ended at its time limit after {}.", duration_words(secs)),
+        Some("not_started") => COMMAND_NOT_STARTED.into(),
+        _ => match exit_code {
+            Some(code) => format!("Failed with exit code {code} after {}.", duration_words(secs)),
+            None => format!("Failed after {}.", duration_words(secs)),
+        },
+    }
+}
+
+/// The label of a run in Activity.
+pub fn run_label(result: Option<&str>) -> &'static str {
+    match result {
+        None => "Running",
+        Some("ok") => "Done",
+        Some("timeout") => "Time limit",
+        Some("not_started") => "Not started",
+        _ => "Failed",
+    }
+}
+/// A run in one line: how it started and how it ended. `from` is the sender's name.
+pub fn run_sentence(run: &crate::store::Run, from: &str) -> String {
+    let secs = match (
+        chrono::DateTime::parse_from_rfc3339(&run.started_at),
+        run.ended_at.as_deref().map(chrono::DateTime::parse_from_rfc3339),
+    ) {
+        (Ok(start), Some(Ok(end))) => (end - start).num_seconds(),
+        _ => 0,
+    };
+    format!("{} {}", run_started(&run.reason, from), run_ended(run.result.as_deref(), secs, run.exit_code))
+}
+pub fn ran_command(agent: &str) -> String {
+    format!("{agent} ran its command.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

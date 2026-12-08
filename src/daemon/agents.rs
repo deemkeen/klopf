@@ -15,8 +15,8 @@ use crate::{
         msg::{AgentInfo, Agents, AgentsList, ErrorCode, ErrorMsg, Msg, encode},
     },
     store::{
-        Agent, CommandBlock, ContactState, DEFAULT_RUN_MINUTES, Level, Lookup, OnMessage, Triggers, clean_description,
-        valid_agent_name,
+        Agent, ChangedBy, CommandBlock, ContactState, DEFAULT_RUN_MINUTES, Level, Lookup, OnMessage, Triggers,
+        clean_description, valid_agent_name,
     },
 };
 
@@ -131,6 +131,7 @@ pub fn add_with(
     name: &str,
     description: &str,
     on_message: Option<&OnMessageUpdate>,
+    by: ChangedBy,
 ) -> anyhow::Result<Result<Agent, AgentError>> {
     let Some(update) = on_message else { return Ok(add(shared, name, description)?.map_err(AgentError::Add)) };
     let block = match checked(shared, &OnMessage::default(), update)? {
@@ -142,7 +143,32 @@ pub fn add_with(
         Err(e) => return Ok(Err(AgentError::Add(e))),
     };
     shared.store.set_on_message(&agent.name, update.level, block.as_ref())?;
+    let added = shared.store.agent(&agent.name)?.expect("just added");
+    record_change(shared, &OnMessage::default(), &added, by)?;
     Ok(Ok(shared.store.agent(&agent.name)?.expect("just added")))
+}
+
+/// Whether a change touches the command: its text, folder, triggers or minutes, or the
+/// level to or from "Run a command".
+pub fn command_changed(before: &OnMessage, after: &OnMessage) -> bool {
+    let level_moved = before.level != after.level && (before.level == Level::Command || after.level == Level::Command);
+    level_moved
+        || before.command != after.command
+        || before.cwd != after.cwd
+        || before.triggers != after.triggers
+        || before.run_minutes != after.run_minutes
+}
+
+/// Records a change of the command and tells the person, always: a stolen API token could
+/// store a command (SPEC-STAGE3, "Known limits").
+fn record_change(shared: &Shared, before: &OnMessage, after: &Agent, by: ChangedBy) -> anyhow::Result<()> {
+    if !command_changed(before, &after.on_message) {
+        return Ok(());
+    }
+    shared.store.record_command_change(&after.name, by)?;
+    tracing::info!(agent = %after.name, by = by.as_str(), "command changed");
+    super::notices::notify(shared, super::notices::Cause::CommandChanged { agent: after.name.clone() });
+    Ok(())
 }
 
 /// Adds the agent if it does not exist yet. For `klopf mcp --agent <name>`.
@@ -372,6 +398,7 @@ pub fn set_on_message(
     shared: &Shared,
     name: &str,
     update: &OnMessageUpdate,
+    by: ChangedBy,
 ) -> anyhow::Result<Result<Agent, OnMessageError>> {
     let Some(agent) = shared.store.agent(name)? else { return Ok(Err(OnMessageError::NoSuchAgent)) };
     let block = match checked(shared, &agent.on_message, update)? {
@@ -380,6 +407,8 @@ pub fn set_on_message(
     };
     shared.store.set_on_message(name, update.level, block.as_ref())?;
     tracing::info!(agent = name, level = update.level.as_str(), "when a message arrives: changed");
+    let after = shared.store.agent(name)?.expect("exists");
+    record_change(shared, &agent.on_message, &after, by)?;
     shared.bump();
     Ok(Ok(shared.store.agent(name)?.expect("exists")))
 }

@@ -107,6 +107,8 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
         ));
     }
 
+    rows.push_str(&super::run_ui::paused_rows(shared)?);
+
     if rows.is_empty() && notice.is_none() {
         return Ok(String::new());
     }

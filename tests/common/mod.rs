@@ -54,12 +54,33 @@ fn raise_open_files_limit() {
     });
 }
 
+/// The runner's times in tests: a short wait, and a "minute" of one second.
+pub fn test_timing() -> klopf::daemon::runner::Timing {
+    klopf::daemon::runner::Timing {
+        wait: std::time::Duration::from_millis(300),
+        minute: std::time::Duration::from_secs(1),
+    }
+}
+
 pub async fn start(lookup: &MemoryLookup) -> TestDaemon {
     start_in(lookup, None).await
 }
 
 /// A daemon that announces itself in `running_dir`, like the daemons on one computer.
 pub async fn start_in(lookup: &MemoryLookup, running_dir: Option<std::path::PathBuf>) -> TestDaemon {
+    start_with(lookup, running_dir, test_timing()).await
+}
+
+/// A daemon with its own runner times.
+pub async fn start_timed(lookup: &MemoryLookup, timing: klopf::daemon::runner::Timing) -> TestDaemon {
+    start_with(lookup, None, timing).await
+}
+
+async fn start_with(
+    lookup: &MemoryLookup,
+    running_dir: Option<std::path::PathBuf>,
+    run_timing: klopf::daemon::runner::Timing,
+) -> TestDaemon {
     raise_open_files_limit();
     let dir = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(Config {
@@ -68,6 +89,7 @@ pub async fn start_in(lookup: &MemoryLookup, running_dir: Option<std::path::Path
         network: Network::Local(lookup.clone()),
         running_dir,
         notifier: klopf::daemon::notices::Notifier::record(),
+        run_timing,
     })
     .await
     .unwrap();
@@ -227,6 +249,7 @@ pub async fn restart(d: TestDaemon, lookup: &MemoryLookup) -> TestDaemon {
         network: Network::Local(lookup.clone()),
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
+        run_timing: test_timing(),
     })
     .await
     .unwrap();
@@ -247,6 +270,7 @@ pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
         network: Network::Local(lookup.clone()),
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
+        run_timing: test_timing(),
     })
     .await
     .unwrap();

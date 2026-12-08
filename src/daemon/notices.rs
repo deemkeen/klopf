@@ -37,12 +37,16 @@ pub enum Cause {
     HeldWaits,
     /// An ask for a folder arrived. `from` is the contact's name.
     AskForFolder { from: String },
+    /// The brake paused an agent's command. Always sent.
+    CommandPaused { agent: String },
+    /// An agent's command was changed. Always sent.
+    CommandChanged { agent: String },
 }
 
 impl Cause {
     /// Whether the switch "Tell me when something waits for me" controls it.
     fn waits_for_person(&self) -> bool {
-        !matches!(self, Cause::Message { .. })
+        !matches!(self, Cause::Message { .. } | Cause::CommandPaused { .. } | Cause::CommandChanged { .. })
     }
 
     fn sentence(&self) -> String {
@@ -52,6 +56,8 @@ impl Cause {
             Cause::ReadWaits => text::NOTICE_READ_WAITS.into(),
             Cause::HeldWaits => text::NOTICE_HELD_WAITS.into(),
             Cause::AskForFolder { from } => text::notice_ask(&contact_name(from)),
+            Cause::CommandPaused { agent } => text::command_paused(agent),
+            Cause::CommandChanged { agent } => text::command_changed(agent),
         }
     }
 }

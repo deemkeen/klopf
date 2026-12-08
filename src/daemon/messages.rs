@@ -198,7 +198,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
             shared.bump();
             shared.inbox_seq.send_replace(seq);
-            super::on_message::arrived(shared, &device, &req.to);
+            super::on_message::arrived(shared, &device, &req.to, seq);
             Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
         Ok(Stored::Known) => {
@@ -426,6 +426,7 @@ fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Resul
         let before = fmt_time(Utc::now() - chrono::Duration::from_std(SEEN_TTL)?);
         shared.store.prune_seen_requests(&before)?;
         documents::prune_events(shared)?;
+        super::runner::prune_runs(shared)?;
         *last_prune = Some(Instant::now());
     }
     let mut by_contact: HashMap<String, Vec<Message>> = HashMap::new();

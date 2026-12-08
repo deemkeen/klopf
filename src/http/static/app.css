@@ -469,6 +469,36 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 #agent-name:not(:placeholder-shown):invalid { border-color: var(--bad); }
 #agent-name:not(:placeholder-shown):invalid + .rule { color: var(--bad); }
 
+/* "When a message arrives": the command's fields show only with "Run a command". */
+.on-message { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.on-message fieldset { margin: 0; padding: 0; border: none; }
+.on-message legend { margin: 0 0 4px; padding: 0; font-weight: 600; font-size: 15px; }
+.on-message .levels { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.on-message label.check.level { margin-top: 4px; }
+.on-message input[type="radio"] { accent-color: var(--door); width: 18px; height: 18px; margin: 0; }
+.on-message:not(:has(input[name="level"][value="command"]:checked)) .command-fields { display: none; }
+.on-message .started-by { margin-top: 14px; }
+.on-message .unverified { color: var(--muted); padding: 6px 0; }
+.on-message textarea, .on-message input.minutes {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--sunk);
+  color: var(--ink);
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+}
+.on-message input.minutes { width: 7em; font-family: inherit; }
+.on-message textarea:focus, .on-message input.minutes:focus { background: var(--panel); border-color: var(--door); }
+.on-message h4 { margin: 16px 0 4px; font-size: 15px; }
+.on-message .runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.on-message .run.bad { color: var(--bad); }
+.on-message .paused { margin: 12px 0; padding: 10px 12px; border-radius: var(--radius-s); background: var(--sunk); }
+.on-message .paused p { margin: 0 0 8px; }
+#runs-card .runs-line { margin: 0; }
+
 details.connect { margin: 16px 0 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-text); }
 .copyblock { margin: 12px 0; }

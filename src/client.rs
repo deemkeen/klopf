@@ -189,6 +189,16 @@ impl Client {
         self.put(&format!("/agents/{}/on-message", percent_encode(name)), update).await
     }
 
+    /// The runs of an agent's command, newest first.
+    pub async fn runs(&self, name: &str, limit: u32) -> Result<Vec<crate::store::Run>, ClientError> {
+        self.get(&format!("/runs?agent={}&limit={limit}", percent_encode(name))).await
+    }
+
+    /// "Resume": ends the pause of an agent's command.
+    pub async fn resume_command(&self, name: &str) -> Result<Agent, ClientError> {
+        self.post(&format!("/agents/{}/on-message/resume", percent_encode(name)), &serde_json::json!({})).await
+    }
+
     /// Adds an agent if it does not exist yet. Returns true if it was added.
     pub async fn ensure_agent(&self, name: &str) -> Result<bool, ClientError> {
         if self.agents().await?.iter().any(|a| a.name == name) {

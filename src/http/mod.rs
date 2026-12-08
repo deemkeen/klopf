@@ -14,6 +14,7 @@ pub mod files;
 mod files_ui;
 pub mod html;
 pub mod receipts;
+mod run_ui;
 mod share;
 pub mod text;
 mod ui;
@@ -117,6 +118,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/agents/{name}", axum::routing::delete(api::delete_agent))
         .route("/agents/{name}/visibility", axum::routing::put(api::put_visibility))
         .route("/agents/{name}/on-message", axum::routing::put(api::put_on_message))
+        .route("/agents/{name}/on-message/resume", post(api::resume_command))
+        .route("/runs", get(api::list_runs))
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
         .route("/inbox", get(api::inbox))

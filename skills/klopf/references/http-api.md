@@ -149,13 +149,16 @@ All of these are **your user's**.
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone |
 | `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` |
 | `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. **Your user's** |
+| `POST /agents/{name}/on-message/resume` | Ends the pause after 20 starts in an hour. 409 if the command is not paused. **Your user's** |
+| `GET /runs?agent=<name>` | The runs of an agent's command, newest first: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`) |
 | `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |
 | `DELETE /agents/{name}` | Deletes the agent. **Your user's** |
 
 ## Settings and status
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
-`unread` and `rev`, and the counts `approvals`, `held`, `asks` and `endingGrants`.
+`unread` and `rev`, the counts `approvals`, `held`, `asks` and `endingGrants`, and
+`pausedAgents`: the agents whose command the brake paused.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,
 `inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `scanner` and `notices`. `PUT /settings`

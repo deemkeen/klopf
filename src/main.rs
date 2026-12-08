@@ -275,6 +275,15 @@ enum AgentCommand {
         #[command(flatten)]
         on: OnMessageArgs,
     },
+    /// List the last runs of an agent's command.
+    Runs {
+        name: String,
+        /// How many runs, newest first.
+        #[arg(long, default_value_t = 10)]
+        limit: u32,
+    },
+    /// Resume an agent's command after the brake paused it.
+    Resume { name: String },
     /// Make an agent visible to a contact, or to all contacts.
     Show {
         name: String,
@@ -829,6 +838,27 @@ async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
             println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
             return Ok(());
         }
+        AgentCommand::Runs { name, limit } => {
+            let runs = client.runs(&name, limit).await?;
+            if runs.is_empty() {
+                println!("{}", text::NO_RUNS);
+            }
+            let contacts = client.contacts().await?;
+            for r in runs {
+                let from =
+                    contacts.iter().find(|c| c.device_id == r.started_by).map(|c| c.display_name()).unwrap_or_default();
+                let at = chrono::DateTime::parse_from_rfc3339(&r.started_at)
+                    .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
+                    .unwrap_or_default();
+                println!("{at}  {}", text::run_sentence(&r, &from));
+            }
+            return Ok(());
+        }
+        AgentCommand::Resume { name } => {
+            let a = client.resume_command(&name).await?;
+            println!("{}", text::command_resumed(&a.name));
+            return Ok(());
+        }
         AgentCommand::Show { ref name, .. } | AgentCommand::Hide { ref name, .. } => name.clone(),
     };
     let agent = client
@@ -847,7 +877,10 @@ async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
         }
     };
     let list: Vec<String> = match command {
-        AgentCommand::Add { .. } | AgentCommand::Set { .. } => unreachable!(),
+        AgentCommand::Add { .. }
+        | AgentCommand::Set { .. }
+        | AgentCommand::Runs { .. }
+        | AgentCommand::Resume { .. } => unreachable!(),
         AgentCommand::Show { to_all: true, .. } => vec![ALL.into()],
         AgentCommand::Show { to, .. } => {
             let id = resolve(to.as_deref().unwrap_or_default())?;
@@ -936,6 +969,7 @@ async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
         network: Network::Public,
         running_dir: klopf::daemon::running::default_dir().ok(),
         notifier: klopf::daemon::notices::Notifier::System,
+        run_timing: Default::default(),
     })
     .await?;
     println!("Klopf is running.");

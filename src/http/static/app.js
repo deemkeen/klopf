@@ -128,12 +128,19 @@
     b.hidden = n === 0;
   }
 
-  // Someone is typing or answering a question: do not pull the page from under them.
+  // Someone is typing or answering a question: do not pull the page from under them. A
+  // changed "When a message arrives" counts until it is saved.
   function busy(main) {
     const a = document.activeElement;
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
-    return typing || main.querySelector('.ask');
+    return typing || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
+
+  document.addEventListener('input', (e) => {
+    const form = e.target.closest && e.target.closest('.on-message form, .on-message');
+    const f = form && (form.tagName === 'FORM' ? form : form.closest('form'));
+    if (f) f.dataset.dirty = '1';
+  });
 
   // Parts that only the answer to a form shows, like a new invite, are empty in a reload.
   // Keep them, unless the reload names the invite as used.
@@ -183,7 +190,8 @@
     knocks = s.pendingKnocks;
     sessionStorage.setItem('klopf-knocks', String(knocks));
     setBadge('badge-activity', s.unread);
-    const waiting = (s.approvals || 0) + (s.held || 0) + (s.asks || 0) + (s.endingGrants || 0);
+    const waiting =
+      (s.approvals || 0) + (s.held || 0) + (s.asks || 0) + (s.endingGrants || 0) + (s.pausedAgents || []).length;
     setBadge('badge-home', waiting);
     const n = s.pendingKnocks + s.unread + waiting;
     document.title = (n > 0 ? `(${n}) ` : '') + brand;

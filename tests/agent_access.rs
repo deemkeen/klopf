@@ -293,6 +293,12 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
             "klopf_status"
         ]
     );
+    // SPEC-STAGE3: no tool reads or changes what happens when a message arrives, its runs,
+    // or the contact switches.
+    let all_tools = tools["result"]["tools"].to_string();
+    for word in ["onMessage", "on_message", "lastRun", "runs", "resume", "holdIncoming", "hold_incoming", "triggers"] {
+        assert!(!all_tools.contains(word), "an MCP tool mentions {word}");
+    }
     let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();
     let description = inbox_tool["description"].as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(description.contains(UNTRUSTED_WARNING));

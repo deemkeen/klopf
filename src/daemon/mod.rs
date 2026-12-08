@@ -16,6 +16,7 @@ pub mod on_message;
 pub mod peer;
 pub mod pin;
 mod responder;
+pub mod runner;
 pub mod running;
 pub mod scanner;
 pub mod serve;
@@ -60,6 +61,9 @@ pub struct Config {
     pub running_dir: Option<PathBuf>,
     /// Where notices go: the system's notifications, or a recorder in tests.
     pub notifier: notices::Notifier,
+    /// The wait before a command starts and the length of a minute of its time limit.
+    /// Tests make them shorter.
+    pub run_timing: runner::Timing,
 }
 
 /// State shared by the endpoint handlers and the HTTP server.
@@ -111,6 +115,8 @@ pub struct Shared {
     pub notices: notices::Notices,
     /// The inbox calls that wait, per agent. While one is open, no level acts.
     inbox_waiters: Mutex<HashMap<String, usize>>,
+    /// The runs of commands that wait or run.
+    pub runner: runner::Runner,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -328,6 +334,7 @@ impl Daemon {
             listings: Default::default(),
             notices: notices::Notices::new(cfg.notifier.clone()),
             inbox_waiters: Default::default(),
+            runner: runner::Runner::new(cfg.run_timing),
             me: me.clone(),
         });
 
@@ -340,6 +347,9 @@ impl Daemon {
         asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
         notices::spawn_notifier(shared.clone());
+        if let Err(e) = runner::startup(&shared) {
+            tracing::error!("runner at startup: {e:#}");
+        }
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {
             tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");
