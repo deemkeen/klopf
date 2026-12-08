@@ -22,8 +22,10 @@ The binary is `target/release/klopf`.
 
 ## Use
 
-    klopf daemon             # start the daemon; prints the address of the web UI
-    klopf status             # own device ID and whether others can reach this computer
+    klopf daemon             # start the daemon in the background; prints the web UI and its PID
+    klopf stop               # stop it
+    klopf logs [-n 50] [-f]  # what it wrote: the last lines, with -f also every new one
+    klopf status             # own device ID, whether others can reach this computer, the PID
     klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
     klopf contacts           # contacts and pending knocks
@@ -80,6 +82,20 @@ tool descriptions carry the rules on data from others, so the skill is optional 
 still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens in the web UI.
+
+## The daemon
+
+`klopf daemon` starts the daemon as a process of its own and returns once it answers. It
+runs in a process group of its own, without a terminal, so closing the shell or the
+terminal window does not end it. What it writes goes to `klopf.log` in the data directory
+(mode 0600); at a start, a log over 10 MB moves to `klopf.log.1`. `klopf logs` prints the
+last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl-C.
+`klopf stop` asks the daemon through the local API to stop, as Ctrl-C would, and waits
+until it has. If the port is taken, `klopf daemon` says so and ends with exit code 1.
+
+`klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
+or SIGTERM. Use it under launchd or systemd, which keep the process running themselves.
+The daemon does not start by itself after a restart of the computer.
 
 ## When a message arrives
 
@@ -146,6 +162,7 @@ machine, give it its own data directory and port:
 
     klopf --data-dir /tmp/klopf-b --port 7558 daemon
     klopf --data-dir /tmp/klopf-b --port 7558 status
+    klopf --data-dir /tmp/klopf-b --port 7558 stop
 
 `KLOPF_DATA_DIR` and `KLOPF_PORT` do the same.
 

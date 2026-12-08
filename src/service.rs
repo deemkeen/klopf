@@ -1,0 +1,282 @@
+//! `klopf daemon`, `klopf stop` and `klopf logs`: the daemon as a process of its own.
+//!
+//! `klopf daemon` starts `klopf daemon --foreground` again (with a hidden `--background`), in a process group of its own,
+//! with no terminal: standard input empty, output and errors appended to `klopf.log` in the
+//! data directory. It comes back once the new daemon answers on its port, or says why it did
+//! not start. The shell that started it, and its terminal, may then go away.
+//!
+//! `klopf stop` asks the daemon through the local API (`POST /api/shutdown`, with the token)
+//! and waits until its port is closed. No signal and no process ID are needed for that.
+
+use std::{
+    fs::{File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, bail};
+use klopf::client::{Client, ClientError};
+
+/// The log of a daemon started with `klopf daemon`, in the data directory.
+pub const LOG_FILE: &str = "klopf.log";
+/// A log larger than this moves to `klopf.log.1` when the daemon starts.
+const LOG_KEEP: u64 = 10 * 1024 * 1024;
+/// How long `klopf daemon` waits for the new daemon to answer.
+const START_WAIT: Duration = Duration::from_secs(30);
+/// How long `klopf stop` waits for the port to close.
+const STOP_WAIT: Duration = Duration::from_secs(20);
+/// How often `klopf logs --follow` looks for new lines.
+const FOLLOW_EVERY: Duration = Duration::from_millis(250);
+
+pub fn log_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(LOG_FILE)
+}
+
+fn web_ui(port: u16) -> String {
+    format!("http://klopf.localhost:{port}/")
+}
+
+/// Whether something takes connections on the local port.
+fn answers(port: u16) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_millis(300)).is_ok()
+}
+
+/// The status of a daemon of this data directory on `port`, if one answers.
+async fn running(data_dir: &Path, port: u16) -> Result<Option<klopf::http::api::Status>> {
+    let client = match Client::new(data_dir, port) {
+        Ok(c) => c,
+        Err(ClientError::NotStarted) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    match client.status().await {
+        Ok(s) => Ok(Some(s)),
+        Err(ClientError::NotRunning) => Ok(None),
+        Err(ClientError::Api(_)) => bail!(
+            "Port {port} is used by another Klopf daemon, with another data directory. Give this one \
+             another port with --port."
+        ),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `klopf daemon`: starts the daemon in the background and prints where it is.
+pub async fn start(data_dir: &Path, port: u16) -> Result<()> {
+    let data_dir = std::path::absolute(data_dir).context("the data directory")?;
+    if let Some(s) = running(&data_dir, port).await? {
+        println!("Klopf is already running, PID {}.", s.pid);
+        println!("Open the web UI: {}", web_ui(port));
+        return Ok(());
+    }
+    klopf::daemon::files::prepare_dir(&data_dir)?;
+    let log = log_path(&data_dir);
+    let log_file = open_log(&log)?;
+    let from = log_file.metadata().map(|m| m.len()).unwrap_or(0);
+
+    let exe = std::env::current_exe().context("finding the klopf program")?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--data-dir")
+        .arg(&data_dir)
+        .arg("--port")
+        .arg(port.to_string())
+        .args(["daemon", "--foreground", "--background"])
+        .env_remove("KLOPF_DATA_DIR")
+        .env_remove("KLOPF_PORT")
+        .current_dir(&data_dir)
+        .stdin(Stdio::null())
+        .stdout(log_file.try_clone()?)
+        .stderr(log_file);
+    // Not in the shell's process group: Ctrl-C and a closed terminal do not reach it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child = cmd.spawn().context("starting the daemon")?;
+    let pid = child.id();
+
+    let end = Instant::now() + START_WAIT;
+    loop {
+        if let Some(exit) = child.try_wait()? {
+            let why = last_line_since(&log, from).unwrap_or_else(|| format!("it ended with {exit}"));
+            bail!("The daemon did not start on port {port}: {why}. More with `klopf logs`.");
+        }
+        match running(&data_dir, port).await {
+            Ok(Some(s)) if s.pid == pid => break,
+            Ok(_) | Err(_) => {}
+        }
+        if Instant::now() > end {
+            bail!(
+                "The daemon did not answer on port {port} within {} seconds. It may still be starting, \
+                 PID {pid}. More with `klopf logs`.",
+                START_WAIT.as_secs()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!("Klopf is running in the background, PID {pid}.");
+    println!("Open the web UI: {}", web_ui(port));
+    println!("Log: {} (klopf logs). Stop it with klopf stop.", log.display());
+    Ok(())
+}
+
+/// Opens the log for appending, readable only by the person. A large one moves aside first.
+fn open_log(path: &Path) -> Result<File> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_KEEP) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        std::fs::rename(path, PathBuf::from(old)).context("moving the old log aside")?;
+    }
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        if path.exists() {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    options.open(path).with_context(|| format!("opening {}", path.display()))
+}
+
+/// The last line the daemon wrote after `from`: why a start failed.
+fn last_line_since(log: &Path, from: u64) -> Option<String> {
+    let mut f = File::open(log).ok()?;
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut text = String::new();
+    f.take(64 * 1024).read_to_string(&mut text).ok()?;
+    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    Some(crate::terminal_safe(line.trim().trim_end_matches('.')))
+}
+
+/// `klopf stop`: asks the daemon to stop and waits until its port is closed. A daemon that
+/// does not run is no error.
+pub async fn stop(data_dir: &Path, port: u16) -> Result<()> {
+    let client = match Client::new(data_dir, port) {
+        Ok(c) => c,
+        Err(ClientError::NotStarted) => {
+            println!("The Klopf daemon is not running.");
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let answer = match client.shutdown().await {
+        Ok(a) => a,
+        Err(ClientError::NotRunning) => {
+            println!("The Klopf daemon is not running.");
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let end = Instant::now() + STOP_WAIT;
+    while answers(port) {
+        if Instant::now() > end {
+            bail!("The daemon did not stop within {} seconds. Its PID is {}.", STOP_WAIT.as_secs(), answer.pid);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!("Klopf stopped.");
+    Ok(())
+}
+
+/// `klopf logs`: the last `lines` lines of the log, and with `follow` every new line until
+/// Ctrl-C. Control characters are shown as escapes, so nothing in the log acts on the terminal.
+pub async fn logs(data_dir: &Path, lines: usize, follow: bool) -> Result<()> {
+    let path = log_path(data_dir);
+    let Ok(mut file) = File::open(&path) else {
+        bail!("There is no log yet. `klopf daemon` writes it to {}.", path.display());
+    };
+    let mut out = std::io::stdout().lock();
+    for line in last_lines(&mut file, lines)? {
+        writeln!(out, "{}", crate::terminal_safe(&line))?;
+    }
+    out.flush()?;
+    drop(out);
+    if !follow {
+        return Ok(());
+    }
+    let mut pos = file.metadata()?.len();
+    let mut id = file_id(&file.metadata()?);
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        tokio::time::sleep(FOLLOW_EVERY).await;
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        // A new file at the same path (moved aside at a start), or a shorter one: from its start.
+        if file_id(&meta) != id || meta.len() < pos {
+            let Ok(f) = File::open(&path) else { continue };
+            file = f;
+            id = file_id(&file.metadata()?);
+            pos = 0;
+            carry.clear();
+        }
+        if meta.len() <= pos {
+            continue;
+        }
+        file.seek(SeekFrom::Start(pos))?;
+        let mut fresh = Vec::new();
+        let read = (&mut file).take(meta.len() - pos).read_to_end(&mut fresh)?;
+        pos += read as u64;
+        carry.extend_from_slice(&fresh);
+        // Only whole lines; the rest waits for its end.
+        if let Some(last) = carry.iter().rposition(|b| *b == b'\n') {
+            let whole: Vec<u8> = carry.drain(..=last).collect();
+            let mut out = std::io::stdout().lock();
+            for line in String::from_utf8_lossy(&whole).lines() {
+                writeln!(out, "{}", crate::terminal_safe(line))?;
+            }
+            out.flush()?;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn file_id(meta: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.ino()
+}
+
+#[cfg(not(unix))]
+fn file_id(_meta: &std::fs::Metadata) -> u64 {
+    0
+}
+
+/// The last `n` lines that are not empty, read from the end in blocks.
+fn last_lines(file: &mut File, n: usize) -> Result<Vec<String>> {
+    if n == 0 {
+        return Ok(vec![]);
+    }
+    let len = file.metadata()?.len();
+    let mut start = len;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let step = (64 * 1024u64).min(start);
+        let from = start.saturating_sub(step);
+        let mut block = vec![0u8; (start - from) as usize];
+        file.seek(SeekFrom::Start(from))?;
+        file.read_exact(&mut block)?;
+        block.extend_from_slice(&buf);
+        buf = block;
+        start = from;
+        let newlines = buf.iter().filter(|b| **b == b'\n').count();
+        if start == 0 || newlines > n {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let mut all: Vec<&str> = text.lines().collect();
+    if start > 0 && !all.is_empty() {
+        all.remove(0); // cut in the middle
+    }
+    let kept: Vec<String> = all.into_iter().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect();
+    Ok(kept[kept.len().saturating_sub(n)..].to_vec())
+}

@@ -17,6 +17,11 @@ pub enum ClientError {
     NotStarted,
     #[error("The Klopf daemon is not running. Start it with `klopf daemon`.")]
     NotRunning,
+    #[error(
+        "Port {0} takes connections but does not answer like the Klopf daemon. Another program may \
+         use it; give Klopf another port with --port."
+    )]
+    NoAnswer(u16),
     #[error("{0}")]
     Api(String),
     #[error("{0:#}")]
@@ -45,7 +50,11 @@ pub struct InviteView {
     pub pin: Option<String>,
 }
 
+/// How long a status or stop call waits for the daemon's answer.
+const QUICK: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub struct Client {
+    port: u16,
     base: String,
     token: String,
     http: reqwest::Client,
@@ -54,7 +63,7 @@ pub struct Client {
 impl Client {
     pub fn new(data_dir: &Path, port: u16) -> Result<Self, ClientError> {
         let token = files::read_token(data_dir)?.ok_or(ClientError::NotStarted)?;
-        Ok(Client { base: format!("http://127.0.0.1:{port}/api"), token, http: local_http_client() })
+        Ok(Client { port, base: format!("http://127.0.0.1:{port}/api"), token, http: local_http_client() })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
@@ -83,11 +92,15 @@ impl Client {
     }
 
     async fn send<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T, ClientError> {
-        let resp = req
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|e| if e.is_connect() { ClientError::NotRunning } else { ClientError::Other(e.into()) })?;
+        let resp = req.bearer_auth(&self.token).send().await.map_err(|e| {
+            if e.is_connect() {
+                ClientError::NotRunning
+            } else if e.is_timeout() {
+                ClientError::NoAnswer(self.port)
+            } else {
+                ClientError::Other(e.into())
+            }
+        })?;
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
@@ -98,8 +111,15 @@ impl Client {
         }
     }
 
+    /// The daemon's status. Waits at most a few seconds: something else on the port may
+    /// take the connection and never answer.
     pub async fn status(&self) -> Result<api::Status, ClientError> {
-        self.get("/status").await
+        self.send(self.http.get(format!("{}/status", self.base)).timeout(QUICK)).await
+    }
+
+    /// Asks the daemon to stop (`klopf stop`), with the same short wait as [`Client::status`].
+    pub async fn shutdown(&self) -> Result<api::ShutdownAnswer, ClientError> {
+        self.send(self.http.post(format!("{}/shutdown", self.base)).json(&serde_json::json!({})).timeout(QUICK)).await
     }
 
     pub async fn invite(&self) -> Result<InviteView, ClientError> {

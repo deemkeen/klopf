@@ -119,6 +119,8 @@ pub struct Shared {
     pub runner: runner::Runner,
     /// The agents each contact showed us lately, for pages that list them.
     pub(crate) known_agents: agents::KnownAgents,
+    /// Set by `POST /api/shutdown`: whoever runs the daemon stops it.
+    stop: tokio::sync::Notify,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -167,6 +169,12 @@ impl Shared {
 
     pub fn http_port(&self) -> u16 {
         self.http_port.load(Ordering::Relaxed) as u16
+    }
+
+    /// Asks whoever runs the daemon to stop it, as `klopf stop` does through the local API.
+    pub fn request_stop(&self) {
+        // `notify_one` keeps the request until someone waits for it.
+        self.stop.notify_one();
     }
 
     /// A contact just reached us, so it is online: try its queued messages now.
@@ -338,6 +346,7 @@ impl Daemon {
             notices: notices::Notices::new(cfg.notifier.clone()),
             inbox_waiters: Default::default(),
             runner: runner::Runner::new(cfg.run_timing),
+            stop: tokio::sync::Notify::new(),
             me: me.clone(),
         });
 
@@ -373,6 +382,11 @@ impl Daemon {
 
     pub fn http_port(&self) -> u16 {
         self.shared.http_port()
+    }
+
+    /// Returns when the local API asked the daemon to stop.
+    pub async fn stop_requested(&self) {
+        self.shared.stop.notified().await;
     }
 
     pub fn shared(&self) -> &Arc<Shared> {

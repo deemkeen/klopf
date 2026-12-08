@@ -56,6 +56,9 @@ pub struct Status {
     #[serde(default)]
     pub paused_agents: Vec<String>,
     pub rev: u64,
+    /// The process ID of the daemon, for `klopf status` and `klopf daemon`.
+    #[serde(default)]
+    pub pid: u32,
 }
 
 impl Status {
@@ -81,6 +84,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         ending_grants: grants::ending(shared)?.len() as u64,
         paused_agents: store.paused_agents()?,
         rev: shared.rev(),
+        pid: std::process::id(),
     })
 }
 
@@ -89,6 +93,21 @@ pub async fn status(State(shared): State<Arc<Shared>>) -> Response {
         Ok(s) => Json(s).into_response(),
         Err(e) => internal(e),
     }
+}
+
+/// The answer to `POST /api/shutdown`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShutdownAnswer {
+    pub stopping: bool,
+    pub pid: u32,
+}
+
+/// `POST /api/shutdown`: the daemon stops, as on Ctrl-C. `klopf stop` calls it.
+pub async fn shutdown(State(shared): State<Arc<Shared>>) -> Response {
+    tracing::info!("stopping: asked through the local API");
+    shared.request_stop();
+    (StatusCode::ACCEPTED, Json(ShutdownAnswer { stopping: true, pid: std::process::id() })).into_response()
 }
 
 // ---------- settings ----------

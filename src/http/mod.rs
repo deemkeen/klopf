@@ -105,6 +105,7 @@ pub fn allowed_hosts(port: u16) -> [String; 3] {
 pub fn router(shared: Arc<Shared>) -> Router {
     let api = Router::new()
         .route("/status", get(api::status))
+        .route("/shutdown", post(api::shutdown))
         .route("/settings", get(api::get_settings).put(api::put_settings))
         .route("/invites", post(api::create_invite))
         .route("/link", post(api::link))

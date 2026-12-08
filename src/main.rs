@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+mod service;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use klopf::{
@@ -40,8 +42,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start the daemon and print the address of the web UI.
-    Daemon,
+    /// Start the daemon in the background and print the address of the web UI.
+    Daemon {
+        /// Run in this terminal instead, logging to it, until Ctrl-C. For launchd, systemd and
+        /// debugging.
+        #[arg(long)]
+        foreground: bool,
+        /// Set by `klopf daemon` for the process it starts: no lines meant for a terminal.
+        #[arg(long, hide = true, requires = "foreground")]
+        background: bool,
+    },
+    /// Stop the daemon that runs in the background.
+    Stop,
+    /// Print the end of the daemon's log, `klopf.log` in the data directory.
+    Logs {
+        /// How many lines.
+        #[arg(short = 'n', long = "lines", default_value_t = 50)]
+        lines: usize,
+        /// Keep printing new lines as the daemon writes them, until Ctrl-C.
+        #[arg(short = 'f', long)]
+        follow: bool,
+    },
     /// Show the own device ID and the state of the endpoint.
     Status,
     /// Create an invite and print the link and the text line.
@@ -411,7 +432,10 @@ async fn run(cli: Cli) -> Result<()> {
     };
     let client = || Client::new(&data_dir, cli.port);
     match cli.command {
-        Command::Daemon => daemon(data_dir.clone(), cli.port).await,
+        Command::Daemon { foreground: true, background } => daemon(data_dir.clone(), cli.port, background).await,
+        Command::Daemon { foreground: false, .. } => service::start(&data_dir, cli.port).await,
+        Command::Stop => service::stop(&data_dir, cli.port).await,
+        Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
         Command::Status => status(data_dir.clone(), cli.port).await,
         Command::Invite { pin } => {
             let c = client()?;
@@ -1073,14 +1097,23 @@ async fn contacts(client: &Client) -> Result<()> {
     Ok(())
 }
 
-async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
+/// `klopf daemon --foreground`, and the process `klopf daemon` starts in the background.
+async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
+    use std::io::IsTerminal;
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "klopf=info,iroh=warn".into()),
         )
         .with_writer(std::io::stderr)
+        // Colour codes only for a terminal, never into `klopf.log`.
+        .with_ansi(std::io::stderr().is_terminal())
         .init();
 
+    // Ctrl-C, SIGTERM (kill, launchd, systemd) or `klopf stop` through the local API. The
+    // handlers come first, so a signal during the start is not lost.
+    let interrupted = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let daemon = Daemon::start(Config {
         data_dir,
         http_port: port,
@@ -1090,12 +1123,26 @@ async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
         run_timing: Default::default(),
     })
     .await?;
-    println!("Klopf is running.");
-    println!("Open the web UI: http://klopf.localhost:{}/", daemon.http_port());
-    println!("Press Ctrl-C to stop.");
-    tokio::signal::ctrl_c().await?;
-    println!("Stopping.");
+    tracing::info!(pid = std::process::id(), "process");
+    if !background {
+        println!("Klopf is running.");
+        println!("Open the web UI: http://klopf.localhost:{}/", daemon.http_port());
+        println!("Press Ctrl-C to stop.");
+    }
+    #[cfg(unix)]
+    let terminated = term.recv();
+    #[cfg(not(unix))]
+    let terminated = std::future::pending::<Option<()>>();
+    tokio::select! {
+        r = interrupted => r?,
+        _ = terminated => {}
+        () = daemon.stop_requested() => {}
+    }
+    if !background {
+        println!("Stopping.");
+    }
     daemon.shutdown().await;
+    tracing::info!("daemon stopped");
     Ok(())
 }
 
@@ -1112,6 +1159,7 @@ async fn status(data_dir: PathBuf, port: u16) -> Result<()> {
     } else {
         println!("Endpoint   offline. Messages wait in the outbox.");
     }
+    println!("Daemon     running, PID {}. Log: {} (klopf logs)", s.pid, service::log_path(&data_dir).display());
     Ok(())
 }
 

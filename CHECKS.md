@@ -2819,3 +2819,51 @@ By hand, on 7557, after restarting the daemon:
    gets the contact's agents within a few seconds, without a reload.
 2. With the contact offline: the page is there at once; the line under "For" turns into
    "… is not reachable right now."
+
+## The daemon in the background: `klopf daemon`, `klopf stop`, `klopf logs`
+
+Not a milestone. Branch `daemon-background`.
+
+- **`klopf daemon`** starts `klopf daemon --foreground` again as a process of its own: its
+  own process group, standard input empty, output and errors appended to `klopf.log` in
+  the data directory (0600; over 10 MB it moves to `klopf.log.1` at a start). It returns
+  once the new daemon answers its status call with its own PID, and prints the web UI, the
+  PID and the log. A daemon of the same data directory on the port: "Klopf is already
+  running, PID …", exit 0. A port another program holds: "The daemon did not start on port
+  …: <the reason from the log>. More with `klopf logs`.", exit 1. No new dependency: the
+  process group comes from the standard library, no `setsid`, no libc.
+- **`klopf daemon --foreground`** is the old behaviour, for launchd, systemd and debugging.
+  It now also ends cleanly on SIGTERM. The handlers are set before the start, so a signal
+  during the start is not lost. In the background the lines meant for a terminal
+  ("Press Ctrl-C to stop.") are left out of the log; colour codes never go into it.
+- **`klopf stop`** calls `POST /api/shutdown` with the token and waits up to 20 seconds
+  for the port to close: "Klopf stopped." A daemon that does not run is no error: "The
+  Klopf daemon is not running.", exit 0. No signal and no PID file are needed. No MCP
+  tool can stop the daemon; the skill lists stopping among the person's decisions.
+- **`klopf logs`** prints the last 50 lines (`-n`), `-f`/`--follow` then every new line
+  until Ctrl-C, also across a log that moved aside. Control characters become visible
+  escapes. Without a log: "There is no log yet. …", exit 1.
+- **`klopf status`** adds "Daemon running, PID …. Log: …". `GET /api/status` has `pid`.
+- **A port that takes connections but never answers** (found by hand while checking):
+  `klopf daemon`, `klopf stop` and `klopf status` waited forever for it. The status and
+  stop calls now wait at most 5 seconds, then say "Port 7557 takes connections but does
+  not answer like the Klopf daemon. …", exit 1. Other calls keep their waits (`inbox
+  --wait` up to 60 seconds).
+
+Tests (`tests/daemon_cli.rs`, the real binary, each with its own data directory, home
+directory and port): the daemon runs in a process group of its own and `klopf stop` ends
+it; status shows the PID; a second start says it runs; the log is 0600, holds no token and
+no colour codes; `logs -n` and `--follow`; `POST /api/shutdown` without the token is 401;
+a taken port is reported; a port that never answers is reported by `daemon`, `stop` and
+`status` within the limit; `--foreground` ends on SIGTERM with exit code 0. The first five
+ran four times in a row without a failure. `cargo fmt`, `cargo clippy` and `cargo test`
+pass: 433 tests.
+
+By hand, on 7557:
+
+1. `klopf daemon`. Pass: it returns within a few seconds with the web UI, a PID and the
+   log path. Close the terminal window; in a new one `klopf status` shows the same PID.
+2. `klopf logs -n 5`, then `klopf logs -f` in a second terminal, and open the web UI.
+   Pass: new lines appear in the second terminal. Ctrl-C ends it.
+3. `klopf stop`. Pass: "Klopf stopped."; the web UI no longer loads; `klopf stop` again
+   says the daemon is not running.

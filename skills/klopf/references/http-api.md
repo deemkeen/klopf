@@ -178,7 +178,11 @@ yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
 `unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`, and
-`pausedAgents`: the agents whose command the brake paused.
+`pausedAgents`: the agents whose command the brake paused, and `pid`, the daemon's process ID.
+
+`POST /shutdown` stops the daemon, as Ctrl-C would, and answers `202` with `stopping` and
+`pid` before it goes. `klopf stop` calls it and waits until the port is closed. **Your
+user's**: nobody can reach this computer while it is stopped.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,
 `inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `scanner` and `notices`. `PUT /settings`
