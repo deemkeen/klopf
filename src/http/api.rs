@@ -524,7 +524,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
     let reason = match m.state.as_str() {
         "rejected" => Some(text::message_reason(m.error.as_deref().unwrap_or_default(), &name)),
         "queued" => Some(text::waiting_offline(&name)),
-        "expired" => Some(text::GAVE_UP.into()),
+        "expired" => Some(text::GAVE_UP_AT_DEADLINE.into()),
         _ => None,
     };
     Ok(OutgoingView {

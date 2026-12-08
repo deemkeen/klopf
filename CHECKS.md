@@ -1945,14 +1945,14 @@ functions `B` and `A` as in "After M12". Allow 10 minutes.
 
        B send --from books --deadline 1m anna/tax "Only for one minute."
 
-   Ben sees "Waiting. Anna's computer is offline. Klopf keeps trying for 24 hours." and an
-   ID. The sentence is the spec's and is wrong here; see the open points below. Note the
-   ID, wait 70 seconds, then:
+   Ben sees "Waiting. Anna's computer is offline. Klopf keeps trying until 14:31." with the
+   time one minute from now, and an ID. Note the ID, wait 70 seconds, then:
 
        B request <ID>
 
-   Pass: `"state":"expired"`. Start Anna's daemon again and run `A inbox --agent tax`: it
-   prints nothing, so the message never arrived.
+   Pass: `"state":"expired"`, and in Ben's Activity the message says "Gave up at its
+   deadline". Start Anna's daemon again and run `A inbox --agent tax`: it prints nothing,
+   so the message never arrived.
 
 6. **"When a message arrives" has a shape but no effect yet.**
 
@@ -2022,9 +2022,9 @@ I ran the automated part. I did not run the by-hand steps; the tests drive the r
 
 ### Open points for you
 
-- **Two spec sentences are wrong for a short deadline.** The CLI says "Klopf keeps trying
-  for 24 hours." for a queued message, and Activity says "Gave up after 24 hours" for an
-  expired one. I left both as they are. My proposal: "Klopf keeps trying until 14:30."
-  with the deadline's local time, and "Gave up at its deadline".
+- **Two spec sentences were wrong for a short deadline.** Decided on 8 December 2026: the
+  CLI says "Klopf keeps trying until 14:30." for a queued message (with "tomorrow" when
+  the deadline is not today), and Activity says "Gave up at its deadline" for an expired
+  one. Fetches and asks keep their 24 hours and their sentences. In SPEC-STAGE3.md.
 - **Going back to a Stage 2 build** after this update is not supported. Messages it
   stores would have no `inbox_pos` and would not reach an inbox. Hence the copy in step 1.

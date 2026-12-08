@@ -777,6 +777,15 @@ async fn fetch(client: &Client, body: FetchBody) -> Result<()> {
     }
 }
 
+/// "Klopf keeps trying until 14:30." with the deadline in local time.
+fn keeps_trying_until(deadline: &str) -> String {
+    let Ok(t) = chrono::DateTime::parse_from_rfc3339(deadline) else {
+        return text::KEEPS_TRYING.to_owned();
+    };
+    let t = t.with_timezone(&chrono::Local);
+    text::keeps_trying_until(&t.format("%H:%M").to_string(), t.date_naive() != chrono::Local::now().date_naive())
+}
+
 async fn send(
     client: &Client,
     from: &str,
@@ -793,7 +802,7 @@ async fn send(
         "rejected" => {
             return Err(ClientError::Api(format!("{}: {}", text::NOT_DELIVERED, m.reason.unwrap_or_default())).into());
         }
-        _ => println!("{} {}", m.reason.unwrap_or_default(), text::KEEPS_TRYING),
+        _ => println!("{} {}", m.reason.unwrap_or_default(), keeps_trying_until(&m.deadline)),
     }
     println!("ID {}", m.id);
     Ok(())

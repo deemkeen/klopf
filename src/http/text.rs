@@ -364,7 +364,10 @@ pub const NEWER: &str = "Newer";
 pub const OLDER: &str = "Older";
 pub const DELIVERED: &str = "Delivered";
 pub const NOT_DELIVERED: &str = "Not delivered";
+/// A fetch or an ask that ran out of its 24 hours.
 pub const GAVE_UP: &str = "Gave up after 24 hours";
+/// Stage 3: a message has its own deadline, so it gives up at that, not after 24 hours.
+pub const GAVE_UP_AT_DEADLINE: &str = "Gave up at its deadline";
 pub const FETCHED: &str = "Fetched";
 pub const NOT_FETCHED: &str = "Not fetched";
 pub const REF_FORM: &str = "Write --ref as label/path, for example results/report-2026.pdf.";
@@ -395,7 +398,17 @@ pub fn messages_count(count: u32) -> String {
     format!("{count} messages")
 }
 
+/// A fetch, which always keeps trying for 24 hours.
 pub const KEEPS_TRYING: &str = "Klopf keeps trying for 24 hours.";
+/// Stage 3: a queued message, with the local time of its deadline ("14:30"). `tomorrow`
+/// when the deadline is not today.
+pub fn keeps_trying_until(time: &str, tomorrow: bool) -> String {
+    if tomorrow {
+        format!("Klopf keeps trying until {time} tomorrow.")
+    } else {
+        format!("Klopf keeps trying until {time}.")
+    }
+}
 pub fn to_whom(to: &str) -> String {
     format!("to {to}")
 }

@@ -92,7 +92,9 @@ async fn cli_send_while_the_peer_is_offline() {
     let _dir = stop(ben).await;
     let (ok, out, err) = run(&anna, &["send", "--from", "tax", "ben/books", "hello?"]).await;
     assert!(ok, "{err}");
-    assert!(out.starts_with("Waiting. Ben's computer is offline. Klopf keeps trying for 24 hours."), "{out}");
+    // The default deadline is 24 hours from now, so the time is tomorrow's.
+    assert!(out.starts_with("Waiting. Ben's computer is offline. Klopf keeps trying until "), "{out}");
+    assert!(out.lines().next().unwrap().ends_with(" tomorrow."), "{out}");
 }
 
 #[tokio::test]

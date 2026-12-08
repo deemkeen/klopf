@@ -159,16 +159,16 @@ and the receiver sees the deadline. The default is 24 hours.
 | State | Meaning | What to do |
 | --- | --- | --- |
 | `done` | Delivered into the receiver's inbox | Nothing. An answer, if any, comes to your inbox later |
-| `queued` | The other computer is offline. Klopf retries for 24 hours | Tell your user it is waiting. Check again later |
+| `queued` | The other computer is offline. Klopf retries until the deadline, 24 hours unless you set one | Tell your user it is waiting. Check again later |
 | `held` | Your user turned on "Ask me before anything is sent" for this contact. Nothing was sent yet | Tell your user it waits for their OK in Klopf (Home, "Waiting for you"). Do not send it again |
 | `rejected` | Refused for good; `reason` says why | Report the reason. Do not resend unchanged |
-| `expired` | Not delivered within 24 hours | Report it. Resend only if your user still wants it |
+| `expired` | Not delivered before its deadline | Report it. Resend only if your user still wants it |
 
 held means your user has to confirm it in Klopf. A held message leaves only after they
 click Send, and ends as `rejected` if they discard it or as `expired` after 7 days.
 
 The CLI prints `Delivered to …` for done, `Waiting for your OK` for held, `Waiting. Ben's computer is offline. Klopf
-keeps trying for 24 hours.` for queued (exit code 0 for both), and `Not delivered: …`
+keeps trying until 14:30.` for queued (the deadline's local time, with `tomorrow` when it is not today) (exit code 0 for both), and `Not delivered: …`
 with exit code 1 for rejected.
 
 To check a message later: `klopf_status` with the `id` over MCP, or `klopf request <id>`

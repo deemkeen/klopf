@@ -1416,7 +1416,7 @@ impl MessageWords {
             "held" => (text::WAITING_FOR_YOUR_OK.into(), "waiting", None),
             "queued" => (text::waiting_offline(&self.name(&m.contact)), "waiting", None),
             "done" => (text::DELIVERED.into(), "done", None),
-            "expired" => (text::GAVE_UP.into(), "bad", None),
+            "expired" => (text::GAVE_UP_AT_DEADLINE.into(), "bad", None),
             _ => {
                 let code = m.error.clone().unwrap_or_default();
                 (text::NOT_DELIVERED.into(), "bad", Some(text::message_reason(&code, &self.name(&m.contact))))

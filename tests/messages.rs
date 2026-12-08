@@ -277,7 +277,7 @@ async fn a_message_past_its_deadline_ends_as_expired() {
         .unwrap();
     assert!(eventually(30, || state(&anna, &m.id) == "expired").await);
     let (_, body) = api(&anna, Method::GET, &format!("/messages/{}", m.id), None).await;
-    assert_eq!(body["reason"], text::GAVE_UP);
+    assert_eq!(body["reason"], text::GAVE_UP_AT_DEADLINE);
 }
 
 #[tokio::test]

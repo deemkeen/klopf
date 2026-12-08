@@ -43,6 +43,7 @@ Pass criteria:
 | A notice is a fixed sentence without message text | The text is from another device and would show on the lock screen |
 | One switch for the whole computer covers notices about things that wait for the person | A read that waits for an OK ends with its deadline. The person should learn of it without setting it up per agent |
 | The mailbox, an own relay and the worker move to a later stage | Who runs a mailbox is not decided, and nothing in this stage depends on it |
+| A queued message names its deadline: "Klopf keeps trying until 14:30.", and an expired one says "Gave up at its deadline". Decided on 8 December 2026 | With a deadline per message, "24 hours" is wrong for a short one |
 | An inbox item shows its `inbox_pos` as `pos`, and `after` of `GET /inbox` counts in it. Decided on 8 December 2026 | A client must be able to name the cursor. With `after` in `seq` a message passed on later would be skipped |
 
 ### Known limits
@@ -145,6 +146,7 @@ So that a message passed on later is not skipped, the inbox no longer moves over
 - The deadline covers delivery, as before: after it the message ends as `expired` on the sender's side.
 - The receiver sees it. An inbox item gains `deadline`, so an agent can tell that a message was urgent or has gone stale.
 - A message held by "Ask me before anything is sent" starts its deadline when the person clicks Send.
+- For a queued message the CLI says "Klopf keeps trying until 14:30." with the deadline in local time, and "Klopf keeps trying until 14:30 tomorrow." when it is not today. An expired message shows "Gave up at its deadline". Fetches and asks keep "Klopf keeps trying for 24 hours." and "Gave up after 24 hours". Decided on 8 December 2026.
 
 The field `deadline` is in the `request` frame since Stage 1. The wire format does not change.
 
