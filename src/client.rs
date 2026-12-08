@@ -50,6 +50,23 @@ pub struct InviteView {
     pub pin: Option<String>,
 }
 
+/// Says once per process when the daemon is another version than this CLI: after an update
+/// the old daemon runs until it is started again. Only a note on stderr: the command goes on.
+fn note_version(resp: &reqwest::Response) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    let Some(theirs) = resp.headers().get(crate::VERSION_HEADER).and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    if let Some(sentence) = version_mismatch(theirs, crate::VERSION) {
+        SAID.call_once(|| eprintln!("{sentence}"));
+    }
+}
+
+/// "The daemon runs 0.2.0, this is 0.2.1. Run `klopf service restart`."
+pub fn version_mismatch(daemon: &str, cli: &str) -> Option<String> {
+    (daemon != cli).then(|| format!("The daemon runs {daemon}, this is {cli}. Run `klopf service restart`."))
+}
+
 /// How long a status or stop call waits for the daemon's answer.
 const QUICK: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -101,6 +118,7 @@ impl Client {
                 ClientError::Other(e.into())
             }
         })?;
+        note_version(&resp);
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }

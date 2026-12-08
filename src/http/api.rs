@@ -59,6 +59,9 @@ pub struct Status {
     /// The process ID of the daemon, for `klopf status` and `klopf daemon`.
     #[serde(default)]
     pub pid: u32,
+    /// The Klopf version of the daemon. Every answer also carries it in `x-klopf-version`.
+    #[serde(default)]
+    pub version: String,
 }
 
 impl Status {
@@ -85,6 +88,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         paused_agents: store.paused_agents()?,
         rev: shared.rev(),
         pid: std::process::id(),
+        version: crate::VERSION.to_owned(),
     })
 }
 

@@ -296,17 +296,25 @@ pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
     let content = render(manager, &spec);
     let same = std::fs::read_to_string(&file).is_ok_and(|old| old == content);
     if same && loaded(manager)? {
-        if let Some(s) = running {
-            return Ok(Installed {
-                manager,
-                file: Some(file),
-                changed: false,
-                started: false,
-                pid: s.pid,
-                linger: linger(manager),
-            });
-        }
-        let pid = start_loaded(manager, data_dir, port, None).await?;
+        let old = match running {
+            Some(s) if s.version == klopf::VERSION => {
+                return Ok(Installed {
+                    manager,
+                    file: Some(file),
+                    changed: false,
+                    started: false,
+                    pid: s.pid,
+                    linger: linger(manager),
+                });
+            }
+            // A daemon of another version, such as the one before an update: start this one.
+            Some(s) => {
+                service::stop_quietly(data_dir, port).await?;
+                Some(s.pid)
+            }
+            None => None,
+        };
+        let pid = start_loaded(manager, data_dir, port, old).await?;
         return Ok(Installed {
             manager,
             file: Some(file),

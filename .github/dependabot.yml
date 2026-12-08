@@ -1,0 +1,16 @@
+# Dependabot proposes updates for the pinned actions and for the crates. It only opens pull
+# requests; nothing is merged or released by a bot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

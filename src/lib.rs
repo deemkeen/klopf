@@ -14,5 +14,11 @@ pub mod mcp;
 pub mod proto;
 pub mod store;
 
+/// The version of this Klopf, from `Cargo.toml`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The header with the daemon's version on every answer of the local HTTP server.
+pub const VERSION_HEADER: &str = "x-klopf-version";
+
 /// The fixed port of the local HTTP server.
 pub const DEFAULT_PORT: u16 = 7557;

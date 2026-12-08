@@ -3038,3 +3038,216 @@ for the author, or R6.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 447 tests.
+
+## Release R4: CI, releases and install
+
+From SPEC-RELEASE.md, R4. Nothing was pushed, tagged or published; no repository was
+created. The workflows have not run: they need the public repository.
+
+**CI** (`.github/workflows/ci.yml`), on every push to a branch, every pull request, once a
+week (Monday 05:17 UTC, only the advisories job), and when `release.yml` calls it:
+
+- `fmt --check`, `clippy -D warnings`, `test --locked` on `ubuntu-24.04` and `macos-15`;
+- `cargo build --locked` with Rust 1.91, the `rust-version`. No dependency in `Cargo.lock`
+  asks for more than 1.91 (`cargo metadata`: iroh 1.6, netwatch and klopf itself say 1.91);
+- `cargo package --list` without specs, `CHECKS.md`, `target`, tests, skill, scripts or
+  `.github`, then `cargo publish --dry-run --locked`;
+- `cargo deny check advisories licenses` (`deny.toml`: the six Unix targets only; yanked
+  crates fail; the licenses found in `Cargo.lock`, all permissive, MPL-2.0 for
+  `option-ext`, CDLA-Permissive-2.0 for the webpki roots). cargo-deny is not installed
+  here, so it has not run.
+- Every action is pinned to a 40-character commit with its tag in a comment:
+  `actions/checkout` v7.0.1, `actions/upload-artifact` v7.0.2,
+  `actions/download-artifact` v8.0.2, `actions/attest-build-provenance` v4.2.2,
+  `rust-lang/crates-io-auth-action` v1.0.6, `EmbarkStudios/cargo-deny-action` v2.1.5,
+  `dtolnay/rust-toolchain` at master of 2026-11-15 (it needs `toolchain:` when pinned).
+  The SHAs come from the GitHub API (`releases/latest`, `git/ref/tags`, an annotated tag
+  dereferenced). The token is read-only; checkout keeps no credentials.
+- `.github/dependabot.yml`: weekly pull requests for the actions (grouped) and the crates.
+
+**The crate:** `publish = false` is gone; version 0.2.0; `repository`, `readme`,
+`keywords`, `categories`; `include` = `src`, `Cargo.toml`, `Cargo.lock`, `README.md`, both
+licenses; `[package.metadata.binstall]` with the archive names of `release.yml`.
+`serde`, `serde_core` and `serde_derive` 1.0.229 were yanked; `Cargo.lock` now has
+1.0.230 (`cargo update -p serde`), no new dependency.
+
+**`release.yml`** on a tag `v*`, with `permissions: {}` at the top and per job only what
+it needs:
+
+1. `version` (read): `scripts/release-version.sh` stops when the tag, `Cargo.toml` and the
+   newest section of `CHANGELOG.md` differ, and says which; a tag with `-` is a
+   pre-release.
+2. `ci` (read): calls `ci.yml`.
+3. `build` (read, `id-token` and `attestations` write): `aarch64-apple-darwin` on
+   `macos-15`, `x86_64-apple-darwin` on `macos-15-intel`, `x86_64-unknown-linux-musl` on
+   `ubuntu-24.04`, `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm`, with `musl-tools`
+   for the C parts. `KLOPF_COMMIT` is the commit. The binary must start
+   (`klopf --version`). Archive `klopf-v<version>-<target>.tar.gz` with a folder of
+   `klopf`, both licenses and the README; one attestation per archive.
+4. `draft` (contents write): `SHA256SUMS` of the four archives, then
+   `gh release create --verify-tag` with the changelog section
+   (`scripts/release-notes.sh`): a draft for a release; for a pre-release it is published
+   at once, marked as a pre-release, so install.sh and binstall can be tried from it.
+5. `publish-crate` (read, `id-token` write), only for a release, in the environment
+   `release`, so it waits for the author's click: `rust-lang/crates-io-auth-action` and
+   `cargo publish --locked`.
+6. `publish-release` (contents write), only for a release: the draft becomes public and
+   latest. When 5 fails, the draft stays a draft; when 6 fails, run it again.
+
+**`install.sh`:** finds the system (`Darwin`, `Linux`) and the processor (`arm64`/`aarch64`,
+`x86_64`/`amd64`), refuses root, loads the newest release (GitHub API `releases/latest`,
+which skips pre-releases) or `KLOPF_VERSION`, checks the SHA-256 against `SHA256SUMS`
+(`sha256sum` or `shasum`), installs to `~/.local/bin` with one rename, restarts the service
+when a service file is there, prints a `PATH` hint and "Next: klopf setup". The repository
+is written `OWNER/klopf` until it exists. `KLOPF_DOWNLOAD_URL` replaces the GitHub address
+for the tests.
+
+**Versions:**
+
+- `klopf --version` prints `klopf 0.2.0`, or `klopf 0.2.0 (0123456789ab)` from a build
+  with `KLOPF_COMMIT` (checked by hand with `KLOPF_COMMIT=0123456789abcdef0123`).
+- Every answer of the local HTTP server carries `x-klopf-version`; `GET /api/status` has
+  `version`. A CLI that gets another version prints once on stderr "The daemon runs 0.0.1,
+  this is 0.2.0. Run `klopf service restart`." and goes on. `klopf setup` and
+  `klopf service install` start the new daemon when the old version runs.
+- A database with a higher `user_version` than this Klopf knows is not opened, and not
+  changed: "This data was written by a newer Klopf (database version 10, this Klopf knows
+  9). Install that version again." The daemon does not start.
+
+README: "Install" with the three ways in order, the quarantine note for browser downloads
+and how to remove Klopf. Skill: the two new error sentences. `CHANGELOG.md` has 0.2.0,
+"unreleased" until the author sets the date.
+
+Tests, written before the code for install.sh and the newer database:
+
+- `tests/release.rs`: install.sh refuses a wrong checksum and keeps the old binary;
+  installs into `~/.local/bin` with the hint and the next step, and an update restarts
+  the service; the version check stops on `v0.2.1` against 0.2.0 and on a changelog that
+  differs, takes `v0.2.0-rc.1` as a pre-release, and agrees with the repository's own
+  files; a pre-release tag publishes no crate (the conditions and the environment in
+  `release.yml`, one `cargo publish`); every action pinned and permissions small; the
+  package list.
+- `src/store`: `a_newer_database_is_refused`.
+- `tests/daemon_cli.rs`: `a_daemon_of_another_version_is_named` (a stand-in daemon that
+  answers with 0.0.1), `version_names_the_version`.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 458 tests.
+
+`cargo publish --dry-run --locked` on the committed tree (exit code 0; the path of the
+checkout is shortened to `<checkout>`, the compile lines are left out):
+
+```
+    Updating crates.io index
+   Packaging klopf v0.2.0 (<checkout>)
+warning: ignoring example `hello` as `examples/hello.rs` is not included in the published package
+warning: ignoring example `serve-check` as `examples/serve-check.rs` is not included in the published package
+warning: ignoring test `agent_access` as `tests/agent_access.rs` is not included in the published package
+warning: ignoring test `agents` as `tests/agents.rs` is not included in the published package
+warning: ignoring test `approvals` as `tests/approvals.rs` is not included in the published package
+warning: ignoring test `asks` as `tests/asks.rs` is not included in the published package
+warning: ignoring test `daemon_cli` as `tests/daemon_cli.rs` is not included in the published package
+warning: ignoring test `documents` as `tests/documents.rs` is not included in the published package
+warning: ignoring test `fetches` as `tests/fetches.rs` is not included in the published package
+warning: ignoring test `grants` as `tests/grants.rs` is not included in the published package
+warning: ignoring test `hello` as `tests/hello.rs` is not included in the published package
+warning: ignoring test `hold` as `tests/hold.rs` is not included in the published package
+warning: ignoring test `hook` as `tests/hook.rs` is not included in the published package
+warning: ignoring test `linking` as `tests/linking.rs` is not included in the published package
+warning: ignoring test `local_web` as `tests/local_web.rs` is not included in the published package
+warning: ignoring test `messages` as `tests/messages.rs` is not included in the published package
+warning: ignoring test `notices` as `tests/notices.rs` is not included in the published package
+warning: ignoring test `on_message` as `tests/on_message.rs` is not included in the published package
+warning: ignoring test `pin` as `tests/pin.rs` is not included in the published package
+warning: ignoring test `release` as `tests/release.rs` is not included in the published package
+warning: ignoring test `runs` as `tests/runs.rs` is not included in the published package
+warning: ignoring test `two_paths` as `tests/two_paths.rs` is not included in the published package
+warning: ignoring test `web_ui` as `tests/web_ui.rs` is not included in the published package
+    Updating crates.io index
+    Packaged 74 files, 1.2MiB (311.9KiB compressed)
+   Verifying klopf v0.2.0 (<checkout>)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.73s
+   Uploading klopf v0.2.0 (<checkout>)
+warning: aborting upload due to dry run
+```
+
+The warnings name the examples and tests that `include` leaves out on purpose.
+
+`cargo package --list --locked` (exit code 0):
+
+```
+.cargo_vcs_info.json
+Cargo.lock
+Cargo.toml
+Cargo.toml.orig
+LICENSE-APACHE
+LICENSE-MIT
+README.md
+src/autostart.rs
+src/client.rs
+src/connect.rs
+src/daemon/acks.rs
+src/daemon/agents.rs
+src/daemon/approvals.rs
+src/daemon/asks.rs
+src/daemon/documents.rs
+src/daemon/fetches.rs
+src/daemon/files.rs
+src/daemon/grants.rs
+src/daemon/inbox.rs
+src/daemon/linking.rs
+src/daemon/messages.rs
+src/daemon/mod.rs
+src/daemon/notices.rs
+src/daemon/on_message.rs
+src/daemon/peer.rs
+src/daemon/pin.rs
+src/daemon/responder.rs
+src/daemon/runner.rs
+src/daemon/running.rs
+src/daemon/scanner.rs
+src/daemon/serve.rs
+src/daemon/settings.rs
+src/daemon/typecheck.rs
+src/http/api.rs
+src/http/asks.rs
+src/http/files.rs
+src/http/files_ui.rs
+src/http/html.rs
+src/http/mod.rs
+src/http/receipts.rs
+src/http/run_ui.rs
+src/http/share.rs
+src/http/static/app.css
+src/http/static/app.js
+src/http/static/theme.js
+src/http/text.rs
+src/http/ui.rs
+src/http/waiting_ui.rs
+src/lib.rs
+src/main.rs
+src/mcp/mod.rs
+src/proto/frame.rs
+src/proto/grant.rs
+src/proto/link.rs
+src/proto/mod.rs
+src/proto/msg.rs
+src/proto/path.rs
+src/proto/pin.rs
+src/proto/receipt.rs
+src/proto/signed.rs
+src/service.rs
+src/setup.rs
+src/store/agents.rs
+src/store/approvals.rs
+src/store/asks.rs
+src/store/contacts.rs
+src/store/documents.rs
+src/store/fetches.rs
+src/store/grants.rs
+src/store/invites.rs
+src/store/messages.rs
+src/store/mod.rs
+src/store/pins.rs
+src/store/runs.rs
+```

@@ -532,3 +532,44 @@ fn agent_add_and_connect_print_the_connect_lines() {
     assert!(!missing.status.success());
     assert!(stderr(&missing).contains("You have no agent with that name."), "{}", stderr(&missing));
 }
+
+/// A CLI that talks to a daemon of another version says so, with what to do. The daemon
+/// here is a stand-in that answers `/api/status` with another version.
+#[test]
+fn a_daemon_of_another_version_is_named() {
+    let own = Own::new();
+    std::fs::write(own.data.path().join("api-token"), "ab".repeat(32)).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", own.port)).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf).unwrap();
+        let body = r#"{"deviceId":"x","name":"Ben","deviceLabel":"Laptop","online":true,"pendingKnocks":0,"unread":0,"rev":1,"pid":4711}"#;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nx-klopf-version: 0.0.1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(answer.as_bytes()).unwrap();
+    });
+    let out = own.run(&["status"]);
+    server.join().unwrap();
+    let mine = env!("CARGO_PKG_VERSION");
+    assert!(
+        stderr(&out).contains(&format!("The daemon runs 0.0.1, this is {mine}. Run `klopf service restart`.")),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("Name       Ben (Laptop)"), "the command still works: {}", stdout(&out));
+}
+
+/// `klopf --version`: the version, and the commit only when the build was given one.
+#[test]
+fn version_names_the_version() {
+    let out = Command::new(KLOPF).arg("--version").output().unwrap();
+    let text = stdout(&out);
+    let mine = env!("CARGO_PKG_VERSION");
+    match option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()) {
+        Some(c) => assert_eq!(text, format!("klopf {mine} ({})\n", &c[..c.len().min(12)])),
+        None => assert_eq!(text, format!("klopf {mine}\n")),
+    }
+}

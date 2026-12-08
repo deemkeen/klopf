@@ -1,11 +1,22 @@
 [package]
 name = "klopf"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 description = "Link two computers with an invite and let their agents exchange messages."
-publish = false
+repository = "https://github.com/OWNER/klopf"
+readme = "README.md"
+keywords = ["agents", "mcp", "p2p", "file-sharing", "iroh"]
+categories = ["command-line-utilities", "network-programming"]
+# The specs, CHECKS.md, the tests and the skill stay in the repository.
+include = ["/src/**/*", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+# `cargo binstall klopf` loads the release archive instead of building.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/klopf-v{ version }-{ target }.tar.gz"
+bin-dir = "klopf-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
 
 [[bin]]
 name = "klopf"

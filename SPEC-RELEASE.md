@@ -178,10 +178,14 @@ Check these before R2 and R4 and write the results here.
 - [x] The CI runners for all four targets are free for a public repository.
   From docs.github.com (GitHub-hosted runners) and actions/runner-images on 2026-12-09, all free for public repositories: `macos-15` (arm64), `macos-15-intel` (x86_64), `ubuntu-24.04` (x86_64), `ubuntu-24.04-arm` (aarch64). `macos-13` is retired; the macOS 15 images retire on 2027-11-29, after that `macos-26` and `macos-26-intel`. `ubuntu-22.04` is deprecated and retires on 2027-04-17, so it is not used.
 
-* [ ] `cargo publish --dry-run --locked` passes, and the package is far below the 10 MB limit of crates.io.
+* [x] `cargo publish --dry-run --locked` passes, and the package is far below the 10 MB limit of crates.io.
+  Checked 2026-12-09 with the R4 `Cargo.toml`: 74 files, 1.2 MiB, 311.9 KiB compressed. The dry run also found `serde` 1.0.229 yanked in `Cargo.lock`; it moved to 1.0.230 (with `serde_core` and `serde_derive`), no new dependency. The output is in CHECKS.md.
 * [ ] Trusted Publishing accepts the workflow `release.yml` with the environment `release` for the crate `klopf`.
+  From the docs on 2026-12-09 (crates.io/docs/trusted-publishing): a trusted publisher for GitHub takes the owner, the repository, the workflow file name and an optional environment, and it can only be added to a crate that exists, by one of its owners. `klopf` 0.0.0 exists, so no token is needed at all. `rust-lang/crates-io-auth-action` needs `id-token: write` and gives `steps.<id>.outputs.token`, valid 30 minutes and revoked after the job. crates.io also has a per-crate switch to accept only Trusted Publishing. Open until the repository exists: adding the publisher is step 3 of "Once, by you".
 * [ ] `cargo binstall klopf` finds the archives of a pre-release under the chosen names.
-* [ ] Build attestations are free for a public repository.
+  From the cargo-binstall docs on 2026-12-09 (SUPPORT.md, v1.29.0): `pkg-url = "{ repo }/releases/download/v{ version }/klopf-v{ version }-{ target }.tar.gz"`, `bin-dir = "klopf-v{ version }-{ target }/{ bin }{ binary-ext }"`, `pkg-fmt = "tgz"` match the archives of release.yml. binstall takes the version from crates.io, and a pre-release is never published there, so `cargo binstall klopf` cannot find 0.2.0-rc.1 by name. To try it against a pre-release: `cargo binstall --manifest-path Cargo.toml --disable-strategies quick-install,compile klopf` in a checkout whose `Cargo.toml` says 0.2.0-rc.1, or `--git <repository> --tag v0.2.0-rc.1`. On Linux binstall falls back from the `gnu` to the `musl` target name. Open until the first pre-release exists.
+* [x] Build attestations are free for a public repository.
+  From github.com/actions/attest-build-provenance on 2026-12-09: available in public repositories on all current GitHub plans; private repositories need Enterprise Cloud. The job needs `id-token: write`, `attestations: write` and `contents: read`. Version 4 of the action wraps `actions/attest`; release.yml uses attest-build-provenance v4.2.2, pinned.
 
 ## Tests
 

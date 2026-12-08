@@ -7,7 +7,7 @@ mod service;
 mod setup;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use klopf::{
     DEFAULT_PORT,
     client::{Client, ClientError},
@@ -462,8 +462,18 @@ impl OnMessageArgs {
     }
 }
 
+/// `klopf --version`: the version, and the commit when the build was given one in
+/// `KLOPF_COMMIT`, as the release builds are. A build from the crate knows only the version.
+fn version_line() -> &'static str {
+    match option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()) {
+        Some(commit) => format!("{} ({})", klopf::VERSION, &commit[..commit.len().min(12)]).leak(),
+        None => klopf::VERSION,
+    }
+}
+
 fn main() {
-    let cli = Cli::parse();
+    let matches = Cli::command().version(version_line()).get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if let Command::Hook { agent } = &cli.command {
         // Exit code 0 in every case: a person's prompt must never be blocked by Klopf.
         hook(cli.data_dir.clone(), cli.port, agent);

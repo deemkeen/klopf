@@ -12,6 +12,28 @@ M17; its acceptance test (M18) is still open. See [SPEC.md](SPEC.md),
 [SPEC-STAGE2.md](SPEC-STAGE2.md), [SPEC-STAGE3.md](SPEC-STAGE3.md) and
 [CHECKS.md](CHECKS.md).
 
+## Install
+
+On macOS (arm64, x86_64) or Linux (x86_64, aarch64), three ways, the first needs no Rust:
+
+    curl -fsSL https://raw.githubusercontent.com/OWNER/klopf/main/install.sh | sh
+    cargo binstall klopf
+    cargo install klopf --locked
+
+`install.sh` loads the newest release for your system, checks its SHA-256 against
+`SHA256SUMS`, puts `klopf` into `~/.local/bin` (no `sudo`) and says when that folder is not
+on your `PATH`. `KLOPF_VERSION=v0.2.0` picks a version. Running it again updates Klopf and
+restarts the service. `cargo binstall` loads the same archive; `cargo install` builds with
+Rust 1.91 or newer. Then run `klopf setup`.
+
+An archive downloaded with a browser on a Mac is quarantined and macOS refuses to start
+it; `xattr -d com.apple.quarantine klopf` lifts that. `curl` and `install.sh` do not
+quarantine.
+
+To remove Klopf: `klopf service remove`, then delete `~/.local/bin/klopf`. Your data stays
+in the data directory: `~/Library/Application Support/klopf` on macOS,
+`~/.local/share/klopf` on Linux.
+
 ## Build
 
 Rust 1.91 or newer.
