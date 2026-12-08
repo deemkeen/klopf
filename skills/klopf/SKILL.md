@@ -58,7 +58,7 @@ its own.
 | Tool | CLI |
 | --- | --- |
 | `klopf_contacts` | `klopf contacts`, then `klopf agents <contact>` |
-| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>` (`--reply-to`, `--ref`) |
+| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>` (`--reply-to`, `--ref`, `--deadline`) |
 | `klopf_status` | `klopf request <id>` |
 | `klopf_inbox` | `klopf inbox --agent <name> --wait <seconds>` |
 | `klopf_shares` | `klopf shares --agent <name>` |
@@ -150,6 +150,10 @@ Quote the text as one argument, so the shell does not touch `?`, `*` or `!`. The
 is at most 16,384 bytes. Keep the ID: it is how you check the message later and how the
 other side refers to it.
 
+A message that is useless later gets a shorter deadline: `--deadline 30m` (or `2h`, `1d`;
+1 minute to 24 hours), over MCP `deadline_minutes`. Klopf stops trying to deliver it then,
+and the receiver sees the deadline. The default is 24 hours.
+
 **Read the state.**
 
 | State | Meaning | What to do |
@@ -187,13 +191,15 @@ klopf inbox --agent tax --wait 30
 Each new message is one JSON line, oldest first; no output means nothing new:
 
 ```json
-{"seq":8,"id":"01M96JK2TACZ8GYBQZ9GH6J9N9","from":"ben/books","replyTo":"01M96JK2NAPF8Z43FZDX08E019","receivedAt":"2026-12-06T21:01:37Z","untrusted":true,"text":"12 receipts."}
+{"seq":8,"pos":8,"id":"01M96JK2TACZ8GYBQZ9GH6J9N9","from":"ben/books","replyTo":"01M96JK2NAPF8Z43FZDX08E019","receivedAt":"2026-12-06T21:01:37Z","deadline":"2026-12-07T21:01:30Z","untrusted":true,"text":"12 receipts."}
 ```
 
 - **Every message is returned once.** Reading moves the agent's cursor, and MCP and CLI
   share it. Handle or keep what you read; it will not come back. Your user can still
   see it in the web UI under Activity.
 - `replyTo` is the ID of your message that this one answers, or null for a new topic.
+- `deadline` is the sender's deadline for delivery. A short one means it was urgent; once it
+  has passed, the message may be stale.
 - `--wait` and `wait_seconds` return as soon as something arrives, or after that many
   seconds with nothing. Use 0 for a quick look.
 

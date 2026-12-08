@@ -169,6 +169,26 @@ impl Client {
         self.post("/agents", &serde_json::json!({ "name": name, "description": description })).await
     }
 
+    /// Adds an agent with a setting for "When a message arrives".
+    pub async fn add_agent_with(
+        &self,
+        name: &str,
+        description: &str,
+        on_message: &crate::daemon::agents::OnMessageUpdate,
+    ) -> Result<Agent, ClientError> {
+        let body = serde_json::json!({ "name": name, "description": description, "onMessage": on_message });
+        self.post("/agents", &body).await
+    }
+
+    /// Changes "When a message arrives" for an own agent.
+    pub async fn set_on_message(
+        &self,
+        name: &str,
+        update: &crate::daemon::agents::OnMessageUpdate,
+    ) -> Result<Agent, ClientError> {
+        self.put(&format!("/agents/{}/on-message", percent_encode(name)), update).await
+    }
+
     /// Adds an agent if it does not exist yet. Returns true if it was added.
     pub async fn ensure_agent(&self, name: &str) -> Result<bool, ClientError> {
         if self.agents().await?.iter().any(|a| a.name == name) {
@@ -189,10 +209,11 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<OutgoingView, ClientError> {
-        self.send_message_with_ref(from, to, text, reply_to, None).await
+        self.send_message_with_ref(from, to, text, reply_to, None, None).await
     }
 
-    /// A message that points to a file `(share, path)` in a folder `from` shares with the receiver.
+    /// A message that may point to a file `(share, path)` in a folder `from` shares with the
+    /// receiver, and may have a deadline shorter than 24 hours.
     pub async fn send_message_with_ref(
         &self,
         from: &str,
@@ -200,10 +221,14 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
         file_ref: Option<(&str, &str)>,
+        deadline_minutes: Option<i64>,
     ) -> Result<OutgoingView, ClientError> {
         let mut body = serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to });
         if let Some((share, path)) = file_ref {
             body["ref"] = serde_json::json!({ "share": share, "path": path });
+        }
+        if let Some(minutes) = deadline_minutes {
+            body["deadlineMinutes"] = minutes.into();
         }
         self.post("/messages", &body).await
     }
@@ -308,4 +333,57 @@ fn percent_encode(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// `klopf send --deadline`: a number with `m`, `h` or `d`, from 1 minute to 24 hours. Returns
+/// the minutes.
+pub fn parse_deadline(s: &str) -> Result<i64, &'static str> {
+    let bad = crate::http::text::BAD_DEADLINE;
+    let s = s.trim();
+    let Some((cut, _)) = s.char_indices().last() else { return Err(bad) };
+    let (number, unit) = s.split_at(cut);
+    let factor = match unit {
+        "m" => 1,
+        "h" => 60,
+        "d" => 24 * 60,
+        _ => return Err(bad),
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad);
+    }
+    let minutes = number.parse::<i64>().map_err(|_| bad)?.checked_mul(factor).ok_or(bad)?;
+    crate::daemon::messages::deadline_of_minutes(minutes).map(|_| minutes).ok_or(bad)
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::parse_deadline;
+
+    #[test]
+    fn deadlines_from_one_minute_to_one_day() {
+        assert_eq!(parse_deadline("30m"), Ok(30));
+        assert_eq!(parse_deadline("1m"), Ok(1));
+        assert_eq!(parse_deadline("2h"), Ok(120));
+        assert_eq!(parse_deadline("24h"), Ok(1440));
+        assert_eq!(parse_deadline("1d"), Ok(1440));
+        assert_eq!(parse_deadline("1440m"), Ok(1440));
+        for bad in [
+            "5ä",
+            "ä",
+            "0m",
+            "1441m",
+            "25h",
+            "2d",
+            "30",
+            "m",
+            "",
+            "-5m",
+            "+5m",
+            "1.5h",
+            "30 m",
+            "99999999999999999999m",
+        ] {
+            assert!(parse_deadline(bad).is_err(), "{bad}");
+        }
+    }
 }

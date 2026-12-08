@@ -36,6 +36,13 @@ use crate::{
 pub const MAX_TEXT: usize = 16_384;
 /// The deadline of a message unless the sender sets one.
 pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(24 * 3600);
+/// The longest deadline a sender may set, in minutes: 24 hours (SPEC-STAGE3).
+pub const MAX_DEADLINE_MINUTES: i64 = 24 * 60;
+
+/// A deadline of 1 to 1,440 minutes, or `None` for any other number.
+pub fn deadline_of_minutes(minutes: i64) -> Option<Duration> {
+    (1..=MAX_DEADLINE_MINUTES).contains(&minutes).then(|| Duration::from_secs(minutes as u64 * 60))
+}
 /// Requests per contact per minute.
 pub const RATE_LIMIT: usize = 60;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
@@ -341,10 +348,17 @@ pub fn send_with_ref(
     Ok(Ok(m))
 }
 
-/// Send or Discard for a held message. Send starts its deadline of 24 hours. Returns false if
-/// it is not held.
+/// Send or Discard for a held message. Send starts its deadline: as long as the sender chose,
+/// counted from now. Returns false if it is not held.
 pub fn decide_held(shared: &Shared, seq: i64, send: bool) -> Result<bool> {
-    let done = shared.store.decide_held_message(seq, send, &after(DEFAULT_DEADLINE))?;
+    let length = shared
+        .store
+        .message(seq)?
+        .and_then(|m| Some(normalize_time(&m.deadline)? - normalize_time(&m.created_at)?))
+        .and_then(|d| d.to_std().ok())
+        .filter(|d| !d.is_zero() && *d <= DEFAULT_DEADLINE)
+        .unwrap_or(DEFAULT_DEADLINE);
+    let done = shared.store.decide_held_message(seq, send, &after(length))?;
     if done {
         changed(shared);
         if send {

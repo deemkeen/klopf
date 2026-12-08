@@ -27,9 +27,11 @@ The binary is `target/release/klopf`.
     klopf agents <contact>   # the agents a contact shows you, as JSON lines
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
+    klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
+                                                         # --deadline 30m: stop trying after 30 minutes
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
     klopf request <id>                                   # the state of a sent message, fetch or ask
     klopf mcp --agent <name>                             # the MCP server, started by an agent

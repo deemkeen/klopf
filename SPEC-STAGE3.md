@@ -43,6 +43,7 @@ Pass criteria:
 | A notice is a fixed sentence without message text | The text is from another device and would show on the lock screen |
 | One switch for the whole computer covers notices about things that wait for the person | A read that waits for an OK ends with its deadline. The person should learn of it without setting it up per agent |
 | The mailbox, an own relay and the worker move to a later stage | Who runs a mailbox is not decided, and nothing in this stage depends on it |
+| An inbox item shows its `inbox_pos` as `pos`, and `after` of `GET /inbox` counts in it. Decided on 8 December 2026 | A client must be able to name the cursor. With `after` in `seq` a message passed on later would be skipped |
 
 ### Known limits
 
@@ -136,7 +137,7 @@ Every contact gets a second switch: "Show me messages from Ben before my agents 
 - The sender gets `done` as always. It does not learn that the message was held or discarded.
 - Requests for shared folders and asks for a folder are not held. Asks go to the person anyway.
 
-So that a message passed on later is not skipped, the inbox no longer moves over `seq`. `messages` gains `inbox_pos`, a number from one counter, set when a message enters an inbox. The inbox cursor moves over `inbox_pos`. For existing rows it equals `seq`.
+So that a message passed on later is not skipped, the inbox no longer moves over `seq`. `messages` gains `inbox_pos`, a number from one counter, set when a message enters an inbox. The inbox cursor moves over `inbox_pos`. For existing rows it equals `seq`. An inbox item shows it as `pos`, and `after` of `GET /inbox` counts in `pos`.
 
 ## A deadline per message
 
@@ -192,7 +193,7 @@ Rows of `runs` older than 90 days are deleted.
 | `GET /held` | Changed: also lists held incoming messages |
 | `POST /messages/{seq}/pass` | New. Passes a held incoming message on. `/discard` works for it too |
 | `POST /messages` | Changed: the body may hold `deadlineMinutes`, 1 to 1,440 |
-| `GET /inbox` | Changed: an item gains `deadline` |
+| `GET /inbox` | Changed: an item gains `deadline` and `pos`. `after` counts in `pos` |
 | `GET /settings`, `PUT /settings` | Changed: gain `notifyWaiting`. `GET` also reports `notices` as true or false |
 | `GET /status` | Changed: gains `heldIn` and `pausedAgents` |
 
@@ -220,7 +221,7 @@ New local error codes: `bad_command`, `bad_cwd` and `not_verified`, for a contac
 | `klopf held`, `klopf pass <n>`, `klopf discard <n>` | Held items now include incoming messages. `pass` is new |
 | `klopf contact hold-incoming <contact> on` or `off` | The new switch of a contact |
 
-MCP: `klopf_request` gains the optional `deadline_minutes`. An inbox item gains `deadline`. Nothing else changes, and no tool touches `onMessage`, runs, held incoming messages or the contact switches. The skill lists all of these among the person's decisions.
+MCP: `klopf_request` gains the optional `deadline_minutes`. An inbox item gains `deadline` and `pos`. Nothing else changes, and no tool touches `onMessage`, runs, held incoming messages or the contact switches. The skill lists all of these among the person's decisions.
 
 ## Web UI
 

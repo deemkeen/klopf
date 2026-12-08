@@ -14,7 +14,7 @@ use super::text;
 use crate::{
     daemon::{
         Shared,
-        agents::{self, AddError, FetchError},
+        agents::{self, AddError, AgentError, FetchError, OnMessageError, OnMessageUpdate},
         grants::{self, GrantError},
         linking::{self, LinkError, LinkOutcome, LinkResult},
         messages::{self, SendError, contact_handle},
@@ -371,19 +371,46 @@ pub async fn list_agents(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NewAgent {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// "When a message arrives". Left out: `nothing`, as for an agent that registers itself.
+    #[serde(default)]
+    pub on_message: Option<OnMessageUpdate>,
 }
 
 pub async fn add_agent(State(shared): State<Arc<Shared>>, Json(new): Json<NewAgent>) -> Response {
-    match agents::add(&shared, &new.name, &new.description) {
+    match agents::add_with(&shared, &new.name, &new.description, new.on_message.as_ref()) {
         Ok(Ok(agent)) => (StatusCode::CREATED, Json(agent)).into_response(),
-        Ok(Err(e @ AddError::BadName)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
-        Ok(Err(e @ AddError::Taken)) => error(StatusCode::CONFLICT, &e.to_string()),
+        Ok(Err(AgentError::Add(e @ AddError::BadName))) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(AgentError::Add(e @ AddError::Taken))) => error(StatusCode::CONFLICT, &e.to_string()),
+        Ok(Err(AgentError::OnMessage(e))) => on_message_error(e),
         Err(e) => internal(e),
     }
+}
+
+/// `PUT /api/agents/{name}/on-message`: level, command, folder, triggers and minutes.
+pub async fn put_on_message(
+    State(shared): State<Arc<Shared>>,
+    Path(name): Path<String>,
+    Json(update): Json<OnMessageUpdate>,
+) -> Response {
+    match agents::set_on_message(&shared, &name, &update) {
+        Ok(Ok(agent)) => Json(agent).into_response(),
+        Ok(Err(e)) => on_message_error(e),
+        Err(e) => internal(e),
+    }
+}
+
+fn on_message_error(e: OnMessageError) -> Response {
+    let status = match e {
+        OnMessageError::NoSuchAgent | OnMessageError::NoSuchContact => StatusCode::NOT_FOUND,
+        OnMessageError::Ambiguous | OnMessageError::NotLinked | OnMessageError::NotVerified => StatusCode::CONFLICT,
+        OnMessageError::BadCommand | OnMessageError::BadCwd | OnMessageError::BadMinutes => StatusCode::BAD_REQUEST,
+    };
+    error_with_code(status, &e.to_string(), e.code())
 }
 
 pub async fn delete_agent(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
@@ -447,6 +474,9 @@ pub struct NewMessage {
     /// A file in a folder the sending agent shares with the receiver.
     #[serde(default, rename = "ref")]
     pub file_ref: Option<NewRef>,
+    /// The deadline for delivery in minutes, 1 to 1,440. Default 24 hours.
+    #[serde(default)]
+    pub deadline_minutes: Option<i64>,
 }
 
 /// `ref` of `POST /messages`.
@@ -516,8 +546,13 @@ const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<NewMessage>) -> Response {
     let file_ref = new.file_ref.as_ref().map(|r| (r.share.as_str(), r.path.as_str()));
+    let deadline = match new.deadline_minutes.map(messages::deadline_of_minutes) {
+        None => None,
+        Some(Some(d)) => Some(d),
+        Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE),
+    };
     let queued =
-        messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, None);
+        messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, deadline);
     let m = match queued {
         Ok(Ok(m)) => m,
         Ok(Err(
@@ -559,7 +594,7 @@ pub async fn get_message(State(shared): State<Arc<Shared>>, Path(id): Path<Strin
 #[derive(Debug, Deserialize)]
 pub struct InboxQuery {
     pub agent: String,
-    /// The cursor: messages with a higher `seq`. Default: what the agent fetched last.
+    /// The cursor: messages with a higher `pos`. Default: what the agent fetched last.
     pub after: Option<i64>,
     /// Seconds to wait when there is nothing new, at most 60.
     #[serde(default)]
@@ -571,11 +606,16 @@ pub struct InboxQuery {
 #[serde(rename_all = "camelCase")]
 pub struct InboxItem {
     pub seq: i64,
+    /// The message's place in the inbox, for `after`. Can be higher than that of a message
+    /// that arrived later: a held message gets its place when it is passed on.
+    pub pos: i64,
     pub id: String,
     /// `contact/agent` of the sender.
     pub from: String,
     pub reply_to: Option<String>,
     pub received_at: String,
+    /// The sender's deadline for delivery: shows whether the message was urgent or is stale.
+    pub deadline: String,
     /// Always true: the text comes from another person's agent.
     pub untrusted: bool,
     pub text: String,
@@ -603,8 +643,8 @@ pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: 
             break found;
         }
     };
-    if let Some(last) = found.last()
-        && shared.store.advance_inbox_cursor(agent, last.seq)?
+    if let Some(pos) = found.last().and_then(|m| m.inbox_pos)
+        && shared.store.advance_inbox_cursor(agent, pos)?
     {
         shared.bump();
     }
@@ -613,6 +653,8 @@ pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: 
         .into_iter()
         .map(|m| InboxItem {
             seq: m.seq,
+            pos: m.inbox_pos.unwrap_or_default(),
+            deadline: m.deadline.clone(),
             file_ref: m.ref_label.clone().zip(m.ref_path.clone()).map(|(share, path)| InboxRef {
                 from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
                 share,

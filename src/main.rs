@@ -128,6 +128,10 @@ enum Command {
         /// Point to a file in a folder `--from` shares with the receiver: <label>/<path>.
         #[arg(long = "ref", value_name = "LABEL/PATH")]
         file_ref: Option<String>,
+        /// Stop trying to deliver after this time, from 1m to 24h, for example 30m, 2h or 1d.
+        /// Default 24 hours.
+        #[arg(long, value_name = "TIME")]
+        deadline: Option<String>,
     },
     /// List a folder a contact shares, as JSON lines.
     Ls {
@@ -262,6 +266,14 @@ enum AgentCommand {
         name: String,
         #[arg(long, default_value = "")]
         description: String,
+        #[command(flatten)]
+        on: OnMessageArgs,
+    },
+    /// Change what happens when a message for an agent arrives.
+    Set {
+        name: String,
+        #[command(flatten)]
+        on: OnMessageArgs,
     },
     /// Make an agent visible to a contact, or to all contacts.
     Show {
@@ -281,6 +293,61 @@ enum AgentCommand {
         #[arg(long)]
         from_all: bool,
     },
+}
+
+/// "When a message arrives", for `klopf agent add` and `klopf agent set`.
+#[derive(clap::Args)]
+struct OnMessageArgs {
+    /// Messages wait in the agent's inbox. The default.
+    #[arg(long, conflicts_with_all = ["notify", "on_message"])]
+    nothing: bool,
+    /// You get a notice when a message for the agent arrives.
+    #[arg(long, conflicts_with = "on_message")]
+    notify: bool,
+    /// Run a command when a message arrives. Give the command and its arguments after `--`.
+    /// No shell reads it.
+    #[arg(long = "on-message", requires = "command")]
+    on_message: bool,
+    /// The working directory of the command, as a full path. Default: your home directory.
+    #[arg(long, requires = "on_message")]
+    cwd: Option<String>,
+    /// Who may start the command: `own` for your other agents, or a contact verified with a
+    /// PIN. Any number of times. Default: own.
+    #[arg(long = "from", value_name = "own|CONTACT", requires = "on_message")]
+    from: Vec<String>,
+    /// End a run after this many minutes, 1 to 120. Default 15.
+    #[arg(long, requires = "on_message")]
+    minutes: Option<i64>,
+    /// The command and its arguments.
+    #[arg(last = true, value_name = "COMMAND", requires = "on_message")]
+    command: Vec<String>,
+}
+
+impl OnMessageArgs {
+    /// The update these flags ask for, or `None` without a level flag.
+    fn update(self) -> Option<klopf::daemon::agents::OnMessageUpdate> {
+        use klopf::{
+            daemon::agents::{OnMessageUpdate, TriggersUpdate},
+            store::Level,
+        };
+        if self.on_message {
+            let triggers = (!self.from.is_empty()).then(|| TriggersUpdate {
+                own: self.from.iter().any(|f| f == "own"),
+                contacts: self.from.into_iter().filter(|f| f != "own").collect(),
+            });
+            return Some(OnMessageUpdate {
+                level: Level::Command,
+                command: Some(self.command),
+                cwd: self.cwd,
+                triggers,
+                run_minutes: self.minutes,
+            });
+        }
+        if self.notify {
+            return Some(OnMessageUpdate::level(Level::Notify));
+        }
+        self.nothing.then(|| OnMessageUpdate::level(Level::Nothing))
+    }
 }
 
 fn main() {
@@ -387,13 +454,18 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Agent { command } => agent(&client()?, command).await,
-        Command::Send { from, to, text, reply_to, file_ref } => {
+        Command::Send { from, to, text, reply_to, file_ref, deadline } => {
             let file_ref = match file_ref.as_deref().map(|r| r.split_once('/')) {
                 None => None,
                 Some(Some((label, path))) => Some((label, path)),
                 Some(None) => return Err(ClientError::Api(text::REF_FORM.into()).into()),
             };
-            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref).await
+            let deadline = match deadline.as_deref().map(klopf::client::parse_deadline) {
+                None => None,
+                Some(Ok(minutes)) => Some(minutes),
+                Some(Err(e)) => return Err(ClientError::Api(e.into()).into()),
+            };
+            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref, deadline).await
         }
         Command::Ls { agent, target } => {
             let (from, share, path) = split_target(&target, false)?;
@@ -712,8 +784,9 @@ async fn send(
     text: &str,
     reply_to: Option<&str>,
     file_ref: Option<(&str, &str)>,
+    deadline_minutes: Option<i64>,
 ) -> Result<()> {
-    let m = client.send_message_with_ref(from, to, text, reply_to, file_ref).await?;
+    let m = client.send_message_with_ref(from, to, text, reply_to, file_ref, deadline_minutes).await?;
     match m.state.as_str() {
         "done" => println!("{} {}.", text::DELIVERED, text::to_whom(&m.to)),
         "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
@@ -727,13 +800,27 @@ async fn send(
 }
 
 async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
-    let name = match &command {
-        AgentCommand::Add { name, description } => {
-            let a = client.add_agent(name, description).await?;
+    let name = match command {
+        AgentCommand::Add { name, description, on } => {
+            let a = match on.update() {
+                Some(update) => client.add_agent_with(&name, &description, &update).await?,
+                None => client.add_agent(&name, &description).await?,
+            };
             println!("{}", text::agent_added(&a.name));
+            if a.on_message.level != klopf::store::Level::Nothing {
+                println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+            }
             return Ok(());
         }
-        AgentCommand::Show { name, .. } | AgentCommand::Hide { name, .. } => name.clone(),
+        AgentCommand::Set { name, on } => {
+            let Some(update) = on.update() else {
+                return Err(ClientError::Api(text::SET_NEEDS_LEVEL.into()).into());
+            };
+            let a = client.set_on_message(&name, &update).await?;
+            println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+            return Ok(());
+        }
+        AgentCommand::Show { ref name, .. } | AgentCommand::Hide { ref name, .. } => name.clone(),
     };
     let agent = client
         .agents()
@@ -751,7 +838,7 @@ async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
         }
     };
     let list: Vec<String> = match command {
-        AgentCommand::Add { .. } => unreachable!(),
+        AgentCommand::Add { .. } | AgentCommand::Set { .. } => unreachable!(),
         AgentCommand::Show { to_all: true, .. } => vec![ALL.into()],
         AgentCommand::Show { to, .. } => {
             let id = resolve(to.as_deref().unwrap_or_default())?;

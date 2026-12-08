@@ -1839,3 +1839,192 @@ I ran the automated part. I did not run the by-hand steps; the tests drive the r
   one agent and printed as JSON, as `klopf ls` and `klopf inbox` print theirs.
 - **The table lives in the test as well.** The test compares it with the MCP server's tool
   list, so it cannot drift from the code; it cannot read the spec's table itself.
+
+## M14 Groundwork (Stage 3)
+
+SPEC-STAGE3, M14: the migration step, `inbox_pos` as the inbox cursor, the shape of
+"When a message arrives" in API and CLI without any effect yet, and a deadline per message.
+
+New:
+
+- **Schema version 9:** the new columns of `agents`, the table `runs`,
+  `messages.inbox_pos`, `contacts.hold_incoming`, the event kinds `command_changed` and
+  `command_paused`, and the setting `notify_waiting`, on by default. Existing incoming
+  messages keep their place: `inbox_pos` equals `seq`, so the stored cursors stay right.
+- **Inbox cursor over `inbox_pos`:** an inbox item gains `pos` and `deadline`, and `after`
+  of `GET /inbox` counts in `pos`. This is your decision of 8 December 2026, now also in
+  SPEC-STAGE3.
+- **`onMessage`:** `GET /api/agents` shows it for every agent, `POST /api/agents` takes
+  it, and `PUT /api/agents/{name}/on-message` changes it. The errors are `bad_command`,
+  `bad_cwd` and `not_verified`. The CLI has `klopf agent add <name> --notify` or
+  `--on-message ... -- <command>`, and `klopf agent set <name> --nothing`, `--notify` or
+  `--on-message`. Nothing reacts to the level yet: notices come with M15, commands with
+  M16.
+- **Deadline:** `klopf send --deadline 30m` (`m`, `h`, `d`; 1 minute to 24 hours),
+  `deadlineMinutes` in `POST /api/messages`, and `deadline_minutes` in `klopf_request`. A
+  held message starts its deadline at Send, with the length the sender chose.
+- **Skill, API reference, README:** `--deadline`, `pos` and `deadline` in inbox items, and
+  `PUT /agents/{name}/on-message` marked as the user's decision.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 365 tests pass, the 351 of Stage 2
+included. New:
+
+- `src/store/mod.rs`: `migrates_a_stage_2_store_to_stage_3`. A version 8 store with
+  messages, a cursor and an event gets `inbox_pos = seq` and keeps its cursor and its
+  event. New positions start above every `seq`, and `notify_waiting` is on.
+- `src/store/messages.rs`: `a_message_that_enters_the_inbox_later_is_not_skipped`. A
+  message whose `seq` is below the cursor but enters the inbox later is returned, once,
+  and positions never repeat.
+- `src/store/agents.rs`: `on_message_round_trip`.
+- `src/daemon/agents.rs`: the limits of a command (32 arguments, 4,096 bytes, a program,
+  no NUL byte) and of a folder (absolute, exists, a directory).
+- `src/client.rs`: `--deadline` from `1m` to `24h` or `1d`. `0m`, `1441m`, `25h`, a number
+  without a unit, a sign and other characters are refused.
+- `tests/on_message.rs`:
+  - a new agent and one that registers itself have `nothing`;
+  - each wrong command, folder, minutes and trigger is refused and nothing is stored;
+  - an unverified contact and one that only knocked are refused, and a verified one is
+    accepted;
+  - another level keeps the command;
+  - the new path rejects a call without the token;
+  - `klopf agent add` and `set`, with arguments passed as given and no shell;
+  - `deadlineMinutes` 0, 1,441 and -5 are refused, and 30 is accepted;
+  - the receiver sees `deadline` and `pos`, and `after` counts in `pos`;
+  - `klopf send --deadline`;
+  - a held message's deadline starts at Send;
+  - a one-minute deadline to an offline contact;
+  - no MCP tool names or takes anything of the person's settings.
+- `tests/two_paths.rs`: `--deadline` is in the row of `klopf_request`.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with the agents `books` (visible to Anna) and `tax`, and the
+functions `B` and `A` as in "After M12". Allow 10 minutes.
+
+1. **Keep a copy of Stage 2.** The new build updates the store, and a Stage 2 build would
+   not see messages stored after that. Stop both daemons with Ctrl-C, then:
+
+       cp -R /tmp/klopf-ben /tmp/klopf-ben-stage2
+       cp -R /tmp/klopf-anna /tmp/klopf-anna-stage2
+       git switch stage-3
+       cargo build --release --bins
+
+   Start both daemons again, each in its own terminal, as in "After M12".
+
+2. **The update kept everything.**
+
+       A inbox --agent tax
+       B status
+
+   Pass: Anna's inbox prints nothing (what was read stays read). `B status` works. In the
+   web UI, Activity shows the old conversations.
+
+3. **A deadline the receiver sees.**
+
+       B send --from books --deadline 30m anna/tax "Please look at this within half an hour."
+       A inbox --agent tax
+
+   Pass: Ben sees "Delivered to anna/tax." Anna's line has `"deadline"` about 30 minutes
+   from now (in UTC) and a `"pos"`.
+
+4. **Deadlines that are refused.**
+
+       B send --from books --deadline 0m anna/tax "x"
+       B send --from books --deadline 25h anna/tax "x"
+       B send --from books --deadline 30 anna/tax "x"
+
+   Pass: each prints "Choose a deadline of 1 minute to 24 hours, for example 30m, 2h or
+   1d." and exits with code 1. Nothing appears in Activity.
+
+5. **The milestone check: one minute to an offline contact.** Stop Anna's daemon with
+   Ctrl-C. Then:
+
+       B send --from books --deadline 1m anna/tax "Only for one minute."
+
+   Ben sees "Waiting. Anna's computer is offline. Klopf keeps trying for 24 hours." and an
+   ID. The sentence is the spec's and is wrong here; see the open points below. Note the
+   ID, wait 70 seconds, then:
+
+       B request <ID>
+
+   Pass: `"state":"expired"`. Start Anna's daemon again and run `A inbox --agent tax`: it
+   prints nothing, so the message never arrived.
+
+6. **"When a message arrives" has a shape but no effect yet.**
+
+       A agent set tax --notify
+       A agent set tax --on-message -- touch /tmp/klopf-m14-ran
+       curl -s -H "Authorization: Bearer $(cat /tmp/klopf-anna/api-token)" http://127.0.0.1:7558/api/agents
+
+   Pass: the first command prints "You get a notice when tax has a new message.", the
+   second "tax runs a command when a message arrives.". In the JSON, `tax` has
+   `"onMessage":{"level":"command","command":["touch","/tmp/klopf-m14-ran"],...}` with
+   your home directory as `cwd`, `"triggers":{"own":true,"contacts":[]}` and
+   `"runMinutes":15`.
+
+7. **Only a verified contact can start it.**
+
+       A agent set tax --on-message --from Ben -- touch /tmp/klopf-m14-ran
+
+   Pass, if Ben is not verified on Anna's side: "Only a contact you verified with a PIN
+   can start the command." and exit code 1. If he is verified (from the M12 check), the
+   command is accepted and `GET /api/agents` lists Ben's device ID under `contacts`.
+
+8. **Nothing runs yet.**
+
+       B send --from books anna/tax "Does anything start?"
+       ls /tmp/klopf-m14-ran
+
+   Pass: delivered. `ls` reports that there is no such file, and no notice appears.
+
+9. Set it back: `A agent set tax --nothing`, which prints "Messages for tax wait in its
+   inbox."
+
+I ran the automated part. I did not run the by-hand steps; the tests drive the real
+`klopf` binary and the API against two daemons for the same calls.
+
+### Choices where the spec is silent
+
+- **What `PUT /on-message` replaces.** With `command`, the whole command block is
+  replaced, and a folder, triggers or minutes left out take their defaults. Without
+  `command`, each of the other three that is given changes alone. A change of level keeps
+  the command, so the person can switch back. The level `command` without any stored
+  command is `bad_command`.
+- **The default folder** is resolved to the home directory when the command is stored,
+  so `GET` shows the real path.
+- **Contacts in `triggers`** are named like everywhere else: device ID, nickname, name or
+  ID prefix. They are stored as device IDs, and a contact named twice is stored once.
+  - An unknown contact gets 404, and an ambiguous one 409, both without a code.
+  - A device that is not an accepted contact gets 409 with "Only a linked contact can
+    start the command.".
+  - An unverified contact gets 409 `not_verified`.
+- **Status codes:** `bad_command` and `bad_cwd` are 400, `not_verified` is 409, and
+  minutes outside 1 to 120 are 400 without a code.
+- **A command with a NUL byte** in an argument is `bad_command`. No program can receive it.
+- **Sentences the spec does not give**, for the CLI:
+  - "Messages for tax wait in its inbox."
+  - "You get a notice when tax has a new message."
+  - "Give --nothing, --notify, or --on-message -- <command>."
+  - "Choose a deadline of 1 minute to 24 hours, for example 30m, 2h or 1d."
+
+  "tax runs a command when a message arrives." is the spec's Home line.
+- **The length of a held message's deadline** is kept as its deadline minus its creation
+  time. No new column was needed.
+- **`events`** is copied into a new table in the migration, because SQLite cannot widen
+  a CHECK constraint.
+- **The local agents block is not built.** Nothing in Stage 1 or 2 delivers messages
+  between agents of one daemon. `triggers.own` is stored as the spec says, but it has no
+  effect. M16 leaves "My other agents" out of the Agents page.
+
+### Open points for you
+
+- **Two spec sentences are wrong for a short deadline.** The CLI says "Klopf keeps trying
+  for 24 hours." for a queued message, and Activity says "Gave up after 24 hours" for an
+  expired one. I left both as they are. My proposal: "Klopf keeps trying until 14:30."
+  with the deadline's local time, and "Gave up at its deadline".
+- **Going back to a Stage 2 build** after this update is not supported. Messages it
+  stores would have no `inbox_pos` and would not reach an inbox. Hence the copy in step 1.

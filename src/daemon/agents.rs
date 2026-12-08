@@ -9,11 +9,15 @@ use iroh::EndpointId;
 
 use super::{Shared, peer::PeerError};
 use crate::{
+    http::text,
     proto::{
         frame::MAX_FRAME,
         msg::{AgentInfo, Agents, AgentsList, ErrorCode, ErrorMsg, Msg, encode},
     },
-    store::{Agent, ContactState, clean_description, valid_agent_name},
+    store::{
+        Agent, CommandBlock, ContactState, DEFAULT_RUN_MINUTES, Level, Lookup, OnMessage, Triggers, clean_description,
+        valid_agent_name,
+    },
 };
 
 /// How long fetching a contact's list may take, connection included.
@@ -120,6 +124,27 @@ pub fn add(shared: &Shared, name: &str, description: &str) -> anyhow::Result<Res
     Ok(Ok(shared.store.agent(name)?.expect("just added")))
 }
 
+/// Adds a hidden agent with a setting for "When a message arrives". The setting is checked
+/// first: nothing is added if it is wrong.
+pub fn add_with(
+    shared: &Shared,
+    name: &str,
+    description: &str,
+    on_message: Option<&OnMessageUpdate>,
+) -> anyhow::Result<Result<Agent, AgentError>> {
+    let Some(update) = on_message else { return Ok(add(shared, name, description)?.map_err(AgentError::Add)) };
+    let block = match checked(shared, &OnMessage::default(), update)? {
+        Ok(b) => b,
+        Err(e) => return Ok(Err(AgentError::OnMessage(e))),
+    };
+    let agent = match add(shared, name, description)? {
+        Ok(a) => a,
+        Err(e) => return Ok(Err(AgentError::Add(e))),
+    };
+    shared.store.set_on_message(&agent.name, update.level, block.as_ref())?;
+    Ok(Ok(shared.store.agent(&agent.name)?.expect("just added")))
+}
+
 /// Adds the agent if it does not exist yet. For `klopf mcp --agent <name>`.
 pub fn ensure(shared: &Shared, name: &str) -> anyhow::Result<Result<Agent, AddError>> {
     match shared.store.agent(name)? {
@@ -153,4 +178,244 @@ pub fn set_visible(shared: &Shared, name: &str, contact: &str, visible: bool) ->
     shared.store.set_visible(name, contact, visible)?;
     shared.bump();
     Ok(())
+}
+
+// ---------- "When a message arrives" (SPEC-STAGE3) ----------
+
+/// The most arguments of a command, the program included.
+pub const MAX_ARGS: usize = 32;
+/// The longest argument, in bytes.
+pub const MAX_ARG_BYTES: usize = 4096;
+/// The time limit of a run, in minutes.
+pub const RUN_MINUTES: std::ops::RangeInclusive<i64> = 1..=120;
+
+/// `PUT /api/agents/{name}/on-message`, and `onMessage` in `POST /api/agents`.
+///
+/// `command` replaces the whole command block: a folder, triggers or minutes left out take
+/// their defaults. Without `command`, each of the other three that is given changes alone.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnMessageUpdate {
+    pub level: Level,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triggers: Option<TriggersUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_minutes: Option<i64>,
+}
+
+impl OnMessageUpdate {
+    pub fn level(level: Level) -> Self {
+        OnMessageUpdate { level, command: None, cwd: None, triggers: None, run_minutes: None }
+    }
+}
+
+/// Who may start the command. Contacts by device ID, nickname, name or ID prefix.
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct TriggersUpdate {
+    #[serde(default = "own_by_default")]
+    pub own: bool,
+    #[serde(default)]
+    pub contacts: Vec<String>,
+}
+
+fn own_by_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OnMessageError {
+    #[error("{}", text::NO_SUCH_AGENT)]
+    NoSuchAgent,
+    #[error("{}", text::BAD_COMMAND)]
+    BadCommand,
+    #[error("{}", text::BAD_CWD)]
+    BadCwd,
+    #[error("{}", text::BAD_RUN_MINUTES)]
+    BadMinutes,
+    #[error("{}", text::NO_SUCH_CONTACT)]
+    NoSuchContact,
+    #[error("{}", text::AMBIGUOUS_CONTACT)]
+    Ambiguous,
+    #[error("{}", text::TRIGGER_NOT_LINKED)]
+    NotLinked,
+    #[error("{}", text::TRIGGER_NOT_VERIFIED)]
+    NotVerified,
+}
+
+impl OnMessageError {
+    /// The local error code of SPEC-STAGE3, where one applies.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            OnMessageError::BadCommand => Some("bad_command"),
+            OnMessageError::BadCwd => Some("bad_cwd"),
+            OnMessageError::NotVerified => Some("not_verified"),
+            _ => None,
+        }
+    }
+}
+
+/// Why `POST /api/agents` with `onMessage` failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentError {
+    #[error("{0}")]
+    Add(AddError),
+    #[error("{0}")]
+    OnMessage(OnMessageError),
+}
+
+/// A command: 1 to 32 arguments of at most 4,096 bytes, the first one a program name. No
+/// argument may hold a NUL byte, which no program can receive.
+pub fn command_ok(args: &[String]) -> bool {
+    (1..=MAX_ARGS).contains(&args.len())
+        && !args[0].trim().is_empty()
+        && args.iter().all(|a| a.len() <= MAX_ARG_BYTES && !a.contains('\0'))
+}
+
+/// A folder: the absolute path of a directory that exists.
+pub fn cwd_ok(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    !path.contains('\0') && p.is_absolute() && p.is_dir()
+}
+
+/// The default folder of a command: the home directory.
+fn home() -> Option<String> {
+    let home = directories::BaseDirs::new()?.home_dir().to_str()?.to_owned();
+    cwd_ok(&home).then_some(home)
+}
+
+/// Resolves the contacts that may start a command. Only an accepted contact verified with a
+/// PIN can be chosen.
+fn checked_triggers(shared: &Shared, update: &TriggersUpdate) -> anyhow::Result<Result<Triggers, OnMessageError>> {
+    let mut contacts: Vec<String> = Vec::new();
+    for reference in &update.contacts {
+        let contact = match shared.store.find_contact(reference)? {
+            Lookup::Found(c) => *c,
+            Lookup::NotFound => return Ok(Err(OnMessageError::NoSuchContact)),
+            Lookup::Ambiguous => return Ok(Err(OnMessageError::Ambiguous)),
+        };
+        if contact.state != ContactState::Accepted {
+            return Ok(Err(OnMessageError::NotLinked));
+        }
+        if !contact.verified {
+            return Ok(Err(OnMessageError::NotVerified));
+        }
+        if !contacts.contains(&contact.device_id) {
+            contacts.push(contact.device_id);
+        }
+    }
+    Ok(Ok(Triggers { own: update.own, contacts }))
+}
+
+/// Checks an update against the current setting. Returns the command block to store, or
+/// `None` if the update changes only the level.
+fn checked(
+    shared: &Shared,
+    current: &OnMessage,
+    update: &OnMessageUpdate,
+) -> anyhow::Result<Result<Option<CommandBlock>, OnMessageError>> {
+    let touches_block =
+        update.command.is_some() || update.cwd.is_some() || update.triggers.is_some() || update.run_minutes.is_some();
+    let mut block = if let Some(command) = &update.command {
+        if !command_ok(command) {
+            return Ok(Err(OnMessageError::BadCommand));
+        }
+        CommandBlock {
+            command: command.clone(),
+            cwd: String::new(),
+            triggers: Triggers::default(),
+            run_minutes: DEFAULT_RUN_MINUTES,
+        }
+    } else {
+        CommandBlock {
+            command: current.command.clone(),
+            cwd: current.cwd.clone().unwrap_or_default(),
+            triggers: current.triggers.clone(),
+            run_minutes: current.run_minutes,
+        }
+    };
+    if let Some(cwd) = &update.cwd {
+        if !cwd_ok(cwd) {
+            return Ok(Err(OnMessageError::BadCwd));
+        }
+        block.cwd = cwd.clone();
+    }
+    if block.cwd.is_empty() && (touches_block || update.level == Level::Command) {
+        match home() {
+            Some(h) => block.cwd = h,
+            None => return Ok(Err(OnMessageError::BadCwd)),
+        }
+    }
+    if let Some(t) = &update.triggers {
+        match checked_triggers(shared, t)? {
+            Ok(t) => block.triggers = t,
+            Err(e) => return Ok(Err(e)),
+        }
+    }
+    if let Some(m) = update.run_minutes {
+        if !RUN_MINUTES.contains(&m) {
+            return Ok(Err(OnMessageError::BadMinutes));
+        }
+        block.run_minutes = m as u32;
+    }
+    if update.level == Level::Command && block.command.is_empty() {
+        return Ok(Err(OnMessageError::BadCommand));
+    }
+    Ok(Ok(touches_block.then_some(block)))
+}
+
+/// Changes "When a message arrives" for an own agent. Never offered over MCP.
+pub fn set_on_message(
+    shared: &Shared,
+    name: &str,
+    update: &OnMessageUpdate,
+) -> anyhow::Result<Result<Agent, OnMessageError>> {
+    let Some(agent) = shared.store.agent(name)? else { return Ok(Err(OnMessageError::NoSuchAgent)) };
+    let block = match checked(shared, &agent.on_message, update)? {
+        Ok(b) => b,
+        Err(e) => return Ok(Err(e)),
+    };
+    shared.store.set_on_message(name, update.level, block.as_ref())?;
+    tracing::info!(agent = name, level = update.level.as_str(), "when a message arrives: changed");
+    shared.bump();
+    Ok(Ok(shared.store.agent(name)?.expect("exists")))
+}
+
+#[cfg(test)]
+mod on_message_tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn commands() {
+        assert!(command_ok(&args(&["claude", "-p", "New Klopf messages."])));
+        assert!(command_ok(&args(&["x"; MAX_ARGS])));
+        assert!(command_ok(&["a".repeat(MAX_ARG_BYTES)]));
+        assert!(!command_ok(&[]), "a program is required");
+        assert!(!command_ok(&args(&["x"; MAX_ARGS + 1])), "33 arguments");
+        assert!(!command_ok(&["a".repeat(MAX_ARG_BYTES + 1)]), "4,097 bytes");
+        assert!(!command_ok(&args(&["claude", &"b".repeat(MAX_ARG_BYTES + 1)])));
+        assert!(!command_ok(&args(&["", "-p"])), "an empty program");
+        assert!(!command_ok(&args(&["  ", "-p"])));
+        assert!(!command_ok(&args(&["claude", "a\0b"])), "a NUL byte");
+    }
+
+    #[test]
+    fn folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"").unwrap();
+        assert!(cwd_ok(dir.path().to_str().unwrap()));
+        assert!(!cwd_ok("relative/path"));
+        assert!(!cwd_ok(""));
+        assert!(!cwd_ok(file.to_str().unwrap()), "a file is not a folder");
+        assert!(!cwd_ok(dir.path().join("missing").to_str().unwrap()));
+        assert!(!cwd_ok(&format!("{}\0x", dir.path().display())));
+    }
 }

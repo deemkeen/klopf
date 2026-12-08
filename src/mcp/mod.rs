@@ -93,6 +93,10 @@ pub struct RequestArgs {
     /// To point to a file: its path inside that folder, for example "report-2026.pdf".
     #[serde(default)]
     pub ref_path: Option<String>,
+    /// Minutes until Klopf stops trying to deliver, 1 to 1,440. Default 24 hours. For a message
+    /// that is useless later.
+    #[serde(default)]
+    pub deadline_minutes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -290,7 +294,8 @@ impl KlopfMcp {
     }
 
     #[tool(description = "Send a message from you to another person's agent. Returns the message `id` and its \
-        `state`: done (delivered), queued (their computer is offline; Klopf keeps trying for 24 hours), \
+        `state`: done (delivered), queued (their computer is offline; Klopf keeps trying until the deadline, \
+        24 hours unless you pass deadline_minutes), \
         held, or rejected (with the reason). held means your user has to confirm it in Klopf. To answer a message from klopf_inbox, pass its id as reply_to. To hand over \
         a file, put it into a folder listed under `given` in klopf_shares for this receiver, then pass that \
         folder's `share` as ref_share and the file's path in it as ref_path.")]
@@ -304,7 +309,16 @@ impl KlopfMcp {
             (None, None) => None,
             _ => return Ok(refused("Give both ref_share and ref_path, or neither.")),
         };
-        match client.send_message_with_ref(&self.agent, &args.to, &args.text, args.reply_to.as_deref(), file_ref).await
+        match client
+            .send_message_with_ref(
+                &self.agent,
+                &args.to,
+                &args.text,
+                args.reply_to.as_deref(),
+                file_ref,
+                args.deadline_minutes,
+            )
+            .await
         {
             Ok(m) => {
                 let mut value = serde_json::to_value(&m).unwrap_or_default();

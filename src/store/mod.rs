@@ -16,7 +16,10 @@ use std::{path::Path, sync::Mutex};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub use agents::{ALL, Agent, MAX_DESCRIPTION, clean_description, valid_agent_name};
+pub use agents::{
+    ALL, Agent, CommandBlock, DEFAULT_RUN_MINUTES, Level, MAX_DESCRIPTION, OnMessage, RunSummary, Triggers,
+    clean_description, valid_agent_name,
+};
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
 pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
@@ -293,7 +296,73 @@ ALTER TABLE grants ADD COLUMN reminder_dismissed TEXT;
 ALTER TABLE asks ADD COLUMN error TEXT;
 "#;
 
-const MIGRATIONS: &[&str] = &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8];
+/// Version 9: Stage 3 (SPEC-STAGE3, "Data model").
+///
+/// - `agents`: what happens when a message arrives, and the agent's command.
+/// - `runs`: one row per start of a command.
+/// - `messages.inbox_pos`: the inbox cursor moves over it instead of `seq`, so a message that
+///   enters an inbox later, such as a held one that is passed on, is not skipped. Existing
+///   incoming rows keep `seq`. The counter `inbox_pos` in `settings` starts above every `seq`.
+/// - `contacts.hold_incoming`: the switch "Show me messages from Ben before my agents get them".
+/// - `events`: SQLite cannot widen a CHECK, so the table is copied with the new kinds.
+/// - `settings.notify_waiting`: on by default.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE agents ADD COLUMN on_message TEXT NOT NULL DEFAULT 'nothing'
+    CHECK (on_message IN ('nothing', 'notify', 'command'));
+ALTER TABLE agents ADD COLUMN command TEXT;
+ALTER TABLE agents ADD COLUMN cwd TEXT;
+ALTER TABLE agents ADD COLUMN triggers TEXT;
+ALTER TABLE agents ADD COLUMN run_minutes INTEGER NOT NULL DEFAULT 15;
+ALTER TABLE agents ADD COLUMN paused_at TEXT;
+ALTER TABLE agents ADD COLUMN command_changed_at TEXT;
+
+CREATE TABLE IF NOT EXISTS runs (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent      TEXT NOT NULL,
+    reason     TEXT NOT NULL CHECK (reason IN ('message', 'again', 'startup')),
+    started_by TEXT NOT NULL,
+    new_count  INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    exit_code  INTEGER,
+    result     TEXT CHECK (result IN ('ok', 'failed', 'timeout', 'not_started'))
+);
+CREATE INDEX IF NOT EXISTS runs_agent ON runs (agent, started_at);
+
+ALTER TABLE messages ADD COLUMN inbox_pos INTEGER;
+UPDATE messages SET inbox_pos = seq WHERE direction = 'in';
+CREATE UNIQUE INDEX IF NOT EXISTS messages_inbox_pos ON messages (inbox_pos);
+CREATE INDEX IF NOT EXISTS messages_inbox_by_pos ON messages (direction, to_agent, inbox_pos);
+INSERT INTO settings (key, value) SELECT 'inbox_pos', COALESCE(MAX(seq), 0) FROM messages
+    WHERE true ON CONFLICT (key) DO NOTHING;
+
+ALTER TABLE contacts ADD COLUMN hold_incoming INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE events_new (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL,
+    direction  TEXT NOT NULL,
+    contact    TEXT NOT NULL,
+    own_agent  TEXT NOT NULL,
+    peer_agent TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('list', 'refused', 'command_changed', 'command_paused')),
+    grant_id   TEXT,
+    path       TEXT,
+    code       TEXT,
+    count      INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO events_new (seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count)
+    SELECT seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+CREATE INDEX IF NOT EXISTS events_contact ON events (contact, at);
+CREATE INDEX IF NOT EXISTS events_age ON events (at);
+
+INSERT INTO settings (key, value) VALUES ('notify_waiting', '1') ON CONFLICT (key) DO NOTHING;
+"#;
+
+const MIGRATIONS: &[&str] =
+    &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9];
 
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
@@ -318,6 +387,10 @@ pub mod keys {
     pub const INBOX_QUOTA_MB: &str = "inbox_quota_mb";
     /// Stage 2: share folders only with contacts verified with a PIN.
     pub const VERIFIED_ONLY: &str = "verified_only";
+    /// Stage 3: "Tell me when something waits for me". On unless set to 0.
+    pub const NOTIFY_WAITING: &str = "notify_waiting";
+    /// Stage 3: the counter that `messages.inbox_pos` takes its numbers from.
+    pub const INBOX_POS: &str = "inbox_pos";
 }
 
 pub struct Store {
@@ -501,6 +574,82 @@ mod tests {
         approval("anna", "r1").unwrap();
         approval("ben", "r1").unwrap();
         assert!(approval("anna", "r1").is_err(), "contact and request_id together are unique");
+    }
+
+    /// A store of Stage 2 (version 8) gains the Stage 3 columns and tables. Incoming messages
+    /// keep their place in the inbox: `inbox_pos` equals `seq`, so the stored cursors stay
+    /// right, and new positions start above every `seq`. Events survive the copy.
+    #[test]
+    fn migrates_a_stage_2_store_to_stage_3() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS[..8].iter().enumerate() {
+                conn.execute_batch(sql).unwrap();
+                conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+            }
+            conn.execute("INSERT INTO agents (name, created_at) VALUES ('books', 'c')", []).unwrap();
+            for (id, direction) in [("m1", "in"), ("m2", "out"), ("m3", "in")] {
+                conn.execute(
+                    "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, state, deadline, created_at)
+                     VALUES (?1, ?2, 'x', 'tax', 'books', 'hi', 'received', 'd', 'c')",
+                    params![id, direction],
+                )
+                .unwrap();
+            }
+            conn.execute("INSERT INTO settings (key, value) VALUES ('inbox_cursor:books', '1')", []).unwrap();
+            conn.execute(
+                "INSERT INTO events (at, direction, contact, own_agent, peer_agent, kind, path)
+                 VALUES ('a', 'in', 'x', 'books', 'tax', 'list', '2026')",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        {
+            let conn = store.conn();
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            assert_eq!(version as usize, MIGRATIONS.len());
+            let positions: Vec<(String, Option<i64>, i64)> = conn
+                .prepare("SELECT id, inbox_pos, seq FROM messages ORDER BY seq")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert_eq!(positions, [("m1".into(), Some(1), 1), ("m2".into(), None, 2), ("m3".into(), Some(3), 3)]);
+            let (level, minutes, command): (String, i64, Option<String>) = conn
+                .query_row("SELECT on_message, run_minutes, command FROM agents WHERE name = 'books'", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .unwrap();
+            assert_eq!((level.as_str(), minutes, command), ("nothing", 15, None));
+            let hold: i64 =
+                conn.query_row("SELECT COUNT(*) FROM contacts WHERE hold_incoming <> 0", [], |r| r.get(0)).unwrap();
+            assert_eq!(hold, 0);
+            let runs: i64 = conn.query_row("SELECT COUNT(*) FROM runs", [], |r| r.get(0)).unwrap();
+            assert_eq!(runs, 0);
+            let path: String = conn.query_row("SELECT path FROM events WHERE kind = 'list'", [], |r| r.get(0)).unwrap();
+            assert_eq!(path, "2026");
+            conn.execute(
+                "INSERT INTO events (at, direction, contact, own_agent, peer_agent, kind)
+                 VALUES ('b', '', '', 'books', '', 'command_changed')",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(store.flag(keys::NOTIFY_WAITING).unwrap(), "on by default");
+        assert_eq!(store.setting(keys::INBOX_POS).unwrap().as_deref(), Some("3"));
+        // The cursor of books stood at 1: m3 is still new, m1 is not.
+        let new: Vec<String> =
+            store.inbox("books", store.inbox_cursor("books").unwrap(), 10).unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(new, ["m3"]);
+        // A message stored now gets a position above every seq.
+        store.store_incoming("x", "m4", "tax", "books", "hi", None, "2099-01-01T00:00:00Z").unwrap();
+        let m4 = store.inbox("books", 3, 10).unwrap();
+        assert_eq!(m4.len(), 1);
+        assert_eq!(m4[0].inbox_pos, Some(4));
     }
 
     #[test]

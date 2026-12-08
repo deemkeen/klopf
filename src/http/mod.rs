@@ -116,6 +116,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/agents", get(api::list_agents).post(api::add_agent))
         .route("/agents/{name}", axum::routing::delete(api::delete_agent))
         .route("/agents/{name}/visibility", axum::routing::put(api::put_visibility))
+        .route("/agents/{name}/on-message", axum::routing::put(api::put_on_message))
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
         .route("/inbox", get(api::inbox))

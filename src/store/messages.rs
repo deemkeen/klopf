@@ -1,8 +1,12 @@
 //! Messages: the outbox, the inbox, and what each contact has already sent us.
 //!
-//! One table holds both directions. `seq` is the local key and the inbox cursor. An incoming
-//! message is stored once per pair of contact and request `id`, together with the outcome in
-//! `seen_requests`, in one transaction.
+//! One table holds both directions. `seq` is the local key. An incoming message is stored once
+//! per pair of contact and request `id`, together with the outcome in `seen_requests`, in one
+//! transaction.
+//!
+//! The inbox cursor moves over `inbox_pos`, not `seq` (Stage 3). A message gets its position
+//! from one counter when it enters an inbox, so one that enters later than it arrived, such as
+//! a held message that is passed on, comes after everything an agent has already read.
 
 use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
@@ -67,9 +71,13 @@ pub struct Message {
     /// The label of the shared folder a message points to, and the path in it.
     pub ref_label: Option<String>,
     pub ref_path: Option<String>,
+    /// For an incoming message in an inbox: its place there. The inbox cursor moves over it.
+    pub inbox_pos: Option<i64>,
 }
 
-const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path";
+const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos";
+/// The number of columns in [`COLUMNS`]: the index of a column added after them.
+const N_COLUMNS: usize = 18;
 
 fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -91,7 +99,23 @@ fn from_row(r: &Row) -> rusqlite::Result<Message> {
         error: r.get(14)?,
         ref_label: r.get(15)?,
         ref_path: r.get(16)?,
+        inbox_pos: r.get(17)?,
     })
+}
+
+/// Takes the next number from the counter of inbox positions. Never below a position in use.
+fn next_inbox_pos(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    let counter: i64 = conn
+        .query_row("SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1", [super::keys::INBOX_POS], |r| r.get(0))
+        .optional()?
+        .unwrap_or(0);
+    let used: i64 = conn.query_row("SELECT COALESCE(MAX(inbox_pos), 0) FROM messages", [], |r| r.get(0))?;
+    let next = counter.max(used) + 1;
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![super::keys::INBOX_POS, next.to_string()],
+    )?;
+    Ok(next)
 }
 
 /// What an incoming request did to the store.
@@ -361,10 +385,11 @@ impl Store {
         if known.is_some() {
             return Ok(Stored::Known);
         }
+        let pos = next_inbox_pos(&tx)?;
         tx.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path)
-             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8, ?9, ?10)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1)],
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path, inbox_pos)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8, ?9, ?10, ?11)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1), pos],
         )?;
         let seq = tx.last_insert_rowid();
         set_thread(&tx, seq)?;
@@ -393,34 +418,36 @@ impl Store {
         Ok(self.conn().execute("DELETE FROM seen_requests WHERE created_at < ?1", [before])?)
     }
 
-    /// Incoming messages for one agent after `after`, oldest first.
+    /// Incoming messages in one agent's inbox with an `inbox_pos` above `after`, in the order
+    /// they entered it.
     pub fn inbox(&self, agent: &str, after: i64, limit: u32) -> Result<Vec<Message>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3"
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?1 AND inbox_pos > ?2
+             ORDER BY inbox_pos LIMIT ?3"
         ))?;
         let rows = stmt.query_map(params![agent, after, limit], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
 
-    /// The highest `seq` an agent has fetched.
+    /// The highest `inbox_pos` an agent has fetched.
     pub fn inbox_cursor(&self, agent: &str) -> Result<i64> {
         Ok(self.setting(&cursor_key(agent))?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    /// Records that an agent fetched up to `seq`. The cursor never goes back.
-    pub fn advance_inbox_cursor(&self, agent: &str, seq: i64) -> Result<bool> {
-        if seq <= self.inbox_cursor(agent)? {
+    /// Records that an agent fetched up to `pos`. The cursor never goes back.
+    pub fn advance_inbox_cursor(&self, agent: &str, pos: i64) -> Result<bool> {
+        if pos <= self.inbox_cursor(agent)? {
             return Ok(false);
         }
-        self.set_setting(&cursor_key(agent), &seq.to_string())?;
+        self.set_setting(&cursor_key(agent), &pos.to_string())?;
         Ok(true)
     }
 
     /// Incoming messages no agent has fetched yet.
     pub fn unread(&self) -> Result<u64> {
         let n: i64 = self.conn().query_row(
-            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.seq > coalesce(
+            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.inbox_pos > coalesce(
                 (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'inbox_cursor:' || m.to_agent), 0)",
             [],
             |r| r.get(0),
@@ -446,7 +473,7 @@ impl Store {
         ))?;
         let mut rows = stmt
             .query_map(params![filter.agent, filter.contact, limit + 1, offset], |r| {
-                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(17)? as u32 })
+                Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(N_COLUMNS)? as u32 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let more = rows.len() > limit as usize;
@@ -558,10 +585,43 @@ mod tests {
         assert_eq!(s.unread().unwrap(), 3);
         let books = s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap();
         assert_eq!(books.len(), 2);
-        assert!(s.advance_inbox_cursor("books", books.last().unwrap().seq).unwrap());
+        assert!(s.advance_inbox_cursor("books", books.last().unwrap().inbox_pos.unwrap()).unwrap());
         assert!(!s.advance_inbox_cursor("books", 1).unwrap(), "the cursor never goes back");
         assert_eq!(s.unread().unwrap(), 1);
         assert!(s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap().is_empty());
+    }
+
+    /// SPEC-STAGE3, "Holding incoming messages": a message that enters the inbox after the
+    /// cursor moved past its `seq` is still returned, once.
+    #[test]
+    fn a_message_that_enters_the_inbox_later_is_not_skipped() {
+        let (_d, s) = store();
+        let far = "2099-01-01T00:00:00Z";
+        s.store_incoming("anna", "late", "x", "books", "held first", None, far).unwrap();
+        s.store_incoming("anna", "next", "x", "books", "then this", None, far).unwrap();
+        // As if "late" had been held: out of the inbox until now.
+        s.conn().execute("UPDATE messages SET inbox_pos = NULL WHERE id = 'late'", []).unwrap();
+        let read = s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap();
+        assert_eq!(read.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["next"]);
+        assert!(s.advance_inbox_cursor("books", read[0].inbox_pos.unwrap()).unwrap());
+        assert_eq!(s.unread().unwrap(), 0, "a message outside the inbox is not unread");
+        // Passed on: it gets the next position, above the cursor, though its seq is below.
+        {
+            let conn = s.conn();
+            let pos = next_inbox_pos(&conn).unwrap();
+            conn.execute("UPDATE messages SET inbox_pos = ?1 WHERE id = 'late'", [pos]).unwrap();
+        }
+        assert_eq!(s.unread().unwrap(), 1);
+        let read = s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap();
+        assert_eq!(read.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["late"]);
+        assert!(read[0].seq < s.inbox_cursor("books").unwrap() + 1);
+        assert!(s.advance_inbox_cursor("books", read[0].inbox_pos.unwrap()).unwrap());
+        assert!(s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap().is_empty(), "returned once");
+        // Positions never repeat, even after the highest one is deleted.
+        let top = s.inbox("books", 0, 100).unwrap().last().unwrap().inbox_pos.unwrap();
+        s.conn().execute("DELETE FROM messages WHERE id = 'late'", []).unwrap();
+        s.store_incoming("anna", "newest", "x", "books", "hi", None, far).unwrap();
+        assert!(s.inbox("books", top, 100).unwrap().iter().any(|m| m.id == "newest"));
     }
 
     #[test]

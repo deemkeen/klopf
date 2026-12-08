@@ -159,6 +159,23 @@ pub const CLI_SEND_LABEL: &str = "Send a message";
 pub const CLI_INBOX_LABEL: &str = "Read new messages";
 pub const NO_SUCH_AGENT: &str = "You have no agent with that name.";
 pub const ONLY_LINKED: &str = "You can only show agents to linked contacts.";
+/// Stage 3: "When a message arrives".
+pub const BAD_COMMAND: &str =
+    "Give the command as at most 32 arguments of at most 4,096 bytes each, starting with the program.";
+pub const BAD_CWD: &str = "The folder must be the full path of a folder that exists.";
+pub const TRIGGER_NOT_VERIFIED: &str = "Only a contact you verified with a PIN can start the command.";
+pub const BAD_RUN_MINUTES: &str = "Choose 1 to 120 minutes.";
+pub const TRIGGER_NOT_LINKED: &str = "Only a linked contact can start the command.";
+pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";
+
+/// What `klopf agent add` and `klopf agent set` print about "When a message arrives".
+pub fn on_message_sentence(agent: &str, level: crate::store::Level) -> String {
+    match level {
+        crate::store::Level::Nothing => format!("Messages for {agent} wait in its inbox."),
+        crate::store::Level::Notify => format!("You get a notice when {agent} has a new message."),
+        crate::store::Level::Command => format!("{agent} runs a command when a message arrives."),
+    }
+}
 
 pub fn agent_added(name: &str) -> String {
     format!("Added {name}. It is hidden until you choose who sees it.")
@@ -356,6 +373,8 @@ pub const TARGET_FORM: &str =
 pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
 pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
+/// Stage 3: `deadlineMinutes` and `klopf send --deadline` outside 1 minute to 24 hours.
+pub const BAD_DEADLINE: &str = "Choose a deadline of 1 minute to 24 hours, for example 30m, 2h or 1d.";
 pub const BAD_TYPES: &str = "Use documents, images and code as the types.";
 pub const NO_SUCH_REQUEST: &str = "There is no outgoing message, fetch or ask with that ID.";
 pub const FIELD_FROM: &str = "From";

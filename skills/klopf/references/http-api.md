@@ -52,10 +52,14 @@ user's OK in Klopf. For rejected, `error` is the code
 `POST /messages` with `{"from": "tax", "to": "ben/books", "text": "…", "replyTo": null}`
 sends, like `klopf send`. To point to a file, add
 `"ref": {"share": "results", "path": "report-2026.pdf"}`: `tax` must share a folder
-under that label with the receiving agent, or with all agents of the contact.
+under that label with the receiving agent, or with all agents of the contact. For a
+message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):
+Klopf stops trying to deliver it then.
 
 `GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. An
-item that points to a file carries `ref` with `from`, `share` and `path`.
+item that points to a file carries `ref` with `from`, `share` and `path`. Each item has
+`deadline`, the sender's deadline for delivery, and `pos`, its place in the inbox: `after`
+counts in `pos`, not in `seq`.
 
 `GET /requests/{id}` gives the state of any outgoing message, fetch or ask, with `kind`
 set to `message`, `fetch` or `ask`, like `klopf request <id>`.
@@ -143,7 +147,8 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone |
-| `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden |
+| `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` |
+| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. **Your user's** |
 | `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |
 | `DELETE /agents/{name}` | Deletes the agent. **Your user's** |
 

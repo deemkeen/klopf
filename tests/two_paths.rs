@@ -10,7 +10,7 @@ const KLOPF: &str = env!("CARGO_BIN_EXE_klopf");
 /// the first option are the subcommand, and each `--option` must exist.
 const TABLE: &[(&str, &[&str])] = &[
     ("klopf_contacts", &["contacts", "agents"]),
-    ("klopf_request", &["send --from --reply-to --ref"]),
+    ("klopf_request", &["send --from --reply-to --ref --deadline"]),
     ("klopf_status", &["request"]),
     ("klopf_inbox", &["inbox --agent --wait"]),
     ("klopf_shares", &["shares --agent"]),

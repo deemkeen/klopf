@@ -36,6 +36,108 @@ pub struct Agent {
     pub created_at: String,
     /// Device IDs, or `*` for all contacts. Empty means hidden.
     pub visible_to: Vec<String>,
+    /// What happens when a message for the agent arrives (SPEC-STAGE3). Never shown over MCP.
+    #[serde(default)]
+    pub on_message: OnMessage,
+}
+
+/// The level of "When a message arrives".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    /// The message waits in the inbox.
+    #[default]
+    Nothing,
+    /// The person gets a notice.
+    Notify,
+    /// The daemon starts the agent's command, if the sender may start it.
+    Command,
+}
+
+impl Level {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Level::Nothing => "nothing",
+            Level::Notify => "notify",
+            Level::Command => "command",
+        }
+    }
+
+    fn parse(s: &str) -> Level {
+        match s {
+            "notify" => Level::Notify,
+            "command" => Level::Command,
+            _ => Level::Nothing,
+        }
+    }
+}
+
+/// Who may start an agent's command: the person's own agents, and contacts by device ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Triggers {
+    pub own: bool,
+    pub contacts: Vec<String>,
+}
+
+impl Default for Triggers {
+    /// "Own agents", as the spec's default.
+    fn default() -> Self {
+        Triggers { own: true, contacts: Vec::new() }
+    }
+}
+
+/// The default time limit of a run, in minutes.
+pub const DEFAULT_RUN_MINUTES: u32 = 15;
+
+/// The setting "When a message arrives", as `GET /api/agents` shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnMessage {
+    pub level: Level,
+    /// The program and its arguments. Empty until a command is set. Kept when the level
+    /// changes, so the person can switch back.
+    pub command: Vec<String>,
+    /// The working directory of a run. `None` until a command is set.
+    pub cwd: Option<String>,
+    pub triggers: Triggers,
+    pub run_minutes: u32,
+    /// The brake stopped the command until the person resumes it.
+    pub paused: bool,
+    /// The newest run.
+    pub last_run: Option<RunSummary>,
+}
+
+impl Default for OnMessage {
+    fn default() -> Self {
+        OnMessage {
+            level: Level::Nothing,
+            command: Vec::new(),
+            cwd: None,
+            triggers: Triggers::default(),
+            run_minutes: DEFAULT_RUN_MINUTES,
+            paused: false,
+            last_run: None,
+        }
+    }
+}
+
+/// One run of an agent's command, short.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSummary {
+    pub started_at: String,
+    pub ended_at: Option<String>,
+    /// `ok`, `failed`, `timeout` or `not_started`; `None` while it runs.
+    pub result: Option<String>,
+}
+
+/// A checked command block, ready to store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandBlock {
+    pub command: Vec<String>,
+    pub cwd: String,
+    pub triggers: Triggers,
+    pub run_minutes: u32,
 }
 
 impl Agent {
@@ -61,17 +163,55 @@ impl Store {
     pub fn agent(&self, name: &str) -> Result<Option<Agent>> {
         let row = self
             .conn()
-            .query_row("SELECT name, description, created_at FROM agents WHERE name = ?1", [name], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-            })
+            .query_row(
+                "SELECT name, description, created_at, on_message, command, cwd, triggers, run_minutes, paused_at
+                 FROM agents WHERE name = ?1",
+                [name],
+                |r| {
+                    let command: Option<String> = r.get(4)?;
+                    let triggers: Option<String> = r.get(6)?;
+                    let on_message = OnMessage {
+                        level: Level::parse(&r.get::<_, String>(3)?),
+                        command: command.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
+                        cwd: r.get(5)?,
+                        triggers: triggers.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
+                        run_minutes: r.get::<_, i64>(7)?.clamp(1, i64::from(u32::MAX)) as u32,
+                        paused: r.get::<_, Option<String>>(8)?.is_some(),
+                        last_run: None,
+                    };
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, on_message))
+                },
+            )
             .optional()?;
         match row {
-            Some((name, description, created_at)) => {
+            Some((name, description, created_at, on_message)) => {
                 let visible_to = self.visibility_of(&name)?;
-                Ok(Some(Agent { name, description, created_at, visible_to }))
+                Ok(Some(Agent { name, description, created_at, visible_to, on_message }))
             }
             None => Ok(None),
         }
+    }
+
+    /// Sets the level of "When a message arrives", and the command block if one is given.
+    /// Returns false if there is no such agent.
+    pub fn set_on_message(&self, name: &str, level: Level, block: Option<&CommandBlock>) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute("UPDATE agents SET on_message = ?2 WHERE name = ?1", params![name, level.as_str()])?;
+        if let Some(b) = block {
+            tx.execute(
+                "UPDATE agents SET command = ?2, cwd = ?3, triggers = ?4, run_minutes = ?5 WHERE name = ?1",
+                params![
+                    name,
+                    serde_json::to_string(&b.command)?,
+                    b.cwd,
+                    serde_json::to_string(&b.triggers)?,
+                    b.run_minutes
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n == 1)
     }
 
     /// All own agents, by name.
@@ -203,6 +343,31 @@ mod tests {
         assert!(!s.delete_agent("books").unwrap());
         s.add_agent("books", "").unwrap();
         assert!(s.agent("books").unwrap().unwrap().visible_to.is_empty(), "a new agent with an old name is hidden");
+    }
+
+    #[test]
+    fn on_message_round_trip() {
+        let (_d, s) = store();
+        s.add_agent("review", "").unwrap();
+        assert_eq!(s.agent("review").unwrap().unwrap().on_message, OnMessage::default(), "a new agent does nothing");
+        let block = CommandBlock {
+            command: vec!["claude".into(), "-p".into(), "New \"Klopf\" messages.".into()],
+            cwd: "/tmp".into(),
+            triggers: Triggers { own: false, contacts: vec!["3f9a".into()] },
+            run_minutes: 30,
+        };
+        assert!(s.set_on_message("review", Level::Command, Some(&block)).unwrap());
+        let on = s.agent("review").unwrap().unwrap().on_message;
+        assert_eq!(on.level, Level::Command);
+        assert_eq!(
+            (on.command, on.cwd.as_deref(), on.triggers, on.run_minutes),
+            (block.command.clone(), Some("/tmp"), block.triggers.clone(), 30)
+        );
+        // Another level keeps the command, so the person can switch back.
+        assert!(s.set_on_message("review", Level::Notify, None).unwrap());
+        let on = s.agent("review").unwrap().unwrap().on_message;
+        assert_eq!((on.level, on.command), (Level::Notify, block.command));
+        assert!(!s.set_on_message("nobody", Level::Notify, None).unwrap());
     }
 
     #[test]

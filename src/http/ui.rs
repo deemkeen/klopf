@@ -1405,7 +1405,8 @@ impl MessageWords {
     /// The state label, its CSS class, and the reason below it for a rejected message.
     fn label(&self, shared: &Shared, m: &Message) -> anyhow::Result<(String, &'static str, Option<String>)> {
         if m.direction.is_in() {
-            return Ok(if m.seq > shared.store.inbox_cursor(&m.to_agent)? {
+            let cursor = shared.store.inbox_cursor(&m.to_agent)?;
+            return Ok(if m.inbox_pos.is_some_and(|pos| pos > cursor) {
                 (text::waiting_for_agent(&m.to_agent), "waiting", None)
             } else {
                 (text::read_by(&m.to_agent), "done", None)
