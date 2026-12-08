@@ -266,8 +266,20 @@ The numbers continue those of Stage 2. Each milestone ends with a check that a p
 
 ## Verify first
 
+Checked on 8 December 2026 on macOS 27.2 with Claude Code 2.1.339, with a test daemon on port 7560 and test folders in a scratch directory.
+
 - [ ] The `osascript` call with `on run argv` shows a notice from a daemon that was started in a terminal, and `notify-send` exists on the common Linux desktops.
-- [ ] Claude Code takes `hookSpecificOutput.additionalContext` from a `UserPromptSubmit` hook as written in this spec.
+  - **Partly checked.** The call from this spec, run without a shell and from the Terminal, ends with exit code 0 and no error. A hostile sentence with `"; do shell script "touch …"; "` stays text: no file was created. Notices from `osascript` belong to Script Editor, which is listed under System Settings, Notifications.
+  - **Not checked:** whether the notice appeared on the screen. Neither the system log nor the exit code tells. The person has to look: Notification Center should hold "Klopf: review has a new message from Ben. (Klopf verify-first test)" from 14:31.
+  - **Linux not checked:** there is no Linux computer here. `notify-send` comes with libnotify (`libnotify-bin` on Debian and Ubuntu), which GNOME and KDE desktops usually install. Without it Klopf says that notices are not available, as the spec says.
+- [x] Claude Code takes `hookSpecificOutput.additionalContext` from a `UserPromptSubmit` hook as written in this spec.
+  - **Yes.** A hook in `.claude/settings.json` of a test folder printed the object from "`klopf hook`" with a code word only in `additionalContext`. `claude -p` in that folder named the code word. The hook ran in a folder that was never trusted.
 - [ ] An agent started with `claude -p` in a folder loads the MCP servers of that folder and may call the Klopf tools without a person. If not, the README says which permission options the command needs.
-- [ ] The daemon finds programs such as `claude` on its `PATH` when it was started from a terminal.
-- [ ] Whether the local agents block is built. Without it the choice "My other agents" is left out.
+  - **It loads them, but may not call them.** `claude -p` in a folder with `.mcp.json` saw the Klopf tools, and every call was refused: there is no person to allow it.
+  - **What works:** `--allowedTools mcp__klopf` allows all Klopf tools, `--allowedTools mcp__klopf__klopf_inbox` only that one. The prompt must come before `--allowedTools`, otherwise Claude Code reads it as a tool name and stops. Example: `claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf`.
+  - `permissions.allow` in the folder's `.claude/settings.json` works only in a folder the person has trusted once in Claude Code. In an untrusted folder Claude Code ignores it with a warning.
+  - **So:** the README and the skill name these options in M17, and the example in the acceptance test needs `--allowedTools mcp__klopf`.
+- [x] The daemon finds programs such as `claude` on its `PATH` when it was started from a terminal.
+  - **Yes.** The test daemon's `PATH` holds `~/.local/bin`, where `claude` lives. `/usr/bin/env claude --version` from the Terminal, a lookup without a shell like the runner's, found it.
+- [x] Whether the local agents block is built. Without it the choice "My other agents" is left out.
+  - **It is not built.** `klopf send --from review books` gives "Write the receiver as contact/agent", and `self/books` or `me/books` give "There is no contact with that name or ID." So "My other agents" is left out, and `triggers.own` has no effect.
