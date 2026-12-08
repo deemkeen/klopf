@@ -35,7 +35,7 @@ pub fn log_path(data_dir: &Path) -> PathBuf {
     data_dir.join(LOG_FILE)
 }
 
-fn web_ui(port: u16) -> String {
+pub fn web_ui(port: u16) -> String {
     format!("http://klopf.localhost:{port}/")
 }
 
@@ -45,7 +45,7 @@ fn answers(port: u16) -> bool {
 }
 
 /// The status of a daemon of this data directory on `port`, if one answers.
-async fn running(data_dir: &Path, port: u16) -> Result<Option<klopf::http::api::Status>> {
+pub async fn running(data_dir: &Path, port: u16) -> Result<Option<klopf::http::api::Status>> {
     let client = match Client::new(data_dir, port) {
         Ok(c) => c,
         Err(ClientError::NotStarted) => return Ok(None),
@@ -70,6 +70,25 @@ pub async fn start(data_dir: &Path, port: u16) -> Result<()> {
         println!("Open the web UI: {}", web_ui(port));
         return Ok(());
     }
+    // With a service installed, the service manager starts it, so it is started again
+    // after a failure and after the next login.
+    if let Some(pid) = crate::autostart::start_installed(&data_dir, port).await? {
+        println!("Klopf is running as a service, PID {pid}.");
+        println!("Open the web UI: {}", web_ui(port));
+        println!("Log: {} (klopf logs). Stop it with klopf stop.", log_path(&data_dir).display());
+        return Ok(());
+    }
+    let pid = spawn(&data_dir, port).await?;
+    println!("Klopf is running in the background, PID {pid}.");
+    println!("Open the web UI: {}", web_ui(port));
+    println!("Log: {} (klopf logs). Stop it with klopf stop.", log_path(&data_dir).display());
+    Ok(())
+}
+
+/// Starts `klopf daemon --foreground` in a process group of its own, logging to `klopf.log`,
+/// and waits until it answers. Nothing must run on the port yet. Returns its PID.
+pub async fn spawn(data_dir: &Path, port: u16) -> Result<u32> {
+    let data_dir = std::path::absolute(data_dir).context("the data directory")?;
     klopf::daemon::files::prepare_dir(&data_dir)?;
     let log = log_path(&data_dir);
     let log_file = open_log(&log)?;
@@ -116,14 +135,33 @@ pub async fn start(data_dir: &Path, port: u16) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    println!("Klopf is running in the background, PID {pid}.");
-    println!("Open the web UI: {}", web_ui(port));
-    println!("Log: {} (klopf logs). Stop it with klopf stop.", log.display());
-    Ok(())
+    Ok(pid)
+}
+
+/// Waits until a daemon of this data directory answers on `port` with a PID other than
+/// `old`. `log_from` is where the log stood before the start, for the reason of a failure.
+pub async fn wait_started(data_dir: &Path, port: u16, old: Option<u32>, log_from: u64) -> Result<u32> {
+    let end = Instant::now() + START_WAIT;
+    loop {
+        match running(data_dir, port).await {
+            Ok(Some(s)) if Some(s.pid) != old => return Ok(s.pid),
+            Ok(_) | Err(_) => {}
+        }
+        if Instant::now() > end {
+            let why = last_line_since(&log_path(data_dir), log_from)
+                .map(|l| format!(" The log says: {l}."))
+                .unwrap_or_default();
+            bail!(
+                "The daemon did not answer on port {port} within {} seconds.{why} More with `klopf logs`.",
+                START_WAIT.as_secs()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Opens the log for appending, readable only by the person. A large one moves aside first.
-fn open_log(path: &Path) -> Result<File> {
+pub fn open_log(path: &Path) -> Result<File> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_KEEP) {
         let mut old = path.as_os_str().to_owned();
         old.push(".1");
@@ -155,20 +193,24 @@ fn last_line_since(log: &Path, from: u64) -> Option<String> {
 /// `klopf stop`: asks the daemon to stop and waits until its port is closed. A daemon that
 /// does not run is no error.
 pub async fn stop(data_dir: &Path, port: u16) -> Result<()> {
+    if stop_quietly(data_dir, port).await? {
+        println!("Klopf stopped.");
+    } else {
+        println!("The Klopf daemon is not running.");
+    }
+    Ok(())
+}
+
+/// Stops the daemon of this data directory and waits for its port to close. Whether one ran.
+pub async fn stop_quietly(data_dir: &Path, port: u16) -> Result<bool> {
     let client = match Client::new(data_dir, port) {
         Ok(c) => c,
-        Err(ClientError::NotStarted) => {
-            println!("The Klopf daemon is not running.");
-            return Ok(());
-        }
+        Err(ClientError::NotStarted) => return Ok(false),
         Err(e) => return Err(e.into()),
     };
     let answer = match client.shutdown().await {
         Ok(a) => a,
-        Err(ClientError::NotRunning) => {
-            println!("The Klopf daemon is not running.");
-            return Ok(());
-        }
+        Err(ClientError::NotRunning) => return Ok(false),
         Err(e) => return Err(e.into()),
     };
     let end = Instant::now() + STOP_WAIT;
@@ -178,8 +220,7 @@ pub async fn stop(data_dir: &Path, port: u16) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    println!("Klopf stopped.");
-    Ok(())
+    Ok(true)
 }
 
 /// `klopf logs`: the last `lines` lines of the log, and with `follow` every new line until

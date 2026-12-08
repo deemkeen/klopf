@@ -194,6 +194,13 @@ pub(super) fn section(
     } else {
         String::new()
     };
+    // A program the daemon cannot find: said before the first message, not after it.
+    let missing = match a.on_message.command.first() {
+        Some(program) if a.on_message.level == Level::Command && !runner::program_found(program) => {
+            feedback(&text::program_not_found(runner::program_name(program)), false)
+        }
+        _ => String::new(),
+    };
     let runs = shared.store.runs(&a.name, LAST_RUNS)?;
     let changed = shared
         .store
@@ -230,7 +237,7 @@ pub(super) fn section(
         })
         .unwrap_or_default();
     Ok(format!(
-        r#"<div class="on-message" id="on-message-{name}">{form}{paused}{runs_html}{log_html}{changed}</div>"#,
+        r#"<div class="on-message" id="on-message-{name}">{form}{missing}{paused}{runs_html}{log_html}{changed}</div>"#,
         name = esc(&a.name),
     ))
 }

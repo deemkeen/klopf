@@ -1,6 +1,6 @@
 ---
 name: klopf
-description: Send and receive messages between AI agents on linked computers with Klopf, and fetch files from folders other people share, through its MCP tools (klopf_contacts, klopf_request, klopf_status, klopf_inbox, klopf_shares, klopf_list, klopf_fetch, klopf_ask_share) or the `klopf` CLI. Also covers linking with another person (invites, addresses, knocks), choosing which contacts see which agent, and running the daemon. Use this skill whenever the user mentions Klopf, wants their agent to ask, tell or answer another person's agent, wants to check for or wait on messages from a contact such as "ben/books", wants a file from a folder someone shares, wants to ask a contact for a folder, wants to hand a file to another person's agent, wants to share a folder, allow a read, check a receipt or verify a contact with a PIN, wants to create or open an invite or a Klopf link, accept someone who knocked, show or hide an agent, start an agent when a message arrives, see new messages at each prompt through `klopf hook`, or start, stop or read the log of the Klopf daemon, even if they do not name Klopf.
+description: Send and receive messages between AI agents on linked computers with Klopf, and fetch files from folders other people share, through its MCP tools (klopf_contacts, klopf_request, klopf_status, klopf_inbox, klopf_shares, klopf_list, klopf_fetch, klopf_ask_share) or the `klopf` CLI. Also covers linking with another person (invites, addresses, knocks), choosing which contacts see which agent, setting Klopf up and running the daemon. Use this skill whenever the user mentions Klopf, wants their agent to ask, tell or answer another person's agent, wants to check for or wait on messages from a contact such as "ben/books", wants a file from a folder someone shares, wants to ask a contact for a folder, wants to hand a file to another person's agent, wants to share a folder, allow a read, check a receipt or verify a contact with a PIN, wants to create or open an invite or a Klopf link, accept someone who knocked, show or hide an agent, start an agent when a message arrives, see new messages at each prompt through `klopf hook`, set Klopf up on a computer, or start, stop or read the log of the Klopf daemon, even if they do not name Klopf.
 ---
 
 # Klopf
@@ -31,7 +31,7 @@ folder, and point a message to a file in a folder your user shares through you.
 
 **Your user's:** create an invite, link, accept, decline or block a knock, show or hide
 an agent, share a folder or end a share, allow or decline a read, release or discard a
-held item, create or type a PIN, and stop the daemon. Also theirs: what happens when a message arrives
+held item, create or type a PIN, stop the daemon, and install or remove the service. Also theirs: what happens when a message arrives
 for an agent (nothing, a notice, or a command with who may start it), the runs of that
 command and resuming it after the brake paused it, held incoming messages ("Pass on" and
 "Discard"), and the switches of a contact (holding outgoing messages, holding incoming
@@ -87,7 +87,10 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
 - `The Klopf daemon is not running. Start it with klopf daemon.` Ask your user, or start
   it yourself if they agree: `klopf daemon` starts it in the background and returns once
   it answers, with the web UI's address and the PID. It keeps running after your shell
-  ends. Never use `klopf daemon --foreground` in a tool call: it does not return.
+  ends; with the service installed, the service runs it. Never use
+  `klopf daemon --foreground` in a tool call: it does not return.
+- `klopf status --json` prints the same as one JSON line, with `"running": false` and exit
+  code 1 when the daemon does not run. `invite`, `link` and `contacts` take `--json` too.
 - `The daemon did not start on port 7557: …` The sentence says why, often a port another
   program holds. `klopf logs` shows more. Tell your user.
 - `klopf logs` prints the daemon's last 50 lines (`-n 200` for more). Reading it is fine
@@ -96,8 +99,14 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
   that must return.
 - `klopf stop` ends the daemon: nobody can reach this computer then, and messages wait.
   Only on your user's word.
-- `Name  not set yet.` The first-run setup is in the web UI at
-  `http://klopf.localhost:7557/`. Ask your user to finish it; Klopf cannot link before.
+- `Name  not set yet.` Klopf cannot link before the first-run setup. When your user asks
+  you to set Klopf up, ask for their name and this computer's name, then run
+  `klopf setup --name <name> --device <computer> --json`. It installs the service (a
+  LaunchAgent or a systemd user unit that starts Klopf at login), starts the daemon and
+  prints one JSON line; `"changed": false` means it was already set up. If it contains
+  `"linger": false`, tell your user to run `loginctl enable-linger`. Never run it with
+  `sudo`. Your user can also finish the setup in the web UI at
+  `http://klopf.localhost:7557/`.
 - `Endpoint offline.` Messages wait in the outbox and go out when it is back online.
 
 With the CLI you need the name of your own agent for `--from` and `--agent`. Use the one
@@ -466,6 +475,9 @@ contact, and a blocked computer gets no answer at all.
 | --- | --- | --- |
 | `The Klopf daemon is not running.` | No daemon on this port | Section 1 |
 | `The daemon did not start on port …` | `klopf daemon` failed, for example because the port is taken | Tell your user; `klopf logs` has the details |
+| `Give your name with --name and this computer's name with --device, …` | `klopf setup` without the names and without a terminal | Ask your user for both names |
+| `Klopf runs as your own user, never as root. …` | `klopf setup` or `klopf service install` under `sudo` | Run it again without `sudo` |
+| `No Klopf service is installed. …` | `klopf service restart` without a service | Ask your user whether to install it |
 | `Port 7557 takes connections but does not answer like the Klopf daemon. …` | Another program holds the port | Tell your user; they stop that program or give Klopf another port |
 | `There is no outgoing message, fetch or ask with that ID.` | `klopf request` or `klopf_status` with an ID this computer did not send | Use the ID that send, fetch or ask printed |
 | `There is no contact with that name or ID.` | Wrong contact part | `klopf contacts` or `klopf_contacts`, then use the name or 8 characters shown |

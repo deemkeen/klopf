@@ -40,7 +40,7 @@ pub fn local_http_client() -> reqwest::Client {
 }
 
 /// An invite as the API returns it.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InviteView {
     pub url: String,

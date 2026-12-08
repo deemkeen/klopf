@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
+mod autostart;
 mod service;
+mod setup;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -42,6 +44,25 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Set Klopf up on this computer: install the service, start the daemon, store your name
+    /// and the computer's. Asks for the names on a terminal when the flags are left out.
+    Setup {
+        /// Your name, as others see it.
+        #[arg(long)]
+        name: Option<String>,
+        /// The name of this computer, for example "Laptop".
+        #[arg(long)]
+        device: Option<String>,
+        /// Print one JSON line instead of text. Asks nothing.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The daemon as a service of your user: started when you log in, and again after a
+    /// failure. A LaunchAgent on macOS, a systemd user unit on Linux.
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
     /// Start the daemon in the background and print the address of the web UI.
     Daemon {
         /// Run in this terminal instead, logging to it, until Ctrl-C. For launchd, systemd and
@@ -64,12 +85,19 @@ enum Command {
         follow: bool,
     },
     /// Show the own device ID and the state of the endpoint.
-    Status,
+    Status {
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Create an invite and print the link and the text line.
     Invite {
         /// The invite also needs a PIN, told by phone.
         #[arg(long)]
         pin: bool,
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Create a PIN for a linked contact, valid for 10 minutes. Tell it by phone.
     Pin {
@@ -118,9 +146,16 @@ enum Command {
     Link {
         /// An invite or address, as a link or as a text line.
         target: String,
+        /// Print one JSON line instead of text. Asks for no PIN: check it with `klopf verify`.
+        #[arg(long)]
+        json: bool,
     },
     /// List contacts and pending knocks.
-    Contacts,
+    Contacts {
+        /// Print one JSON line instead of text: all contacts as an array.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the agents a contact shows you, as JSON lines. Asks the contact's computer.
     Agents {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -280,6 +315,23 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install the service and start the daemon under it. Again after an update of Klopf or
+    /// of your PATH: the service keeps the PATH of the shell that installs it.
+    Install {
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop the daemon and remove the service. Your data stays.
+    Remove,
+    /// Stop the daemon and start it again under the service.
+    Restart,
+    /// Show whether the service is installed and the daemon runs.
+    Status,
+}
+
+#[derive(Subcommand)]
 enum ContactCommand {
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
@@ -432,14 +484,25 @@ async fn run(cli: Cli) -> Result<()> {
     };
     let client = || Client::new(&data_dir, cli.port);
     match cli.command {
+        Command::Setup { name, device, json } => setup::setup(&data_dir, cli.port, name, device, json).await,
+        Command::Service { command } => match command {
+            ServiceCommand::Install { json } => autostart::cmd_install(&data_dir, cli.port, json).await,
+            ServiceCommand::Remove => autostart::cmd_remove(&data_dir, cli.port).await,
+            ServiceCommand::Restart => autostart::cmd_restart(&data_dir, cli.port).await,
+            ServiceCommand::Status => autostart::cmd_status(&data_dir, cli.port).await,
+        },
         Command::Daemon { foreground: true, background } => daemon(data_dir.clone(), cli.port, background).await,
         Command::Daemon { foreground: false, .. } => service::start(&data_dir, cli.port).await,
         Command::Stop => service::stop(&data_dir, cli.port).await,
         Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
-        Command::Status => status(data_dir.clone(), cli.port).await,
-        Command::Invite { pin } => {
+        Command::Status { json } => status(data_dir.clone(), cli.port, json).await,
+        Command::Invite { pin, json } => {
             let c = client()?;
             let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
+            if json {
+                println!("{}", serde_json::to_string(&i)?);
+                return Ok(());
+            }
             println!("Send one of these to the other person, through any messenger:\n");
             println!("  {}", i.url);
             println!("  {}\n", i.text);
@@ -449,7 +512,7 @@ async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Link { target } => link(&client()?, &target).await,
+        Command::Link { target, json } => link(&client()?, &target, json).await,
         Command::Pin { contact } => {
             let p = client()?.contact_pin(&contact).await?;
             println!("{}", text::contact_pin(&klopf::proto::pin::spaced(&p.pin)));
@@ -519,7 +582,7 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Hook { .. } => unreachable!("handled first"),
-        Command::Contacts => contacts(&client()?).await,
+        Command::Contacts { json } => contacts(&client()?, json).await,
         Command::Agents { contact } => contact_agents(&client()?, &contact).await,
         Command::Request { id } => {
             // Through a JSON value, so `kind` appears once.
@@ -750,8 +813,12 @@ async fn hook_output(data_dir: Option<PathBuf>, port: u16, agent: &str) -> Resul
 }
 
 /// `klopf link`: asks for the digits when the invite needs a PIN.
-async fn link(client: &Client, target: &str) -> Result<()> {
+async fn link(client: &Client, target: &str, json: bool) -> Result<()> {
     let answer = client.link(target).await?;
+    if json {
+        println!("{}", serde_json::to_string(&answer)?);
+        return Ok(());
+    }
     println!("{}", answer.message);
     if answer.outcome != "pin_needed" {
         return Ok(());
@@ -1056,8 +1123,12 @@ fn visibility_sentence(agent: &Agent, contacts: &[Contact]) -> String {
     text::visible_to(agent.visible_to_all(), &names)
 }
 
-async fn contacts(client: &Client) -> Result<()> {
+async fn contacts(client: &Client, json: bool) -> Result<()> {
     let all = client.contacts().await?;
+    if json {
+        println!("{}", serde_json::to_string(&all)?);
+        return Ok(());
+    }
     let short = |id: &str| id.chars().take(8).collect::<String>();
     let label = |c: &Contact| {
         c.device_label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(" ({l})")).unwrap_or_default()
@@ -1124,7 +1195,8 @@ async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
     })
     .await?;
     tracing::info!(pid = std::process::id(), "process");
-    if !background {
+    // Under launchd or systemd the output goes to the log, where these lines do not belong.
+    if !background && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         println!("Klopf is running.");
         println!("Open the web UI: http://klopf.localhost:{}/", daemon.http_port());
         println!("Press Ctrl-C to stop.");
@@ -1144,13 +1216,34 @@ async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
     Ok(())
 }
 
-async fn status(data_dir: PathBuf, port: u16) -> Result<()> {
+async fn status(data_dir: PathBuf, port: u16, json: bool) -> Result<()> {
+    if json {
+        let answer = match Client::new(&data_dir, port) {
+            Ok(c) => c.status().await,
+            Err(e) => Err(e),
+        };
+        let line = match answer {
+            Ok(s) => {
+                let mut v = serde_json::to_value(&s)?;
+                v["running"] = true.into();
+                v["log"] = service::log_path(&data_dir).to_string_lossy().into_owned().into();
+                v
+            }
+            Err(ClientError::NotStarted | ClientError::NotRunning) => serde_json::json!({ "running": false }),
+            Err(e) => return Err(e.into()),
+        };
+        println!("{line}");
+        if line["running"] == false {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let s = Client::new(&data_dir, port)?.status().await?;
     println!("Device ID  {}", s.device_id);
     match (s.name, s.device_label) {
         (Some(name), Some(label)) => println!("Name       {name} ({label})"),
         (Some(name), None) => println!("Name       {name}"),
-        _ => println!("Name       not set yet. Open http://klopf.localhost:{port}/ to finish setup."),
+        _ => println!("Name       not set yet. Run `klopf setup`, or open http://klopf.localhost:{port}/."),
     }
     if s.online {
         println!("Endpoint   online. Others can reach this computer.");

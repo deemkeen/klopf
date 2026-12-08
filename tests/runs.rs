@@ -858,3 +858,34 @@ async fn a_restart_keeps_the_brake_of_a_conversation() {
     quiet(1500).await;
     assert_eq!(runs(&anna).len(), 1, "no start after the restart either");
 }
+
+/// A program the daemon cannot find is named on the Agents page before any message, and
+/// the run log says the same when a message comes anyway.
+#[tokio::test]
+async fn the_agents_page_says_when_the_program_is_not_found() {
+    let (ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    let body = json!({
+        "level": "command",
+        "command": ["klopf-test-no-such-program", "-p", "hello"],
+        "cwd": work.path().to_str().unwrap(),
+        "triggers": { "own": true, "contacts": [BEN_NICKNAME] },
+        "runMinutes": 1,
+    });
+    let (status, a) = api(&anna, Method::PUT, "/agents/review/on-message", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    let (_, html) = page(&anna, "/agents").await;
+    assert!(html.contains("klopf-test-no-such-program was not found."), "named before a run");
+
+    send(&ben, "anna/review", "hi").await;
+    assert!(eventually(10, || ended(&anna).len() == 1).await);
+    assert_eq!(ended(&anna)[0].result.as_deref(), Some("not_started"));
+    let (_, html) = page(&anna, "/agents").await;
+    let start = html.find("run-log").expect("the log block");
+    assert!(html[start..].contains("klopf-test-no-such-program was not found"), "in the log");
+
+    // A program that exists, by full path or by name on PATH, gets no such line.
+    command(&anna, "true", work.path(), 1).await;
+    let (_, html) = page(&anna, "/agents").await;
+    assert!(!html.contains("was not found. Klopf looks"), "sh is found");
+}

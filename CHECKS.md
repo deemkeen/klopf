@@ -2914,3 +2914,88 @@ From SPEC-RELEASE.md, R1. No protocol change: the path rule only refuses more na
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 434 tests.
+
+## Release R2: setup without the web UI
+
+From SPEC-RELEASE.md, R2. No protocol change: `klopf setup` uses `PUT /api/settings`, which the
+web UI's first page uses too.
+
+- **`klopf setup --name --device`** (`src/setup.rs`) installs the service, starts the
+  daemon, stores the two names and prints the next step (`klopf agent add <name>`). On a
+  terminal it asks for a missing name, with the host name as the default for the computer;
+  a name the daemon refuses is asked again. Without a terminal and without stored names it
+  says: "Give your name with --name and this computer's name with --device, or run
+  `klopf setup` in a terminal to be asked." Run again, it changes nothing: the same service
+  file stays (not even written again), the same daemon runs, and it says "Klopf is set up.
+  Nothing changed."
+- **`klopf service install|remove|restart|status`** (`src/autostart.rs`):
+  - macOS: `~/Library/LaunchAgents/klopf.daemon.plist`, loaded with
+    `launchctl bootstrap gui/<uid>`; Linux: `~/.config/systemd/user/klopf.service` with
+    `systemctl --user enable` and `restart`.
+  - Runs `klopf --data-dir <dir> [--port <p>] daemon --foreground` as the user. No
+    `UserName`, `User=` or root; `install` refuses to run as root ("Klopf runs as your own
+    user, never as root. Run it again without sudo."). The user ID comes from `id -u`, no
+    libc.
+  - Started again after a crash, not after `klopf stop`: `KeepAlive` with `SuccessfulExit`
+    false, `Restart=on-failure`; `klopf stop` ends with exit code 0.
+  - The file carries the installing shell's `PATH`; output goes to `klopf.log`, created
+    0600 before launchd or systemd opens it.
+  - A daemon running outside the service is stopped before the service starts, so the two
+    do not fight over the port. With a service installed for this data directory and
+    port, `klopf daemon` starts it under the service (`launchctl kickstart`,
+    `systemctl --user start`); a service for another data directory is left alone.
+  - `remove` stops the daemon, deletes the file and says where the data stays.
+- **"claude was not found"**: the Agents page names a command's program when the daemon
+  cannot find it in its `PATH` (or at the path given), before any message comes: "claude
+  was not found. Klopf looks in the PATH it was started with. Give the full path, or run
+  `klopf service install` again in a terminal where `claude` works." A run that still
+  fails to start writes "claude was not found" into the run log.
+- **Linux:** with linger off, setup prints "Run `loginctl enable-linger` so Klopf keeps
+  running after you log out." (`loginctl show-user <uid> --property=Linger`). Without a
+  systemd user manager (`systemctl --user show-environment` fails), setup says so, starts
+  the daemon as `klopf daemon` does and prints the `klopf daemon` line for after a restart.
+- **`--json`** on `setup`, `status`, `invite`, `link` and `contacts`: one JSON line.
+  `status --json` prints `{"running":false}` with exit code 1 when no daemon runs;
+  `link --json` asks for no PIN. `klopf service install --json` as well.
+- `klopf daemon --foreground` leaves out "Press Ctrl-C to stop." and the web UI lines when
+  its output is not a terminal, so they do not land in the log under launchd or systemd.
+
+Test seam: `KLOPF_SERVICE_MANAGER=files-only` writes the service file but leaves launchd
+and systemd alone and starts the daemon as `klopf daemon` does. Every CLI test sets it and
+its own `HOME`, so no test touches the services of the person who runs them.
+
+Tests:
+
+- Unit (`src/autostart.rs`): the LaunchAgent and the systemd unit name the binary, the
+  data directory and the `PATH`, have no user, group, root or sudo, and are started again
+  only after a failure. Odd characters are quoted (`&`, `<`, `"`, `%`, `$`). A service file
+  serves only its own data directory and port.
+- `tests/daemon_cli.rs`:
+  - `setup_twice_changes_nothing_the_second_time`: same file content and modification
+    time, same PID.
+  - `setup_without_a_terminal_needs_the_flags`.
+  - `json_output_is_one_line`: setup, status, invite, contacts and service install, and
+    `{"running":false}` after a stop.
+  - `service_status_restart_and_remove`.
+  - Not covered by a test: `link --json`, which needs two daemons linked over the
+    network; it prints the API's answer the same way.
+- `tests/runs.rs`: `the_agents_page_says_when_the_program_is_not_found`.
+- "Tests first" held for `setup` twice only in part: the test was written after the first
+  draft of `setup`. It fails on the R1 binary, which has no `setup`.
+
+By hand, on macOS 27.2 with a test copy of the generated LaunchAgent (label
+`local.klopf-verify`, its own `HOME`, data directory in the scratch folder, port 7560),
+loaded in the GUI domain and removed afterwards:
+
+1. `launchctl bootstrap`: the daemon answers on 7560.
+2. `kill -KILL <pid>`: launchd starts a new daemon (new PID) after the 10-second throttle.
+3. `klopf stop`: 13 seconds later it is still down; `launchctl print` says
+   `state = not running`, `last exit code = 0`.
+4. The log is `-rw-------`; no `~/Klopf` was created.
+
+Not checked here: the real label `klopf.daemon` through `klopf service install`, which
+would replace a service of the author, and everything on Linux (systemd, linger, no
+systemd). Both are for a fresh machine in R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 443 tests.

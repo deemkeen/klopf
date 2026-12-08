@@ -94,8 +94,31 @@ last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl
 until it has. If the port is taken, `klopf daemon` says so and ends with exit code 1.
 
 `klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
-or SIGTERM. Use it under launchd or systemd, which keep the process running themselves.
-The daemon does not start by itself after a restart of the computer.
+or SIGTERM.
+
+`klopf setup --name <your name> --device <this computer>` does the first-run setup without
+the web UI: it installs the service, starts the daemon, stores the two names and prints
+the next step. On a terminal it asks for the names when the flags are left out. Run again,
+it changes nothing and says so.
+
+`klopf service install` makes the daemon a service of your user: a LaunchAgent in
+`~/Library/LaunchAgents/klopf.daemon.plist` on macOS, a systemd user unit in
+`~/.config/systemd/user/klopf.service` on Linux. It runs as you, never as root, starts when
+you log in and starts again after a crash, not after `klopf stop`. The service file keeps
+the `PATH` of the shell that installed it, so a command such as `claude` under "When a
+message arrives" is found; run `klopf service install` again after your `PATH` changes.
+`klopf service restart` starts it again, for example after an update; `klopf service status`
+shows it; `klopf service remove` stops the daemon and removes the file, and your data stays.
+With a service installed, `klopf daemon` starts the daemon under it.
+
+On Linux the user's services stop at logout unless linger is on; `klopf setup` then prints
+"Run `loginctl enable-linger` so Klopf keeps running after you log out." Without systemd,
+`klopf setup` says so, starts the daemon as `klopf daemon` does, and you start it again
+after a restart.
+
+`--json` on `setup`, `status`, `invite`, `link` and `contacts` prints one JSON line instead
+of text, so an agent with a shell can do the setup for its user. `klopf link --json` asks
+for no PIN; check it with `klopf verify`.
 
 ## When a message arrives
 
