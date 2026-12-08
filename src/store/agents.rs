@@ -194,10 +194,15 @@ impl Store {
     }
 
     /// Sets the level of "When a message arrives", and the command block if one is given.
-    /// Returns false if there is no such agent.
+    /// Returns false if there is no such agent. A block without a folder is refused.
     pub fn set_on_message(&self, name: &str, level: Level, block: Option<&CommandBlock>) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        if let Some(b) = block
+            && b.cwd.is_empty()
+        {
+            anyhow::bail!("a command needs a folder");
+        }
         let n = tx.execute("UPDATE agents SET on_message = ?2 WHERE name = ?1", params![name, level.as_str()])?;
         if let Some(b) = block {
             tx.execute(
@@ -371,6 +376,22 @@ mod tests {
         let on = s.agent("review").unwrap().unwrap().on_message;
         assert_eq!((on.level, on.command), (Level::Notify, block.command));
         assert!(!s.set_on_message("nobody", Level::Notify, None).unwrap());
+    }
+
+    /// A command is never stored without its folder: a run would otherwise start in
+    /// whatever folder the daemon runs in.
+    #[test]
+    fn a_command_needs_a_folder() {
+        let (_d, s) = store();
+        s.add_agent("review", "").unwrap();
+        let block = CommandBlock {
+            command: vec!["/bin/true".into()],
+            cwd: String::new(),
+            triggers: Triggers::default(),
+            run_minutes: 15,
+        };
+        assert!(s.set_on_message("review", Level::Command, Some(&block)).is_err());
+        assert_eq!(s.agent("review").unwrap().unwrap().on_message, OnMessage::default(), "nothing was stored");
     }
 
     #[test]

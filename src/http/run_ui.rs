@@ -30,6 +30,8 @@ type Fields = Form<HashMap<String, String>>;
 
 /// The runs shown under an agent.
 const LAST_RUNS: u32 = 5;
+/// The lines of the run log shown under an agent.
+const LOG_LINES: usize = 20;
 
 /// What the form "When a message arrives" holds, as typed.
 #[derive(Debug, Clone, Default)]
@@ -216,8 +218,19 @@ pub(super) fn section(
     } else {
         String::new()
     };
+    // Read-only: the command's own output, escaped, with no control on it.
+    let log_html = runner::log_tail(shared, &a.name, LOG_LINES)
+        .map(|tail| {
+            format!(
+                r#"<details class="run-log"><summary>{title}</summary><p class="hint">{hint}</p><pre>{tail}</pre></details>"#,
+                title = esc(text::RUN_LOG),
+                hint = esc(&text::run_log_hint(LOG_LINES)),
+                tail = esc(&tail),
+            )
+        })
+        .unwrap_or_default();
     Ok(format!(
-        r#"<div class="on-message" id="on-message-{name}">{form}{paused}{runs_html}{changed}</div>"#,
+        r#"<div class="on-message" id="on-message-{name}">{form}{paused}{runs_html}{log_html}{changed}</div>"#,
         name = esc(&a.name),
     ))
 }

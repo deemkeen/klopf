@@ -151,18 +151,64 @@ async fn run_once(shared: &Shared, name: &str, reason: RunReason, started_by: &s
     let new = shared.store.unread_senders(name)?.len() as u32;
     let seq = shared.store.start_run(name, reason, started_by, new)?;
     shared.bump();
-    let cwd = on.cwd.clone().unwrap_or_default();
+    // Never the daemon's own folder: a command without one does not start.
+    let cwd = on.cwd.as_deref().filter(|c| !c.is_empty());
     let limit = shared.runner.timing.minute * on.run_minutes;
-    let (result, code) = execute(shared, name, &on.command, &cwd, new, limit).await;
+    let (result, code) = execute(shared, name, &on.command, cwd, new, limit).await;
     tracing::info!(agent = name, result = result.as_str(), "run ended");
     shared.store.finish_run(seq, result, code)?;
     shared.bump();
     Ok(())
 }
 
+/// The log line of a run that did not start because the command has no folder.
+const NO_FOLDER: &str = "the command has no folder. Set one on the Agents page";
+
 /// The log of an agent's runs.
 pub fn log_path(shared: &Shared, agent: &str) -> PathBuf {
     shared.data_dir.join(RUNS_DIR).join(format!("{agent}.log"))
+}
+
+/// How much of the end of a run log the Agents page reads at most.
+const TAIL_BYTES: u64 = 16 * 1024;
+
+/// The last `lines` lines of an agent's run log, for the Agents page, or `None` if there is
+/// no log or it is empty. Reads at most [`TAIL_BYTES`] from the end. Control characters
+/// other than tab become visible escapes such as `\u{1b}`, so the output of a command never
+/// acts on the page or the person's screen. The caller still escapes it as HTML.
+pub fn log_tail(shared: &Shared, agent: &str, lines: usize) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(log_path(shared, agent)).ok()?;
+    let len = file.metadata().ok()?.len();
+    let from = len.saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut all: Vec<&str> = text.split('\n').collect();
+    if from > 0 && all.len() > 1 {
+        all.remove(0); // a line cut in the middle
+    }
+    while all.last().is_some_and(|l| l.trim().is_empty()) {
+        all.pop();
+    }
+    if all.is_empty() {
+        return None;
+    }
+    let shown = &all[all.len().saturating_sub(lines)..];
+    Some(
+        shown
+            .iter()
+            .map(|line| {
+                line.strip_suffix('\r')
+                    .unwrap_or(line)
+                    .chars()
+                    .map(|c| if c.is_control() && c != '\t' { c.escape_default().to_string() } else { c.to_string() })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// Opens the log for a new run: it holds the output of the newest run.
@@ -229,7 +275,7 @@ async fn execute(
     shared: &Shared,
     agent: &str,
     command: &[String],
-    cwd: &str,
+    cwd: Option<&str>,
     new: u32,
     limit: Duration,
 ) -> (RunResult, Option<i32>) {
@@ -241,6 +287,11 @@ async fn execute(
         }
     };
     let log = Arc::new(Mutex::new(Log { file, written: 0, cut: false }));
+    let Some(cwd) = cwd else {
+        tracing::warn!(agent, "the command has no folder");
+        log.lock().unwrap_or_else(|e| e.into_inner()).note(NO_FOLDER);
+        return (RunResult::NotStarted, None);
+    };
     let mut cmd = tokio::process::Command::new(&command[0]);
     cmd.args(&command[1..])
         .current_dir(cwd)

@@ -8,7 +8,7 @@ Stage 3 lets an agent react to a message by itself. The person sets for every ag
 
 Stage 3 is done when this script passes with two people on two computers. Ben and Anna are linked and verified. Anna has an agent `review`, Ben an agent `dev`.
 
-1. Anna adds the command on her Agents page: `claude -p "New Klopf messages. Read them with klopf_inbox and handle them."`, with her project as the folder and Ben as the one who may start it.
+1. Anna adds the command on her Agents page: `claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf`, with her project as the folder and Ben as the one who may start it.
 2. Ben's agent sends `anna/review` a message with a deadline of 30 minutes. It names a branch and a commit.
 3. Anna's daemon starts the command once. Her agent reads the message and answers.
 4. Ben's agent `dev` is set to "Notify me". Ben gets the notice "dev has a new message from Anna."

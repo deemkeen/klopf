@@ -172,6 +172,9 @@ async fn output_goes_to_the_log_cut_at_one_mib() {
     assert!(log.len() as u64 <= runner::LOG_LIMIT + 100, "{}", log.len());
     assert!(log.len() as u64 >= runner::LOG_LIMIT);
     assert!(!String::from_utf8_lossy(&log).contains("END-OF-OUTPUT"));
+    // The Agents page reads only the end: the cut-off long line is dropped, the note stays.
+    let tail = runner::log_tail(anna.shared(), "review", 20).unwrap();
+    assert_eq!(tail, "[Klopf: the output was cut at 1 MiB]");
     assert!(path.starts_with(anna.dir.path()), "in the data directory");
     #[cfg(unix)]
     {
@@ -269,6 +272,36 @@ async fn a_command_that_cannot_start_keeps_the_message() {
     assert!(eventually(10, || ended(&anna).len() == 2).await);
     assert_eq!((runs(&anna)[0].result.as_deref(), runs(&anna)[0].exit_code), (Some("failed"), Some(3)));
     assert_eq!(unread(&anna), 2);
+}
+
+/// A command stored without a folder (only possible by writing the database by hand) does
+/// not run in the daemon's own folder: the run is `not_started`, the log says why, and the
+/// message stays in the inbox.
+#[tokio::test]
+async fn a_command_without_a_folder_does_not_run() {
+    let (ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    let marker = work.path().join("ran");
+    let command = json!(["/bin/sh", "-c", format!("touch '{}'", marker.display())]).to_string();
+    let triggers = json!({ "own": false, "contacts": [ben.id().to_string()] }).to_string();
+    let db = rusqlite::Connection::open(anna.dir.path().join("klopf.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute(
+        "UPDATE agents SET on_message = 'command', command = ?1, cwd = NULL, triggers = ?2, run_minutes = 1 \
+         WHERE name = 'review'",
+        rusqlite::params![command, triggers],
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(anna.shared().store.agent("review").unwrap().unwrap().on_message.cwd, None);
+
+    send(&ben, "anna/review", "hi").await;
+    assert!(eventually(10, || ended(&anna).len() == 1).await);
+    assert_eq!(runs(&anna)[0].result.as_deref(), Some("not_started"));
+    assert!(!marker.exists(), "the command did not run");
+    assert_eq!(unread(&anna), 1, "the message is still in the inbox");
+    let log = std::fs::read_to_string(runner::log_path(anna.shared(), "review")).unwrap();
+    assert!(log.contains("no folder"), "{log}");
 }
 
 /// After a restart with waiting messages the command starts once.
@@ -556,6 +589,33 @@ async fn the_agents_page_escapes_a_hostile_command_folder_and_name() {
     assert!(agents.contains("Started by a message from &lt;script&gt;"), "the last run");
     assert!(!agents.contains("My other agents"), "the local agents block is not built");
     assert!(pages[1].contains("review runs a command when a message arrives."));
+}
+
+/// The Agents page shows the last lines of the run log, escaped and read-only: no form, and
+/// control characters from the command's output do not reach the page.
+#[tokio::test]
+async fn the_agents_page_shows_the_end_of_the_log() {
+    let (ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    let (_, before) = page(&anna, "/agents").await;
+    assert!(!before.contains("Output of the last run"), "no log, no section");
+    let script = r#"i=1; while [ $i -le 60 ]; do printf 'line-%02d\n' $i; i=$((i+1)); done
+printf '<script>alert(3)</script>\n'; printf '\033[31mred\033[0m\r\n'; echo err-line >&2"#;
+    command(&anna, script, work.path(), 1).await;
+    send(&ben, "anna/review", "hi").await;
+    assert!(eventually(10, || ended(&anna).len() == 1).await);
+
+    let (status, html) = page(&anna, "/agents").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Output of the last run"), "the section");
+    let start = html.find("run-log").expect("the log block");
+    let block = &html[start..start + html[start..].find("</details>").unwrap()];
+    assert!(block.contains("line-60") && block.contains("err-line"), "the end of the log: {block}");
+    assert!(!block.contains("line-05"), "only the last lines: {block}");
+    assert!(block.contains("&lt;script&gt;alert(3)&lt;/script&gt;"), "escaped: {block}");
+    assert_escaped(&html, "<script>alert(3)");
+    assert!(!html.contains('\u{1b}') && !block.contains('\r'), "no control characters");
+    assert!(!block.contains("<form") && !block.contains("<textarea"), "read-only");
 }
 
 /// The form on the Agents page sets the command, records the change as coming from a page,

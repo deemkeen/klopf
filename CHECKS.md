@@ -2720,3 +2720,36 @@ By hand:
 1. `klopf agent set --help`: `--from <CONTACT>`, and "Left out: …" for the three options.
 2. The installed skill in `~/.claude/skills/klopf` and the installed `klopf` are older
    than this branch until you copy the folder and run `cargo install --path .` again.
+
+## Three follow-ups on Stage 3
+
+Not a milestone. Branch `stage-3-followups`.
+
+1. **SPEC-STAGE3.md, acceptance step 1** now has `--allowedTools mcp__klopf` after the
+   prompt, as "Verify first" found it is needed.
+2. **A command never runs without a folder.** `run_once` fell back to an empty string;
+   `current_dir("")` then failed with "No such file or directory", which said nothing
+   useful. Now:
+   - the store refuses a command block without a folder (`set_on_message` returns an
+     error), so the API and the page can never save one. They could not before either:
+     a left-out folder becomes the home directory, or `bad_cwd`;
+   - should the database hold one anyway, the run is `not_started`, the log says "the
+     command has no folder. Set one on the Agents page", nothing starts in the daemon's
+     own folder, and the message stays in the inbox.
+   Tests: `a_command_needs_a_folder` (store), `a_command_without_a_folder_does_not_run`
+   (writes `cwd = NULL` into the database by hand).
+3. **"Output of the last run" on the Agents page.** Under "Last runs", a closed block shows
+   the last 20 lines of `runs/<agent>.log`, read-only. Klopf reads at most the last 16 KiB,
+   drops a line cut at that edge, turns control characters other than tab into visible
+   escapes such as `\u{1b}`, and escapes the rest as HTML. No log, no block.
+   Tests: `the_agents_page_shows_the_end_of_the_log` (60 lines, a `<script>` line, an ANSI
+   colour code, stderr) and the 1 MiB test (only the cut note shows).
+
+`cargo fmt`, `cargo clippy` and `cargo test` pass: 424 tests (421 before, 3 new).
+
+By hand, on 7557/7558 after a run of `review`:
+
+1. Agents page, `review`: below "Last runs" there is "Output of the last run". Click it.
+   Pass: the last lines of what the command printed, in a monospace box that scrolls;
+   nothing in it can be edited.
+2. An agent whose command has not run yet has no such block.

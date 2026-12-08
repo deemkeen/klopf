@@ -495,6 +495,9 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 .on-message h4 { margin: 16px 0 4px; font-size: 15px; }
 .on-message .runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .on-message .run.bad { color: var(--bad); }
+.on-message .run-log { margin-top: 8px; }
+.on-message .run-log summary { cursor: pointer; font-weight: 600; }
+.on-message .run-log pre { max-height: 20em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 8px 10px; border-radius: var(--radius-s); background: var(--sunk); font: 13px/1.45 var(--mono); }
 .on-message .paused { margin: 12px 0; padding: 10px 12px; border-radius: var(--radius-s); background: var(--sunk); }
 .on-message .paused p { margin: 0 0 8px; }
 #runs-card .runs-line { margin: 0; }

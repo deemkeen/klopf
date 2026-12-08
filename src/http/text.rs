@@ -847,6 +847,11 @@ pub const NO_CONTACT_CAN_START: &str = "Link with someone and verify them with a
 pub const RUN_MINUTES_FIELD: &str = "End a run after this many minutes";
 pub const LAST_RUNS: &str = "Last runs";
 pub const NO_RUNS: &str = "The command has not run yet.";
+/// Above the last lines of the run log on the Agents page.
+pub const RUN_LOG: &str = "Output of the last run";
+pub fn run_log_hint(lines: usize) -> String {
+    format!("The last {lines} lines of what the command printed. Klopf keeps only the newest run.")
+}
 pub fn changed_on(date: &str) -> String {
     format!("Changed on {date}")
 }

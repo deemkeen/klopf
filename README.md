@@ -91,6 +91,8 @@ server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
 "Started by" can start it. Brakes stop a command that
 starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
 in one conversation the next ones start nothing until you click "Continue" on its page.
+What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
+at most 1 MiB); the Agents page shows its last 20 lines under "Output of the last run".
 
 To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
 after it. Without `--allowedTools` every Klopf tool call is refused, because no person is
