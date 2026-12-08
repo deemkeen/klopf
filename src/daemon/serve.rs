@@ -102,20 +102,10 @@ fn same_node(a: &std::fs::Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-#[cfg(not(unix))]
-fn same_node(_: &std::fs::Metadata, _: &Metadata) -> bool {
-    true
-}
-
 #[cfg(unix)]
 fn same_entry(a: &Metadata, b: &Metadata) -> bool {
     use cap_std::fs::MetadataExt as _;
     a.dev() == b.dev() && a.ino() == b.ino()
-}
-
-#[cfg(not(unix))]
-fn same_entry(_: &Metadata, _: &Metadata) -> bool {
-    true
 }
 
 /// The bytes of a name as the file system stores it.
@@ -123,11 +113,6 @@ fn same_entry(_: &Metadata, _: &Metadata) -> bool {
 pub(crate) fn name_bytes(name: &std::ffi::OsStr) -> Option<&[u8]> {
     use std::os::unix::ffi::OsStrExt as _;
     Some(name.as_bytes())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn name_bytes(name: &std::ffi::OsStr) -> Option<&[u8]> {
-    name.to_str().map(str::as_bytes)
 }
 
 /// The entry of `dir` whose name equals `segment` byte for byte, with its metadata, taken

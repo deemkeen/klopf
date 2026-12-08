@@ -94,13 +94,6 @@ pub async fn start(data_dir: &Path, port: u16) -> Result<()> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
     let mut child = cmd.spawn().context("starting the daemon")?;
     let pid = child.id();
 
@@ -243,11 +236,6 @@ pub async fn logs(data_dir: &Path, lines: usize, follow: bool) -> Result<()> {
 fn file_id(meta: &std::fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
     meta.ino()
-}
-
-#[cfg(not(unix))]
-fn file_id(_meta: &std::fs::Metadata) -> u64 {
-    0
 }
 
 /// The last `n` lines that are not empty, read from the end in blocks.

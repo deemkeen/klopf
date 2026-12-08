@@ -2867,3 +2867,50 @@ By hand, on 7557:
    Pass: new lines appear in the second terminal. Ctrl-C ends it.
 3. `klopf stop`. Pass: "Klopf stopped."; the web UI no longer loads; `klopf stop` again
    says the daemon is not running.
+
+## Release R1: ready to be public
+
+From SPEC-RELEASE.md, R1. No protocol change: the path rule only refuses more names.
+
+- **Invisible characters and direction marks** (`src/proto/path.rs`): a segment with a
+  character from U+200B–U+200F, U+202A–U+202E, U+2060–U+2069 or U+FEFF is not valid, on
+  both sides like every path rule. `invoice\u{202E}fdp.exe` would show as
+  `invoiceexe.pdf`. The rule is in SPEC-STAGE2, "Path rules". Test first:
+  `no_invisible_or_direction_character` failed on the old code at the U+202E name, then
+  passed; it tries every character of the four ranges in the middle and at the start, and
+  that the neighbours (U+200A, U+2010, U+202F, U+206A, U+FEFE) and umlauts stay allowed.
+- **No Windows:** `src/lib.rs` has `#[cfg(not(unix))] compile_error!("Klopf does not
+  support Windows yet.")`. The fallbacks that returned `true` for `same_node` and
+  `same_entry`, and the other Windows branches (`name_bytes`, `file_id`, the mount check,
+  the detached process flags, the Zone.Identifier mark, the missing SIGTERM), are gone.
+  Checked: the local Rust has no Windows target, so a one-line crate with the same `cfg`
+  was compiled with `#![no_core]` for `x86_64-pc-windows-msvc`: the line is active there
+  and inactive for `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`.
+- **Secrets, host names, personal paths** — every tracked file and the whole history
+  (`git log --all -p`, 34 commits on main, all branches and the stash) searched for
+  personal paths, the private host, e-mail addresses, and token and key shapes (GitHub,
+  OpenAI-style, AWS, Slack, private-key blocks):
+  - No token, key or password, in no file and no commit. The API token, keys and PINs are
+    created at run time in the data directory and never committed; `.gitignore` has
+    `/target`.
+  - Paths in the files are examples only: `/Users/anna`, `/Users/ben`, `/Users/you`.
+  - **The author's private address is the author and committer of every commit.** Public
+    history would publish it. Decision for the author before the repository goes public:
+    keep it, or rewrite the history to a no-reply address (every commit hash changes).
+  - **The private host name** of the current remote is in one commit message on main
+    (`1ead030`, a merge of `main` from that host) and in the stash message. The stash is
+    not pushed; the merge message goes public with the history unless it is rewritten.
+- **SECURITY.md:** how to report (privately, through the repository's Security tab), what
+  Klopf protects, and the known limits: `spake2` has no audit, the relays are run by n0
+  and see addresses and timing, a stolen API token can store a command that then runs as
+  the user, a contact's messages can try to steer an agent, no Windows. Checked against
+  the code: the API binds 127.0.0.1 and ::1, checks the Host header, the data directory
+  is 0700, the token file 0600.
+- **CI** (`.github/workflows/ci.yml`): fmt `--check`, clippy `-D warnings` and
+  `test --locked` on `ubuntu-24.04` and `macos-15`, on pushes to main and pull requests.
+  The token is read-only (`permissions: contents: read`), checkout keeps no credentials
+  and is pinned to a commit. Rust comes from the runner's `rustup`, so there is no
+  third-party action. Not run yet: there is no public repository.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 434 tests.

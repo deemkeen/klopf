@@ -3,6 +3,9 @@
 //! The binary in `main.rs` is a thin clap entry point. Everything else lives here so the
 //! integration tests in `tests/` can start several daemons in one process.
 
+#[cfg(not(unix))]
+compile_error!("Klopf does not support Windows yet.");
+
 pub mod client;
 pub mod daemon;
 pub mod http;

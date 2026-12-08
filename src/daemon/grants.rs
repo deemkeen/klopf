@@ -146,11 +146,6 @@ fn is_mount_point(path: &Path) -> bool {
             _ => false,
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = parent;
-        false
-    }
 }
 
 /// Checks a folder before it is shared and returns its canonical form, made once and stored.

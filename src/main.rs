@@ -1131,8 +1131,6 @@ async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
     }
     #[cfg(unix)]
     let terminated = term.recv();
-    #[cfg(not(unix))]
-    let terminated = std::future::pending::<Option<()>>();
     tokio::select! {
         r = interrupted => r?,
         _ = terminated => {}

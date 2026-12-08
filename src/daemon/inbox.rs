@@ -229,13 +229,6 @@ fn set_mark(file: &Path, device_id: &str) -> std::io::Result<()> {
     xattr::set(file, "user.xdg.origin.url", format!("klopf:{device_id}").as_bytes())
 }
 
-#[cfg(windows)]
-fn set_mark(file: &Path, _device_id: &str) -> std::io::Result<()> {
-    let mut stream = file.as_os_str().to_owned();
-    stream.push(":Zone.Identifier");
-    fs::write(PathBuf::from(stream), b"[ZoneTransfer]\r\nZoneId=3\r\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
