@@ -24,9 +24,8 @@ use super::{
     waiting_ui::{self, PinView},
 };
 use crate::{
-    DEFAULT_PORT,
     daemon::{
-        Shared, agents, files, grants,
+        Shared, agents, grants,
         linking::{self, Invite, LinkError, LinkOutcome},
         messages, running,
         settings::{self, SettingsUpdate},
@@ -1239,71 +1238,26 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
     Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: true, top_bar: true, body })
 }
 
-/// The commands that connect an agent to this daemon, with `--data-dir` and `--port` when
-/// they differ from the defaults.
-struct ConnectCommands {
-    program: String,
-    global: Vec<String>,
-}
+/// The commands that connect an agent to this daemon, as `klopf agent connect` prints them.
+struct ConnectCommands(crate::connect::Connect);
 
 impl ConnectCommands {
     fn new(shared: &Shared) -> Self {
-        let mut global = vec![];
-        if files::default_data_dir().ok().as_deref() != Some(shared.data_dir.as_path()) {
-            global.push("--data-dir".to_owned());
-            global.push(shared.data_dir.display().to_string());
-        }
-        if shared.http_port() != DEFAULT_PORT {
-            global.push("--port".to_owned());
-            global.push(shared.http_port().to_string());
-        }
-        ConnectCommands { program: program(), global }
-    }
-
-    fn args(&self, rest: &[&str]) -> Vec<String> {
-        self.global.iter().cloned().chain(rest.iter().map(|s| s.to_string())).collect()
-    }
-
-    fn shell(&self, rest: &[&str]) -> String {
-        std::iter::once(self.program.clone()).chain(self.args(rest)).map(|a| sh_quote(&a)).collect::<Vec<_>>().join(" ")
+        ConnectCommands(crate::connect::Connect::new(&shared.data_dir, shared.http_port()))
     }
 
     fn render(&self, agent: &str) -> String {
-        let config = serde_json::json!({
-            "mcpServers": { "klopf": { "command": self.program, "args": self.args(&["mcp", "--agent", agent]) } }
-        });
-        let config = serde_json::to_string_pretty(&config).unwrap_or_default();
-        let send = self.shell(&["send", "--from", agent, "<contact>/<agent>", "<text>"]);
-        let inbox = self.shell(&["inbox", "--agent", agent]);
+        let c = &self.0;
+        let send = c.shell(&["send", "--from", agent, "<contact>/<agent>", "<text>"]);
+        let inbox = c.shell(&["inbox", "--agent", agent]);
         format!(
-            "{}{}{}",
-            copy_block(text::MCP_CONFIG_LABEL, &config),
+            "{}{}{}{}{}",
+            copy_block(text::CLAUDE_CODE_LABEL, &c.claude_code(agent)),
+            copy_block(text::CODEX_LABEL, &c.codex(agent)),
+            copy_block(text::MCP_CONFIG_LABEL, &c.json(agent)),
             copy_block(text::CLI_SEND_LABEL, &send),
             copy_block(text::CLI_INBOX_LABEL, &inbox)
         )
-    }
-}
-
-/// `klopf` if that name on the PATH is this binary, else the full path of this binary.
-fn program() -> String {
-    let Ok(me) = std::env::current_exe().and_then(|p| p.canonicalize()) else {
-        return "klopf".into();
-    };
-    let on_path = std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|dir| dir.join("klopf").canonicalize().ok().as_ref() == Some(&me))
-        })
-        .unwrap_or(false);
-    if on_path { "klopf".into() } else { me.display().to_string() }
-}
-
-/// Quotes an argument for a POSIX shell, if it needs it. `<...>` placeholders stay bare.
-fn sh_quote(a: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
-    if !a.is_empty() && (a.chars().all(plain) || (a.starts_with('<') && a.ends_with('>'))) {
-        a.to_owned()
-    } else {
-        format!("'{}'", a.replace('\'', r"'\''"))
     }
 }
 

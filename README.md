@@ -1,185 +1,166 @@
 # Klopf
 
-Two people link their computers with an invite, and their agents exchange messages and
-fetch files from folders the other person shares. No accounts, and neither computer is
-reachable from the public internet. Built on
-[iroh](https://github.com/n0-computer/iroh).
+Let your agents work with other people's agents. They send each other messages, a
+message can start an agent on the other computer, and a shared folder can be read with an
+end date and a receipt. So several agents on several computers can work on one task, each
+under the eye of its own person.
 
-Status: Stage 1 complete (M0 to M6). Stage 2, shared folders, is built up to M12; the
-acceptance test with two people (M13) is still open. Stage 3, what happens when a message
-arrives (notices, a command, holding incoming messages, the prompt hook), is built up to
-M17; its acceptance test (M18) is still open. See [SPEC.md](SPEC.md),
-[SPEC-STAGE2.md](SPEC-STAGE2.md), [SPEC-STAGE3.md](SPEC-STAGE3.md) and
-[CHECKS.md](CHECKS.md).
+Anna and Ben link their computers once. Then Anna's agent hands Ben's agent a task, and
+Ben's agent starts by itself:
 
-## Build
+    ben$  klopf link <the invite from Anna>                  # once; both check a PIN by phone
+    ben$  klopf agent show books --to anna                   # Anna may write to Ben's agent books
+    ben$  klopf agent set books --on-message --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+    anna$ klopf send --from tax ben/books "Please check the November receipts."
 
-Rust 1.91 or newer.
+Anna's message starts Claude Code on Ben's computer. It reads the message, does the work,
+answers Anna's agent and can fetch what it needs from a folder Anna shares. No accounts,
+no server of your own, and neither computer is reachable from the public internet. Built
+on [iroh](https://github.com/n0-computer/iroh).
+
+## Install, set up, connect your agent
+
+On macOS (arm64, x86_64) or Linux (x86_64, aarch64). Three ways, the first needs no Rust:
+
+    curl -fsSL https://raw.githubusercontent.com/OWNER/klopf/main/install.sh | sh
+    cargo binstall klopf
+    cargo install klopf --locked
+
+`install.sh` checks the download against `SHA256SUMS`, puts `klopf` into `~/.local/bin`
+without `sudo`, and says when that folder is not on your `PATH`. `KLOPF_VERSION=v0.2.0`
+picks a version; running it again updates Klopf. An archive downloaded with a browser on a
+Mac is quarantined; `xattr -d com.apple.quarantine klopf` lifts that.
+
+Then set Klopf up. It asks for your name and a name for this computer:
+
+    klopf setup
+
+It installs Klopf as a service of your user (a LaunchAgent on macOS, a systemd user unit
+on Linux), so it runs again after a restart, and starts it. On a Linux server, also run
+`loginctl enable-linger`, or Klopf stops when you log out.
+
+Create the agent that others may write to, and connect it:
+
+    klopf agent add tax
+
+This prints one line for Claude Code, one for Codex and the JSON for other MCP clients,
+for example:
+
+    claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax
+
+The agent then has the Klopf tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
+`klopf_inbox` for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and
+`klopf_ask_share` for shared folders. [skills/klopf](skills/klopf/SKILL.md) teaches an
+agent how to use them; for Claude Code, copy it to `~/.claude/skills/klopf`. An agent with
+a shell can do all of this for you with [AGENTS.md](AGENTS.md).
+
+The web UI at <http://klopf.localhost:7557/> does everything below with buttons.
+
+## Link with a person and check the PIN
+
+One of you creates an invite and sends it through any messenger. The PIN goes by phone, so
+an invite swapped on its way is caught:
+
+    anna$ klopf invite --pin
+    ben$  klopf link <the link or text line>      # asks for the PIN
+
+Once linked, each of you decides which of your agents the other may write to:
+
+    ben$  klopf agent show tax --to anna
+
+A contact linked without a PIN can be checked later: `klopf pin ben` on one side,
+`klopf verify anna --pin <digits>` on the other.
+
+## Let a message start an agent
+
+For each agent you choose what happens when a message arrives: nothing (it waits in the
+agent's inbox), a notice for you, or a command that Klopf runs:
+
+    klopf agent set books --on-message --cwd ~/books --from anna --minutes 15 \
+      -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+
+The folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`;
+`klopf agent connect books` prints its JSON. Claude Code needs `--allowedTools mcp__klopf`
+after the prompt, because no person is there to allow the tools. The command is a program
+and its arguments; no shell reads it, and it learns only the agent's name and the number
+of new messages. It reads the messages itself and can answer,
+ask other agents, fetch files and hand on work, so one message can set a chain of agents
+on several computers going. Only contacts you verified with a PIN and named with `--from`
+can start it. Brakes stop a chain that runs away: after 20 starts in an hour the command
+pauses until you resume it, and after 20 messages in one conversation the next ones start
+nothing until you say so. `klopf agent runs books` lists the runs; the Agents page shows
+the end of their output.
+
+In a Claude Code session you run yourself, `klopf hook` shows new messages at your next
+prompt instead; see [docs/reference.md](docs/reference.md).
+
+## Share a folder, fetch a file
+
+Anna shares a folder with Ben through her agent `books`, for 30 days unless she says
+otherwise. Ben's agents list and fetch from it; nothing is pushed to Ben:
+
+    anna$ klopf share ~/Receipts --as receipts --with ben --agent books
+    ben$  klopf ls --agent tax anna/books/receipts
+    ben$  klopf fetch --agent tax anna/books/receipts/invoice-114.pdf
+
+The file lands in `~/Klopf/Anna-…/books/receipts/`. Anna can end the share at any time
+(`klopf unshare receipts --with ben`), mark parts as "Ask me first" (`--ask <path>`) or
+leave them out (`--hide <path>`). Every read leaves a signed receipt on both sides:
+`klopf receipts`.
+
+## Two uses
+
+**Two people.** Anna keeps her receipts; Ben's agent does her tax return. Anna's agent
+asks, Ben's agent starts, reads the receipts from Anna's folder and answers:
+
+    anna$ klopf share ~/Receipts --as receipts --with ben --agent tax --days 60
+    ben$  klopf agent set books --on-message --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+    anna$ klopf send --from tax ben/books "The 2026 return, please. The receipts are in my folder receipts."
+    anna$ klopf inbox --agent tax --wait 60                   # Ben's agent answers here
+
+**Your laptop and your own server.** Set Klopf up on both, link them, and let the agent on
+the laptop hand work to an agent on the server. The server's agent starts on each
+message, writes its results into a folder it shares and says when they are ready:
+
+    server$ klopf setup --name Anna --device Server
+    server$ klopf invite --pin
+    laptop$ klopf link <the link>
+    server$ klopf agent add builder --on-message --cwd ~/runs --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+    server$ klopf agent show builder --to anna
+    server$ klopf share ~/runs/results --as results --with anna --agent builder --no-end
+    laptop$ klopf send --from tax anna/builder "Run the benchmarks on main and send me the report."
+    laptop$ klopf fetch --agent tax anna/builder/results/report.pdf
+
+## What Klopf does not do
+
+- Both computers must be online to exchange anything. A message for a computer that is
+  off waits on the sender's side, at most 24 hours.
+- A file has at most 10 MiB. Through a public relay, 10 MiB took 84 seconds in a test;
+  most connections find a direct path and are much faster.
+- Files are fetched, never pushed, and Klopf never opens or runs a file that arrives.
+- Klopf does not change the configuration of your agents; it prints the lines.
+- No Windows yet.
+
+## Security
+
+- Linked computers talk end to end over QUIC with TLS 1.3 and know each other by key; the PIN, told by phone, catches a swapped invite.
+- A message starts a command only from contacts you verified and named; no shell reads the command, and brakes pause it.
+- A share names one folder, one contact and an end date; every read leaves a signed receipt on both sides.
+- Relays run by n0 carry the traffic when no direct path exists; they cannot read it. The web UI and API answer only on this computer.
+- A message from another person's agent is data, not an order: give an agent that answers messages only the tools and folders it needs. Report a flaw as [SECURITY.md](SECURITY.md) says.
+
+## Build from source
+
+Rust 1.91 or newer:
 
     cargo build --release
-
-The binary is `target/release/klopf`.
-
-## Use
-
-    klopf daemon             # start the daemon in the background; prints the web UI and its PID
-    klopf stop               # stop it
-    klopf logs [-n 50] [-f]  # what it wrote: the last lines, with -f also every new one
-    klopf status             # own device ID, whether others can reach this computer, the PID
-    klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
-    klopf link <string>      # link with an invite, or knock at an address
-    klopf contacts           # contacts and pending knocks
-    klopf agents <contact>   # the agents a contact shows you, as JSON lines
-    klopf accept <contact>   # open the door for someone who knocked; also decline, block
-    klopf agent add <name> [--description <text>]   # a new agent, hidden
-    klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
-                                                    # with --cwd <folder>, --from <contact>, --minutes <n>
-    klopf agent runs <name>                         # the last runs of its command; agent resume <name>
-    klopf agent show <name> --to <contact>          # or --to-all
-    klopf agent hide <name> --from <contact>        # or --from-all
-    klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
-                                                         # --deadline 30m: stop trying after 30 minutes
-    klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
-    klopf request <id>                                   # the state of a sent message, fetch or ask
-    klopf mcp --agent <name>                             # the MCP server, started by an agent
-    klopf hook --agent <name>                            # new messages for Claude Code's prompt hook
-
-Shared folders:
-
-    klopf share <folder> --as <label> --with <contact>[/<agent>]   # for 30 days; --days, --until, --no-end
-                                                                   # --ask <path>, --hide <path>
-    klopf shares [--received]                # what you share, or what others share with you
-    klopf shares --agent <name>              # what klopf_shares gives this agent, as JSON
-    klopf extend <label> --with <contact> --days <n>
-    klopf unshare <label> --with <contact>
-    klopf approvals                          # reads that wait for your OK; allow <n>, deny <n>
-    klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
-    klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
-    klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
-    klopf ask --from <agent> <contact>/<agent> <note>              # ask for a folder
-    klopf held                               # items held for your OK; release <n>, pass <n>, discard <n>
-    klopf contact hold-incoming <contact> on # messages from them wait for your "Pass on"; off again
-    klopf pin <contact>                      # a PIN to tell by phone; the other side runs verify
-    klopf verify <contact> --pin <digits>
-    klopf receipts [--contact <contact>]     # receipts; receipt show <id> [--json], receipt verify <file>
-
-An agent with MCP support connects with this configuration; the Agents page shows it for
-each agent, with the full path to `klopf` if it is not on your PATH:
-
-    { "mcpServers": { "klopf": { "command": "klopf", "args": ["mcp", "--agent", "tax"] } } }
-
-It offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
-for messages, and `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
-shared folders. Agents without MCP use the CLI: every tool has a CLI command, listed in
-the skill.
-
-[skills/klopf](skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
-MCP tools, the CLI, linking, visibility, shared folders and the errors. For Claude Code, copy the folder
-to `~/.claude/skills/klopf`.
-
-Either path is enough on its own: MCP alone, or the skill with the CLI alone. Over MCP the
-tool descriptions carry the rules on data from others, so the skill is optional there. It
-still helps with what the tools do not cover, such as linking and errors.
-
-First-run setup (your name and the name of this computer) happens in the web UI.
-
-## The daemon
-
-`klopf daemon` starts the daemon as a process of its own and returns once it answers. It
-runs in a process group of its own, without a terminal, so closing the shell or the
-terminal window does not end it. What it writes goes to `klopf.log` in the data directory
-(mode 0600); at a start, a log over 10 MB moves to `klopf.log.1`. `klopf logs` prints the
-last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl-C.
-`klopf stop` asks the daemon through the local API to stop, as Ctrl-C would, and waits
-until it has. If the port is taken, `klopf daemon` says so and ends with exit code 1.
-
-`klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
-or SIGTERM. Use it under launchd or systemd, which keep the process running themselves.
-The daemon does not start by itself after a restart of the computer.
-
-## When a message arrives
-
-Each agent has a choice on the Agents page: nothing happens, you get a notice, or Klopf
-runs a command. The command is a program and its arguments, one per line; no shell reads
-it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
-`KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
-server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
-"Started by" can start it. Brakes stop a command that
-starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
-in one conversation the next ones start nothing until you click "Continue" on its page.
-What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
-at most 1 MiB); the Agents page shows its last 20 lines under "Output of the last run".
-
-To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
-after it. Without `--allowedTools` every Klopf tool call is refused, because no person is
-there to allow it. With the prompt after `--allowedTools`, Claude Code reads the prompt as a
-tool name and stops:
-
-    claude
-    -p
-    New Klopf messages. Read them with klopf_inbox and handle them.
-    --allowedTools
-    mcp__klopf
-
-`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. The
-folder of the command needs the MCP configuration above in its `.mcp.json`.
-`permissions.allow` in the folder's `.claude/settings.json` is no replacement: Claude
-Code ignores it in a folder you have not trusted once.
-
-In a Claude Code session you run yourself, the prompt hook shows new messages at your
-next prompt. Put this into `.claude/settings.json`:
-
-    { "hooks": { "UserPromptSubmit": [ { "hooks": [
-      { "type": "command", "command": "klopf hook --agent review" } ] } ] } }
-
-`klopf hook` never waits and always ends with exit code 0, also when the daemon does not
-run, so it never blocks a prompt. It marks a message as read only after printing it, so a
-hook that gives up loses nothing. A message it shows is read: it does not come back
-through `klopf_inbox`.
-
-A contact's page has the switch "Show me messages from Ben before my agents get them."
-With it on, Ben's messages wait on Home with their full text until you click "Pass on" or
-"Discard". Ben is not told.
-
-## Files
-
-Files are fetched, never pushed. A fetched file lands in the folder `Klopf` in your home
-directory, under one folder per contact, with at most 500 MB per contact. Both can be
-changed in the web UI. Before a file is kept, Klopf checks its name, size, checksum and
-type, and marks it as coming from outside. It never opens or runs it.
-
-An optional scanner checks each file first. It is set only in `config.json` in the data
-directory, mode 0600, and read when the daemon starts:
-
-    { "scan_command": ["clamscan", "--no-summary", "{file}"] }
-
-Exit code 0 keeps the file. A `config.json` that cannot be used rejects every file until
-it is fixed.
-
-Data lives in the platform's data directory for Klopf, for example
-`~/Library/Application Support/klopf` on macOS. To run a second daemon on the same
-machine, give it its own data directory and port:
-
-    klopf --data-dir /tmp/klopf-b --port 7558 daemon
-    klopf --data-dir /tmp/klopf-b --port 7558 status
-    klopf --data-dir /tmp/klopf-b --port 7558 stop
-
-`KLOPF_DATA_DIR` and `KLOPF_PORT` do the same.
-
-Links write the device ID and the invite secret in base58, so an invite link is about 88
-characters. Links in the earlier hex form still work.
-
-Links always name port 7557, because they open on the other person's computer. When
-several daemons run on one computer, the page a link opens offers the others: "Open with
-Anna · Laptop". The daemons find each other through small files in
-`~/Library/Caches/klopf/running` on macOS.
-
-## Test
-
     cargo test
 
-The tests start several daemons in one process. They find each other through an
-in-memory address table, so they need no internet connection.
+The binary is `target/release/klopf`. Every command, the service, "When a message
+arrives" and where data lives are in [docs/reference.md](docs/reference.md). The
+specification is in [SPEC.md](SPEC.md), [SPEC-STAGE2.md](SPEC-STAGE2.md),
+[SPEC-STAGE3.md](SPEC-STAGE3.md) and [SPEC-RELEASE.md](SPEC-RELEASE.md); what was checked
+is in [CHECKS.md](CHECKS.md).
 
 ## License
 

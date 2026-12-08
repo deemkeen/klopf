@@ -154,7 +154,9 @@ pub const ALL_CONTACTS: &str = "All contacts";
 pub const DELETE: &str = "Delete";
 pub const NO_CONTACTS_TO_SHOW: &str = "Link with someone first. Then you can choose who sees this agent.";
 pub const CONNECT_TITLE: &str = "Connect an agent";
-pub const MCP_CONFIG_LABEL: &str = "MCP configuration";
+pub const CLAUDE_CODE_LABEL: &str = "Claude Code";
+pub const CODEX_LABEL: &str = "Codex";
+pub const MCP_CONFIG_LABEL: &str = "Other MCP clients";
 pub const CLI_SEND_LABEL: &str = "Send a message";
 pub const CLI_INBOX_LABEL: &str = "Read new messages";
 pub const NO_SUCH_AGENT: &str = "You have no agent with that name.";
@@ -837,6 +839,14 @@ pub fn command_not_paused(agent: &str) -> String {
 pub const RESUME: &str = "Resume";
 pub const PAUSED_AFTER: &str = "Paused after 20 starts in an hour";
 pub const COMMAND_NOT_STARTED: &str = "The command could not be started.";
+
+/// The program of a command is not where the daemon looks: "claude was not found. …"
+pub fn program_not_found(program: &str) -> String {
+    format!(
+        "{program} was not found. Klopf looks in the PATH it was started with. Give the full path, \
+         or run `klopf service install` again in a terminal where `{program}` works."
+    )
+}
 pub const WHEN_MESSAGE_ARRIVES: &str = "When a message arrives";
 pub const LEVEL_NOTHING: &str = "Nothing";
 pub const LEVEL_NOTIFY: &str = "Notify me";

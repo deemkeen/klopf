@@ -269,6 +269,23 @@ fn copy_output(
     })
 }
 
+/// Whether the program of a command can be started: a path to an executable file, or a name
+/// found in a folder of the daemon's `PATH`, as `Command::new` looks for it.
+pub fn program_found(program: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let executable =
+        |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    if program.contains('/') {
+        return executable(std::path::Path::new(program));
+    }
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
+}
+
+/// The program's name as the person wrote it, for "claude was not found".
+pub fn program_name(program: &str) -> &str {
+    program.rsplit('/').next().unwrap_or(program)
+}
+
 /// Starts the command without a shell, with its two variables, and waits for it within the
 /// time limit.
 async fn execute(
@@ -308,7 +325,12 @@ async fn execute(
         Ok(c) => c,
         Err(e) => {
             tracing::warn!(agent, "the command could not be started: {e}");
-            log.lock().unwrap_or_else(|e| e.into_inner()).note(&format!("the command could not be started: {e}"));
+            let note = if e.kind() == std::io::ErrorKind::NotFound {
+                format!("{} was not found", program_name(&command[0]))
+            } else {
+                format!("the command could not be started: {e}")
+            };
+            log.lock().unwrap_or_else(|e| e.into_inner()).note(&note);
             return (RunResult::NotStarted, None);
         }
     };

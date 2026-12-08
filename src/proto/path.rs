@@ -16,6 +16,11 @@ pub const MAX_SEGMENT_BYTES: usize = 255;
 /// Characters no segment may contain, besides control characters.
 const FORBIDDEN: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
+/// Invisible characters and direction marks: they make a name look like another, as in
+/// `invoice\u{202E}fdp.exe`, which shows as `invoiceexe.pdf`.
+const INVISIBLE: &[(char, char)] =
+    &[('\u{200B}', '\u{200F}'), ('\u{202A}', '\u{202E}'), ('\u{2060}', '\u{2069}'), ('\u{FEFF}', '\u{FEFF}')];
+
 /// Device names Windows reserves, in any letter case, with or without an extension.
 const RESERVED: &[&str] = &[
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2",
@@ -31,12 +36,16 @@ pub fn valid_segment(segment: &str) -> bool {
     if segment.starts_with('.') || segment.ends_with('.') || segment.ends_with(' ') {
         return false;
     }
-    if segment.chars().any(|c| c.is_control() || FORBIDDEN.contains(&c)) {
+    if segment.chars().any(|c| c.is_control() || FORBIDDEN.contains(&c) || invisible(c)) {
         return false;
     }
     // Windows reads `CON.txt` and `CON .txt` as the device `CON`.
     let stem = segment.split('.').next().unwrap_or(segment).trim_end_matches(' ');
     !RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem))
+}
+
+fn invisible(c: char) -> bool {
+    INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&c))
 }
 
 /// The segments of a path, or `None` if the path breaks a rule. The empty path has none.
@@ -106,6 +115,26 @@ mod tests {
         for name in ["a\0b", "a\nb", "tab\there", "bell\u{7}", "del\u{7f}", "c1\u{85}", "esc\u{1b}[31m"] {
             assert!(!valid_segment(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn no_invisible_or_direction_character() {
+        // `invoice\u{202E}fdp.exe` shows as `invoiceexe.pdf`.
+        assert!(!valid_segment("invoice\u{202E}fdp.exe"));
+        let ranges = [(0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2069), (0xFEFF, 0xFEFF)];
+        for (first, last) in ranges {
+            for code in first..=last {
+                let c = char::from_u32(code).unwrap();
+                let name = format!("a{c}b");
+                assert!(!valid_segment(&name), "U+{code:04X}");
+                assert!(!valid_segment(&format!("{c}name")), "U+{code:04X} first");
+            }
+        }
+        // Neighbours stay allowed.
+        for name in ["a\u{200A}b", "a\u{2010}b", "a\u{202F}b", "a\u{206A}b", "a\u{FEFE}b"] {
+            assert!(valid_segment(name), "{name:?}");
+        }
+        assert!(valid_segment("Grüße – Ärger.pdf"));
     }
 
     #[test]

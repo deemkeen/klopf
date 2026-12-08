@@ -2867,3 +2867,441 @@ By hand, on 7557:
    Pass: new lines appear in the second terminal. Ctrl-C ends it.
 3. `klopf stop`. Pass: "Klopf stopped."; the web UI no longer loads; `klopf stop` again
    says the daemon is not running.
+
+## Release R1: ready to be public
+
+From SPEC-RELEASE.md, R1. No protocol change: the path rule only refuses more names.
+
+- **Invisible characters and direction marks** (`src/proto/path.rs`): a segment with a
+  character from U+200B–U+200F, U+202A–U+202E, U+2060–U+2069 or U+FEFF is not valid, on
+  both sides like every path rule. `invoice\u{202E}fdp.exe` would show as
+  `invoiceexe.pdf`. The rule is in SPEC-STAGE2, "Path rules". Test first:
+  `no_invisible_or_direction_character` failed on the old code at the U+202E name, then
+  passed; it tries every character of the four ranges in the middle and at the start, and
+  that the neighbours (U+200A, U+2010, U+202F, U+206A, U+FEFE) and umlauts stay allowed.
+- **No Windows:** `src/lib.rs` has `#[cfg(not(unix))] compile_error!("Klopf does not
+  support Windows yet.")`. The fallbacks that returned `true` for `same_node` and
+  `same_entry`, and the other Windows branches (`name_bytes`, `file_id`, the mount check,
+  the detached process flags, the Zone.Identifier mark, the missing SIGTERM), are gone.
+  Checked: the local Rust has no Windows target, so a one-line crate with the same `cfg`
+  was compiled with `#![no_core]` for `x86_64-pc-windows-msvc`: the line is active there
+  and inactive for `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`.
+- **Secrets, host names, personal paths** — every tracked file and the whole history
+  (`git log --all -p`, 34 commits on main, all branches and the stash) searched for
+  personal paths, the private host, e-mail addresses, and token and key shapes (GitHub,
+  OpenAI-style, AWS, Slack, private-key blocks):
+  - No token, key or password, in no file and no commit. The API token, keys and PINs are
+    created at run time in the data directory and never committed; `.gitignore` has
+    `/target`.
+  - Paths in the files are examples only: `/Users/anna`, `/Users/ben`, `/Users/you`.
+  - **The author's private address is the author and committer of every commit.** Public
+    history would publish it. Decision for the author before the repository goes public:
+    keep it, or rewrite the history to a no-reply address (every commit hash changes).
+  - **The private host name** of the current remote is in one commit message on main
+    (`1ead030`, a merge of `main` from that host) and in the stash message. The stash is
+    not pushed; the merge message goes public with the history unless it is rewritten.
+- **SECURITY.md:** how to report (privately, through the repository's Security tab), what
+  Klopf protects, and the known limits: `spake2` has no audit, the relays are run by n0
+  and see addresses and timing, a stolen API token can store a command that then runs as
+  the user, a contact's messages can try to steer an agent, no Windows. Checked against
+  the code: the API binds 127.0.0.1 and ::1, checks the Host header, the data directory
+  is 0700, the token file 0600.
+- **CI** (`.github/workflows/ci.yml`): fmt `--check`, clippy `-D warnings` and
+  `test --locked` on `ubuntu-24.04` and `macos-15`, on pushes to main and pull requests.
+  The token is read-only (`permissions: contents: read`), checkout keeps no credentials
+  and is pinned to a commit. Rust comes from the runner's `rustup`, so there is no
+  third-party action. Not run yet: there is no public repository.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 434 tests.
+
+## Release R2: setup without the web UI
+
+From SPEC-RELEASE.md, R2. No protocol change: `klopf setup` uses `PUT /api/settings`, which the
+web UI's first page uses too.
+
+- **`klopf setup --name --device`** (`src/setup.rs`) installs the service, starts the
+  daemon, stores the two names and prints the next step (`klopf agent add <name>`). On a
+  terminal it asks for a missing name, with the host name as the default for the computer;
+  a name the daemon refuses is asked again. Without a terminal and without stored names it
+  says: "Give your name with --name and this computer's name with --device, or run
+  `klopf setup` in a terminal to be asked." Run again, it changes nothing: the same service
+  file stays (not even written again), the same daemon runs, and it says "Klopf is set up.
+  Nothing changed."
+- **`klopf service install|remove|restart|status`** (`src/autostart.rs`):
+  - macOS: `~/Library/LaunchAgents/klopf.daemon.plist`, loaded with
+    `launchctl bootstrap gui/<uid>`; Linux: `~/.config/systemd/user/klopf.service` with
+    `systemctl --user enable` and `restart`.
+  - Runs `klopf --data-dir <dir> [--port <p>] daemon --foreground` as the user. No
+    `UserName`, `User=` or root; `install` refuses to run as root ("Klopf runs as your own
+    user, never as root. Run it again without sudo."). The user ID comes from `id -u`, no
+    libc.
+  - Started again after a crash, not after `klopf stop`: `KeepAlive` with `SuccessfulExit`
+    false, `Restart=on-failure`; `klopf stop` ends with exit code 0.
+  - The file carries the installing shell's `PATH`; output goes to `klopf.log`, created
+    0600 before launchd or systemd opens it.
+  - A daemon running outside the service is stopped before the service starts, so the two
+    do not fight over the port. With a service installed for this data directory and
+    port, `klopf daemon` starts it under the service (`launchctl kickstart`,
+    `systemctl --user start`); a service for another data directory is left alone.
+  - `remove` stops the daemon, deletes the file and says where the data stays.
+- **"claude was not found"**: the Agents page names a command's program when the daemon
+  cannot find it in its `PATH` (or at the path given), before any message comes: "claude
+  was not found. Klopf looks in the PATH it was started with. Give the full path, or run
+  `klopf service install` again in a terminal where `claude` works." A run that still
+  fails to start writes "claude was not found" into the run log.
+- **Linux:** with linger off, setup prints "Run `loginctl enable-linger` so Klopf keeps
+  running after you log out." (`loginctl show-user <uid> --property=Linger`). Without a
+  systemd user manager (`systemctl --user show-environment` fails), setup says so, starts
+  the daemon as `klopf daemon` does and prints the `klopf daemon` line for after a restart.
+- **`--json`** on `setup`, `status`, `invite`, `link` and `contacts`: one JSON line.
+  `status --json` prints `{"running":false}` with exit code 1 when no daemon runs;
+  `link --json` asks for no PIN. `klopf service install --json` as well.
+- `klopf daemon --foreground` leaves out "Press Ctrl-C to stop." and the web UI lines when
+  its output is not a terminal, so they do not land in the log under launchd or systemd.
+
+Test seam: `KLOPF_SERVICE_MANAGER=files-only` writes the service file but leaves launchd
+and systemd alone and starts the daemon as `klopf daemon` does. Every CLI test sets it and
+its own `HOME`, so no test touches the services of the person who runs them.
+
+Tests:
+
+- Unit (`src/autostart.rs`): the LaunchAgent and the systemd unit name the binary, the
+  data directory and the `PATH`, have no user, group, root or sudo, and are started again
+  only after a failure. Odd characters are quoted (`&`, `<`, `"`, `%`, `$`). A service file
+  serves only its own data directory and port.
+- `tests/daemon_cli.rs`:
+  - `setup_twice_changes_nothing_the_second_time`: same file content and modification
+    time, same PID.
+  - `setup_without_a_terminal_needs_the_flags`.
+  - `json_output_is_one_line`: setup, status, invite, contacts and service install, and
+    `{"running":false}` after a stop.
+  - `service_status_restart_and_remove`.
+  - Not covered by a test: `link --json`, which needs two daemons linked over the
+    network; it prints the API's answer the same way.
+- `tests/runs.rs`: `the_agents_page_says_when_the_program_is_not_found`.
+- "Tests first" held for `setup` twice only in part: the test was written after the first
+  draft of `setup`. It fails on the R1 binary, which has no `setup`.
+
+By hand, on macOS 27.2 with a test copy of the generated LaunchAgent (label
+`local.klopf-verify`, its own `HOME`, data directory in the scratch folder, port 7560),
+loaded in the GUI domain and removed afterwards:
+
+1. `launchctl bootstrap`: the daemon answers on 7560.
+2. `kill -KILL <pid>`: launchd starts a new daemon (new PID) after the 10-second throttle.
+3. `klopf stop`: 13 seconds later it is still down; `launchctl print` says
+   `state = not running`, `last exit code = 0`.
+4. The log is `-rw-------`; no `~/Klopf` was created.
+
+Not checked here: the real label `klopf.daemon` through `klopf service install`, which
+would replace a service of the author, and everything on Linux (systemd, linger, no
+systemd). Both are for a fresh machine in R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 443 tests.
+
+## Release R3: connecting an agent
+
+From SPEC-RELEASE.md, R3.
+
+- **`klopf agent add <name>`** prints, after "Added …", the lines that connect the agent;
+  **`klopf agent connect <name>`** prints them for an agent that exists ("You have no
+  agent with that name." otherwise):
+  - Claude Code: `claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax`
+  - Codex: `codex mcp add klopf -- klopf mcp --agent tax`
+  - other MCP clients: the `mcpServers` JSON.
+
+  The lines follow the current docs (see "Verify first" in SPEC-RELEASE.md): options before
+  the server name, the server command after `--`, user scope for Claude Code so every
+  project of the user gets the agent.
+- When the `klopf` on the `PATH` is not this binary, the lines carry its full path,
+  quoted for the shell where needed; `--data-dir` and `--port` appear when they differ from
+  the defaults. The logic moved from the Agents page to `src/connect.rs`, so the CLI and
+  the Agents page print the same; the page now also shows the Claude Code and Codex lines
+  ("Other MCP clients" above the JSON).
+- **`AGENTS.md`**: install, `klopf setup --json`, `klopf agent add`, the connect lines, and
+  the rule of the skill: linking, sharing and everything under "Your user's" stay with the
+  person. Its install line has the placeholder `OWNER` for the GitHub account until the
+  repository exists.
+- README and skill name `klopf agent connect` and the new lines.
+
+Tests: `src/connect.rs` (the three lines; a path with a space and another data directory
+are quoted; quoting); `tests/daemon_cli.rs`
+`agent_add_and_connect_print_the_connect_lines` (full path when the binary is not on the
+`PATH`, `klopf` when it is, the data directory and port, the JSON parses, `connect` prints
+the same lines, an unknown agent fails). `tests/agents.rs` still finds the configuration on
+the Agents page.
+
+Not checked: that Claude Code and Codex connect with the printed line. Claude Code is not
+run in this work, and Codex is not installed here. That is the "done when" of R3 and stays
+for the author, or R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 447 tests.
+
+## Release R4: CI, releases and install
+
+From SPEC-RELEASE.md, R4. Nothing was pushed, tagged or published; no repository was
+created. The workflows have not run: they need the public repository.
+
+**CI** (`.github/workflows/ci.yml`), on every push to a branch, every pull request, once a
+week (Monday 05:17 UTC, only the advisories job), and when `release.yml` calls it:
+
+- `fmt --check`, `clippy -D warnings`, `test --locked` on `ubuntu-24.04` and `macos-15`;
+- `cargo build --locked` with Rust 1.91, the `rust-version`. No dependency in `Cargo.lock`
+  asks for more than 1.91 (`cargo metadata`: iroh 1.6, netwatch and klopf itself say 1.91);
+- `cargo package --list` without specs, `CHECKS.md`, `target`, tests, skill, scripts or
+  `.github`, then `cargo publish --dry-run --locked`;
+- `cargo deny check advisories licenses` (`deny.toml`: the six Unix targets only; yanked
+  crates fail; the licenses found in `Cargo.lock`, all permissive, MPL-2.0 for
+  `option-ext`, CDLA-Permissive-2.0 for the webpki roots). cargo-deny is not installed
+  here, so it has not run.
+- Every action is pinned to a 40-character commit with its tag in a comment:
+  `actions/checkout` v7.0.1, `actions/upload-artifact` v7.0.2,
+  `actions/download-artifact` v8.0.2, `actions/attest-build-provenance` v4.2.2,
+  `rust-lang/crates-io-auth-action` v1.0.6, `EmbarkStudios/cargo-deny-action` v2.1.5,
+  `dtolnay/rust-toolchain` at master of 2026-11-15 (it needs `toolchain:` when pinned).
+  The SHAs come from the GitHub API (`releases/latest`, `git/ref/tags`, an annotated tag
+  dereferenced). The token is read-only; checkout keeps no credentials.
+- `.github/dependabot.yml`: weekly pull requests for the actions (grouped) and the crates.
+
+**The crate:** `publish = false` is gone; version 0.2.0; `repository`, `readme`,
+`keywords`, `categories`; `include` = `src`, `Cargo.toml`, `Cargo.lock`, `README.md`, both
+licenses; `[package.metadata.binstall]` with the archive names of `release.yml`.
+`serde`, `serde_core` and `serde_derive` 1.0.229 were yanked; `Cargo.lock` now has
+1.0.230 (`cargo update -p serde`), no new dependency.
+
+**`release.yml`** on a tag `v*`, with `permissions: {}` at the top and per job only what
+it needs:
+
+1. `version` (read): `scripts/release-version.sh` stops when the tag, `Cargo.toml` and the
+   newest section of `CHANGELOG.md` differ, and says which; a tag with `-` is a
+   pre-release.
+2. `ci` (read): calls `ci.yml`.
+3. `build` (read, `id-token` and `attestations` write): `aarch64-apple-darwin` on
+   `macos-15`, `x86_64-apple-darwin` on `macos-15-intel`, `x86_64-unknown-linux-musl` on
+   `ubuntu-24.04`, `aarch64-unknown-linux-musl` on `ubuntu-24.04-arm`, with `musl-tools`
+   for the C parts. `KLOPF_COMMIT` is the commit. The binary must start
+   (`klopf --version`). Archive `klopf-v<version>-<target>.tar.gz` with a folder of
+   `klopf`, both licenses and the README; one attestation per archive.
+4. `draft` (contents write): `SHA256SUMS` of the four archives, then
+   `gh release create --verify-tag` with the changelog section
+   (`scripts/release-notes.sh`): a draft for a release; for a pre-release it is published
+   at once, marked as a pre-release, so install.sh and binstall can be tried from it.
+5. `publish-crate` (read, `id-token` write), only for a release, in the environment
+   `release`, so it waits for the author's click: `rust-lang/crates-io-auth-action` and
+   `cargo publish --locked`.
+6. `publish-release` (contents write), only for a release: the draft becomes public and
+   latest. When 5 fails, the draft stays a draft; when 6 fails, run it again.
+
+**`install.sh`:** finds the system (`Darwin`, `Linux`) and the processor (`arm64`/`aarch64`,
+`x86_64`/`amd64`), refuses root, loads the newest release (GitHub API `releases/latest`,
+which skips pre-releases) or `KLOPF_VERSION`, checks the SHA-256 against `SHA256SUMS`
+(`sha256sum` or `shasum`), installs to `~/.local/bin` with one rename, restarts the service
+when a service file is there, prints a `PATH` hint and "Next: klopf setup". The repository
+is written `OWNER/klopf` until it exists. `KLOPF_DOWNLOAD_URL` replaces the GitHub address
+for the tests.
+
+**Versions:**
+
+- `klopf --version` prints `klopf 0.2.0`, or `klopf 0.2.0 (0123456789ab)` from a build
+  with `KLOPF_COMMIT` (checked by hand with `KLOPF_COMMIT=0123456789abcdef0123`).
+- Every answer of the local HTTP server carries `x-klopf-version`; `GET /api/status` has
+  `version`. A CLI that gets another version prints once on stderr "The daemon runs 0.0.1,
+  this is 0.2.0. Run `klopf service restart`." and goes on. `klopf setup` and
+  `klopf service install` start the new daemon when the old version runs.
+- A database with a higher `user_version` than this Klopf knows is not opened, and not
+  changed: "This data was written by a newer Klopf (database version 10, this Klopf knows
+  9). Install that version again." The daemon does not start.
+
+README: "Install" with the three ways in order, the quarantine note for browser downloads
+and how to remove Klopf. Skill: the two new error sentences. `CHANGELOG.md` has 0.2.0,
+"unreleased" until the author sets the date.
+
+Tests, written before the code for install.sh and the newer database:
+
+- `tests/release.rs`: install.sh refuses a wrong checksum and keeps the old binary;
+  installs into `~/.local/bin` with the hint and the next step, and an update restarts
+  the service; the version check stops on `v0.2.1` against 0.2.0 and on a changelog that
+  differs, takes `v0.2.0-rc.1` as a pre-release, and agrees with the repository's own
+  files; a pre-release tag publishes no crate (the conditions and the environment in
+  `release.yml`, one `cargo publish`); every action pinned and permissions small; the
+  package list.
+- `src/store`: `a_newer_database_is_refused`.
+- `tests/daemon_cli.rs`: `a_daemon_of_another_version_is_named` (a stand-in daemon that
+  answers with 0.0.1), `version_names_the_version`.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 458 tests.
+
+`cargo publish --dry-run --locked` on the committed tree (exit code 0; the path of the
+checkout is shortened to `<checkout>`, the compile lines are left out):
+
+```
+    Updating crates.io index
+   Packaging klopf v0.2.0 (<checkout>)
+warning: ignoring example `hello` as `examples/hello.rs` is not included in the published package
+warning: ignoring example `serve-check` as `examples/serve-check.rs` is not included in the published package
+warning: ignoring test `agent_access` as `tests/agent_access.rs` is not included in the published package
+warning: ignoring test `agents` as `tests/agents.rs` is not included in the published package
+warning: ignoring test `approvals` as `tests/approvals.rs` is not included in the published package
+warning: ignoring test `asks` as `tests/asks.rs` is not included in the published package
+warning: ignoring test `daemon_cli` as `tests/daemon_cli.rs` is not included in the published package
+warning: ignoring test `documents` as `tests/documents.rs` is not included in the published package
+warning: ignoring test `fetches` as `tests/fetches.rs` is not included in the published package
+warning: ignoring test `grants` as `tests/grants.rs` is not included in the published package
+warning: ignoring test `hello` as `tests/hello.rs` is not included in the published package
+warning: ignoring test `hold` as `tests/hold.rs` is not included in the published package
+warning: ignoring test `hook` as `tests/hook.rs` is not included in the published package
+warning: ignoring test `linking` as `tests/linking.rs` is not included in the published package
+warning: ignoring test `local_web` as `tests/local_web.rs` is not included in the published package
+warning: ignoring test `messages` as `tests/messages.rs` is not included in the published package
+warning: ignoring test `notices` as `tests/notices.rs` is not included in the published package
+warning: ignoring test `on_message` as `tests/on_message.rs` is not included in the published package
+warning: ignoring test `pin` as `tests/pin.rs` is not included in the published package
+warning: ignoring test `release` as `tests/release.rs` is not included in the published package
+warning: ignoring test `runs` as `tests/runs.rs` is not included in the published package
+warning: ignoring test `two_paths` as `tests/two_paths.rs` is not included in the published package
+warning: ignoring test `web_ui` as `tests/web_ui.rs` is not included in the published package
+    Updating crates.io index
+    Packaged 74 files, 1.2MiB (311.9KiB compressed)
+   Verifying klopf v0.2.0 (<checkout>)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 25.73s
+   Uploading klopf v0.2.0 (<checkout>)
+warning: aborting upload due to dry run
+```
+
+The warnings name the examples and tests that `include` leaves out on purpose.
+
+`cargo package --list --locked` (exit code 0):
+
+```
+.cargo_vcs_info.json
+Cargo.lock
+Cargo.toml
+Cargo.toml.orig
+LICENSE-APACHE
+LICENSE-MIT
+README.md
+src/autostart.rs
+src/client.rs
+src/connect.rs
+src/daemon/acks.rs
+src/daemon/agents.rs
+src/daemon/approvals.rs
+src/daemon/asks.rs
+src/daemon/documents.rs
+src/daemon/fetches.rs
+src/daemon/files.rs
+src/daemon/grants.rs
+src/daemon/inbox.rs
+src/daemon/linking.rs
+src/daemon/messages.rs
+src/daemon/mod.rs
+src/daemon/notices.rs
+src/daemon/on_message.rs
+src/daemon/peer.rs
+src/daemon/pin.rs
+src/daemon/responder.rs
+src/daemon/runner.rs
+src/daemon/running.rs
+src/daemon/scanner.rs
+src/daemon/serve.rs
+src/daemon/settings.rs
+src/daemon/typecheck.rs
+src/http/api.rs
+src/http/asks.rs
+src/http/files.rs
+src/http/files_ui.rs
+src/http/html.rs
+src/http/mod.rs
+src/http/receipts.rs
+src/http/run_ui.rs
+src/http/share.rs
+src/http/static/app.css
+src/http/static/app.js
+src/http/static/theme.js
+src/http/text.rs
+src/http/ui.rs
+src/http/waiting_ui.rs
+src/lib.rs
+src/main.rs
+src/mcp/mod.rs
+src/proto/frame.rs
+src/proto/grant.rs
+src/proto/link.rs
+src/proto/mod.rs
+src/proto/msg.rs
+src/proto/path.rs
+src/proto/pin.rs
+src/proto/receipt.rs
+src/proto/signed.rs
+src/service.rs
+src/setup.rs
+src/store/agents.rs
+src/store/approvals.rs
+src/store/asks.rs
+src/store/contacts.rs
+src/store/documents.rs
+src/store/fetches.rs
+src/store/grants.rs
+src/store/invites.rs
+src/store/messages.rs
+src/store/mod.rs
+src/store/pins.rs
+src/store/runs.rs
+```
+
+## Release R5: README as the first page
+
+From SPEC-RELEASE.md, R5, with one change by the author on 9 December 2026: Klopf is first
+about agents of different people working together. The proposed first sentence about
+reading a folder became:
+
+> Let your agents work with other people's agents. They send each other messages, a
+> message can start an agent on the other computer, and a shared folder can be read with
+> an end date and a receipt.
+
+The README has the parts of the spec in their order, plus one, and no status section:
+
+1. That sentence, then four commands with Anna and Ben: link, show `books` to Anna, let a
+   message from Anna start Claude Code for `books`, send a task.
+2. Install (the three ways in the order of R4), `klopf setup`, `klopf agent add` with the
+   Claude Code line, the tools, the skill and AGENTS.md.
+3. Link with a person and check the PIN, show an agent, check a contact later.
+4. New: "Let a message start an agent": `klopf agent set --on-message`, the `.mcp.json` of
+   the folder, `--allowedTools mcp__klopf`, who may start it, the brakes, the runs,
+   `klopf hook`.
+5. Share a folder, list it, fetch a file; where the file lands; end, "Ask me first", hide,
+   receipts.
+6. Two uses with their commands: two people (Anna's agent asks, Ben's agent starts, reads
+   her folder and answers), and your own laptop handing work to an agent on your own
+   server that shares its results.
+7. What Klopf does not do: both computers online, a queued message waits at most 24 hours
+   (`DEFAULT_DEADLINE`), at most 10 MiB per file (`serve.rs`), 10 MiB took 84 seconds
+   through a public relay (SPEC-STAGE2, "Known limits"), no Windows; files are never
+   pushed or run; Klopf prints the connect lines and does not write them.
+8. Security in five lines, now with the command rule and "a message is data", and the
+   link to SECURITY.md.
+9. Build from source, last, with links to the specs and CHECKS.md.
+
+`Cargo.toml` (`description`) and `klopf --help` say the same in one line. The decision is
+in SPEC-RELEASE.md, "Decisions".
+
+Nothing in it promises that agents on one computer talk to each other; every example
+crosses two computers. The detailed parts of the old README (every command, the daemon
+and the service, "When a message arrives", files, data directory and links, tests) moved
+unchanged to `docs/reference.md`, which the README links. The install line still names
+`OWNER/klopf`.
+
+Checked by reading against the code and the skill: every command in the README exists
+with these options (`invite --pin`, `link`, `agent add|set --on-message --cwd --from
+--minutes -- <command>`, `agent show --to`, `agent runs`, `send --from`, `inbox --agent
+--wait` (at most 60 seconds), `share --as --with --agent --days --no-end --ask --hide`,
+`ls`, `fetch`, `unshare --with`, `receipts`, `pin`, `verify --pin`, `setup`,
+`agent add`). `.mcp.json` in the folder and `--allowedTools mcp__klopf` after the prompt
+are the findings of SPEC-STAGE3, "Verify first". Not checked: that a reader who has never
+seen Klopf gets through it in 15 minutes; that is R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 458 tests.

@@ -367,6 +367,7 @@ A segment:
 - has 1 to 255 bytes of UTF-8,
 - is not `.` or `..` and does not start with a dot,
 - has no control character and none of `/ \ : * ? " < > |`,
+- has no invisible character or direction mark: U+200B to U+200F, U+202A to U+202E, U+2060 to U+2069, U+FEFF (added in SPEC-RELEASE R1),
 - does not end with a space or a dot,
 - is not a reserved Windows device name: `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, in any letter case, with or without an extension.
 

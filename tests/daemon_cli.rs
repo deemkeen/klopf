@@ -40,6 +40,9 @@ impl Own {
             .arg(self.port.to_string())
             .args(args)
             .env("HOME", self.home.path())
+            // Never launchd or systemd of the person who runs the tests.
+            .env("KLOPF_SERVICE_MANAGER", "files-only")
+            .env_remove("XDG_CONFIG_HOME")
             .env_remove("KLOPF_DATA_DIR")
             .env_remove("KLOPF_PORT")
             .env_remove("RUST_LOG")
@@ -335,5 +338,238 @@ fn foreground_runs_in_the_terminal_and_ends_on_sigterm() {
     assert!(status.success(), "{status:?}");
     let mut out = String::new();
     child.0.stdout.take().unwrap().read_to_string(&mut out).unwrap();
-    assert!(out.contains("Press Ctrl-C to stop."), "{out}");
+    assert!(out.contains("Stopping."), "{out}");
+    // Under launchd and systemd the output is a file: no lines meant for a person.
+    assert!(!out.contains("Press Ctrl-C to stop."), "{out}");
+}
+
+// ---------- klopf setup and klopf service (R2) ----------
+
+impl Own {
+    /// Where `klopf service install` writes the service file under this test's home.
+    fn service_file(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.home.path().join("Library/LaunchAgents/klopf.daemon.plist")
+        } else {
+            self.home.path().join(".config/systemd/user/klopf.service")
+        }
+    }
+
+    /// Runs a command and remembers the PID it printed, so the test ends that daemon.
+    fn run_noting_pid(&self, args: &[&str]) -> Output {
+        let out = self.run(args);
+        if let Some(pid) = pid_in(&stdout(&out)) {
+            self.pids.borrow_mut().push(pid);
+        }
+        out
+    }
+}
+
+/// `klopf setup` installs the service, starts the daemon and stores the names. Run again, it
+/// changes nothing and says so: same file, same daemon, same names.
+#[test]
+fn setup_twice_changes_nothing_the_second_time() {
+    let own = Own::new();
+    let first = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(first.status.success(), "{}", stderr(&first));
+    let text = stdout(&first);
+    assert!(text.starts_with("Klopf is set up.\n"), "{text}");
+    assert!(text.contains("Name       Ben (Laptop)"), "{text}");
+    assert!(text.contains("klopf agent add <name>"), "the next step: {text}");
+    let pid = pid_in(&text).expect("a PID");
+    assert!(alive(&pid));
+
+    let file = own.service_file();
+    let content = std::fs::read_to_string(&file).expect("the service file");
+    assert!(content.contains(KLOPF), "the binary");
+    assert!(content.contains(&std::env::var("PATH").unwrap()), "the PATH of the installing shell");
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+    let second = own.run_noting_pid(&["setup"]);
+    assert!(second.status.success(), "{}", stderr(&second));
+    let text = stdout(&second);
+    assert!(text.starts_with("Klopf is set up. Nothing changed.\n"), "{text}");
+    assert!(text.contains("Name       Ben (Laptop)"), "{text}");
+    assert_eq!(pid_in(&text).as_deref(), Some(pid.as_str()), "the same daemon");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), content, "the same file");
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified, "not written again");
+
+    // The same flags again change nothing either.
+    let third = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(stdout(&third).starts_with("Klopf is set up. Nothing changed.\n"), "{}", stdout(&third));
+}
+
+/// Without the flags, without stored names and without a terminal, setup says what it needs.
+#[test]
+fn setup_without_a_terminal_needs_the_flags() {
+    let own = Own::new();
+    let out = own.run_noting_pid(&["setup"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("Give your name with --name and this computer's name with --device"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// Every `--json` output is one line and parses.
+#[test]
+fn json_output_is_one_line() {
+    let own = Own::new();
+    let one_line = |out: &Output| -> serde_json::Value {
+        assert!(out.status.success(), "{}", stderr(out));
+        let text = stdout(out);
+        assert_eq!(text.matches('\n').count(), 1, "one line: {text}");
+        assert!(text.ends_with('\n'));
+        serde_json::from_str(text.trim_end()).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let setup = own.run(&["setup", "--name", "Ben", "--device", "Laptop", "--json"]);
+    let v = one_line(&setup);
+    own.pids.borrow_mut().push(v["service"]["pid"].to_string());
+    assert_eq!(v["changed"], true);
+    assert_eq!(v["name"], "Ben");
+    assert_eq!(v["device"], "Laptop");
+    assert_eq!(v["next"], "klopf agent add <name>");
+    assert_eq!(one_line(&own.run(&["setup", "--json"]))["changed"], false);
+
+    let status = one_line(&own.run(&["status", "--json"]));
+    assert_eq!(status["running"], true);
+    assert_eq!(status["name"], "Ben");
+    assert_eq!(status["pid"], v["service"]["pid"]);
+    let invite = one_line(&own.run(&["invite", "--json"]));
+    // The invite itself is a secret of the test: not in a failure message.
+    assert!(invite["url"].as_str().unwrap().starts_with("http://klopf.localhost:"), "the link");
+    assert!(invite["text"].as_str().unwrap().starts_with("klopf:"), "the text line");
+    let contacts = one_line(&own.run(&["contacts", "--json"]));
+    assert_eq!(contacts, serde_json::json!([]));
+
+    let installed = one_line(&own.run(&["service", "install", "--json"]));
+    assert_eq!(installed["changed"], false);
+
+    own.run(&["stop"]);
+    let down = own.run(&["status", "--json"]);
+    assert!(!down.status.success(), "exit code 1 when it does not run");
+    assert_eq!(stdout(&down), "{\"running\":false}\n");
+}
+
+/// `klopf service status`, `restart` and `remove`.
+#[test]
+fn service_status_restart_and_remove() {
+    let own = Own::new();
+    let out = own.run(&["service", "status"]);
+    assert!(stdout(&out).contains("Service    not installed. Run `klopf service install`."), "{}", stdout(&out));
+    assert!(stdout(&out).contains("Daemon     not running."));
+
+    let out = own.run_noting_pid(&["service", "install"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("The Klopf service is installed."), "{}", stdout(&out));
+    let first = pid_in(&stdout(&out)).unwrap();
+    let out = own.run(&["service", "status"]);
+    assert!(stdout(&out).contains("Klopf starts when you log in."), "{}", stdout(&out));
+    assert!(stdout(&out).contains(&format!("Daemon     running, PID {first}.")), "{}", stdout(&out));
+
+    let out = own.run_noting_pid(&["service", "restart"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let second = pid_in(&stdout(&out)).unwrap();
+    assert_ne!(first, second, "a new daemon");
+    assert!(wait_until(10, || !alive(&first)), "the old one ended");
+
+    let out = own.run(&["service", "remove"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("The Klopf service is removed."), "{}", stdout(&out));
+    assert!(stdout(&out).contains(&format!("Your data stays in {}", own.data.path().display())), "{}", stdout(&out));
+    assert!(!own.service_file().exists());
+    assert!(own.data.path().join("api-token").exists(), "the data stays");
+    assert!(wait_until(10, || !alive(&second)), "the daemon ended");
+    let out = own.run(&["service", "remove"]);
+    assert!(stdout(&out).contains("No Klopf service is installed."), "{}", stdout(&out));
+}
+
+/// `klopf agent add` and `klopf agent connect` print the lines for Claude Code, Codex and
+/// other MCP clients, with the full path to `klopf` when it is not on the PATH and this
+/// Klopf's data directory and port.
+#[test]
+fn agent_add_and_connect_print_the_connect_lines() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let me = std::fs::canonicalize(KLOPF).unwrap();
+    let data = own.data.path().display().to_string();
+    let server = format!(
+        "{} --data-dir {} --port {} mcp --agent tax",
+        klopf::connect::sh_quote(&me.display().to_string()),
+        klopf::connect::sh_quote(&data),
+        own.port
+    );
+
+    // The test binary is not on the PATH of the command.
+    let add = own.command(&["agent", "add", "tax"]).env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(add.status.success(), "{}", stderr(&add));
+    let text = stdout(&add);
+    assert!(text.starts_with("Added tax."), "{text}");
+    assert!(text.contains(&format!("claude mcp add --transport stdio --scope user klopf -- {server}\n")), "{text}");
+    assert!(text.contains(&format!("codex mcp add klopf -- {server}\n")), "{text}");
+    let json_start = text.find("  {").expect("the JSON");
+    let json_end = text.rfind("  }").unwrap() + 3;
+    let v: serde_json::Value = serde_json::from_str(&text[json_start..json_end]).unwrap();
+    assert_eq!(v["mcpServers"]["klopf"]["command"], me.display().to_string());
+    assert_eq!(
+        v["mcpServers"]["klopf"]["args"],
+        serde_json::json!(["--data-dir", data, "--port", own.port.to_string(), "mcp", "--agent", "tax"])
+    );
+
+    let connect = own.command(&["agent", "connect", "tax"]).env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(connect.status.success(), "{}", stderr(&connect));
+    assert!(text.ends_with(&stdout(&connect)), "the same lines");
+
+    // On the PATH, the name is enough.
+    let dir = me.parent().unwrap().display().to_string();
+    let on_path =
+        own.command(&["agent", "connect", "tax"]).env("PATH", format!("{dir}:/usr/bin:/bin")).output().unwrap();
+    assert!(stdout(&on_path).contains("codex mcp add klopf -- klopf --data-dir"), "{}", stdout(&on_path));
+
+    let missing = own.run(&["agent", "connect", "nobody"]);
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("You have no agent with that name."), "{}", stderr(&missing));
+}
+
+/// A CLI that talks to a daemon of another version says so, with what to do. The daemon
+/// here is a stand-in that answers `/api/status` with another version.
+#[test]
+fn a_daemon_of_another_version_is_named() {
+    let own = Own::new();
+    std::fs::write(own.data.path().join("api-token"), "ab".repeat(32)).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", own.port)).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf).unwrap();
+        let body = r#"{"deviceId":"x","name":"Ben","deviceLabel":"Laptop","online":true,"pendingKnocks":0,"unread":0,"rev":1,"pid":4711}"#;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nx-klopf-version: 0.0.1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(answer.as_bytes()).unwrap();
+    });
+    let out = own.run(&["status"]);
+    server.join().unwrap();
+    let mine = env!("CARGO_PKG_VERSION");
+    assert!(
+        stderr(&out).contains(&format!("The daemon runs 0.0.1, this is {mine}. Run `klopf service restart`.")),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stdout(&out).contains("Name       Ben (Laptop)"), "the command still works: {}", stdout(&out));
+}
+
+/// `klopf --version`: the version, and the commit only when the build was given one.
+#[test]
+fn version_names_the_version() {
+    let out = Command::new(KLOPF).arg("--version").output().unwrap();
+    let text = stdout(&out);
+    let mine = env!("CARGO_PKG_VERSION");
+    match option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()) {
+        Some(c) => assert_eq!(text, format!("klopf {mine} ({})\n", &c[..c.len().min(12)])),
+        None => assert_eq!(text, format!("klopf {mine}\n")),
+    }
 }

@@ -366,6 +366,19 @@ INSERT INTO settings (key, value) VALUES ('notify_waiting', '1') ON CONFLICT (ke
 const MIGRATIONS: &[&str] =
     &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9];
 
+/// Refuses a database of a newer Klopf, before anything is changed in it.
+fn refuse_newer(conn: &Connection) -> Result<()> {
+    let current: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    if current > MIGRATIONS.len() {
+        anyhow::bail!(
+            "This data was written by a newer Klopf (database version {current}, this Klopf knows {}). Install that \
+             version again.",
+            MIGRATIONS.len()
+        );
+    }
+    Ok(())
+}
+
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
     let current: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
@@ -406,6 +419,7 @@ impl Store {
             crate::daemon::files::create_private(path, b"")?;
         }
         let mut conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+        refuse_newer(&conn)?;
         migrate(&mut conn).context("updating the schema")?;
         messages::fill_threads(&conn).context("finding conversations")?;
         Ok(Store { conn: Mutex::new(conn) })
@@ -466,6 +480,32 @@ mod tests {
         store.set_setting(keys::NAME, "Anna").unwrap();
         assert_eq!(store.setting(keys::NAME).unwrap().as_deref(), Some("Anna"));
         assert_eq!(store.pending_knocks().unwrap(), 0);
+    }
+
+    /// A database of a newer Klopf is not opened: an older Klopf could damage what it does
+    /// not know. One sentence says what to do.
+    #[test]
+    fn a_newer_database_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        drop(Store::open(&path).unwrap());
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", (MIGRATIONS.len() + 1) as i64).unwrap();
+        }
+        let e = Store::open(&path).err().expect("refused").to_string();
+        assert_eq!(
+            e,
+            format!(
+                "This data was written by a newer Klopf (database version {}, this Klopf knows {}). Install that \
+                 version again.",
+                MIGRATIONS.len() + 1,
+                MIGRATIONS.len()
+            )
+        );
+        let conn = Connection::open(&path).unwrap();
+        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, MIGRATIONS.len() + 1, "left as it was");
     }
 
     #[test]
