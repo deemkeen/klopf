@@ -418,6 +418,25 @@ async fn the_share_page_uses_the_agents_the_contact_page_asked_for() {
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "the known agents: {html}");
 }
 
+/// Without a known list the share page waits only briefly for an unreachable contact, not
+/// the 3 seconds it waited before. "For" offers all of Anna's agents and says that Klopf is
+/// asking; the script fills in the list when the answer comes.
+#[tokio::test]
+async fn the_share_page_does_not_wait_for_an_unreachable_contact() {
+    let World { ben, anna, lookup: _l, folder: _f } = world().await;
+    let anna_id = anna.id();
+    anna.shutdown().await;
+    let started = std::time::Instant::now();
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share")).await;
+    let took = started.elapsed();
+    assert_eq!(status, StatusCode::OK);
+    assert!(took < Duration::from_millis(1500), "the page waited {took:?}");
+    assert!(html.contains(&format!(r#"data-ask-agents="{anna_id}""#)), "the script asks: {html}");
+    assert!(html.contains("Klopf is asking Anna for their agents."), "{html}");
+    assert!(html.contains("data-unreachable=\"Anna&#39;s computer is not reachable right now.\""), "{html}");
+    assert!(html.contains(r#"<input type="hidden" name="peer_reach" value="0">"#));
+}
+
 /// A second visit of the share page uses what the first one learned.
 #[tokio::test]
 async fn the_share_page_remembers_the_agents_it_was_told() {

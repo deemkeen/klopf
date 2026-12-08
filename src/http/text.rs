@@ -221,6 +221,10 @@ pub const NO_OWN_AGENTS: &str = "You have no agents yet. Add one on the Agents p
 pub fn shows_nothing(name: &str) -> String {
     format!("{name} shows you no agents yet.")
 }
+/// On the share page, while Klopf asks the contact for its agents.
+pub fn asking_agents(name: &str) -> String {
+    format!("Klopf is asking {name} for their agents. Reload the page if they do not appear.")
+}
 pub fn not_reachable(name: &str) -> String {
     format!("{name}'s computer is not reachable right now.")
 }

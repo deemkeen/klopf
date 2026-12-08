@@ -2787,3 +2787,35 @@ By hand, on 7557/7558:
    and "For" lists Ben's agents.
 2. Stop Ben's daemon. Open Anna's view of Ben again, click "Share a folder". Pass: at once,
    with the agents from before.
+
+## "Share a folder": no wait after a restart either
+
+Not a milestone. Branch `share-page-fill-later`. After the last change the page still
+waited up to 3 seconds when Klopf knew no list yet: after a restart, when "Share a folder"
+was clicked before the background question from the contact page had its answer, and on
+every visit while the contact was not reachable (a failed question leaves no list).
+
+Now the page waits at most 0.3 seconds, for a question that runs already or that it starts.
+Without an answer by then, "For" offers "all of Ben's agents" and says "Klopf is asking Ben
+for their agents. Reload the page if they do not appear." The script asks
+`GET /api/contacts/{id}/agents`, adds Ben's agents to "For", chooses the first one as the
+page would have (unless the person chose already), and keeps the list for the next form
+step. If Ben cannot be reached, the line becomes "Ben's computer is not reachable right
+now." Without the script, a reload shows the list Klopf learned meanwhile.
+
+Measured with two daemons on 7560/7561 and the web UI in a browser:
+
+- Ben paused (`kill -STOP`), Anna fresh: the page came at once with the line; after
+  `kill -CONT` the script filled in `books`, chosen, and the line was gone.
+- Ben stopped, Anna fresh: the page in 0.30 s; after about 10 s the line said Ben is not
+  reachable.
+
+Test: `the_share_page_does_not_wait_for_an_unreachable_contact` (3.0 s before, now within
+the bound). `cargo fmt`, `cargo clippy` and `cargo test` pass: 427 tests.
+
+By hand, on 7557, after restarting the daemon:
+
+1. Open a contact, click "Share a folder" at once. Pass: the page is there at once; "For"
+   gets the contact's agents within a few seconds, without a reload.
+2. With the contact offline: the page is there at once; the line under "For" turns into
+   "… is not reachable right now."

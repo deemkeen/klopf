@@ -20,7 +20,6 @@ use axum::{
 use serde::Deserialize;
 
 use super::{
-    api,
     html::{Nav, Page, button_form, esc, feedback, form as html_form},
     text,
     ui::{ContactView, Fields, contact_page, date, render, stale, token_ok},
@@ -37,8 +36,9 @@ use crate::{
     },
 };
 
-/// How long the page waits for the list of the contact's agents.
-const PEER_AGENTS_WAIT: Duration = Duration::from_secs(3);
+/// How long the page waits for the list of the contact's agents when Klopf knows none. Over
+/// the network the answer often takes longer; then the script fills it in.
+const PEER_AGENTS_WAIT: Duration = Duration::from_millis(300);
 
 // ---------- the contact page ----------
 
@@ -216,8 +216,11 @@ struct ShareForm {
     /// The picker, open at this folder.
     browse: Option<String>,
     picking: Picking,
-    /// The contact's agents, once asked. `None` when they could not be asked.
+    /// The contact's agents, once known. `None` while Klopf is asking: the script fills in
+    /// the list.
     peer_agents: Option<Vec<String>>,
+    /// When the script fills in the list, it chooses the first agent, as the page would have.
+    pick_first: bool,
     /// "Ask Anna for a folder in return".
     ask_in_return: bool,
 }
@@ -293,6 +296,7 @@ impl ShareForm {
             browse: None,
             picking: Picking::Folder,
             peer_agents: None,
+            pick_first: false,
             ask_in_return: false,
         };
         if let Some(g) = grant {
@@ -356,6 +360,7 @@ impl ShareForm {
             browse: Some(get("browse")).filter(|b| !b.is_empty()),
             picking: if get("picking") == "exception" { Picking::Exception } else { Picking::Folder },
             peer_agents,
+            pick_first: false,
             ask_in_return: f.contains_key("ask_in_return"),
         };
         if let Some(g) = grant {
@@ -420,10 +425,12 @@ pub(super) async fn share_get(
         let mut form = ShareForm::fresh(&shared, grant)?;
         ask_peer_agents(&shared, &c, &mut form).await;
         // The narrowest choice first: the first agent the contact shows, else all of them.
-        if form.grant.is_none()
-            && let Some(first) = form.peer_agents.as_ref().and_then(|l| l.first())
-        {
-            form.to = first.clone();
+        if form.grant.is_none() {
+            match form.peer_agents.as_ref().map(|l| l.first()) {
+                Some(Some(first)) => form.to = first.clone(),
+                Some(None) => {}
+                None => form.pick_first = true,
+            }
         }
         // "Share a folder" on an incoming ask: through the agent asked, for the one that asked.
         if form.grant.is_none() {
@@ -432,6 +439,7 @@ pub(super) async fn share_get(
             }
             if let Some(t) = q.to.filter(|t| valid_agent_name(t)) {
                 form.to = t;
+                form.pick_first = false;
             }
         }
         share_page(&shared, &c, &form, Notes::default()).await
@@ -449,7 +457,7 @@ pub(super) async fn share_post(State(shared): State<Arc<Shared>>, Path(id): Path
             return contact_page(&shared, &id, ContactView::default());
         };
         let mut form = ShareForm::parse(&shared, &f)?;
-        if form.peer_agents.is_none() && !f.contains_key("peer_agents") {
+        if form.peer_agents.is_none() {
             ask_peer_agents(&shared, &c, &mut form).await;
         }
         let op = f.get("op").map(String::as_str).unwrap_or("update");
@@ -560,21 +568,15 @@ fn submit(shared: &Arc<Shared>, c: &Contact, form: &ShareForm, notes: &mut Notes
     }
 }
 
-/// The agents the contact shows us, for the list "For". A list Klopf already knows is used
-/// at once, and asked for again in the background when it is older than a minute; only
-/// without one does the page wait for the contact, at most [`PEER_AGENTS_WAIT`].
+/// The agents the contact shows us, for the list "For": a list Klopf knows, or one that
+/// arrives within [`PEER_AGENTS_WAIT`]. Otherwise the page says Klopf is asking, and the
+/// script fills in the list.
 async fn ask_peer_agents(shared: &Arc<Shared>, c: &Contact, form: &mut ShareForm) {
-    if let Some(device) = parse_device_id(&c.device_id)
-        && let Some(list) = agents::known_agents(shared, device)
-    {
-        agents::ask_soon(shared, device);
-        form.peer_agents = Some(list.into_iter().map(|a| a.name).collect());
-        return;
-    }
-    let answer = tokio::time::timeout(PEER_AGENTS_WAIT, api::fetch_contact_agents(shared, c)).await;
-    form.peer_agents = match answer {
-        Ok(Ok(list)) => Some(list.into_iter().map(|a| a.name).collect()),
-        _ => None,
+    form.peer_agents = match parse_device_id(&c.device_id) {
+        Some(device) => agents::agents_within(shared, device, PEER_AGENTS_WAIT)
+            .await
+            .map(|list| list.into_iter().map(|a| a.name).collect()),
+        None => None,
     };
 }
 
@@ -726,10 +728,22 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         for n in &names {
             options.push_str(&option(n, n, *n == form.to));
         }
-        let unreachable = if form.peer_agents.is_none() {
-            format!(r#"<p class="hint">{}</p>"#, esc(&text::not_reachable(&name)))
+        // While Klopf asks, the script fills in the list, or says the contact is not reachable.
+        let (ask_attrs, unreachable) = if form.peer_agents.is_none() {
+            (
+                format!(
+                    r#" data-ask-agents="{id}"{pick}"#,
+                    id = esc(&c.device_id),
+                    pick = if form.pick_first { " data-pick-first" } else { "" }
+                ),
+                format!(
+                    r#"<p class="hint" id="share-to-hint" data-unreachable="{gone}">{asking}</p>"#,
+                    gone = esc(&text::not_reachable(&name)),
+                    asking = esc(&text::asking_agents(&name)),
+                ),
+            )
         } else {
-            String::new()
+            (String::new(), String::new())
         };
         let hidden_agent = agents
             .iter()
@@ -742,7 +756,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
 <input id="share-label" name="label" value="{label}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="share-label-rule">
 <p class="hint rule" id="share-label-rule">{rule}</p>
 {label_note}
-<div class="pair">{through}<div><label for="share-to">{for_label}</label><select id="share-to" name="to">{options}</select>{to_note}</div></div>
+<div class="pair">{through}<div><label for="share-to">{for_label}</label><select id="share-to" name="to"{ask_attrs}>{options}</select>{to_note}</div></div>
 {unreachable}{hidden_agent}"#,
             name_label = esc(text::NAME),
             label = esc(&form.label),

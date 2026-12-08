@@ -366,6 +366,42 @@
     if (now && now.dataset.contact === id && !now.hasAttribute('data-loaded')) renderRemote(now, answer);
   }
 
+  // ---------- "For" on the share page ----------
+
+  // The page did not wait for the contact's agents: ask now and fill in the list. The texts
+  // come from the page. Names are set as text, never as markup.
+  async function initShareTo() {
+    const sel = document.querySelector('select[data-ask-agents]');
+    if (!sel || sel.dataset.asking) return;
+    sel.dataset.asking = '1';
+    let names = null;
+    try {
+      const r = await api('/contacts/' + encodeURIComponent(sel.dataset.askAgents) + '/agents');
+      if (r.ok) names = (await r.json()).map((a) => a.name).filter((n) => typeof n === 'string');
+    } catch {}
+    if (!sel.isConnected) return;
+    const hint = document.getElementById('share-to-hint');
+    if (!names) {
+      if (hint) hint.textContent = hint.dataset.unreachable;
+      return;
+    }
+    for (const n of names) {
+      if (![...sel.options].some((o) => o.value === n)) sel.add(new Option(n, n));
+    }
+    if (sel.hasAttribute('data-pick-first') && !sel.dataset.touched && names.length) sel.value = names[0];
+    const form = sel.form;
+    const list = form?.querySelector('input[name="peer_agents"]');
+    const reach = form?.querySelector('input[name="peer_reach"]');
+    if (list) list.value = names.join(',');
+    if (reach) reach.value = '1';
+    sel.removeAttribute('data-ask-agents');
+    hint?.remove();
+  }
+
+  document.addEventListener('change', (e) => {
+    if (e.target.matches?.('select[data-ask-agents]')) e.target.dataset.touched = '1';
+  });
+
   // ---------- colors ----------
 
   const THEMES = ['auto', 'light', 'dark'];
@@ -414,6 +450,7 @@
     paintTheme();
     initLanding();
     initRemote();
+    initShareTo();
   }
 
   init();

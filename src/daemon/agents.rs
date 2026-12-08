@@ -39,11 +39,18 @@ pub const AGENTS_KEEP: Duration = Duration::from_secs(60 * 60);
 pub struct KnownAgents {
     lists: Mutex<HashMap<EndpointId, (Instant, Vec<AgentInfo>)>>,
     asking: Mutex<HashSet<EndpointId>>,
+    /// Wakes those who wait for an answer: a list arrived, or a question ended.
+    changed: tokio::sync::Notify,
 }
 
 impl KnownAgents {
     fn remember(&self, device: EndpointId, list: &[AgentInfo]) {
         self.lists.lock().unwrap_or_else(|e| e.into_inner()).insert(device, (Instant::now(), list.to_vec()));
+        self.changed.notify_waiters();
+    }
+
+    fn is_asking(&self, device: EndpointId) -> bool {
+        self.asking.lock().unwrap_or_else(|e| e.into_inner()).contains(&device)
     }
 
     fn age(&self, device: EndpointId) -> Option<Duration> {
@@ -76,7 +83,30 @@ pub fn ask_soon(shared: &Shared, device: EndpointId) {
             tracing::debug!(peer = %device.fmt_short(), "agents.list in the background: {e:?}");
         }
         shared.known_agents.asking.lock().unwrap_or_else(|e| e.into_inner()).remove(&device);
+        shared.known_agents.changed.notify_waiters();
     });
+}
+
+/// The agents of `device` for a page: a known list at once, asked for again in the background
+/// when it is older than a minute; without one, the answer to a question started now, if it
+/// comes within `wait`. `None` means not known yet: the page must not wait for the network.
+pub async fn agents_within(shared: &Shared, device: EndpointId, wait: Duration) -> Option<Vec<AgentInfo>> {
+    ask_soon(shared, device);
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let notified = shared.known_agents.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Some(list) = known_agents(shared, device) {
+            return Some(list);
+        }
+        if !shared.known_agents.is_asking(device) {
+            return None;
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return None;
+        }
+    }
 }
 
 /// Answers `agents.list` from `remote`.
