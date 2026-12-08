@@ -6,8 +6,11 @@ reachable from the public internet. Built on
 [iroh](https://github.com/n0-computer/iroh).
 
 Status: Stage 1 complete (M0 to M6). Stage 2, shared folders, is built up to M12; the
-acceptance test with two people (M13) is still open. See [SPEC.md](SPEC.md),
-[SPEC-STAGE2.md](SPEC-STAGE2.md) and [CHECKS.md](CHECKS.md).
+acceptance test with two people (M13) is still open. Stage 3, what happens when a message
+arrives (notices, a command, holding incoming messages, the prompt hook), is built up to
+M17; its acceptance test (M18) is still open. See [SPEC.md](SPEC.md),
+[SPEC-STAGE2.md](SPEC-STAGE2.md), [SPEC-STAGE3.md](SPEC-STAGE3.md) and
+[CHECKS.md](CHECKS.md).
 
 ## Build
 
@@ -28,6 +31,7 @@ The binary is `target/release/klopf`.
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
     klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
+                                                    # with --cwd <folder>, --from <contact>, --minutes <n>
     klopf agent runs <name>                         # the last runs of its command; agent resume <name>
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
@@ -84,7 +88,9 @@ runs a command. The command is a program and its arguments, one per line; no she
 it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
 `KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
 server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
-"Started by" can start it, and brakes stop a command that starts too often.
+"Started by" can start it. Brakes stop a command that
+starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
+in one conversation the next ones start nothing until you click "Continue" on its page.
 
 To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
 after it. Without `--allowedTools` every Klopf tool call is refused, because no person is

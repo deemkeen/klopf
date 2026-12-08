@@ -2699,3 +2699,24 @@ first, as in M17 step 1.
 5. **Clean up.**
 
        rm -r /tmp/klopf-review
+
+## Docs, skill, CLI and MCP checked against the code
+
+Not a milestone. After the review, the README, the skill, `references/http-api.md`, the
+CLI help and the MCP tool descriptions were compared with the code. Changed:
+
+- README: the status names Stage 3 (built up to M17, M18 open); `agent set` lists its
+  options; the brakes are spelled out (20 starts an hour, 20 messages per conversation).
+- Skill: section 6 shows `klopf agent set`, `agent runs` and `agent resume`, as your
+  decisions.
+- `http-api.md`: `GET /agents` shows `onMessage`; `POST /agents` takes `onMessage`; the body
+  of `PUT /agents/{name}/on-message` with its error codes.
+- CLI help of `--cwd`, `--from` and `--minutes`: left out keeps the current value. `--from`
+  no longer offers `own` as if it worked; it is kept but has no effect (no local agents).
+- `klopf_inbox` description names `deadline`.
+
+By hand:
+
+1. `klopf agent set --help`: `--from <CONTACT>`, and "Left out: …" for the three options.
+2. The installed skill in `~/.claude/skills/klopf` and the installed `klopf` are older
+   than this branch until you copy the folder and run `cargo install --path .` again.

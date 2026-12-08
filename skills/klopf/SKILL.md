@@ -369,6 +369,21 @@ books: Visible to Ben.
   then show it to each contact who should see it. The error message says the same.
 - Showing and hiding are your user's decisions (see "Who decides what").
 
+**When a message arrives** for an agent is also set per agent, and only on your user's
+word: nothing happens (the default), a notice, or a command that Klopf runs.
+
+```bash
+klopf agent set books --notify            # or --nothing
+klopf agent set books --on-message --cwd /Users/anna/books --from ben --minutes 15 \
+  -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+klopf agent runs books                    # the last runs of the command
+klopf agent resume books                  # after the brake paused it
+```
+
+`klopf agent add` takes the same options. `--from` names a contact who may start the
+command, any number of times; only a contact verified with a PIN can be chosen. Options
+left out keep their current values. No MCP tool reads or changes any of this.
+
 ## 7. Linking with a person
 
 Only when your user asks.

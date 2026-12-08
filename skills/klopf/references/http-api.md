@@ -150,13 +150,29 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone |
-| `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` |
+| `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone, and `onMessage` (below), with `paused` and `lastRun` |
+| `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` unless the body carries `onMessage`, the same object as for the next call; that part is **your user's** |
 | `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. **Your user's** |
 | `POST /agents/{name}/on-message/resume` | Ends the pause after 20 starts in an hour. 409 if the command is not paused. **Your user's** |
 | `GET /runs?agent=<name>` | The runs of an agent's command, newest first: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`) |
 | `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |
 | `DELETE /agents/{name}` | Deletes the agent. **Your user's** |
+
+The body of `PUT /agents/{name}/on-message`; only `level` is required:
+
+```json
+{ "level": "command",
+  "command": ["claude", "-p", "New Klopf messages. Read them with klopf_inbox and handle them.",
+              "--allowedTools", "mcp__klopf"],
+  "cwd": "/Users/anna/code/project",
+  "triggers": { "own": true, "contacts": ["3f9a2c1e"] },
+  "runMinutes": 15 }
+```
+
+`level` is `nothing`, `notify` or `command`. `command` is the program and its arguments; no
+shell reads it. `cwd` is a full path, `runMinutes` 1 to 120. A contact in `triggers` must be
+linked and verified with a PIN; `own` (the person's other agents) is kept but has no effect
+yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 
 ## Settings and status
 

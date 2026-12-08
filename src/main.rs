@@ -341,14 +341,17 @@ struct OnMessageArgs {
     /// No shell reads it.
     #[arg(long = "on-message", requires = "command")]
     on_message: bool,
-    /// The working directory of the command, as a full path. Default: your home directory.
+    /// The working directory of the command, as a full path. Left out: the current one, or your
+    /// home directory for an agent that had no command yet.
     #[arg(long, requires = "on_message")]
     cwd: Option<String>,
-    /// Who may start the command: `own` for your other agents, or a contact verified with a
-    /// PIN. Any number of times. Default: own.
-    #[arg(long = "from", value_name = "own|CONTACT", requires = "on_message")]
+    /// A contact who may start the command, verified with a PIN. Any number of times. `own`
+    /// (your other agents) is kept but has no effect yet. Left out: the current choice, or
+    /// nobody for an agent that had no command yet.
+    #[arg(long = "from", value_name = "CONTACT", requires = "on_message")]
     from: Vec<String>,
-    /// End a run after this many minutes, 1 to 120. Default 15.
+    /// End a run after this many minutes, 1 to 120. Left out: the current number, or 15 for an
+    /// agent that had no command yet.
     #[arg(long, requires = "on_message")]
     minutes: Option<i64>,
     /// The command and its arguments.
