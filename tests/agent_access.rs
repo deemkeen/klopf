@@ -366,6 +366,16 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     assert_eq!(tax.tool("klopf_status", json!({ "id": held_id })).await.unwrap()["state"], "held");
     anna.shared().store.set_hold_outgoing(&ben_id, false).unwrap();
 
+    // SPEC-STAGE3: a message Anna holds is in no inbox, also not over MCP, and no tool shows
+    // the switch.
+    anna.shared().store.set_hold_incoming(&ben_id, true).unwrap();
+    let sent = books.tool("klopf_request", json!({ "to": "anna/tax", "text": "Held in?" })).await.unwrap();
+    assert_eq!(sent["state"], "done", "{sent}");
+    assert_eq!(tax.tool("klopf_inbox", json!({})).await.unwrap(), json!([]));
+    let contacts = tax.tool("klopf_contacts", json!({})).await.unwrap().to_string();
+    assert!(!contacts.to_lowercase().contains("hold"), "{contacts}");
+    anna.shared().store.set_hold_incoming(&ben_id, false).unwrap();
+
     let err = tax.tool("klopf_status", json!({ "id": "nope" })).await.unwrap_err();
     assert_eq!(err, "There is no outgoing message, fetch or ask with that ID.");
 

@@ -43,6 +43,9 @@ pub struct Status {
     /// Messages and asks that wait for the person's Send.
     #[serde(default)]
     pub held: u64,
+    /// Incoming messages that wait for the person's "Pass on".
+    #[serde(default)]
+    pub held_in: u64,
     /// Incoming asks for a folder that are open.
     #[serde(default)]
     pub asks: u64,
@@ -58,7 +61,7 @@ pub struct Status {
 impl Status {
     /// Everything that waits on Home: the number on the Home badge.
     pub fn waiting(&self) -> u64 {
-        self.approvals + self.held + self.asks + self.ending_grants + self.paused_agents.len() as u64
+        self.approvals + self.held + self.held_in + self.asks + self.ending_grants + self.paused_agents.len() as u64
     }
 }
 
@@ -73,6 +76,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         unread: store.unread()?,
         approvals: store.count_waiting_approvals()?,
         held: (store.held_messages()?.len() + store.held_asks()?.len()) as u64,
+        held_in: store.count_held_incoming()?,
         asks: store.open_asks()?.len() as u64,
         ending_grants: grants::ending(shared)?.len() as u64,
         paused_agents: store.paused_agents()?,
@@ -260,6 +264,9 @@ pub struct ContactUpdate {
     /// "Ask me before anything is sent to Anna". Left out: unchanged.
     #[serde(default, rename = "holdOutgoing")]
     pub hold_outgoing: Option<bool>,
+    /// "Show me messages from Ben before my agents get them". Left out: unchanged.
+    #[serde(default, rename = "holdIncoming")]
+    pub hold_incoming: Option<bool>,
 }
 
 pub async fn patch_contact(
@@ -287,6 +294,12 @@ pub async fn patch_contact(
     }
     if let Some(on) = update.hold_outgoing {
         if let Err(e) = shared.store.set_hold_outgoing(&contact.device_id, on) {
+            return internal(e);
+        }
+        shared.bump();
+    }
+    if let Some(on) = update.hold_incoming {
+        if let Err(e) = shared.store.set_hold_incoming(&contact.device_id, on) {
             return internal(e);
         }
         shared.bump();

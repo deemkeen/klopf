@@ -123,6 +123,8 @@ fn next_inbox_pos(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
 pub enum Stored {
     /// New: stored in the inbox, with this `seq`.
     New(i64),
+    /// New, but the person holds messages from this contact: stored as `held_in`, in no inbox.
+    Held(i64),
     /// Seen before: nothing changed. The stored outcome.
     Known,
 }
@@ -385,11 +387,31 @@ impl Store {
         if known.is_some() {
             return Ok(Stored::Known);
         }
-        let pos = next_inbox_pos(&tx)?;
+        // Read in the same transaction, so a message is held exactly when the switch was on.
+        let hold: bool = tx
+            .query_row("SELECT hold_incoming FROM contacts WHERE device_id = ?1", [contact], |r| r.get::<_, i64>(0))
+            .optional()?
+            .is_some_and(|v| v != 0);
+        let (state, done_at, pos) =
+            if hold { ("held_in", None, None) } else { ("received", Some(&now), Some(next_inbox_pos(&tx)?)) };
         tx.execute(
             "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path, inbox_pos)
-             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8, ?9, ?10, ?11)",
-            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now, file_ref.map(|r| r.0), file_ref.map(|r| r.1), pos],
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                id,
+                contact,
+                from_agent,
+                to_agent,
+                text,
+                reply_to,
+                state,
+                deadline,
+                now,
+                done_at,
+                file_ref.map(|r| r.0),
+                file_ref.map(|r| r.1),
+                pos
+            ],
         )?;
         let seq = tx.last_insert_rowid();
         set_thread(&tx, seq)?;
@@ -398,7 +420,75 @@ impl Store {
             params![contact, id, now],
         )?;
         tx.commit()?;
-        Ok(Stored::New(seq))
+        Ok(if hold { Stored::Held(seq) } else { Stored::New(seq) })
+    }
+
+    /// An incoming message by the contact and the sender's ID.
+    pub fn incoming(&self, contact: &str, id: &str) -> Result<Option<Message>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND contact = ?1 AND id = ?2"),
+                params![contact, id],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// Incoming messages the person holds, oldest first.
+    pub fn held_incoming(&self) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND state = 'held_in' ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map([], from_row)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn count_held_incoming(&self) -> Result<u64> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM messages WHERE direction = 'in' AND state = 'held_in'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n as u64)
+    }
+
+    /// "Pass on": the held message enters its agent's inbox with the next `inbox_pos`, so a
+    /// cursor already past its `seq` still finds it. Returns the message, or None if it is
+    /// not held.
+    pub fn pass_held_incoming(&self, seq: i64) -> Result<Option<Message>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let held: bool = tx
+            .query_row(
+                "SELECT 1 FROM messages WHERE seq = ?1 AND direction = 'in' AND state = 'held_in'",
+                [seq],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !held {
+            return Ok(None);
+        }
+        let pos = next_inbox_pos(&tx)?;
+        tx.execute(
+            "UPDATE messages SET state = 'received', done_at = ?2, inbox_pos = ?3 WHERE seq = ?1",
+            params![seq, now(), pos],
+        )?;
+        let m = tx.query_row(&format!("SELECT {COLUMNS} FROM messages WHERE seq = ?1"), [seq], from_row)?;
+        tx.commit()?;
+        Ok(Some(m))
+    }
+
+    /// "Discard" for a held incoming message: it ends, and stays in Activity. Returns false if
+    /// it is not held.
+    pub fn discard_held_incoming(&self, seq: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE messages SET state = 'discarded', done_at = ?2
+             WHERE seq = ?1 AND direction = 'in' AND state = 'held_in'",
+            params![seq, now()],
+        )?;
+        Ok(n == 1)
     }
 
     /// The stored outcome of a request this contact sent before, if it is still kept.

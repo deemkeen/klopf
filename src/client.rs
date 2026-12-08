@@ -144,8 +144,18 @@ impl Client {
         send: bool,
     ) -> Result<crate::http::asks::HeldDecision, ClientError> {
         let path = if kind == "ask" { "asks" } else { "messages" };
-        let what = if send { "send" } else { "discard" };
+        // A held incoming message is passed on to the own agent rather than sent.
+        let what = match (kind, send) {
+            ("message_in", true) => "pass",
+            (_, true) => "send",
+            (_, false) => "discard",
+        };
         self.post(&format!("/{path}/{seq}/{what}"), &serde_json::json!({})).await
+    }
+
+    /// The switch "Show me messages from Ben before my agents get them".
+    pub async fn set_hold_incoming(&self, contact: &str, on: bool) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "holdIncoming": on })).await
     }
 
     pub async fn link(&self, target: &str) -> Result<LinkAnswer, ClientError> {

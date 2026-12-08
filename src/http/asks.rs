@@ -137,12 +137,14 @@ pub async fn dismiss_ask(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeldItem {
-    /// `message` or `ask`.
+    /// `message` or `ask`, held before sending, or `message_in`, an incoming message held
+    /// before it enters an inbox.
     pub kind: String,
     pub seq: i64,
     pub id: String,
+    /// The own agent, or `contact/agent` for `message_in`.
     pub from: String,
-    /// `contact/agent`.
+    /// `contact/agent`, or the own agent for `message_in`.
     pub to: String,
     /// The message's full text, or the ask's note.
     pub text: String,
@@ -185,11 +187,24 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
             created_at: a.created_at,
         }
     }));
+    items.extend(shared.store.held_incoming()?.into_iter().map(|m| {
+        let from = format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent);
+        HeldItem {
+            kind: "message_in".into(),
+            sentence: text::sent_sentence(&from, &m.to_agent),
+            seq: m.seq,
+            id: m.id,
+            from,
+            to: m.to_agent,
+            text: m.text,
+            created_at: m.created_at,
+        }
+    }));
     items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok(items)
 }
 
-/// `GET /held`: held messages and asks, oldest first.
+/// `GET /held`: held messages and asks, outgoing and incoming, oldest first.
 pub async fn list_held(State(shared): State<Arc<Shared>>) -> Response {
     match held_items(&shared) {
         Ok(v) => Json(v).into_response(),
@@ -214,8 +229,25 @@ fn held_answer(done: anyhow::Result<bool>, seq: i64, send: bool) -> Response {
     }
 }
 
-/// `POST /messages/{seq}/send` and `/discard`.
+/// `POST /messages/{seq}/send`, `/pass` and `/discard`. Send is for a held outgoing message,
+/// Pass on for a held incoming one, Discard for both.
 pub async fn decide_message(State(shared): State<Arc<Shared>>, Path((seq, decision)): Path<(i64, String)>) -> Response {
+    let incoming = match shared.store.message(seq) {
+        Ok(m) => m.is_some_and(|m| m.direction.is_in()),
+        Err(e) => return internal(e),
+    };
+    if incoming {
+        let (done, state) = match decision.as_str() {
+            "pass" => (messages::pass_held_incoming(&shared, seq), "received"),
+            "discard" => (messages::discard_held_incoming(&shared, seq), "discarded"),
+            _ => return error(StatusCode::NOT_FOUND, text::NO_SUCH_HELD),
+        };
+        return match done {
+            Ok(true) => Json(HeldDecision { seq, state: state.into() }).into_response(),
+            Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_HELD),
+            Err(e) => internal(e),
+        };
+    }
     let send = match decision.as_str() {
         "send" => true,
         "discard" => false,

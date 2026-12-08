@@ -118,8 +118,9 @@ All of these are **your user's**.
 | `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
 | `GET /asks?direction=in` | Asks. `direction` is `in` or `out` |
 | `POST /asks/{seq}/dismiss` | Dismisses an incoming ask. **Your user's** |
-| `GET /held` | Held messages and asks |
+| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent) |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
+| `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
 
 ## Receipts and events
 
@@ -133,10 +134,10 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified` and `holdOutgoing` |
+| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing` and `holdIncoming` |
 | `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
-| `PATCH /contacts/{id}` with `holdOutgoing` or `types` | The hold switch, and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
+| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |
 | `POST /contacts/{id}/accept`, `/decline`, `/block` | Same as the CLI. **Your user's** |
 | `POST /contacts/{id}/pin` | A PIN for this contact, valid for 10 minutes: `pin` and `expiresAt`. **Your user's**; never print or send the PIN |
@@ -157,7 +158,7 @@ All of these are **your user's**.
 ## Settings and status
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
-`unread` and `rev`, the counts `approvals`, `held`, `asks` and `endingGrants`, and
+`unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`, and
 `pausedAgents`: the agents whose command the brake paused.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,

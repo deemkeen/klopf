@@ -90,6 +90,9 @@ pub struct Contact {
     /// "Ask me before anything is sent to Anna".
     #[serde(default)]
     pub hold_outgoing: bool,
+    /// "Show me messages from Ben before my agents get them".
+    #[serde(default)]
+    pub hold_incoming: bool,
 }
 
 impl Contact {
@@ -109,7 +112,8 @@ impl Contact {
 }
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
-                       created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing";
+                       created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing, \
+                       hold_incoming";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -130,6 +134,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         verified: r.get::<_, Option<String>>(12)?.is_some(),
         verified_at: r.get(12)?,
         hold_outgoing: r.get::<_, i64>(13)? != 0,
+        hold_incoming: r.get::<_, i64>(14)? != 0,
     })
 }
 
@@ -276,6 +281,16 @@ impl Store {
     pub fn set_hold_outgoing(&self, device_id: &str, on: bool) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET hold_outgoing = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, on as i64, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The switch "Show me messages from Ben before my agents get them". Messages held
+    /// already stay held until the person decides.
+    pub fn set_hold_incoming(&self, device_id: &str, on: bool) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET hold_incoming = ?2, updated_at = ?3 WHERE device_id = ?1",
             params![device_id, on as i64, now()],
         )?;
         Ok(n == 1)

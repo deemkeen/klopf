@@ -28,6 +28,7 @@ The binary is `target/release/klopf`.
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
     klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
+    klopf agent runs <name>                         # the last runs of its command; agent resume <name>
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
@@ -35,6 +36,7 @@ The binary is `target/release/klopf`.
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
     klopf request <id>                                   # the state of a sent message, fetch or ask
     klopf mcp --agent <name>                             # the MCP server, started by an agent
+    klopf hook --agent <name>                            # new messages for Claude Code's prompt hook
 
 Shared folders:
 
@@ -49,7 +51,8 @@ Shared folders:
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
     klopf ask --from <agent> <contact>/<agent> <note>              # ask for a folder
-    klopf held                               # messages and asks held for your OK; release <n>, discard <n>
+    klopf held                               # items held for your OK; release <n>, pass <n>, discard <n>
+    klopf contact hold-incoming <contact> on # messages from them wait for your "Pass on"; off again
     klopf pin <contact>                      # a PIN to tell by phone; the other side runs verify
     klopf verify <contact> --pin <digits>
     klopf receipts [--contact <contact>]     # receipts; receipt show <id> [--json], receipt verify <file>
@@ -73,6 +76,45 @@ tool descriptions carry the rules on data from others, so the skill is optional 
 still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens in the web UI.
+
+## When a message arrives
+
+Each agent has a choice on the Agents page: nothing happens, you get a notice, or Klopf
+runs a command. The command is a program and its arguments, one per line; no shell reads
+it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
+`KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
+server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
+"Started by" can start it, and brakes stop a command that starts too often.
+
+To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
+after it. Without `--allowedTools` every Klopf tool call is refused, because no person is
+there to allow it. With the prompt after `--allowedTools`, Claude Code reads the prompt as a
+tool name and stops:
+
+    claude
+    -p
+    New Klopf messages. Read them with klopf_inbox and handle them.
+    --allowedTools
+    mcp__klopf
+
+`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. The
+folder of the command needs the MCP configuration above in its `.mcp.json`.
+`permissions.allow` in the folder's `.claude/settings.json` is no replacement: Claude
+Code ignores it in a folder you have not trusted once.
+
+In a Claude Code session you run yourself, the prompt hook shows new messages at your
+next prompt. Put this into `.claude/settings.json`:
+
+    { "hooks": { "UserPromptSubmit": [ { "hooks": [
+      { "type": "command", "command": "klopf hook --agent review" } ] } ] } }
+
+`klopf hook` never waits and always ends with exit code 0, also when the daemon does not
+run, so it never blocks a prompt. A message it shows is read: it does not come back
+through `klopf_inbox`.
+
+A contact's page has the switch "Show me messages from Ben before my agents get them."
+With it on, Ben's messages wait on Home with their full text until you click "Pass on" or
+"Discard". Ben is not told.
 
 ## Files
 

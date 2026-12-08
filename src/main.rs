@@ -80,6 +80,19 @@ enum Command {
     Release { n: String },
     /// Discard one held item. The number comes from `klopf held`.
     Discard { n: String },
+    /// Pass one held incoming message on to its agent. The number comes from `klopf held`,
+    /// for example i7.
+    Pass { n: String },
+    /// Change a contact's switches.
+    Contact {
+        #[command(subcommand)]
+        command: ContactCommand,
+    },
+    /// Print new messages for Claude Code's prompt hook. Never waits, always exits with 0.
+    Hook {
+        #[arg(long)]
+        agent: String,
+    },
     /// Link with an invite, or knock at an address.
     Link {
         /// An invite or address, as a link or as a text line.
@@ -246,6 +259,17 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum ContactCommand {
+    /// "Show me messages from Ben before my agents get them": on or off.
+    HoldIncoming {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum ReceiptCommand {
     /// Show one receipt. With --json, save it to a file for `klopf receipt verify`.
     Show {
@@ -361,6 +385,11 @@ impl OnMessageArgs {
 
 fn main() {
     let cli = Cli::parse();
+    if let Command::Hook { agent } = &cli.command {
+        // Exit code 0 in every case: a person's prompt must never be blocked by Klopf.
+        hook(cli.data_dir.clone(), cli.port, agent);
+        return;
+    }
     let rt = tokio::runtime::Runtime::new().expect("starting the tokio runtime");
     if let Err(e) = rt.block_on(run(cli)) {
         eprintln!("{e:#}");
@@ -419,7 +448,12 @@ async fn run(cli: Cli) -> Result<()> {
                 println!("{}", text::NOTHING_HELD);
             }
             for h in list {
-                let n = format!("{}{}", if h.kind == "ask" { "a" } else { "m" }, h.seq);
+                let prefix = match h.kind.as_str() {
+                    "ask" => "a",
+                    "message_in" => "i",
+                    _ => "m",
+                };
+                let n = format!("{prefix}{}", h.seq);
                 println!("{n}  {}", h.sentence);
                 for line in h.text.lines() {
                     println!("      {line}");
@@ -429,6 +463,9 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Release { n } => {
             let (kind, seq) = held_number(&n)?;
+            if kind == "message_in" {
+                return Err(ClientError::Api(text::NO_SUCH_HELD.into()).into());
+            }
             client()?.decide_held(kind, seq, true).await?;
             println!("{}", text::RELEASED);
             Ok(())
@@ -439,6 +476,22 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::DISCARDED);
             Ok(())
         }
+        Command::Pass { n } => {
+            let (kind, seq) = held_number(&n)?;
+            if kind != "message_in" {
+                return Err(ClientError::Api(text::NO_SUCH_HELD.into()).into());
+            }
+            client()?.decide_held(kind, seq, true).await?;
+            println!("{}", text::PASSED_ON);
+            Ok(())
+        }
+        Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {
+            let on = state == "on";
+            let c = client()?.set_hold_incoming(&contact, on).await?;
+            println!("{}", text::holding_incoming(&c.display_name(), on));
+            Ok(())
+        }
+        Command::Hook { .. } => unreachable!("handled first"),
         Command::Contacts => contacts(&client()?).await,
         Command::Agents { contact } => contact_agents(&client()?, &contact).await,
         Command::Request { id } => {
@@ -601,10 +654,51 @@ fn held_number(n: &str) -> Result<(&'static str, i64)> {
     let (kind, digits) = match n.split_at_checked(1) {
         Some(("m", d)) => ("message", d),
         Some(("a", d)) => ("ask", d),
+        Some(("i", d)) => ("message_in", d),
         _ => return Err(ClientError::Api(text::NO_SUCH_HELD.into()).into()),
     };
     let seq = digits.parse().map_err(|_| ClientError::Api(text::NO_SUCH_HELD.into()))?;
     Ok((kind, seq))
+}
+
+/// The longest `klopf hook` takes before it gives up and prints nothing.
+const HOOK_TIME: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `klopf hook`: new messages as Claude Code's prompt hook output. A stopped daemon, an
+/// unknown agent, any error and even a panic print nothing on stdout, and the exit code
+/// stays 0. It never waits for messages and gives up after [`HOOK_TIME`].
+fn hook(data_dir: Option<PathBuf>, port: u16, agent: &str) {
+    use std::io::Write;
+    std::panic::set_hook(Box::new(|_| {}));
+    let output = std::panic::catch_unwind(|| {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        rt.block_on(async { tokio::time::timeout(HOOK_TIME, hook_output(data_dir, port, agent)).await.ok()?.ok()? })
+    });
+    if let Ok(Some(json)) = output {
+        let _ = writeln!(std::io::stdout(), "{json}");
+    }
+}
+
+/// The hook object, or None without new messages. Fetching moves the inbox cursor like every
+/// other fetch, so a message is given once.
+async fn hook_output(data_dir: Option<PathBuf>, port: u16, agent: &str) -> Result<Option<String>> {
+    let data_dir = match data_dir {
+        Some(d) => d,
+        None => files::default_data_dir()?,
+    };
+    let items = Client::new(&data_dir, port)?.inbox(agent, 0).await?;
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let mut context = text::HOOK_FIRST_LINE.to_owned();
+    for item in &items {
+        context.push('\n');
+        context.push_str(&serde_json::to_string(item)?);
+    }
+    let out = serde_json::json!({
+        "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": context }
+    });
+    Ok(Some(serde_json::to_string(&out)?))
 }
 
 /// `klopf link`: asks for the digits when the invite needs a PIN.

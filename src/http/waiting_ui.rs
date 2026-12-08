@@ -1,5 +1,5 @@
 //! The web UI of M12: the card "Waiting for you" with every kind of item, the PIN and the hold
-//! switch on the contact page, and the page that asks a contact for a folder.
+//! switches on the contact page, and the page that asks a contact for a folder.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -70,12 +70,14 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
     }
     for h in held_items(shared)? {
         let base = format!("/waiting/{}/{}", h.kind, h.seq);
+        // An incoming message is passed on to the own agent, an outgoing one is sent.
+        let (go, go_label) = if h.kind == "message_in" { ("pass", text::PASS_ON) } else { ("send", text::SEND) };
         rows.push_str(&row(
             &format!("held-{}-{}", h.kind, h.seq),
             &h.sentence,
             &quote(&h.text),
             &ago(&h.created_at),
-            button_form(&format!("{base}/send"), token, text::SEND, "", &[])
+            button_form(&format!("{base}/{go}"), token, go_label, "", &[])
                 + &button_form(&format!("{base}/discard"), token, text::DISCARD, "secondary", &[]),
         ));
     }
@@ -151,6 +153,14 @@ fn decide(shared: &Arc<Shared>, kind: &str, key: &str, decision: &str) -> anyhow
             let send = decision == "send";
             held(messages::decide_held(shared, seq, send)?, send)
         }
+        ("message_in", "pass", Some(seq)) => {
+            if messages::pass_held_incoming(shared, seq)? {
+                (text::PASSED_ON.to_owned(), true)
+            } else {
+                (text::NO_SUCH_HELD.to_owned(), false)
+            }
+        }
+        ("message_in", "discard", Some(seq)) => held(messages::discard_held_incoming(shared, seq)?, false),
         ("ask", "send" | "discard", Some(seq)) => {
             let send = decision == "send";
             held(asks::decide_held(shared, seq, send)?, send)
@@ -255,8 +265,16 @@ pub(super) fn verify_section(shared: &Shared, c: &Contact, view: &PinView) -> an
     Ok(format!(r#"<section class="card" id="verify"><h2>{}</h2>{body}{answer}</section>"#, esc(text::VERIFIED_MARK)))
 }
 
-/// The switch "Ask me before anything is sent to Anna", and the open asks from this contact.
-pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: bool) -> anyhow::Result<String> {
+/// Which hold switch was just saved on the contact page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoldSaved {
+    Outgoing,
+    Incoming,
+}
+
+/// The switches "Ask me before anything is sent to Anna" and "Show me messages from Anna
+/// before my agents get them", and the open asks from this contact.
+pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved>) -> anyhow::Result<String> {
     if c.state != ContactState::Accepted {
         return Ok(String::new());
     }
@@ -291,7 +309,7 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: bool) -> anyhow:
         .collect();
     let asks = if asks.is_empty() { String::new() } else { format!(r#"<ul class="rows">{asks}</ul>"#) };
     Ok(format!(
-        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}</li></ul><p class="hint">{line}</p></section>"#,
+        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}<p class="hint">{line}</p></li><li id="hold-incoming">{switch_in}<p class="hint">{line_in}</p></li></ul></section>"#,
         asks_card = if asks.is_empty() {
             String::new()
         } else {
@@ -304,13 +322,23 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: bool) -> anyhow:
             &text::hold_switch(&name),
             c.hold_outgoing,
             false,
-            saved
+            saved == Some(HoldSaved::Outgoing)
         ),
         line = esc(text::HOLD_LINE),
+        switch_in = switch(
+            &format!("/contacts/{}/hold-incoming", c.device_id),
+            token,
+            &[],
+            &text::hold_incoming_switch(&name),
+            c.hold_incoming,
+            false,
+            saved == Some(HoldSaved::Incoming)
+        ),
+        line_in = esc(text::HOLD_INCOMING_LINE),
     ))
 }
 
-/// "Verify with a PIN", "Enter a PIN", a typed PIN, and the hold switch.
+/// "Verify with a PIN", "Enter a PIN", a typed PIN, and the two hold switches.
 pub(super) async fn contact_pin_action(
     shared: &Arc<Shared>,
     c: &Contact,
@@ -339,7 +367,12 @@ pub(super) async fn contact_pin_action(
         "hold" if c.state == ContactState::Accepted => {
             shared.store.set_hold_outgoing(id, f.contains_key("visible"))?;
             shared.bump();
-            contact_page(shared, id, ContactView::hold_saved())
+            contact_page(shared, id, ContactView::hold_saved(HoldSaved::Outgoing))
+        }
+        "hold-incoming" if c.state == ContactState::Accepted => {
+            shared.store.set_hold_incoming(id, f.contains_key("visible"))?;
+            shared.bump();
+            contact_page(shared, id, ContactView::hold_saved(HoldSaved::Incoming))
         }
         _ => return Ok(None),
     }))

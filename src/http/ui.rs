@@ -729,8 +729,8 @@ pub(super) struct ContactView {
     saved_type: Option<String>,
     /// The PIN section's answer.
     pub(super) pin: Option<PinView>,
-    /// The hold switch was just saved.
-    pub(super) hold_saved: bool,
+    /// The hold switch that was just saved.
+    pub(super) hold_saved: Option<waiting_ui::HoldSaved>,
 }
 
 impl ContactView {
@@ -740,8 +740,8 @@ impl ContactView {
     }
 
     /// The contact page after the hold switch was saved.
-    pub(super) fn hold_saved() -> Self {
-        ContactView { hold_saved: true, ..Default::default() }
+    pub(super) fn hold_saved(which: waiting_ui::HoldSaved) -> Self {
+        ContactView { hold_saved: Some(which), ..Default::default() }
     }
 
     /// The contact page with an answer in "Folders you share".
@@ -1479,6 +1479,11 @@ impl MessageWords {
     /// The state label, its CSS class, and the reason below it for a rejected message.
     fn label(&self, shared: &Shared, m: &Message) -> anyhow::Result<(String, &'static str, Option<String>)> {
         if m.direction.is_in() {
+            match m.state.as_str() {
+                "held_in" => return Ok((text::WAITING_FOR_YOUR_OK.into(), "waiting", None)),
+                "discarded" => return Ok((text::DISCARDED.into(), "bad", None)),
+                _ => {}
+            }
             let cursor = shared.store.inbox_cursor(&m.to_agent)?;
             return Ok(if m.inbox_pos.is_some_and(|pos| pos > cursor) {
                 (text::waiting_for_agent(&m.to_agent), "waiting", None)

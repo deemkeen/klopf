@@ -201,6 +201,14 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             super::on_message::arrived(shared, &device, &req.to, seq);
             Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
+        Ok(Stored::Held(seq)) => {
+            // The person holds messages from this contact: in no inbox, nothing starts. The
+            // sender gets `done` as always and does not learn that it waits.
+            tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received and held");
+            shared.bump();
+            super::notices::notify(shared, super::notices::Cause::HeldWaits);
+            Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
+        }
         Ok(Stored::Known) => {
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
             Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
@@ -349,6 +357,28 @@ pub fn send_with_ref(
         shared.outbox_wakeup.notify_one();
     }
     Ok(Ok(m))
+}
+
+/// "Pass on" for a held incoming message: it enters its agent's inbox and from then on counts
+/// like a message that just arrived. Returns false if it is not held.
+pub fn pass_held_incoming(shared: &Shared, seq: i64) -> Result<bool> {
+    let Some(m) = shared.store.pass_held_incoming(seq)? else {
+        return Ok(false);
+    };
+    tracing::info!(seq, to = %m.to_agent, "held message passed on");
+    shared.bump();
+    shared.inbox_seq.send_replace(seq);
+    super::on_message::arrived(shared, &m.contact, &m.to_agent, seq);
+    Ok(true)
+}
+
+/// "Discard" for a held incoming message. Returns false if it is not held.
+pub fn discard_held_incoming(shared: &Shared, seq: i64) -> Result<bool> {
+    let done = shared.store.discard_held_incoming(seq)?;
+    if done {
+        shared.bump();
+    }
+    Ok(done)
 }
 
 /// Send or Discard for a held message. Send starts its deadline: as long as the sender chose,
