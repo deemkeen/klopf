@@ -7,6 +7,7 @@
 compile_error!("Klopf does not support Windows yet.");
 
 pub mod client;
+pub mod connect;
 pub mod daemon;
 pub mod http;
 pub mod mcp;

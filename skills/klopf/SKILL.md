@@ -112,15 +112,23 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
 With the CLI you need the name of your own agent for `--from` and `--agent`. Use the one
 your user gave you. If there is none, ask, or add one (see section 6).
 
-To connect an agent over MCP, it starts `klopf mcp --agent <name>` over stdio. In
-Claude Code: `claude mcp add klopf -- klopf mcp --agent tax`. Other clients take:
+To connect an agent over MCP, it starts `klopf mcp --agent <name>` over stdio.
+`klopf agent connect <name>` prints the lines for this computer, with the full path to
+`klopf` when it is not on the PATH, and `klopf agent add <name>` prints them too:
+
+```bash
+claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax   # Claude Code
+codex mcp add klopf -- klopf mcp --agent tax                                  # Codex
+```
+
+Other clients take:
 
 ```json
 { "mcpServers": { "klopf": { "command": "klopf", "args": ["mcp", "--agent", "tax"] } } }
 ```
 
-Use the full path to `klopf` if it is not on the PATH. The Agents page of the web UI
-shows this configuration for each agent. The tools appear after the client restarts.
+Run a line only when your user asked you to connect an agent. The Agents page of the web
+UI shows the same lines. The tools appear after the client restarts.
 
 A computer can run several daemons, each with its own data directory and port. Then pass
 `--data-dir <dir> --port <port>` to every command, or set `KLOPF_DATA_DIR` and
@@ -377,8 +385,14 @@ klopf agent hide books --from ben        # or --from-all
 
 ```
 Added books. It is hidden until you choose who sees it.
+
+Connect your agent with the line for its program:
+…
 books: Visible to Ben.
 ```
+
+`klopf agent add` also prints the connect lines of section 1; `klopf agent connect <name>`
+prints them again.
 
 - Names: 1 to 32 characters, lowercase letters, digits and dashes, starting with a
   letter or digit.

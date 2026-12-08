@@ -63,10 +63,16 @@ Shared folders:
     klopf verify <contact> --pin <digits>
     klopf receipts [--contact <contact>]     # receipts; receipt show <id> [--json], receipt verify <file>
 
-An agent with MCP support connects with this configuration; the Agents page shows it for
-each agent, with the full path to `klopf` if it is not on your PATH:
+`klopf agent add <name>` and `klopf agent connect <name>` print the lines that connect an
+agent, with the full path to `klopf` if it is not on your PATH; the Agents page shows the
+same. Klopf does not write into the configuration of other programs:
 
+    claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax    # Claude Code
+    codex mcp add klopf -- klopf mcp --agent tax                                   # Codex
     { "mcpServers": { "klopf": { "command": "klopf", "args": ["mcp", "--agent", "tax"] } } }
+
+The JSON is for other MCP clients. [AGENTS.md](AGENTS.md) tells an agent with a shell how
+to install Klopf, set it up and connect itself.
 
 It offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
 for messages, and `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
@@ -81,7 +87,8 @@ Either path is enough on its own: MCP alone, or the skill with the CLI alone. Ov
 tool descriptions carry the rules on data from others, so the skill is optional there. It
 still helps with what the tools do not cover, such as linking and errors.
 
-First-run setup (your name and the name of this computer) happens in the web UI.
+First-run setup (your name and the name of this computer) happens with `klopf setup` or in
+the web UI.
 
 ## The daemon
 

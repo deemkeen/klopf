@@ -484,3 +484,51 @@ fn service_status_restart_and_remove() {
     let out = own.run(&["service", "remove"]);
     assert!(stdout(&out).contains("No Klopf service is installed."), "{}", stdout(&out));
 }
+
+/// `klopf agent add` and `klopf agent connect` print the lines for Claude Code, Codex and
+/// other MCP clients, with the full path to `klopf` when it is not on the PATH and this
+/// Klopf's data directory and port.
+#[test]
+fn agent_add_and_connect_print_the_connect_lines() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let me = std::fs::canonicalize(KLOPF).unwrap();
+    let data = own.data.path().display().to_string();
+    let server = format!(
+        "{} --data-dir {} --port {} mcp --agent tax",
+        klopf::connect::sh_quote(&me.display().to_string()),
+        klopf::connect::sh_quote(&data),
+        own.port
+    );
+
+    // The test binary is not on the PATH of the command.
+    let add = own.command(&["agent", "add", "tax"]).env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(add.status.success(), "{}", stderr(&add));
+    let text = stdout(&add);
+    assert!(text.starts_with("Added tax."), "{text}");
+    assert!(text.contains(&format!("claude mcp add --transport stdio --scope user klopf -- {server}\n")), "{text}");
+    assert!(text.contains(&format!("codex mcp add klopf -- {server}\n")), "{text}");
+    let json_start = text.find("  {").expect("the JSON");
+    let json_end = text.rfind("  }").unwrap() + 3;
+    let v: serde_json::Value = serde_json::from_str(&text[json_start..json_end]).unwrap();
+    assert_eq!(v["mcpServers"]["klopf"]["command"], me.display().to_string());
+    assert_eq!(
+        v["mcpServers"]["klopf"]["args"],
+        serde_json::json!(["--data-dir", data, "--port", own.port.to_string(), "mcp", "--agent", "tax"])
+    );
+
+    let connect = own.command(&["agent", "connect", "tax"]).env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(connect.status.success(), "{}", stderr(&connect));
+    assert!(text.ends_with(&stdout(&connect)), "the same lines");
+
+    // On the PATH, the name is enough.
+    let dir = me.parent().unwrap().display().to_string();
+    let on_path =
+        own.command(&["agent", "connect", "tax"]).env("PATH", format!("{dir}:/usr/bin:/bin")).output().unwrap();
+    assert!(stdout(&on_path).contains("codex mcp add klopf -- klopf --data-dir"), "{}", stdout(&on_path));
+
+    let missing = own.run(&["agent", "connect", "nobody"]);
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("You have no agent with that name."), "{}", stderr(&missing));
+}

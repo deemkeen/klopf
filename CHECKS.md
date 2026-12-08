@@ -2999,3 +2999,42 @@ systemd). Both are for a fresh machine in R6.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 443 tests.
+
+## Release R3: connecting an agent
+
+From SPEC-RELEASE.md, R3.
+
+- **`klopf agent add <name>`** prints, after "Added …", the lines that connect the agent;
+  **`klopf agent connect <name>`** prints them for an agent that exists ("You have no
+  agent with that name." otherwise):
+  - Claude Code: `claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax`
+  - Codex: `codex mcp add klopf -- klopf mcp --agent tax`
+  - other MCP clients: the `mcpServers` JSON.
+
+  The lines follow the current docs (see "Verify first" in SPEC-RELEASE.md): options before
+  the server name, the server command after `--`, user scope for Claude Code so every
+  project of the user gets the agent.
+- When the `klopf` on the `PATH` is not this binary, the lines carry its full path,
+  quoted for the shell where needed; `--data-dir` and `--port` appear when they differ from
+  the defaults. The logic moved from the Agents page to `src/connect.rs`, so the CLI and
+  the Agents page print the same; the page now also shows the Claude Code and Codex lines
+  ("Other MCP clients" above the JSON).
+- **`AGENTS.md`**: install, `klopf setup --json`, `klopf agent add`, the connect lines, and
+  the rule of the skill: linking, sharing and everything under "Your user's" stay with the
+  person. Its install line has the placeholder `OWNER` for the GitHub account until the
+  repository exists.
+- README and skill name `klopf agent connect` and the new lines.
+
+Tests: `src/connect.rs` (the three lines; a path with a space and another data directory
+are quoted; quoting); `tests/daemon_cli.rs`
+`agent_add_and_connect_print_the_connect_lines` (full path when the binary is not on the
+`PATH`, `klopf` when it is, the data directory and port, the JSON parses, `connect` prints
+the same lines, an unknown agent fails). `tests/agents.rs` still finds the configuration on
+the Agents page.
+
+Not checked: that Claude Code and Codex connect with the printed line. Claude Code is not
+run in this work, and Codex is not installed here. That is the "done when" of R3 and stays
+for the author, or R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 447 tests.

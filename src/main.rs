@@ -366,6 +366,9 @@ enum AgentCommand {
         #[command(flatten)]
         on: OnMessageArgs,
     },
+    /// Print the lines that connect an agent: for Claude Code, for Codex, and the JSON for
+    /// other MCP clients.
+    Connect { name: String },
     /// Change what happens when a message for an agent arrives.
     Set {
         name: String,
@@ -605,7 +608,10 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::blocked(&c.display_name()));
             Ok(())
         }
-        Command::Agent { command } => agent(&client()?, command).await,
+        Command::Agent { command } => {
+            let connect = klopf::connect::Connect::new(&std::path::absolute(&data_dir)?, cli.port);
+            agent(&client()?, &connect, command).await
+        }
         Command::Send { from, to, text, reply_to, file_ref, deadline } => {
             let file_ref = match file_ref.as_deref().map(|r| r.split_once('/')) {
                 None => None,
@@ -1026,7 +1032,19 @@ async fn send(
     Ok(())
 }
 
-async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
+/// The lines of `klopf agent add` and `klopf agent connect`.
+fn print_connect(connect: &klopf::connect::Connect, agent: &str) {
+    println!("\nConnect your agent with the line for its program:\n");
+    println!("Claude Code:\n  {}\n", connect.claude_code(agent));
+    println!("Codex:\n  {}\n", connect.codex(agent));
+    println!("Other MCP clients, in their configuration:");
+    for line in connect.json(agent).lines() {
+        println!("  {line}");
+    }
+    println!("\nThe Klopf tools appear after the program restarts.");
+}
+
+async fn agent(client: &Client, connect: &klopf::connect::Connect, command: AgentCommand) -> Result<()> {
     let name = match command {
         AgentCommand::Add { name, description, on } => {
             let a = match on.update() {
@@ -1037,6 +1055,14 @@ async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
             if a.on_message.level != klopf::store::Level::Nothing {
                 println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
             }
+            print_connect(connect, &a.name);
+            return Ok(());
+        }
+        AgentCommand::Connect { name } => {
+            if !client.agents().await?.iter().any(|a| a.name == name) {
+                return Err(ClientError::Api(text::NO_SUCH_AGENT.into()).into());
+            }
+            print_connect(connect, &name);
             return Ok(());
         }
         AgentCommand::Set { name, on } => {
@@ -1087,6 +1113,7 @@ async fn agent(client: &Client, command: AgentCommand) -> Result<()> {
     };
     let list: Vec<String> = match command {
         AgentCommand::Add { .. }
+        | AgentCommand::Connect { .. }
         | AgentCommand::Set { .. }
         | AgentCommand::Runs { .. }
         | AgentCommand::Resume { .. } => unreachable!(),
