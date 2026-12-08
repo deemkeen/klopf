@@ -59,7 +59,10 @@ Klopf stops trying to deliver it then.
 `GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. An
 item that points to a file carries `ref` with `from`, `share` and `path`. Each item has
 `deadline`, the sender's deadline for delivery, and `pos`, its place in the inbox: `after`
-counts in `pos`, not in `seq`.
+counts in `pos`, not in `seq`. With `peek=true` it reads without waiting and without moving
+the cursor; `POST /inbox/read` with `{"agent": "tax", "pos": <pos>}` then marks the messages up
+to that `pos` as read (400 if the agent has no message there). `klopf hook` reads this way, so
+a hook that gives up before it printed loses nothing.
 
 `GET /requests/{id}` gives the state of any outgoing message, fetch or ask, with `kind`
 set to `message`, `fetch` or `ask`, like `klopf request <id>`.
@@ -149,7 +152,7 @@ All of these are **your user's**.
 | --- | --- |
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone |
 | `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` |
-| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. **Your user's** |
+| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. **Your user's** |
 | `POST /agents/{name}/on-message/resume` | Ends the pause after 20 starts in an hour. 409 if the command is not paused. **Your user's** |
 | `GET /runs?agent=<name>` | The runs of an agent's command, newest first: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`) |
 | `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |

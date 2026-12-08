@@ -454,9 +454,9 @@ async fn run(cli: Cli) -> Result<()> {
                     _ => "m",
                 };
                 let n = format!("{prefix}{}", h.seq);
-                println!("{n}  {}", h.sentence);
-                for line in h.text.lines() {
-                    println!("      {line}");
+                println!("{n}  {}", terminal_safe(&h.sentence));
+                for line in h.text.split('\n') {
+                    println!("      {}", terminal_safe(line));
                 }
             }
             Ok(())
@@ -661,35 +661,56 @@ fn held_number(n: &str) -> Result<(&'static str, i64)> {
     Ok((kind, seq))
 }
 
+/// Text from another person's agent, safe to print on a terminal: every control character
+/// but the tab is written as an escape such as `\u{1b}`, so no escape sequence reaches the
+/// terminal and no carriage return overwrites what the person reads.
+fn terminal_safe(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() && c != '\t' { c.escape_default().to_string() } else { c.to_string() })
+        .collect()
+}
+
 /// The longest `klopf hook` takes before it gives up and prints nothing.
 const HOOK_TIME: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// `klopf hook`: new messages as Claude Code's prompt hook output. A stopped daemon, an
 /// unknown agent, any error and even a panic print nothing on stdout, and the exit code
 /// stays 0. It never waits for messages and gives up after [`HOOK_TIME`].
+///
+/// It reads without moving the inbox cursor, prints, and only then marks what it printed as
+/// read. So a hook that gives up before printing loses no message; one that cannot mark them
+/// shows them again at the next prompt.
 fn hook(data_dir: Option<PathBuf>, port: u16, agent: &str) {
     use std::io::Write;
     std::panic::set_hook(Box::new(|_| {}));
-    let output = std::panic::catch_unwind(|| {
+    let _ = std::panic::catch_unwind(|| {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        rt.block_on(async { tokio::time::timeout(HOOK_TIME, hook_output(data_dir, port, agent)).await.ok()?.ok()? })
+        rt.block_on(async {
+            let start = tokio::time::Instant::now();
+            let (client, json, pos) =
+                tokio::time::timeout(HOOK_TIME, hook_output(data_dir, port, agent)).await.ok()?.ok()??;
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{json}").ok()?;
+            out.flush().ok()?;
+            drop(out);
+            let left = HOOK_TIME.saturating_sub(start.elapsed()).max(std::time::Duration::from_secs(1));
+            let _ = tokio::time::timeout(left, client.mark_read(agent, pos)).await;
+            Some(())
+        })
     });
-    if let Ok(Some(json)) = output {
-        let _ = writeln!(std::io::stdout(), "{json}");
-    }
 }
 
-/// The hook object, or None without new messages. Fetching moves the inbox cursor like every
-/// other fetch, so a message is given once.
-async fn hook_output(data_dir: Option<PathBuf>, port: u16, agent: &str) -> Result<Option<String>> {
+/// The hook object and the `pos` to mark as read up to, or None without new messages.
+async fn hook_output(data_dir: Option<PathBuf>, port: u16, agent: &str) -> Result<Option<(Client, String, i64)>> {
     let data_dir = match data_dir {
         Some(d) => d,
         None => files::default_data_dir()?,
     };
-    let items = Client::new(&data_dir, port)?.inbox(agent, 0).await?;
-    if items.is_empty() {
+    let client = Client::new(&data_dir, port)?;
+    let items = client.peek_inbox(agent).await?;
+    let Some(pos) = items.iter().map(|i| i.pos).max() else {
         return Ok(None);
-    }
+    };
     let mut context = text::HOOK_FIRST_LINE.to_owned();
     for item in &items {
         context.push('\n');
@@ -698,7 +719,7 @@ async fn hook_output(data_dir: Option<PathBuf>, port: u16, agent: &str) -> Resul
     let out = serde_json::json!({
         "hookSpecificOutput": { "hookEventName": "UserPromptSubmit", "additionalContext": context }
     });
-    Ok(Some(serde_json::to_string(&out)?))
+    Ok(Some((client, serde_json::to_string(&out)?, pos)))
 }
 
 /// `klopf link`: asks for the digits when the invite needs a PIN.

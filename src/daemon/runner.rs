@@ -5,7 +5,7 @@
 //!    sender's name or a path. Standard input is empty.
 //! 2. It waits 2 seconds after the message, so a burst gives one start.
 //! 3. One run per agent at a time. Messages during a run cause exactly one more after it.
-//! 4. After the set minutes the process is ended.
+//! 4. After the set minutes the process is ended, with everything it started.
 //! 5. Messages stay in the inbox: the started agent fetches them itself. When the daemon
 //!    starts and such messages wait, the command starts once.
 //! 6. Standard output and error go to `runs/<agent>.log`, cut at 1 MiB.
@@ -278,13 +278,13 @@ async fn execute(
                 (RunResult::Failed, None)
             }
             Err(_) => {
-                let _ = child.kill().await;
+                end(&mut child).await;
                 log.lock().unwrap_or_else(|e| e.into_inner()).note("ended at the time limit");
                 (RunResult::Timeout, None)
             }
         },
         _ = endpoint.closed() => {
-            let _ = child.kill().await;
+            end(&mut child).await;
             (RunResult::Failed, None)
         }
     };
@@ -295,6 +295,33 @@ async fn execute(
         }
     }
     outcome
+}
+
+/// The programs that can send a signal to a process group, without a shell.
+#[cfg(unix)]
+const KILL_PROGRAMS: [&str; 2] = ["/bin/kill", "/usr/bin/kill"];
+
+/// Ends a command and everything it started. The command leads its own process group, so
+/// `kill -KILL -- -<pid>` reaches the programs it started too; `Child::kill` alone would end
+/// only the command itself. Through the system's `kill` program, so Klopf needs no library
+/// for signals.
+async fn end(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id()
+        && let Some(kill) = KILL_PROGRAMS.iter().find(|p| std::path::Path::new(p).is_file())
+    {
+        let ended = tokio::process::Command::new(kill)
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+        if !ended.is_ok_and(|s| s.success()) {
+            tracing::warn!(pid, "could not end the process group of a command");
+        }
+    }
+    let _ = child.kill().await;
 }
 
 /// At the start of the daemon: runs a stopped daemon left open ended with it, and an agent
@@ -308,8 +335,12 @@ pub fn startup(shared: &Shared) -> Result<()> {
         if agent.on_message.level != Level::Command || agent.on_message.paused {
             continue;
         }
-        for sender in shared.store.unread_senders(&agent.name)? {
-            if super::on_message::may_start(shared, &agent, &sender)? {
+        // A message from someone who may start the command, in a conversation the brake does
+        // not hold.
+        for (sender, seq) in shared.store.unread_messages(&agent.name)? {
+            if super::on_message::may_start(shared, &agent, &sender)?
+                && !super::on_message::conversation_braked(shared, seq)?
+            {
                 wake(shared, &agent.name, &sender, RunReason::Startup);
                 break;
             }

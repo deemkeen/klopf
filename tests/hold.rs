@@ -184,6 +184,9 @@ async fn discard_keeps_it_out_for_good() {
     let (_, body) = page(&anna, &format!("/activity/{}", m.seq)).await;
     assert!(body.contains("do not pass"));
     assert!(body.contains("You discarded it."), "{body}");
+    // It did not reach `review`, and the page does not say it did.
+    assert!(body.contains("ben/dev sent a message to review"), "{body}");
+    assert!(!body.contains("review received a message"), "{body}");
 }
 
 #[tokio::test]
@@ -315,6 +318,15 @@ async fn the_cli_holds_lists_passes_and_discards() {
     assert!(err.contains("There is no held item with that number."), "{err}");
     let (ok, _, _) = cli(&anna, &["release", &format!("i{}", second.seq)]).await;
     assert!(!ok);
+
+    // Text from a contact reaches the terminal without control characters: no escape
+    // sequence, no carriage return that overwrites a line.
+    let hostile = incoming(&anna, &send(&ben, "seen\u{1b}]52;c;aGk=\u{7}\u{1b}[2K\rfake").await);
+    let (ok, out, _) = cli(&anna, &["held"]).await;
+    assert!(ok);
+    assert!(!out.contains('\u{1b}') && !out.contains('\r') && !out.contains('\u{7}'), "{out:?}");
+    assert!(out.contains("seen\\u{1b}]52;c;aGk=\\u{7}\\u{1b}[2K\\rfake"), "{out}");
+    cli(&anna, &["discard", &format!("i{}", hostile.seq)]).await;
 
     assert_eq!(texts(&read_inbox(&anna).await), ["one\ntwo lines"]);
     let (ok, _, err) = cli(&anna, &["contact", "hold-incoming", "Ben", "off"]).await;

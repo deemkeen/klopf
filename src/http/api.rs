@@ -648,6 +648,10 @@ pub struct InboxQuery {
     /// Seconds to wait when there is nothing new, at most 60.
     #[serde(default)]
     pub wait: u64,
+    /// Read without moving the cursor and without waiting, for `klopf hook`, which marks
+    /// what it printed with `POST /inbox/read`.
+    #[serde(default)]
+    pub peek: bool,
 }
 
 /// One inbox item, as the spec shows it.
@@ -680,6 +684,16 @@ pub const MAX_WAIT: u64 = 60;
 /// Shared by the API and the MCP server: new messages for an agent, waiting up to `wait`.
 /// Records what was fetched, so the web UI stops counting it as unread.
 pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: u64) -> anyhow::Result<Vec<InboxItem>> {
+    read_inbox_with(shared, agent, after, wait, true).await
+}
+
+async fn read_inbox_with(
+    shared: &Shared,
+    agent: &str,
+    after: Option<i64>,
+    wait: u64,
+    advance: bool,
+) -> anyhow::Result<Vec<InboxItem>> {
     let mut arrivals = shared.inbox_seq.subscribe();
     // While this call waits, a new message goes to it and no level acts.
     let _waits = (wait > 0).then(|| shared.inbox_call_waits(agent));
@@ -694,7 +708,8 @@ pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: 
             break found;
         }
     };
-    if let Some(pos) = found.last().and_then(|m| m.inbox_pos)
+    if advance
+        && let Some(pos) = found.last().and_then(|m| m.inbox_pos)
         && shared.store.advance_inbox_cursor(agent, pos)?
     {
         shared.bump();
@@ -727,10 +742,41 @@ pub async fn inbox(State(shared): State<Arc<Shared>>, Query(q): Query<InboxQuery
         Ok(None) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
         Err(e) => return internal(e),
     }
-    match read_inbox(&shared, &q.agent, q.after, q.wait).await {
+    let read = if q.peek {
+        read_inbox_with(&shared, &q.agent, q.after, 0, false).await
+    } else {
+        read_inbox(&shared, &q.agent, q.after, q.wait).await
+    };
+    match read {
         Ok(items) => Json(items).into_response(),
         Err(e) => internal(e),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MarkRead {
+    pub agent: String,
+    pub pos: i64,
+}
+
+/// `POST /inbox/read`: the agent's messages up to `pos` count as read. `pos` must be the
+/// place of one of its messages. The cursor never goes back.
+pub async fn mark_read(State(shared): State<Arc<Shared>>, Json(m): Json<MarkRead>) -> Response {
+    let run = || -> anyhow::Result<Response> {
+        if shared.store.agent(&m.agent)?.is_none() {
+            return Ok(error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT));
+        }
+        let known = shared.store.inbox(&m.agent, m.pos - 1, 1)?.first().and_then(|x| x.inbox_pos) == Some(m.pos);
+        if !known {
+            return Ok(error(StatusCode::BAD_REQUEST, text::NO_SUCH_INBOX_POS));
+        }
+        if shared.store.advance_inbox_cursor(&m.agent, m.pos)? {
+            shared.bump();
+        }
+        let cursor = shared.store.inbox_cursor(&m.agent)?;
+        Ok(Json(serde_json::json!({ "agent": m.agent, "cursor": cursor })).into_response())
+    };
+    run().unwrap_or_else(internal)
 }
 
 // ---------- grants ----------

@@ -720,3 +720,81 @@ async fn the_new_forms_need_the_token() {
     }
     assert_eq!(anna.shared().store.agent("review").unwrap().unwrap().on_message.level, klopf::store::Level::Nothing);
 }
+
+// ---------- after the review of Stage 3 ----------
+
+/// Whether a process with this ID still runs. A zombie counts as ended.
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .map(|o| {
+            let stat = String::from_utf8_lossy(&o.stdout);
+            o.status.success() && !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        })
+        .unwrap_or(false)
+}
+
+/// The time limit ends the command and everything it started, not only the program itself.
+#[tokio::test]
+async fn the_time_limit_ends_what_the_command_started() {
+    let (ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    command(&anna, "sleep 30 & echo $! > child.pid; wait", work.path(), 1).await;
+    send(&ben, "anna/review", "hi").await;
+    assert!(eventually(10, || ended(&anna).len() == 1).await);
+    assert_eq!(runs(&anna)[0].result.as_deref(), Some("timeout"));
+    let pid = std::fs::read_to_string(work.path().join("child.pid")).unwrap().trim().to_owned();
+    assert!(!pid.is_empty());
+    assert!(eventually(5, || !alive(&pid)).await, "the started `sleep` was ended too");
+}
+
+/// When the daemon stops, a running command ends with everything it started.
+#[tokio::test]
+async fn stopping_the_daemon_ends_what_the_command_started() {
+    let (ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    command(&anna, "sleep 30 & echo $! > child.pid; wait", work.path(), 5).await;
+    send(&ben, "anna/review", "hi").await;
+    let pid_file = work.path().join("child.pid");
+    assert!(eventually(10, || std::fs::read_to_string(&pid_file).is_ok_and(|p| !p.trim().is_empty())).await);
+    let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    assert!(alive(&pid));
+    anna.shutdown().await;
+    assert!(eventually(5, || !alive(&pid)).await, "the started `sleep` was ended with the daemon");
+}
+
+/// A restart does not start the command for a conversation that is over its limit: the brake
+/// holds until "Continue".
+#[tokio::test]
+async fn a_restart_keeps_the_brake_of_a_conversation() {
+    let (ben, anna, lookup) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    command(&anna, "true", work.path(), 1).await;
+    let first = send(&ben, "anna/review", "first").await;
+    assert!(eventually(10, || ended(&anna).len() == 1).await);
+    let ben_id = ben.id().to_string();
+    let deadline = "2999-01-01T00:00:00Z";
+    {
+        let store = &anna.shared().store;
+        let mut reply_to = first;
+        for i in 0..9 {
+            let answer = format!("answer-{i}");
+            store.queue_message(&answer, &ben_id, "review", "dev", "ok", Some(&reply_to), deadline).unwrap();
+            let next = format!("reply-{i}");
+            store.store_incoming(&ben_id, &next, "dev", "review", "more", Some(&answer), deadline).unwrap();
+            reply_to = next;
+        }
+        store.queue_message("answer-last", &ben_id, "review", "dev", "ok", Some(&reply_to), deadline).unwrap();
+        let pos = store.inbox("review", 0, 100).unwrap().last().unwrap().inbox_pos.unwrap();
+        store.advance_inbox_cursor("review", pos).unwrap();
+    }
+    send_reply(&ben, "anna/review", "the 21st", Some("answer-last")).await;
+    quiet(800).await;
+    assert_eq!(runs(&anna).len(), 1, "no start");
+    assert_eq!(unread(&anna), 1, "the 21st waits unread");
+
+    let anna = restart(anna, &lookup).await;
+    quiet(1500).await;
+    assert_eq!(runs(&anna).len(), 1, "no start after the restart either");
+}

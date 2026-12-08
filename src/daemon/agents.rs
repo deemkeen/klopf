@@ -15,8 +15,8 @@ use crate::{
         msg::{AgentInfo, Agents, AgentsList, ErrorCode, ErrorMsg, Msg, encode},
     },
     store::{
-        Agent, ChangedBy, CommandBlock, ContactState, DEFAULT_RUN_MINUTES, Level, Lookup, OnMessage, Triggers,
-        clean_description, valid_agent_name,
+        Agent, ChangedBy, CommandBlock, ContactState, Level, Lookup, OnMessage, Triggers, clean_description,
+        valid_agent_name,
     },
 };
 
@@ -217,8 +217,9 @@ pub const RUN_MINUTES: std::ops::RangeInclusive<i64> = 1..=120;
 
 /// `PUT /api/agents/{name}/on-message`, and `onMessage` in `POST /api/agents`.
 ///
-/// `command` replaces the whole command block: a folder, triggers or minutes left out take
-/// their defaults. Without `command`, each of the other three that is given changes alone.
+/// Each of command, folder, triggers and minutes that is given changes alone; what is left
+/// out stays as it is. A new agent starts from the defaults: the home directory, own agents
+/// and 15 minutes.
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnMessageUpdate {
@@ -301,6 +302,16 @@ pub fn command_ok(args: &[String]) -> bool {
         && args.iter().all(|a| a.len() <= MAX_ARG_BYTES && !a.contains('\0'))
 }
 
+/// The command with spaces around the program name removed: `claude ` pasted with a space
+/// is still `claude`. Other arguments stay exactly as given.
+fn program_trimmed(args: &[String]) -> Vec<String> {
+    let mut args = args.to_vec();
+    if let Some(program) = args.first_mut() {
+        *program = program.trim().to_owned();
+    }
+    args
+}
+
 /// A folder: the absolute path of a directory that exists.
 pub fn cwd_ok(path: &str) -> bool {
     let p = std::path::Path::new(path);
@@ -345,24 +356,21 @@ fn checked(
 ) -> anyhow::Result<Result<Option<CommandBlock>, OnMessageError>> {
     let touches_block =
         update.command.is_some() || update.cwd.is_some() || update.triggers.is_some() || update.run_minutes.is_some();
-    let mut block = if let Some(command) = &update.command {
-        if !command_ok(command) {
+    // What is left out stays as it is. For a new agent that is the default: the home
+    // directory, own agents, 15 minutes.
+    let mut block = CommandBlock {
+        command: current.command.clone(),
+        cwd: current.cwd.clone().unwrap_or_default(),
+        triggers: current.triggers.clone(),
+        run_minutes: current.run_minutes,
+    };
+    if let Some(command) = &update.command {
+        let command = program_trimmed(command);
+        if !command_ok(&command) {
             return Ok(Err(OnMessageError::BadCommand));
         }
-        CommandBlock {
-            command: command.clone(),
-            cwd: String::new(),
-            triggers: Triggers::default(),
-            run_minutes: DEFAULT_RUN_MINUTES,
-        }
-    } else {
-        CommandBlock {
-            command: current.command.clone(),
-            cwd: current.cwd.clone().unwrap_or_default(),
-            triggers: current.triggers.clone(),
-            run_minutes: current.run_minutes,
-        }
-    };
+        block.command = command;
+    }
     if let Some(cwd) = &update.cwd {
         if !cwd_ok(cwd) {
             return Ok(Err(OnMessageError::BadCwd));

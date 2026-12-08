@@ -123,6 +123,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
         .route("/inbox", get(api::inbox))
+        .route("/inbox/read", post(api::mark_read))
         .route("/grants", get(api::list_grants).post(api::create_grant))
         .route("/grants/{id}", axum::routing::patch(api::change_grant).delete(api::end_grant))
         .route("/folders", get(api::folders))

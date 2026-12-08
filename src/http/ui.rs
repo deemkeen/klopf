@@ -1467,7 +1467,10 @@ impl MessageWords {
     }
 
     fn sentence(&self, m: &Message) -> String {
-        if m.direction.is_in() {
+        if m.direction.is_in() && matches!(m.state.as_str(), "held_in" | "discarded") {
+            // It never reached the agent: as Home shows a held message.
+            text::sent_sentence(&self.remote(m), &m.to_agent)
+        } else if m.direction.is_in() {
             text::received_sentence(&m.to_agent, &self.remote(m))
         } else if m.state == "held" {
             text::held_message(&m.from_agent, &self.remote(m))

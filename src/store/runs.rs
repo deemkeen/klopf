@@ -296,13 +296,18 @@ impl Store {
 
     /// Incoming messages an agent has not fetched yet, with their senders, oldest first.
     pub fn unread_senders(&self, agent: &str) -> Result<Vec<String>> {
+        Ok(self.unread_messages(agent)?.into_iter().map(|(contact, _)| contact).collect())
+    }
+
+    /// Incoming messages an agent has not fetched yet: the sender and the `seq`, oldest first.
+    pub fn unread_messages(&self, agent: &str) -> Result<Vec<(String, i64)>> {
         let cursor = self.inbox_cursor(agent)?;
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT contact FROM messages WHERE direction = 'in' AND to_agent = ?1 AND inbox_pos > ?2
+            "SELECT contact, seq FROM messages WHERE direction = 'in' AND to_agent = ?1 AND inbox_pos > ?2
              ORDER BY inbox_pos",
         )?;
-        Ok(stmt.query_map(params![agent, cursor], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+        Ok(stmt.query_map(params![agent, cursor], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 }
 
@@ -385,5 +390,17 @@ mod tests {
         assert_eq!(s.conversation_limit(thread).unwrap(), CONVERSATION_LIMIT);
         assert_eq!(s.continue_conversation(thread).unwrap(), CONVERSATION_LIMIT * 2);
         assert_eq!(s.conversation_size(9999).unwrap(), None);
+    }
+
+    /// Command events are no file events: `events`, which `GET /api/events` and the file
+    /// rows of Activity read, leaves them out.
+    #[test]
+    fn command_events_are_not_file_events() {
+        let (_d, s) = store();
+        s.add_agent("review", "").unwrap();
+        s.record_command_change("review", ChangedBy::Api).unwrap();
+        s.pause_command("review").unwrap();
+        assert_eq!(s.command_events(None, 10).unwrap().len(), 2);
+        assert!(s.events(None, 10).unwrap().is_empty());
     }
 }

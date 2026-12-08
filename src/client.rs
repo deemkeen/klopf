@@ -315,6 +315,16 @@ impl Client {
         self.get(&format!("/inbox?agent={}&wait={wait}", percent_encode(agent))).await
     }
 
+    /// New messages without moving the cursor, for `klopf hook`.
+    pub async fn peek_inbox(&self, agent: &str) -> Result<Vec<InboxItem>, ClientError> {
+        self.get(&format!("/inbox?agent={}&peek=true", percent_encode(agent))).await
+    }
+
+    /// Marks an agent's messages up to `pos` as read: its cursor moves there.
+    pub async fn mark_read(&self, agent: &str, pos: i64) -> Result<serde_json::Value, ClientError> {
+        self.post("/inbox/read", &serde_json::json!({ "agent": agent, "pos": pos })).await
+    }
+
     /// Replaces who sees an agent: contact references, or `*`.
     pub async fn set_visibility(&self, agent: &str, contacts: &[String]) -> Result<Agent, ClientError> {
         self.put(&format!("/agents/{}/visibility", percent_encode(agent)), &serde_json::json!({ "contacts": contacts }))

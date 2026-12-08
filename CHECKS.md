@@ -1989,9 +1989,9 @@ I ran the automated part. I did not run the by-hand steps; the tests drive the r
 
 ### Choices where the spec is silent
 
-- **What `PUT /on-message` replaces.** With `command`, the whole command block is
-  replaced, and a folder, triggers or minutes left out take their defaults. Without
-  `command`, each of the other three that is given changes alone. A change of level keeps
+- **What `PUT /on-message` replaces.** Each of command, folder, triggers and minutes that
+  is given changes alone; what is left out stays. (Changed after the review of Stage 3:
+  before, a new command reset the other three to their defaults.) A change of level keeps
   the command, so the person can switch back. The level `command` without any stored
   command is `bad_command`.
 - **The default folder** is resolved to the home directory when the command is stored,
@@ -2586,12 +2586,116 @@ minutes.
   outgoing hold already uses.
 - **After "Pass on"** `receivedAt` stays the time it arrived. The conversation brake of M16
   counts held messages too, because they are part of the conversation.
-- **`klopf hook`** gives up after 5 seconds in all. If the daemon answers later than that,
-  the fetched messages are not shown; with no wait the daemon answers at once, so this
-  needs a daemon that hangs. An unknown agent is not added (unlike `klopf mcp`). One call
-  gives at most 100 messages, like every inbox read.
+- **`klopf hook`** gives up after 5 seconds in all. An unknown agent is not added (unlike
+  `klopf mcp`). One call gives at most 100 messages, like every inbox read. (Changed after
+  the review: it now marks messages as read only after printing them, see "After the
+  review of Stage 3".)
 - **The CLI** gets `contact hold-incoming` only, as the spec lists. The outgoing hold switch
   stays in the web UI and the API.
 
 I did not look at it in a browser this time. The tests check the HTML of Home and the
 contact page, the escaping and both buttons; steps 2 to 4 show them by hand.
+
+## After the review of Stage 3
+
+Not a milestone of the spec. A code review of the Stage 3 branch found eight points; all are
+fixed, each with a test written first. No new dependency.
+
+Fixed:
+
+1. **The time limit ends everything the command started.** The command leads its own
+   process group. At the time limit and when the daemon stops, Klopf now ends the whole
+   group with `/bin/kill -KILL -- -<pid>` (no shell), not only the program. Before, a
+   `claude -p` that ran too long was ended, but the programs it had started kept running.
+2. **`klopf held` prints text from a contact safely.** Every control character but the tab
+   is shown as an escape such as `\u{1b}`, so no escape sequence reaches the terminal and no
+   carriage return overwrites a line.
+3. **A new command keeps who may start it.** `klopf agent set <name> --on-message --
+   <command>` and `PUT /agents/{name}/on-message` with `command` alone keep the folder, the
+   contacts under "Started by" and the minutes. Before, they went back to the home
+   directory, own agents and 15 minutes, so Ben could no longer start it.
+4. **`klopf hook` loses no message.** It reads with `GET /inbox?peek=true` (no cursor move),
+   prints, and then marks what it printed with the new `POST /inbox/read`. A hook that gives
+   up before printing leaves the messages for the next prompt; one that cannot mark them
+   shows them once more.
+5. **`GET /events` lists only lists and refusals** again; changed and paused commands no
+   longer appear there or take places from the file rows in Activity.
+6. **A restart keeps the brake of a conversation.** At startup the command starts only for
+   a waiting message whose conversation is under its limit.
+7. **Activity no longer says "received"** for a held or discarded incoming message. It
+   says "ben/books sent a message to tax", as Home does.
+8. **Spaces around the program name are removed** ("claude " pasted from somewhere is
+   `claude`). Other arguments stay exactly as given.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 421 tests pass, the 416 of M17 included.
+New or changed:
+
+- `tests/runs.rs`: `the_time_limit_ends_what_the_command_started` and
+  `stopping_the_daemon_ends_what_the_command_started` (a script starts `sleep 30` in the
+  background; it is gone after the time limit and after the daemon stops);
+  `a_restart_keeps_the_brake_of_a_conversation`.
+- `tests/hold.rs`: `klopf held` with an OSC 52 sequence, a bell and a carriage return in the
+  text prints them as escapes; Activity says "ben/dev sent a message to review" for a
+  discarded message.
+- `tests/hook.rs`: `peek=true` moves nothing; `POST /inbox/read` refuses a place that is not
+  in the inbox (400) and an unknown agent (404), then moves the cursor.
+- `tests/on_message.rs`: a new command alone keeps folder, triggers and minutes (API and
+  CLI); the program is trimmed, other arguments are not; a new agent with a command alone
+  still gets the defaults.
+- `src/store/runs.rs`: command events are not in `events`.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with `books` and `tax`, Ben verified on Anna's side, and the
+functions `B` and `A` as in "After M12". Allow 10 minutes. Build and restart both daemons
+first, as in M17 step 1.
+
+1. **The time limit ends what the command started.**
+
+       mkdir -p /tmp/klopf-review
+       A agent set tax --on-message --cwd /tmp/klopf-review --from ben --minutes 1 -- /bin/sh -c 'sleep 600 & echo $! > child.pid; wait'
+       B send --from books anna/tax "review 1"
+
+   Wait 70 seconds, then:
+
+       ps -p "$(cat /tmp/klopf-review/child.pid)" ; echo "ps exit $?"
+       A agent runs tax --limit 1
+
+   Pass: `ps` finds no process (exit 1). `agent runs` shows a run that ended at the time
+   limit.
+
+2. **A new command keeps "Started by".**
+
+       A agent set tax --on-message -- /bin/sh -c 'date >> starts.txt'
+       B send --from books anna/tax "review 2"
+
+   Wait 5 seconds. Pass: `/tmp/klopf-review/starts.txt` has one line (Ben may still start
+   it, and the folder stayed `/tmp/klopf-review`). The Agents page shows Ben still ticked
+   and 1 minute.
+
+3. **`klopf held` with control characters.**
+
+       A agent set tax --nothing
+       A contact hold-incoming ben on
+       B send --from books anna/tax "$(printf 'seen\033[2K\rFAKE')"
+       A held
+
+   Pass: the text line shows `seen\u{1b}[2K\rFAKE` as written, and "seen" is not wiped. In
+   Activity on 7558 the message shows "ben/books sent a message to tax". Then
+   `A discard i<number>` and `A contact hold-incoming ben off`.
+
+4. **The hook still prints a message once.**
+
+       B send --from books anna/tax "review 4"
+       A hook --agent tax; echo "exit $?"
+       A hook --agent tax; echo "exit $?"
+
+   Pass: the first prints the JSON with "review 4", then `exit 0`; the second only `exit 0`.
+
+5. **Clean up.**
+
+       rm -r /tmp/klopf-review

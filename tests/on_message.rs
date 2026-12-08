@@ -166,12 +166,19 @@ async fn the_command_is_checked_before_it_is_stored() {
     assert_eq!(a["onMessage"]["runMinutes"], 5);
     assert_eq!(a["onMessage"]["cwd"], cwd);
     assert_eq!(a["onMessage"]["triggers"]["contacts"], json!([ben_id]));
-    // A new command without a folder runs in the home directory, startable by own agents.
-    let (_, a) = put(&anna, "review", json!({ "level": "command", "command": ["true"] })).await;
-    let home = directories::BaseDirs::new().unwrap().home_dir().to_str().unwrap().to_owned();
-    assert_eq!(a["onMessage"]["cwd"], home);
-    assert_eq!(a["onMessage"]["triggers"], json!({ "own": true, "contacts": [] }));
-    assert_eq!(a["onMessage"]["runMinutes"], 15);
+    // A new command alone keeps the folder, who may start it and the minutes (after the
+    // review of Stage 3: before, they went back to their defaults without a word).
+    let (_, a) = put(&anna, "review", json!({ "level": "command", "command": ["  true "] })).await;
+    assert_eq!(a["onMessage"]["command"], json!(["true"]), "the program is trimmed");
+    assert_eq!(a["onMessage"]["cwd"], cwd);
+    assert_eq!(a["onMessage"]["triggers"], json!({ "own": false, "contacts": [ben_id] }));
+    assert_eq!(a["onMessage"]["runMinutes"], 5);
+    // Only an argument after the program keeps its spaces.
+    let (_, a) = put(&anna, "review", json!({ "level": "command", "command": ["echo", " a b "] })).await;
+    assert_eq!(a["onMessage"]["command"], json!(["echo", " a b "]));
+    // A program of spaces alone is no program.
+    let (status, _) = put(&anna, "review", json!({ "level": "command", "command": ["   "] })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let (status, _) = put(&anna, "nobody", json!({ "level": "notify" })).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -191,6 +198,19 @@ async fn the_command_is_checked_before_it_is_stored() {
         api(&anna, Method::POST, "/agents", Some(json!({ "name": "late", "onMessage": { "level": "notify" } }))).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(a["onMessage"]["level"], "notify");
+    // A new agent with a command alone runs in the home directory, startable by own agents.
+    let (status, a) = api(
+        &anna,
+        Method::POST,
+        "/agents",
+        Some(json!({ "name": "fresh", "onMessage": { "level": "command", "command": ["true"] } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{a}");
+    let home = directories::BaseDirs::new().unwrap().home_dir().to_str().unwrap().to_owned();
+    assert_eq!(a["onMessage"]["cwd"], home);
+    assert_eq!(a["onMessage"]["triggers"], json!({ "own": true, "contacts": [] }));
+    assert_eq!(a["onMessage"]["runMinutes"], 15);
     carl.shutdown().await;
 }
 
@@ -223,6 +243,13 @@ async fn cli_agent_add_and_set() {
     assert!(out.contains("worker runs a command when a message arrives."), "{out}");
     let shape = on_message(&anna, "worker").await;
     assert_eq!(shape["command"], json!(["echo", "a b", "--flag"]), "arguments stay as given, no shell");
+    assert_eq!((shape["cwd"].as_str(), shape["runMinutes"].as_i64()), (Some(cwd), Some(5)));
+
+    // A new command alone keeps the folder and the minutes.
+    let (ok, _, err) = cli(&anna, &["agent", "set", "worker", "--on-message", "--", "echo", "changed"]).await;
+    assert!(ok, "{err}");
+    let shape = on_message(&anna, "worker").await;
+    assert_eq!(shape["command"], json!(["echo", "changed"]));
     assert_eq!((shape["cwd"].as_str(), shape["runMinutes"].as_i64()), (Some(cwd), Some(5)));
 
     let (ok, out, _) = cli(&anna, &["agent", "set", "worker", "--notify"]).await;

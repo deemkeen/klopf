@@ -146,3 +146,31 @@ async fn a_daemon_that_does_not_answer_does_not_block_the_prompt() {
     assert_eq!(h.stdout, "");
     assert!(h.took < Duration::from_secs(8), "an overall time limit: {:?}", h.took);
 }
+
+/// The hook reads without moving the cursor, prints, and only then marks what it printed as
+/// read. So a hook that gives up before it printed loses nothing.
+#[tokio::test]
+async fn peek_and_read_move_the_cursor_only_after_printing() {
+    use reqwest::{Method, StatusCode};
+    use serde_json::json;
+    let (ben, anna, _l) = setup().await;
+    send(&ben, "kept").await;
+    let (status, first) = api(&anna, Method::GET, "/inbox?agent=review&peek=true", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first[0]["text"], "kept");
+    let (_, again) = api(&anna, Method::GET, "/inbox?agent=review&peek=true", None).await;
+    assert_eq!(first, again, "peeking moves nothing");
+    let pos = first[0]["pos"].as_i64().unwrap();
+
+    // Only a position of this agent's inbox can be marked as read.
+    let (status, _) =
+        api(&anna, Method::POST, "/inbox/read", Some(json!({ "agent": "review", "pos": pos + 1000 }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = api(&anna, Method::POST, "/inbox/read", Some(json!({ "agent": "nobody", "pos": pos }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = api(&anna, Method::POST, "/inbox/read", Some(json!({ "agent": "review", "pos": pos }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after) = api(&anna, Method::GET, "/inbox?agent=review&peek=true", None).await;
+    assert_eq!(after, json!([]));
+    assert_eq!(hook(&anna, "review").await.stdout, "");
+}

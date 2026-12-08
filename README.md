@@ -109,7 +109,8 @@ next prompt. Put this into `.claude/settings.json`:
       { "type": "command", "command": "klopf hook --agent review" } ] } ] } }
 
 `klopf hook` never waits and always ends with exit code 0, also when the daemon does not
-run, so it never blocks a prompt. A message it shows is read: it does not come back
+run, so it never blocks a prompt. It marks a message as read only after printing it, so a
+hook that gives up loses nothing. A message it shows is read: it does not come back
 through `klopf_inbox`.
 
 A contact's page has the switch "Show me messages from Ben before my agents get them."

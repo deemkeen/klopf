@@ -340,12 +340,14 @@ impl Store {
         Ok(())
     }
 
-    /// The events of one contact, or of all, newest first.
+    /// The file events (lists and refusals) of one contact, or of all, newest first. Changed
+    /// and paused commands share the table; [`Store::command_events`] reads those.
     pub fn events(&self, contact: Option<&str>, limit: u32) -> Result<Vec<Event>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count
-             FROM events WHERE (?1 IS NULL OR contact = ?1) ORDER BY seq DESC LIMIT ?2",
+             FROM events WHERE kind IN ('list', 'refused') AND (?1 IS NULL OR contact = ?1)
+             ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![contact, limit], |r| {
             Ok(Event {
