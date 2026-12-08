@@ -935,6 +935,7 @@ async fn daemon(data_dir: PathBuf, port: u16) -> Result<()> {
         http_port: port,
         network: Network::Public,
         running_dir: klopf::daemon::running::default_dir().ok(),
+        notifier: klopf::daemon::notices::Notifier::System,
     })
     .await?;
     println!("Klopf is running.");

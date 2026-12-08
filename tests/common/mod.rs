@@ -67,6 +67,7 @@ pub async fn start_in(lookup: &MemoryLookup, running_dir: Option<std::path::Path
         http_port: 0,
         network: Network::Local(lookup.clone()),
         running_dir,
+        notifier: klopf::daemon::notices::Notifier::record(),
     })
     .await
     .unwrap();
@@ -225,6 +226,7 @@ pub async fn restart(d: TestDaemon, lookup: &MemoryLookup) -> TestDaemon {
         http_port: 0,
         network: Network::Local(lookup.clone()),
         running_dir: None,
+        notifier: klopf::daemon::notices::Notifier::record(),
     })
     .await
     .unwrap();
@@ -244,6 +246,7 @@ pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
         http_port: 0,
         network: Network::Local(lookup.clone()),
         running_dir: None,
+        notifier: klopf::daemon::notices::Notifier::record(),
     })
     .await
     .unwrap();

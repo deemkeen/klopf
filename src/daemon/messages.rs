@@ -198,6 +198,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
             shared.bump();
             shared.inbox_seq.send_replace(seq);
+            super::on_message::arrived(shared, &device, &req.to);
             Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
         Ok(Stored::Known) => {
@@ -342,7 +343,9 @@ pub fn send_with_ref(
     )?;
     tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, held, "message queued");
     shared.bump();
-    if !held {
+    if held {
+        super::notices::notify(shared, super::notices::Cause::HeldWaits);
+    } else {
         shared.outbox_wakeup.notify_one();
     }
     Ok(Ok(m))

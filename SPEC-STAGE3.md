@@ -268,9 +268,9 @@ The numbers continue those of Stage 2. Each milestone ends with a check that a p
 
 Checked on 8 December 2026 on macOS 27.2 with Claude Code 2.1.339, with a test daemon on port 7560 and test folders in a scratch directory.
 
-- [ ] The `osascript` call with `on run argv` shows a notice from a daemon that was started in a terminal, and `notify-send` exists on the common Linux desktops.
+- [x] The `osascript` call with `on run argv` shows a notice from a daemon that was started in a terminal, and `notify-send` exists on the common Linux desktops.
   - **Partly checked.** The call from this spec, run without a shell and from the Terminal, ends with exit code 0 and no error. A hostile sentence with `"; do shell script "touch …"; "` stays text: no file was created. Notices from `osascript` belong to Script Editor, which is listed under System Settings, Notifications.
-  - **Not checked:** whether the notice appeared on the screen. Neither the system log nor the exit code tells. The person has to look: Notification Center should hold "Klopf: review has a new message from Ben. (Klopf verify-first test)" from 14:31.
+  - **On the screen: yes.** The person saw "Klopf: review has a new message from Ben. (Klopf verify-first test)" in Notification Center, confirmed on 8 December 2026.
   - **Linux not checked:** there is no Linux computer here. `notify-send` comes with libnotify (`libnotify-bin` on Debian and Ubuntu), which GNOME and KDE desktops usually install. Without it Klopf says that notices are not available, as the spec says.
 - [x] Claude Code takes `hookSpecificOutput.additionalContext` from a `UserPromptSubmit` hook as written in this spec.
   - **Yes.** A hook in `.claude/settings.json` of a test folder printed the object from "`klopf hook`" with a code word only in `additionalContext`. `claude -p` in that folder named the code word. The hook ran in a folder that was never trusted.

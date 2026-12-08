@@ -327,6 +327,7 @@ fn ask_person(shared: &Shared, remote: EndpointId, req: &Request, grant: &Grant,
         Ok(Opened::New(seq)) => {
             shared.bump();
             tracing::info!(peer = %remote.fmt_short(), seq, "a read waits for the person's decision");
+            super::notices::notify(shared, super::notices::Cause::ReadWaits);
             Reply::Frame(Msg::Status(StatusMsg::new(&req.id, "needs_approval")))
         }
         // The same request arrived twice at once: the first one's outcome counts.

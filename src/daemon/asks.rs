@@ -109,7 +109,9 @@ pub fn ask_contact(
     let a = shared.store.queue_ask(&new_id(), &contact.device_id, from, agent, note, held, &after(DEFAULT_DEADLINE))?;
     tracing::info!(peer = %crate::http::html::short(&contact.device_id), from, to = agent, held, "ask queued");
     shared.bump();
-    if !held {
+    if held {
+        super::notices::notify(shared, super::notices::Cause::HeldWaits);
+    } else {
         shared.ask_wakeup.notify_one();
     }
     Ok(Ok(a))
@@ -168,6 +170,8 @@ pub(crate) fn handle_ask(shared: &Shared, remote: EndpointId, ask: GrantAsk) -> 
         Ok(AskReceived::New(seq)) => {
             tracing::info!(peer = %remote.fmt_short(), from = %ask.from, to = %ask.to, seq, "ask for a folder received");
             shared.bump();
+            let from = shared.store.contact(&device).ok().flatten().map(|c| c.display_name()).unwrap_or_default();
+            super::notices::notify(shared, super::notices::Cause::AskForFolder { from });
             Msg::Result(ResultMsg::done(&ask.id))
         }
         Ok(AskReceived::Known) => Msg::Result(ResultMsg::done(&ask.id)),

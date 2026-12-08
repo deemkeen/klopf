@@ -101,6 +101,7 @@ async fn main() -> Result<()> {
         http_port: 0,
         network: Network::Public,
         running_dir: None,
+        notifier: klopf::daemon::notices::Notifier::Off,
     })
     .await?;
     let shared = daemon.shared();

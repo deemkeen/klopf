@@ -772,6 +772,26 @@ pub fn extended_until(date: &str) -> String {
 }
 pub const LETTING_IT_END: &str = "It ends as planned.";
 
+// ---------- Stage 3: notices ----------
+
+pub fn notice_message(agent: &str, from: &str) -> String {
+    format!("{agent} has a new message from {from}.")
+}
+pub fn notice_messages(agent: &str, count: u32) -> String {
+    format!("{agent} has {count} new messages.")
+}
+pub fn notice_ask(from: &str) -> String {
+    format!("{from} asks for a folder.")
+}
+pub const NOTICE_KNOCK: &str = "Someone is knocking.";
+pub const NOTICE_READ_WAITS: &str = "A read waits for your OK.";
+pub const NOTICE_HELD_WAITS: &str = "A message waits for your OK.";
+/// A contact's name with nothing left after the reduction.
+pub const NOTICE_A_CONTACT: &str = "a contact";
+pub const NOTICES_TITLE: &str = "Notices";
+pub const NOTIFY_WAITING: &str = "Tell me when something waits for me";
+pub const NOTICES_NOT_AVAILABLE: &str = "Notices are not available on this system.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

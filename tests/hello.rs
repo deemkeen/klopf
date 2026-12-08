@@ -134,6 +134,7 @@ async fn device_id_survives_a_restart() {
         http_port: 0,
         network: klopf::daemon::Network::Local(lookup),
         running_dir: None,
+        notifier: klopf::daemon::notices::Notifier::record(),
     })
     .await
     .unwrap();

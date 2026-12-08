@@ -26,6 +26,12 @@ pub struct Settings {
     /// Share folders only with contacts verified with a PIN.
     #[serde(default)]
     pub verified_only: bool,
+    /// The switch "Tell me when something waits for me".
+    #[serde(default)]
+    pub notify_waiting: bool,
+    /// Whether this computer can show notices. Read only.
+    #[serde(default)]
+    pub notices: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -37,6 +43,7 @@ pub struct SettingsUpdate {
     pub inbox_dir: Option<String>,
     pub inbox_quota_mb: Option<u64>,
     pub verified_only: Option<bool>,
+    pub notify_waiting: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -63,6 +70,8 @@ pub fn read(shared: &Shared) -> Result<Settings> {
         inbox_quota_mb: super::fetches::quota_bytes(shared) / (1024 * 1024),
         scanner: shared.scanner.is_some(),
         verified_only: s.flag(keys::VERIFIED_ONLY)?,
+        notify_waiting: s.flag(keys::NOTIFY_WAITING)?,
+        notices: shared.notices.available(),
     })
 }
 
@@ -112,6 +121,9 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     }
     if let Some(on) = update.verified_only {
         s.set_flag(keys::VERIFIED_ONLY, on)?;
+    }
+    if let Some(on) = update.notify_waiting {
+        s.set_flag(keys::NOTIFY_WAITING, on)?;
     }
     if let Some(dir) = inbox {
         s.set_setting(keys::INBOX_DIR, dir)?;

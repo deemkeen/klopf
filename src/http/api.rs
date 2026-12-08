@@ -632,6 +632,8 @@ pub const MAX_WAIT: u64 = 60;
 /// Records what was fetched, so the web UI stops counting it as unread.
 pub async fn read_inbox(shared: &Shared, agent: &str, after: Option<i64>, wait: u64) -> anyhow::Result<Vec<InboxItem>> {
     let mut arrivals = shared.inbox_seq.subscribe();
+    // While this call waits, a new message goes to it and no level acts.
+    let _waits = (wait > 0).then(|| shared.inbox_call_waits(agent));
     let until = tokio::time::Instant::now() + std::time::Duration::from_secs(wait.min(MAX_WAIT));
     let after = match after {
         Some(a) => a,

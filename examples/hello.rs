@@ -21,6 +21,7 @@ async fn main() -> Result<()> {
         http_port: 0,
         network: Network::Public,
         running_dir: None,
+        notifier: klopf::daemon::notices::Notifier::Off,
     })
     .await?;
     println!("second daemon started, device {}", daemon.id().fmt_short());

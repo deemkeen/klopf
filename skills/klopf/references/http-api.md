@@ -158,8 +158,10 @@ All of these are **your user's**.
 `unread` and `rev`, and the counts `approvals`, `held`, `asks` and `endingGrants`.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,
-`inboxQuotaMb`, `verifiedOnly` and `scanner`. `PUT /settings` with any of these fields
-except `scanner` changes them; all are **your user's**. `inviteOnly: true` drops every
+`inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `scanner` and `notices`. `PUT /settings`
+with any of these fields except `scanner` and `notices` changes them; all are **your
+user's**. `notifyWaiting` is the switch "Tell me when something waits for me";
+`notices` says whether this computer can show notices at all. `inviteOnly: true` drops every
 knock without a valid invite. `verifiedOnly: true` shares folders only with contacts
 verified with a PIN. `scanner` says whether a scanner command is set; it is set only in
 `config.json` in the data directory, never through the API.

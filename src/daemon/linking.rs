@@ -208,6 +208,7 @@ fn answer_knock(shared: &Shared, remote: EndpointId, knock: Knock) -> Result<Opt
             store.add_pending_in(&id, &card)?;
             shared.bump();
             tracing::info!(peer = %remote.fmt_short(), "knock");
+            super::notices::notify(shared, super::notices::Cause::Knock);
             reply(KnockState::Pending)
         }
     }

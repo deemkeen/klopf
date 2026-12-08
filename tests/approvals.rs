@@ -104,6 +104,9 @@ async fn an_ask_me_first_file_arrives_after_one_click() {
     let anna_waits =
         || w.anna.shared().store.fetch_by_seq(f.seq).unwrap().is_some_and(|f| f.state == FetchState::NeedsApproval);
     assert!(eventually(10, anna_waits).await, "Anna's fetch waits for Ben");
+    // Ben gets the notice (SPEC-STAGE3), without the path or the agent.
+    assert!(eventually(5, || !w.ben.shared().notices.recorded().is_empty()).await);
+    assert_eq!(w.ben.shared().notices.recorded()[0].last().unwrap(), "A read waits for your OK.");
 
     // Home shows the card with its two buttons and the badge, and the tab title counts it.
     let (_, home) = page(&w.ben, "/").await;

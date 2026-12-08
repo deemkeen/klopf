@@ -2028,3 +2028,162 @@ I ran the automated part. I did not run the by-hand steps; the tests drive the r
   one. Fetches and asks keep their 24 hours and their sentences. In SPEC-STAGE3.md.
 - **Going back to a Stage 2 build** after this update is not supported. Messages it
   stores would have no `inbox_pos` and would not reach an inbox. Hence the copy in step 1.
+
+## M15 Notices (Stage 3)
+
+SPEC-STAGE3, M15: the notifier for macOS and Linux, the level `notify`, the notices for
+things that wait for you, merging, and the switch "Tell me when something waits for me".
+
+New:
+
+- **The notifier** (`src/daemon/notices.rs`). A notice is the program `osascript` (macOS)
+  or `notify-send` (Linux), started without a shell. The sentence is always the last
+  argument; the script before it is the same for every sentence. No text from a message
+  goes into a notice, and a contact's name is reduced to letters, digits, spaces, `-` and
+  `_`, at most 32 characters, or "a contact". Other systems get no notices.
+- **The level `notify`:** a message for an agent with "Notify me" gives "tax has a new
+  message from Ben." With "Run a command", a sender who may not start the command gives
+  the same notice. A sender who may start it gives none; the start comes with M16.
+- **Merging:** one notice per agent in a minute, one in 5 seconds overall. What comes in
+  between waits: messages for one agent become "tax has 3 new messages.", the same
+  sentence becomes one notice. Nothing is lost, it only comes later.
+- **No notice while an inbox call waits:** while `klopf inbox --wait` or `klopf_inbox`
+  with a wait is open for the agent, the message goes to that call and no level acts.
+- **Things that wait for you,** with the switch on: "Someone is knocking.", "A read waits
+  for your OK.", "A message waits for your OK." (held outgoing message or ask), and "Ben
+  asks for a folder."
+- **The switch:** a card "Notices" on Home with "Tell me when something waits for me", on
+  by default. On a system without notices the card says "Notices are not available on
+  this system." In the API: `notifyWaiting` in `GET` and `PUT /api/settings`, and
+  `notices` (true or false) in `GET`.
+
+### 1. Automated
+
+    cargo fmt --check && cargo clippy --all-targets && cargo test
+
+Pass: no formatting diff, no clippy warning, and 381 tests pass, the 365 of M14 included.
+Every test daemon records its notices with a test double; no test shows a notice on the
+screen. New:
+
+- `src/daemon/notices.rs`:
+  - names are reduced, also one with quotes, a backslash, a line break or invisible
+    direction marks;
+  - a hostile sentence is one argument after the fixed script, and the script is the same
+    for every sentence, on macOS and on Linux;
+  - one per agent in a minute, merged into a count; one in 5 seconds overall; an agent in
+    its minute does not hold up other notices.
+- `tests/notices.rs`, with two linked daemons:
+  - security first: a contact's name with quotes, a backslash, a line break and
+    `do shell script` arrives reduced; the message text is in no argument; a knock gives
+    the same script with another sentence;
+  - a name of nothing but punctuation becomes "a contact";
+  - "Notify me" gives one notice without the text; two more within the minute wait as one
+    merged notice;
+  - "Nothing" gives none;
+  - "Run a command" gives a notice for a sender who may not start it, and none for one who
+    may;
+  - a waiting inbox call gets the message, and no notice comes;
+  - a held outgoing message gives "A message waits for your OK.", and with the switch off
+    the next one gives none and is not kept for later;
+  - a knock gives "Someone is knocking.";
+  - an ask for a folder gives "Ben asks for a folder.";
+  - the switch on Home, saved over the form.
+- `tests/approvals.rs`: a read that waits gives "A read waits for your OK.", without the
+  path or the agent.
+
+I also ran it once by hand with two test daemons on 7560 and 7561 in a scratch folder:
+a knock and three messages to an agent with `--notify` gave no error in the log. Whether
+the notices showed is for you to see in step 3.
+
+### 2. By hand
+
+Ben on 7557 and Anna on 7558 with the agents `books` (Ben's, visible to Anna) and `tax`
+(Anna's, visible to Ben), and the functions `B` and `A` as in "After M12". On macOS the
+notices come from Script Editor: if none appears, allow it in System Settings,
+Notifications, Script Editor. Allow 10 minutes.
+
+1. **Build.** Stop both daemons with Ctrl-C, then:
+
+       git switch stage-3
+       cargo build --release --bins
+
+   Start both daemons again, each in its own terminal, as in "After M12".
+
+2. **The switch.** Open `http://klopf.localhost:7558/`.
+
+   Pass: Home has a card "Notices" with "Tell me when something waits for me", ticked.
+
+3. **The milestone check: one notice without the text.**
+
+       A agent set tax --notify
+       B send --from books anna/tax "M15 secret text"
+
+   Pass: the first command prints "You get a notice when tax has a new message.". Within
+   a few seconds one notice appears: title "Klopf", text "tax has a new message from
+   Ben." (with the name Anna uses for Ben). "M15 secret text" is nowhere in it.
+
+4. **Merged within the minute.** Right after step 3:
+
+       B send --from books anna/tax "two"
+       B send --from books anna/tax "three"
+
+   Pass: no notice right away. About a minute after the one in step 3, one notice "tax
+   has 2 new messages." appears.
+
+5. **No notice while the agent waits for messages.** In a third terminal:
+
+       A inbox --agent tax --wait 60
+
+   Within those 60 seconds, and at least a minute after step 4:
+
+       B send --from books anna/tax "for the waiting call"
+
+   Pass: the waiting call prints the message and ends. No notice appears.
+
+6. **Something waits for you.** On Anna's contact page for Ben, turn on "Ask me before
+   anything is sent to Ben". Then:
+
+       A send --from tax ben/books "held"
+
+   Pass: the command prints "Waiting for your OK", and the notice "A message waits for
+   your OK." appears. Discard the message on Home.
+
+7. **The switch off.** Untick "Tell me when something waits for me" on Home, then:
+
+       A send --from tax ben/books "held again"
+
+   Pass: no notice. Discard it on Home, turn off "Ask me before anything is sent to Ben",
+   and tick the switch again.
+
+8. **An ask for a folder.**
+
+       B ask --from books anna/tax "the reports"
+
+   Pass: the notice "Ben asks for a folder." appears. Dismiss the ask on Home.
+
+9. **Back to "Nothing".**
+
+       A agent set tax --nothing
+       B send --from books anna/tax "quiet"
+
+   Pass: no notice. `A inbox --agent tax` prints the message.
+
+### Choices where the spec is silent
+
+- **`notify-send -- Klopf <sentence>`** instead of `notify-send Klopf <sentence>`: with
+  `--`, a sentence that starts with `-` cannot be read as an option. Not tested on Linux,
+  as there is no Linux computer here.
+- **The overall limit queues, it does not count:** notices for different agents or
+  different causes within 5 seconds come one after the other, 5 seconds apart. Only
+  messages for one agent become a count, and the same sentence becomes one notice. The
+  spec has no sentence for a count across agents.
+- **A merged notice of exactly one message** names its sender again: "tax has a new
+  message from Ben."
+- **With the switch off,** a notice about something that waits is dropped, not kept for
+  when the switch is turned on again.
+- **The switch sits on Home** in its own card "Notices", since the web UI has no
+  settings page. "Only accept invites" is on Home too.
+- **A notice program** that runs longer than 10 seconds is ended. Its failure is logged
+  without the sentence, because the sentence holds a contact's name.
+- **Not yet:** a held incoming message (M17), and a paused or changed command (M16). Their
+  notices come with those milestones.

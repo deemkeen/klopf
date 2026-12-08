@@ -11,6 +11,8 @@ pub mod grants;
 pub mod inbox;
 pub mod linking;
 pub mod messages;
+pub mod notices;
+pub mod on_message;
 pub mod peer;
 pub mod pin;
 mod responder;
@@ -56,6 +58,8 @@ pub struct Config {
     /// Where the daemons of this user announce themselves to each other
     /// ([`running::default_dir`]). `None` keeps this daemon to itself, as in tests.
     pub running_dir: Option<PathBuf>,
+    /// Where notices go: the system's notifications, or a recorder in tests.
+    pub notifier: notices::Notifier,
 }
 
 /// State shared by the endpoint handlers and the HTTP server.
@@ -103,6 +107,10 @@ pub struct Shared {
     pub(crate) listings: documents::Listings,
     /// PIN checks: B's runs, A's tries.
     pub pins: pin::PinState,
+    /// Notices for the person (SPEC-STAGE3).
+    pub notices: notices::Notices,
+    /// The inbox calls that wait, per agent. While one is open, no level acts.
+    inbox_waiters: Mutex<HashMap<String, usize>>,
     /// This value itself, so that a new connection can start a pull in the background.
     me: Weak<Shared>,
 }
@@ -218,9 +226,38 @@ impl Shared {
         self.fetch_changed.subscribe()
     }
 
+    /// Marks an inbox call of `agent` as waiting until the returned guard is dropped.
+    pub fn inbox_call_waits(&self, agent: &str) -> InboxCallWaits<'_> {
+        *self.inbox_waiters.lock().unwrap_or_else(|e| e.into_inner()).entry(agent.to_owned()).or_default() += 1;
+        InboxCallWaits { shared: self, agent: agent.to_owned() }
+    }
+
+    /// The inbox calls of `agent` that wait now.
+    pub fn waiting_inbox_calls(&self, agent: &str) -> usize {
+        self.inbox_waiters.lock().unwrap_or_else(|e| e.into_inner()).get(agent).copied().unwrap_or(0)
+    }
+
     /// Listens for changes to outgoing messages.
     pub fn outbox_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.outbox_changed.subscribe()
+    }
+}
+
+/// An inbox call that waits, from [`Shared::inbox_call_waits`].
+pub struct InboxCallWaits<'a> {
+    shared: &'a Shared,
+    agent: String,
+}
+
+impl Drop for InboxCallWaits<'_> {
+    fn drop(&mut self) {
+        let mut waiters = self.shared.inbox_waiters.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = waiters.get_mut(&self.agent) {
+            *n -= 1;
+            if *n == 0 {
+                waiters.remove(&self.agent);
+            }
+        }
     }
 }
 
@@ -289,6 +326,8 @@ impl Daemon {
             skip_ack_on_stream: AtomicBool::new(false),
             pins: pin::PinState::default(),
             listings: Default::default(),
+            notices: notices::Notices::new(cfg.notifier.clone()),
+            inbox_waiters: Default::default(),
             me: me.clone(),
         });
 
@@ -300,6 +339,7 @@ impl Daemon {
         acks::spawn_ack_sender(shared.clone());
         asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
+        notices::spawn_notifier(shared.clone());
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {
             tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");

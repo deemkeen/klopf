@@ -49,6 +49,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/invite", post(invite))
         .route("/link", post(link))
         .route("/settings/invite-only", post(invite_only))
+        .route("/settings/notify-waiting", post(notify_waiting))
         .route("/i", get(landing))
         .route("/c", get(landing))
         .route("/contacts", get(contacts))
@@ -184,6 +185,7 @@ struct HomeView {
     invite: Option<Invite>,
     link: Option<LinkFeedback>,
     invite_only_saved: bool,
+    notify_waiting_saved: bool,
     /// The answer to a decision in "Waiting for you".
     approval: Option<(String, bool)>,
     /// The device whose invite needs a PIN: the field shows under the link answer.
@@ -296,8 +298,10 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
             })
             .collect(),
     };
-    let invite_only = settings::read(shared)?.invite_only;
+    let current = settings::read(shared)?;
+    let invite_only = current.invite_only;
     let saved = if view.invite_only_saved { feedback(text::SAVED, true) } else { String::new() };
+    let notices_card = notices_card(token, &current, view.notify_waiting_saved);
     let no_contacts = if shared.store.count_contacts(ContactState::Accepted)? == 0 {
         format!(r#"<p class="empty">{}</p>"#, esc(text::NO_CONTACTS_YET))
     } else {
@@ -336,6 +340,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
 <p class="hint">{knock}<br>{decide}</p>
 {invite_only_form}
 </section>
+{notices_card}
 {no_contacts}"#,
             invite_title = esc(text::INVITE_TITLE),
             invite_lead = esc(text::INVITE_LEAD),
@@ -449,6 +454,37 @@ async fn link_sentence(shared: &Arc<Shared>, target: &str) -> LinkFeedback {
         Err(LinkError::NotSetUp) => (text::SETUP_FIRST.into(), false, None),
         Err(e) => (e.to_string(), false, None),
     }
+}
+
+/// The card "Notices" on Home: the switch "Tell me when something waits for me", or the
+/// sentence that this system has none.
+fn notices_card(token: &str, current: &settings::Settings, saved: bool) -> String {
+    let body = if current.notices {
+        form(
+            "/settings/notify-waiting",
+            token,
+            &format!(
+                r#"<label class="check"><input type="checkbox" name="notify_waiting" value="1"{checked} data-autosubmit> {label}</label> <button class="small nojs">{save}</button>{saved}"#,
+                checked = if current.notify_waiting { " checked" } else { "" },
+                label = esc(text::NOTIFY_WAITING),
+                save = esc(text::SAVE),
+                saved = if saved { feedback(text::SAVED, true) } else { String::new() },
+            ),
+        )
+    } else {
+        format!(r#"<p class="hint">{}</p>"#, esc(text::NOTICES_NOT_AVAILABLE))
+    };
+    format!(r#"<section class="card" id="notices-card"><h2>{}</h2>{body}</section>"#, esc(text::NOTICES_TITLE))
+}
+
+async fn notify_waiting(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let update = SettingsUpdate { notify_waiting: Some(f.contains_key("notify_waiting")), ..Default::default() };
+    let page = settings::apply(&shared, update)
+        .and_then(|_| home_page(&shared, HomeView { notify_waiting_saved: true, ..Default::default() }));
+    render(&shared, page)
 }
 
 async fn invite_only(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
