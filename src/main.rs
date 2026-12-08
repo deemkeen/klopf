@@ -27,7 +27,8 @@ use klopf::{
 #[command(
     name = "klopf",
     version,
-    about = "Link your computer with another person's and let your agents exchange messages."
+    about = "Let your agents work with other people's agents: messages, agents that start when a message arrives, \
+             and shared folders with receipts."
 )]
 struct Cli {
     /// Data directory. Default: the platform's data directory for Klopf.

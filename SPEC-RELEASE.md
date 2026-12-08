@@ -40,7 +40,7 @@ The block passes when this works:
 | No telemetry. Reach is read from release downloads, crates.io downloads and issues. | Made |
 | The license stays MIT OR Apache-2.0, confirmed by the author on 8 December 2026. The first public version is 0.2.0. The crate klopf 0.0.0 on crates.io is the author's placeholder of 6 December 2026. | Made |
 | Klopf prints the line that connects an agent. It does not write into the configuration of other programs. | Made |
-| First sentence of the README: "Let another person's agent read a folder on your computer, with an end date and a receipt." Messages are the way there, not the headline. | Proposed, yours |
+| First sentence of the README: "Let another person's agent read a folder on your computer, with an end date and a receipt." Messages are the way there, not the headline. | Changed by the author on 9 December 2026: agents working together come first. Messages, an agent that starts when a message arrives, and so several agents on several computers on one task; shared folders follow. The README has a part "Let a message start an agent" after linking |
 | Where the repository lives and what it is called. A repository `klopf` under your own account works. An organisation named `klopf` is taken on GitHub. | Open, yours |
 | Publish the history or start with one new commit. The 31 commits carry your private e-mail address. | Open, yours |
 | Trademark search for the name before or after publishing. | Open, yours |

@@ -3251,3 +3251,57 @@ src/store/mod.rs
 src/store/pins.rs
 src/store/runs.rs
 ```
+
+## Release R5: README as the first page
+
+From SPEC-RELEASE.md, R5, with one change by the author on 9 December 2026: Klopf is first
+about agents of different people working together. The proposed first sentence about
+reading a folder became:
+
+> Let your agents work with other people's agents. They send each other messages, a
+> message can start an agent on the other computer, and a shared folder can be read with
+> an end date and a receipt.
+
+The README has the parts of the spec in their order, plus one, and no status section:
+
+1. That sentence, then four commands with Anna and Ben: link, show `books` to Anna, let a
+   message from Anna start Claude Code for `books`, send a task.
+2. Install (the three ways in the order of R4), `klopf setup`, `klopf agent add` with the
+   Claude Code line, the tools, the skill and AGENTS.md.
+3. Link with a person and check the PIN, show an agent, check a contact later.
+4. New: "Let a message start an agent": `klopf agent set --on-message`, the `.mcp.json` of
+   the folder, `--allowedTools mcp__klopf`, who may start it, the brakes, the runs,
+   `klopf hook`.
+5. Share a folder, list it, fetch a file; where the file lands; end, "Ask me first", hide,
+   receipts.
+6. Two uses with their commands: two people (Anna's agent asks, Ben's agent starts, reads
+   her folder and answers), and your own laptop handing work to an agent on your own
+   server that shares its results.
+7. What Klopf does not do: both computers online, a queued message waits at most 24 hours
+   (`DEFAULT_DEADLINE`), at most 10 MiB per file (`serve.rs`), 10 MiB took 84 seconds
+   through a public relay (SPEC-STAGE2, "Known limits"), no Windows; files are never
+   pushed or run; Klopf prints the connect lines and does not write them.
+8. Security in five lines, now with the command rule and "a message is data", and the
+   link to SECURITY.md.
+9. Build from source, last, with links to the specs and CHECKS.md.
+
+`Cargo.toml` (`description`) and `klopf --help` say the same in one line. The decision is
+in SPEC-RELEASE.md, "Decisions".
+
+Nothing in it promises that agents on one computer talk to each other; every example
+crosses two computers. The detailed parts of the old README (every command, the daemon
+and the service, "When a message arrives", files, data directory and links, tests) moved
+unchanged to `docs/reference.md`, which the README links. The install line still names
+`OWNER/klopf`.
+
+Checked by reading against the code and the skill: every command in the README exists
+with these options (`invite --pin`, `link`, `agent add|set --on-message --cwd --from
+--minutes -- <command>`, `agent show --to`, `agent runs`, `send --from`, `inbox --agent
+--wait` (at most 60 seconds), `share --as --with --agent --days --no-end --ask --hide`,
+`ls`, `fetch`, `unshare --with`, `receipts`, `pin`, `verify --pin`, `setup`,
+`agent add`). `.mcp.json` in the folder and `--allowedTools mcp__klopf` after the prompt
+are the findings of SPEC-STAGE3, "Verify first". Not checked: that a reader who has never
+seen Klopf gets through it in 15 minutes; that is R6.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 458 tests.
