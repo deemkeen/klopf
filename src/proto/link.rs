@@ -305,7 +305,10 @@ mod tests {
             "klopf:".into(),
             format!("klopf:{}", &d.to_string()[..63]),
             format!("klopf:{d}."),
-            format!("klopf:{d}.{}x", s.as_str()),
+            // One character too many. With a random secret of 13 characters, one more can
+            // still be a valid secret of 10 bytes, just another one; the largest secret
+            // has 14 characters, and no 15th fits.
+            format!("klopf:{d}.{}x", Secret(vec![0xff; SECRET_BYTES]).as_str()),
             // An invite link without a secret, an address link with one.
             format!("http://klopf.localhost:7557/i#{d}"),
             format!("http://klopf.localhost:7557/c#{d}.{}", s.as_str()),

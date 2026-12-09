@@ -3547,3 +3547,14 @@ Skill error table and changelog updated.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 465 tests.
+
+## A flaky link test, found by CI on main
+
+The CI run for 0.3.0 on main (run 48325938408) failed on Linux in
+`proto::link::tests::rejects_what_is_not_a_klopf_link`: "klopf:<id>.<secret>x" was
+accepted. The test appended one character to a random secret. A secret has 10 bytes, 13
+or 14 characters in base58; when it has 13 and its value is below 2^80 / 58, one more
+character gives another valid secret of 10 bytes. That happens in about 1.7% of runs.
+The parser was right: such a link names another secret, which the inviter refuses. The
+test now appends the character to the largest secret (ten 0xff bytes, 14 characters),
+for which no 15th character fits. Not a change of Klopf's behavior.
