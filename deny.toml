@@ -15,7 +15,15 @@ targets = [
 # A known flaw fails the check, and so does a crate marked unmaintained or yanked.
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # Only builds with nightly Rust on a CPU with AVX-512 use the affected backend. Klopf is
+    # built with stable Rust, which picks the serial or AVX2 backend. spake2 0.4 needs
+    # curve25519-dalek 4, and 4.1.3 is the newest. Remove when spake2 moves to 5.
+    { id = "RUSTSEC-2026-0620", reason = "affects only nightly builds with AVX-512; Klopf builds on stable" },
+    # chrono is unmaintained, with no known flaw. rmcp and schemars use it too, so leaving
+    # it means replacing it in Klopf and waiting for both. Tracked as a task of its own.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no known flaw; rmcp and schemars depend on it" },
+]
 
 [licenses]
 version = 2

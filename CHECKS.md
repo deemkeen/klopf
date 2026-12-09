@@ -3320,3 +3320,22 @@ and the comment), the README and AGENTS.md. The repository does not exist yet, s
 install line and the binstall address answer only after it is created and the first
 release is out. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
 `cargo test --locked` pass: 458 tests; `cargo package --list` still has 74 files.
+
+## First CI run
+
+On 9 December 2026 the first push created eight branches at once, and GitHub started no
+workflow for it; CI was started by hand on `main`. `cargo deny` failed on advisories,
+licenses passed:
+
+- `serde_json` 1.0.154: RUSTSEC-2026-0649, -0650, -0659. Updated to 1.0.157
+  (`cargo update -p serde_json`), no new crate.
+- `curve25519-dalek` 4.1.3 through `spake2` 0.4: RUSTSEC-2026-0620. The bug is in the
+  AVX-512 backend, which 4.x picks only in builds with nightly Rust. Every workflow builds
+  with stable, so Klopf is not affected. `spake2` needs `^4` and 4.1.3 is the newest.
+  Ignored in `deny.toml` with that reason, until `spake2` moves to 5.
+- `chrono`: RUSTSEC-2026-0543, unmaintained, no known flaw and no safe upgrade. `rmcp`
+  and `schemars` depend on it too. Ignored in `deny.toml` with that reason; replacing it
+  is a task of its own.
+
+cargo-deny is not installed here, so the fix is checked by the next CI run. `cargo clippy
+--all-targets -- -D warnings` and `cargo test --locked` pass: 458 tests.
