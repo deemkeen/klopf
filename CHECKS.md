@@ -2900,6 +2900,12 @@ From SPEC-RELEASE.md, R1. No protocol change: the path rule only refuses more na
   - **The private host name** of the current remote is in one commit message on main
     (`1ead030`, a merge of `main` from that host) and in the stash message. The stash is
     not pushed; the merge message goes public with the history unless it is rewritten.
+  - **Rewritten on 9 December 2026, the author's decision.** `git filter-branch` over all
+    eight local branches: author and committer of all 40 commits are now the author's
+    GitHub no-reply address, and the merge message reads "Merge branch 'main'". Trees and
+    dates are unchanged; every hash changed. Afterwards `git log --branches` has neither
+    the private address nor the host. The stash, `refs/original` and the `origin` branches
+    still hold the old commits; none of them goes into a push of the branches.
 - **SECURITY.md:** how to report (privately, through the repository's Security tab), what
   Klopf protects, and the known limits: `spake2` has no audit, the relays are run by n0
   and see addresses and timing, a stolen API token can store a command that then runs as
