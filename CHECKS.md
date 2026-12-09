@@ -3311,3 +3311,12 @@ seen Klopf gets through it in 15 minutes; that is R6.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 458 tests.
+
+## Repository name
+
+On 9 December 2026 the author named the repository `deemkeen/klopf`. The placeholder
+`OWNER/klopf` of R3 to R5 is replaced in `Cargo.toml` (`repository`), `install.sh` (`REPO`
+and the comment), the README and AGENTS.md. The repository does not exist yet, so the
+install line and the binstall address answer only after it is created and the first
+release is out. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test --locked` pass: 458 tests; `cargo package --list` still has 74 files.

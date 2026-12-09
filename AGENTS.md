@@ -26,7 +26,7 @@ Installing and setting up Klopf is fine when your user asked you to set it up.
 macOS or Linux, no Rust needed, nothing with `sudo`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/klopf/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh
 ```
 
 It puts `klopf` into `~/.local/bin` and says when that folder is not on the `PATH`. Then

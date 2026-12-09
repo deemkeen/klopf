@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs Klopf from a GitHub release into ~/.local/bin. macOS and Linux, no Rust, no sudo.
 #
-#   curl -fsSL https://raw.githubusercontent.com/OWNER/klopf/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh
 #
 # KLOPF_VERSION=v0.2.0 picks a version; the default is the newest release. Running it again
 # updates Klopf and restarts the service when one is installed.
 set -eu
 
-REPO=OWNER/klopf
+REPO=deemkeen/klopf
 VERSION=${KLOPF_VERSION:-}
 # For tests: where the release files are, instead of GitHub.
 BASE=${KLOPF_DOWNLOAD_URL:-https://github.com/$REPO/releases/download}

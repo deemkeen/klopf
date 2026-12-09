@@ -22,7 +22,7 @@ on [iroh](https://github.com/n0-computer/iroh).
 
 On macOS (arm64, x86_64) or Linux (x86_64, aarch64). Three ways, the first needs no Rust:
 
-    curl -fsSL https://raw.githubusercontent.com/OWNER/klopf/main/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh
     cargo binstall klopf
     cargo install klopf --locked
 
