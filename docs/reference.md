@@ -120,7 +120,9 @@ runs a command. The command is a program and its arguments, one per line; no she
 it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
 `KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
 server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
-"Started by" can start it. Brakes stop a command that
+"Started by" (`--from`) can start it. With none ticked, the Agents page, Home and
+`klopf agent add`/`set` say that no contact may start it yet, and a message that starts
+nothing gives a notice that says why. Brakes stop a command that
 starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
 in one conversation the next ones start nothing until you click "Continue" on its page.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,

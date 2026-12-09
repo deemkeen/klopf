@@ -1068,6 +1068,12 @@ fn print_connect(connect: &klopf::connect::Connect, agent: &str) {
     println!("\nThe Klopf tools appear after the program restarts.");
 }
 
+/// What a message does for the agent; for a command nobody may start, also what to do.
+fn on_message_line(a: &klopf::store::Agent) -> String {
+    let line = text::on_message_state(a);
+    if line == text::nobody_may_start(&a.name) { format!("{line} {}", text::NOBODY_MAY_START_CLI) } else { line }
+}
+
 /// One line of `klopf agent list --json`. Contacts by name; the command only when it is on.
 fn agent_json(a: &klopf::store::Agent, name_of: &dyn Fn(&str) -> String) -> serde_json::Value {
     let all = a.visible_to.iter().any(|id| id == klopf::store::ALL);
@@ -1101,7 +1107,7 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
             };
             println!("{}", text::agent_added(&a.name));
             if a.on_message.level != klopf::store::Level::Nothing {
-                println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+                println!("{}", on_message_line(&a));
             }
             print_connect(connect, &a.name);
             return Ok(());
@@ -1140,7 +1146,7 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
                 return Err(ClientError::Api(text::SET_NEEDS_LEVEL.into()).into());
             };
             let a = client.set_on_message(&name, &update).await?;
-            println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+            println!("{}", on_message_line(&a));
             return Ok(());
         }
         AgentCommand::Runs { name, limit } => {

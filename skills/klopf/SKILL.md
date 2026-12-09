@@ -420,6 +420,8 @@ klopf agent resume books                  # after the brake paused it
 command, any number of times; only a contact verified with a PIN can be chosen. Options
 left out keep their current values, the command too: `klopf agent set books --on-message
 --from ben` only adds Ben. Verifying a contact does not choose it; that is a second step.
+Without `--from` nobody may start the command, and Klopf prints "books has a command, but
+no contact may start it yet." There is no "everyone" for commands.
 No MCP tool reads or changes any of this.
 
 When a message does not start the command, your user gets a notice that says why, for
@@ -510,6 +512,9 @@ contact, and a blocked computer gets no answer at all.
 | `There is no outgoing message, fetch or ask with that ID.` | `klopf request` or `klopf_status` with an ID this computer did not send | Use the ID that send, fetch or ask printed |
 | `There is no contact with that name or ID.` | Wrong contact part | `klopf contacts` or `klopf_contacts`, then use the name or 8 characters shown |
 | `More than one contact fits.` | Two contacts share the name | Use the device ID prefix, more characters if needed |
+| `books has a command, but no contact may start it yet. …` | The command was set without `--from` | Tell your user; `klopf agent set books --on-message --from <contact>` adds one, their decision |
+| `Only a contact you verified with a PIN can start the command.` | `--from` names a contact not verified with a PIN | Tell your user to verify the contact first (section 7) |
+| `--cwd, --from, --minutes and a command go with --on-message.` | One of these without `--on-message` | Add `--on-message` |
 | `You have no agent with that name.` | Wrong `--from` or `--agent` | Check the name with your user, or add the agent |
 | `Ben has no agent with that name that you can see.` | Rejected: the agent does not exist or is hidden from your user | Ask your user to ask Ben to show it. Do not guess other names |
 | `You can only send messages to linked contacts.` | A knock is still open, or it was declined | Section 7; nothing to send until they are linked |

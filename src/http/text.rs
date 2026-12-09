@@ -216,6 +216,27 @@ pub fn agent_line(a: &crate::store::Agent, name_of: &dyn Fn(&str) -> String) -> 
     format!("{}: {seen}. {what}", a.name)
 }
 
+/// A command that no contact may start yet: on the Agents page, on Home and in the CLI.
+pub fn nobody_may_start(agent: &str) -> String {
+    format!("{agent} has a command, but no contact may start it yet.")
+}
+/// After `nobody_may_start` on the Agents page.
+pub const NOBODY_MAY_START_UI: &str =
+    "Turn a contact on under Started by. Only a contact verified with a PIN has a switch.";
+/// After `nobody_may_start` in the CLI.
+pub const NOBODY_MAY_START_CLI: &str =
+    "Add one with --from <contact>; only a contact verified with a PIN can be chosen.";
+
+/// What a message does for this agent, in one sentence; for a command nobody may start,
+/// says that instead.
+pub fn on_message_state(a: &crate::store::Agent) -> String {
+    if a.on_message.level == crate::store::Level::Command && a.on_message.triggers.contacts.is_empty() {
+        nobody_may_start(&a.name)
+    } else {
+        on_message_sentence(&a.name, a.on_message.level)
+    }
+}
+
 pub fn agent_added(name: &str) -> String {
     format!("Added {name}. It is hidden until you choose who sees it.")
 }

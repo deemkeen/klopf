@@ -3435,3 +3435,40 @@ limit has no test of its own here; it uses the same path.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 462 tests.
+
+## A command nobody may start says so
+
+The author expected `--on-message` without `--from` to let everyone start the command. It
+lets nobody, on purpose, and there is no "everyone" for commands. But `klopf agent add`
+then printed "next runs a command when a message arrives.", and the Agents page showed the
+switches with all of them off and said nothing.
+
+Now, while the level is "Run a command" and no contact is chosen:
+
+- `klopf agent add` and `klopf agent set` print "next has a command, but no contact may
+  start it yet. Add one with --from <contact>; only a contact verified with a PIN can be
+  chosen." With a contact chosen, the old sentence stays.
+- The Agents page shows the same first sentence and "Turn a contact on under Started by.
+  Only a contact verified with a PIN has a switch." next to the switches; Home's line for
+  the agent says the first sentence. Both go once a contact is chosen.
+
+Tests first, both failed before the change: `a_command_nobody_may_start_says_so`
+(tests/runs.rs: Agents page, Home, gone after choosing) and the two sentences in
+`cli_agent_add_and_set` (tests/on_message.rs).
+
+**Docs checked** against the code of this branch:
+
+- MCP tools: unchanged, and none reads or changes an agent's own settings, as before. The
+  descriptions name no behaviour this branch changed.
+- Skill: `klopf agent list`, `--on-message --from` keeping the command, the notice with
+  the reason, "no everyone for commands", and three new rows in the error table.
+- README: "Two people" lacked `klopf agent show` on both sides, so Anna's message would
+  have been rejected as `not_found` and Ben's agent could not answer; added. "Let a
+  message start an agent" says that without `--from` nobody can start it.
+- docs/reference.md, SPEC-STAGE3 (the Agents page), CHANGELOG ("Unreleased") updated.
+- Not changed: the installed copy in `~/.claude/skills/klopf` and the installed `klopf`
+  0.2.0. Both match the release; the new commands and texts come with the next one. No
+  Klopf MCP server is registered in the user's Claude Code or Codex configuration.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 463 tests.

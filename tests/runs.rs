@@ -889,3 +889,32 @@ async fn the_agents_page_says_when_the_program_is_not_found() {
     let (_, html) = page(&anna, "/agents").await;
     assert!(!html.contains("was not found. Klopf looks"), "sh is found");
 }
+
+/// A command that no contact may start says so on the Agents page and on Home, and the
+/// line goes once a contact is chosen.
+#[tokio::test]
+async fn a_command_nobody_may_start_says_so() {
+    let (_ben, anna, _l) = setup().await;
+    let work = tempfile::tempdir().unwrap();
+    let mut body = json!({
+        "level": "command",
+        "command": ["true"],
+        "cwd": work.path().to_str().unwrap(),
+        "triggers": { "own": true, "contacts": [] },
+        "runMinutes": 1,
+    });
+    let (status, a) = api(&anna, Method::PUT, "/agents/review/on-message", Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    let line = "review has a command, but no contact may start it yet.";
+    let (_, html) = page(&anna, "/agents").await;
+    assert!(html.contains(line), "on the Agents page");
+    assert!(html.contains("Turn a contact on under Started by."), "and what to do");
+    let (_, home) = page(&anna, "/").await;
+    assert!(home.contains(line), "on Home");
+
+    body["triggers"]["contacts"] = json!([BEN_NICKNAME]);
+    let (status, a) = api(&anna, Method::PUT, "/agents/review/on-message", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    let (_, html) = page(&anna, "/agents").await;
+    assert!(!html.contains(line), "gone once a contact is chosen");
+}

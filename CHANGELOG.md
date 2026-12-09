@@ -8,6 +8,8 @@ the newest comes first. A release takes its text from its section here.
 - A message that does not start an agent's command gives a notice that says why: the
   sender is not verified, not chosen under "Started by", no longer linked, the command is
   paused, or the conversation reached its limit. The log has the same reason.
+- A command that no contact may start says so on the Agents page, on Home and after
+  `klopf agent add`/`set`, instead of "runs a command when a message arrives".
 - `klopf agent set <name> --on-message --from <contact>` keeps the command; it no longer
   has to be given again. `--cwd`, `--from`, `--minutes` and a command without
   `--on-message` are refused with a clear message.

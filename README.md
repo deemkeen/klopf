@@ -114,6 +114,8 @@ leave them out (`--hide <path>`). Every read leaves a signed receipt on both sid
 asks, Ben's agent starts, reads the receipts from Anna's folder and answers:
 
     anna$ klopf share ~/Receipts --as receipts --with ben --agent tax --days 60
+    anna$ klopf agent show tax --to ben                       # so Ben's agent can answer
+    ben$  klopf agent show books --to anna                    # so Anna's agent can write
     ben$  klopf agent set books --on-message --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
     anna$ klopf send --from tax ben/books "The 2026 return, please. The receipts are in my folder receipts."
     anna$ klopf inbox --agent tax --wait 60                   # Ben's agent answers here

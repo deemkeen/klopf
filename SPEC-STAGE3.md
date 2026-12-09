@@ -229,7 +229,7 @@ MCP: `klopf_request` gains the optional `deadline_minutes`. An inbox item gains 
 ## Web UI
 
 - **Agents page, per agent:** the heading "When a message arrives" with three choices: "Nothing", "Notify me", "Run a command". The same choice is in the form "Add agent".
-- **With "Run a command":** a field for the command with one argument per line, a field for the folder, the choices under "Started by" and the minutes. Under "Started by": "My other agents" and one box per contact. An unverified contact is shown without a box, with "Verify first".
+- **With "Run a command":** a field for the command with one argument per line, a field for the folder, the choices under "Started by" and the minutes. Under "Started by": "My other agents" and one box per contact. An unverified contact is shown without a box, with "Verify first". With "Run a command" and no box ticked: "review has a command, but no contact may start it yet. Turn a contact on under Started by. Only a contact verified with a PIN has a switch." Home says the first sentence too.
 - **Below it:** the last five runs, such as "Started by a message from Ben. Ended after 42 seconds." or "The command could not be started.", and "Changed on 8 December 2026".
 - **A paused command** shows "Paused after 20 starts in an hour" with "Resume".
 - **Home:** the line "review runs a command when a message arrives." while any agent has one. Under "Waiting for you": held incoming messages with "Pass on" and "Discard", and paused commands with "Resume".
