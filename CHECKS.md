@@ -3362,3 +3362,25 @@ Rust and `cargo binstall klopf` can only be tried after the release is out.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 458 tests.
+
+## Released: 0.2.0
+
+On 9 December 2026 the author pushed `main` and the tag `v0.2.0`. CI started on the push
+this time. `release.yml` ran green in 17 minutes 43 seconds, waited for the author's
+approval, published `klopf` 0.2.0 on crates.io (marked there as Trusted Publishing) and
+the GitHub release "Klopf 0.2.0", public and latest, with four archives and `SHA256SUMS`:
+`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-musl`,
+`x86_64-unknown-linux-musl`.
+
+Checked afterwards on this Mac (arm64):
+
+- The `install.sh` served from `main` on GitHub is the one in the repository. Run with
+  an empty `HOME` and the system `PATH` only, it loaded v0.2.0 for `aarch64-apple-darwin`,
+  checked it, installed `~/.local/bin/klopf`, printed the `PATH` hint and "Next: klopf
+  setup", exit code 0. The binary has no quarantine attribute and prints
+  `klopf 0.2.0 (d4713e2b5f97)`.
+- `x86_64-unknown-linux-musl`: the checksum matches `SHA256SUMS`, `gh attestation verify`
+  passes (exit code 0), and the archive holds `klopf`, both licenses and the README.
+
+Not checked: `install.sh` on Linux and on an Intel Mac, `cargo binstall klopf` (not
+installed here), `cargo install klopf --locked` from crates.io, and the steps of R6.
