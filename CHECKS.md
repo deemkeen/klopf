@@ -3323,8 +3323,9 @@ release is out. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 
 ## First CI run
 
-On 9 December 2026 the first push created eight branches at once, and GitHub started no
-workflow for it; CI was started by hand on `main`. `cargo deny` failed on advisories,
+On 9 December 2026 no push started a workflow: Actions workflows were switched off in the
+repository settings, which the author found and switched on. Until then CI was started by
+hand on `main`. `cargo deny` failed on advisories,
 licenses passed:
 
 - `serde_json` 1.0.154: RUSTSEC-2026-0649, -0650, -0659. Updated to 1.0.157
@@ -3339,3 +3340,7 @@ licenses passed:
 
 cargo-deny is not installed here, so the fix is checked by the next CI run. `cargo clippy
 --all-targets -- -D warnings` and `cargo test --locked` pass: 458 tests.
+
+The second run, on `405044e`, was green in every job: fmt, clippy and tests on
+`ubuntu-24.04` and `macos-15`, the build with Rust 1.91, the package and publish dry run,
+and `cargo deny check advisories licenses`. So R1 is done: CI is green on both systems.
