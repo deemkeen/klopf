@@ -16,7 +16,9 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf agents <contact>   # the agents a contact shows you, as JSON lines
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
+    klopf agent list [--json]                       # the agents on this computer: who sees them, what a message does
     klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
+                                                    # --on-message without a command keeps the current one
                                                     # with --cwd <folder>, --from <contact>, --minutes <n>
     klopf agent runs <name>                         # the last runs of its command; agent resume <name>
     klopf agent show <name> --to <contact>          # or --to-all
@@ -118,7 +120,9 @@ runs a command. The command is a program and its arguments, one per line; no she
 it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
 `KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
 server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
-"Started by" can start it. Brakes stop a command that
+"Started by" (`--from`) can start it. With none ticked, the Agents page, Home and
+`klopf agent add`/`set` say that no contact may start it yet, and a message that starts
+nothing gives a notice that says why. Brakes stop a command that
 starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
 in one conversation the next ones start nothing until you click "Continue" on its page.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
@@ -135,8 +139,12 @@ tool name and stops:
     --allowedTools
     mcp__klopf
 
-`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. The
-folder of the command needs the MCP configuration above in its `.mcp.json`.
+`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. Any
+other tool the agent needs goes after `--allowedTools` too, one argument each, such as
+`Bash(cargo bench *)` or `Write`; without a person, Claude Code refuses every call that
+would ask. Reading needs no entry inside the folder of the command; for another folder,
+such as `~/Klopf` with fetched files, add `--add-dir` and the folder. The folder of the
+command needs the MCP configuration above in its `.mcp.json`.
 `permissions.allow` in the folder's `.claude/settings.json` is no replacement: Claude
 Code ignores it in a folder you have not trusted once.
 

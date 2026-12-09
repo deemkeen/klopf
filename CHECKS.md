@@ -3384,3 +3384,117 @@ Checked afterwards on this Mac (arm64):
 
 Not checked: `install.sh` on Linux and on an Intel Mac, `cargo binstall klopf` (not
 installed here), `cargo install klopf --locked` from crates.io, and the steps of R6.
+
+## klopf agent list
+
+Asked by the author on 9 December 2026: a way to see the agents on this computer without
+the web UI. `klopf agent list` prints one line per agent: its name, who sees it (hidden,
+all contacts, or the contacts by name) and what a message does (waits in the inbox, a
+notice, or which program it starts and from whom, and whether the brake paused it).
+`--json` prints one JSON line per agent with `name`, `description`, `visibleToAll`,
+`visibleTo`, `onMessage` and, for a command, `command`, `cwd`, `startedBy` and `paused`.
+It reads `GET /api/agents` and `GET /api/contacts`, which exist; no protocol change.
+
+Tests first: `agent_list_names_the_agents_on_this_computer` (tests/daemon_cli.rs: no
+agents, two agents as text and as JSON lines) failed before the command existed;
+`an_agent_line_says_who_sees_it_and_what_a_message_does` (src/http/text.rs) covers
+hidden, all, named contacts, a command without and with a contact, and a paused command.
+Documented in docs/reference.md, the skill, AGENTS.md and an "Unreleased" section of
+CHANGELOG.md, which `scripts/release-version.sh` skips. Run once against the author's
+daemon, read only.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 460 tests.
+
+## Why a command did not start
+
+Found by the author on 9 December 2026: a message to an agent with a command gave only the
+notice "next has a new message from Ben.", and nothing said why the script did not run.
+The sender was not verified with a PIN, so it could not be chosen under "Started by"; after
+verifying, it still was not chosen, and adding it meant typing the command again.
+
+- The decision in `src/daemon/on_message.rs` now names the reason (`Why`): not linked, not
+  verified, not chosen, paused, braked, checked in that order. The notice adds one
+  sentence, for example "Its command did not start: Ben is not chosen under Started by.",
+  and the log has `command not started` with `why`. A notice for `notify` is unchanged.
+  The contact's name goes through the same reduction as before. SPEC-STAGE3's notice
+  table has the new row; no protocol change.
+- `klopf agent set <name> --on-message --from <contact>` keeps the stored command. An
+  agent with no command yet still needs one ("Give the command as …").
+- Found on the way: `requires = "on_message"` on `--cwd`, `--from`, `--minutes` and the
+  command never held by itself, because clap counts a left-out flag as given; the error
+  came only through `--on-message` requiring a command. `OnMessageArgs::misplaced` now
+  checks it and says "--cwd, --from, --minutes and a command go with --on-message."
+
+Tests first, each failed before the change: `a_command_for_someone_else_gives_a_notice`
+(now with the reason), `a_verified_sender_not_chosen_is_named`, `a_paused_command_is_named`
+(tests/notices.rs), and in `cli_agent_add_and_set` (tests/on_message.rs) `--on-message
+--from Ben` keeping the command, an agent without a command, and the four misplaced
+options. Skill, reference, README and CHANGELOG ("Unreleased") updated. The conversation
+limit has no test of its own here; it uses the same path.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 462 tests.
+
+## A command nobody may start says so
+
+The author expected `--on-message` without `--from` to let everyone start the command. It
+lets nobody, on purpose, and there is no "everyone" for commands. But `klopf agent add`
+then printed "next runs a command when a message arrives.", and the Agents page showed the
+switches with all of them off and said nothing.
+
+Now, while the level is "Run a command" and no contact is chosen:
+
+- `klopf agent add` and `klopf agent set` print "next has a command, but no contact may
+  start it yet. Add one with --from <contact>; only a contact verified with a PIN can be
+  chosen." With a contact chosen, the old sentence stays.
+- The Agents page shows the same first sentence and "Turn a contact on under Started by.
+  Only a contact verified with a PIN has a switch." next to the switches; Home's line for
+  the agent says the first sentence. Both go once a contact is chosen.
+
+Tests first, both failed before the change: `a_command_nobody_may_start_says_so`
+(tests/runs.rs: Agents page, Home, gone after choosing) and the two sentences in
+`cli_agent_add_and_set` (tests/on_message.rs).
+
+**Docs checked** against the code of this branch:
+
+- MCP tools: unchanged, and none reads or changes an agent's own settings, as before. The
+  descriptions name no behaviour this branch changed.
+- Skill: `klopf agent list`, `--on-message --from` keeping the command, the notice with
+  the reason, "no everyone for commands", and three new rows in the error table.
+- README: "Two people" lacked `klopf agent show` on both sides, so Anna's message would
+  have been rejected as `not_found` and Ben's agent could not answer; added. "Let a
+  message start an agent" says that without `--from` nobody can start it.
+- docs/reference.md, SPEC-STAGE3 (the Agents page), CHANGELOG ("Unreleased") updated.
+- Not changed: the installed copy in `~/.claude/skills/klopf` and the installed `klopf`
+  0.2.0. Both match the release; the new commands and texts come with the next one. No
+  Klopf MCP server is registered in the user's Claude Code or Codex configuration.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 463 tests.
+
+## The claude -p examples allow what the work needs
+
+A reviewer agent found, without running it: the server example in the README let the
+agent run benchmarks and write a report, but its command allowed only `mcp__klopf`. In
+`claude -p` nobody can answer a permission prompt, so the shell command and the write
+would be refused, as the Klopf tools are without `--allowedTools`.
+
+Checked against the Claude Code docs on 9 December 2026 (code.claude.com/docs/en/
+cli-reference and /permissions), not run here:
+
+- `--allowedTools` takes several values after one flag, space-separated, for example
+  `"Bash(git log *)" "Bash(git diff *)" "Read"`. `Bash(cargo bench *)` and
+  `Bash(cargo bench:*)` are the same rule.
+- In a `-p` run, a call that would prompt is denied instead.
+- Read-only tools need no approval inside the working directory and the directories
+  added with `--add-dir <dir>`; elsewhere they would ask.
+
+Changed: the server example allows `mcp__klopf "Bash(cargo bench *)" Write` and writes
+`results/report.md`; the "Two people" example adds `--add-dir ~/Klopf`, where the fetched
+receipts land. README ("Let a message start an agent"), docs/reference.md and the skill
+say that every tool a run needs goes after `--allowedTools`, and that files outside the
+command's folder need `--add-dir`. Not run with Claude Code here, by the author's rule;
+the first real run will show it.
+
+`cargo test --locked --test release` passes; no code changed.

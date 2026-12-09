@@ -201,6 +201,12 @@ pub(super) fn section(
         }
         _ => String::new(),
     };
+    // A command that no contact may start yet: said here, where the switches are.
+    let nobody = if a.on_message.level == Level::Command && a.on_message.triggers.contacts.is_empty() {
+        feedback(&format!("{} {}", text::nobody_may_start(&a.name), text::NOBODY_MAY_START_UI), false)
+    } else {
+        String::new()
+    };
     let runs = shared.store.runs(&a.name, LAST_RUNS)?;
     let changed = shared
         .store
@@ -237,7 +243,7 @@ pub(super) fn section(
         })
         .unwrap_or_default();
     Ok(format!(
-        r#"<div class="on-message" id="on-message-{name}">{form}{missing}{paused}{runs_html}{log_html}{changed}</div>"#,
+        r#"<div class="on-message" id="on-message-{name}">{form}{missing}{nobody}{paused}{runs_html}{log_html}{changed}</div>"#,
         name = esc(&a.name),
     ))
 }
@@ -323,7 +329,7 @@ pub(super) fn home_lines(shared: &Shared) -> anyhow::Result<String> {
             format!(
                 r#"<p class="runs-line"><a href="/agents#agent-{name}">{sentence}</a></p>"#,
                 name = esc(&a.name),
-                sentence = esc(&text::on_message_sentence(&a.name, Level::Command)),
+                sentence = esc(&text::on_message_state(a)),
             )
         })
         .collect();

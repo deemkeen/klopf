@@ -376,6 +376,12 @@ enum AgentCommand {
         #[command(flatten)]
         on: OnMessageArgs,
     },
+    /// List the agents on this computer: who sees each one and what a message does.
+    List {
+        /// One JSON line per agent instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the last runs of an agent's command.
     Runs {
         name: String,
@@ -414,29 +420,36 @@ struct OnMessageArgs {
     /// You get a notice when a message for the agent arrives.
     #[arg(long, conflicts_with = "on_message")]
     notify: bool,
-    /// Run a command when a message arrives. Give the command and its arguments after `--`.
-    /// No shell reads it.
-    #[arg(long = "on-message", requires = "command")]
+    /// Run a command when a message arrives. Give the command and its arguments after `--`;
+    /// left out, the agent's current command stays. No shell reads it.
+    #[arg(long = "on-message")]
     on_message: bool,
     /// The working directory of the command, as a full path. Left out: the current one, or your
     /// home directory for an agent that had no command yet.
-    #[arg(long, requires = "on_message")]
+    #[arg(long)]
     cwd: Option<String>,
     /// A contact who may start the command, verified with a PIN. Any number of times. `own`
     /// (your other agents) is kept but has no effect yet. Left out: the current choice, or
     /// nobody for an agent that had no command yet.
-    #[arg(long = "from", value_name = "CONTACT", requires = "on_message")]
+    #[arg(long = "from", value_name = "CONTACT")]
     from: Vec<String>,
     /// End a run after this many minutes, 1 to 120. Left out: the current number, or 15 for an
     /// agent that had no command yet.
-    #[arg(long, requires = "on_message")]
+    #[arg(long)]
     minutes: Option<i64>,
     /// The command and its arguments.
-    #[arg(last = true, value_name = "COMMAND", requires = "on_message")]
+    #[arg(last = true, value_name = "COMMAND")]
     command: Vec<String>,
 }
 
 impl OnMessageArgs {
+    /// Options of a command given without `--on-message`. clap's `requires` cannot say this:
+    /// it counts a flag that was left out as given.
+    fn misplaced(&self) -> bool {
+        !self.on_message
+            && (self.cwd.is_some() || !self.from.is_empty() || self.minutes.is_some() || !self.command.is_empty())
+    }
+
     /// The update these flags ask for, or `None` without a level flag.
     fn update(self) -> Option<klopf::daemon::agents::OnMessageUpdate> {
         use klopf::{
@@ -450,7 +463,7 @@ impl OnMessageArgs {
             });
             return Some(OnMessageUpdate {
                 level: Level::Command,
-                command: Some(self.command),
+                command: (!self.command.is_empty()).then_some(self.command),
                 cwd: self.cwd,
                 triggers,
                 run_minutes: self.minutes,
@@ -1055,18 +1068,67 @@ fn print_connect(connect: &klopf::connect::Connect, agent: &str) {
     println!("\nThe Klopf tools appear after the program restarts.");
 }
 
+/// What a message does for the agent; for a command nobody may start, also what to do.
+fn on_message_line(a: &klopf::store::Agent) -> String {
+    let line = text::on_message_state(a);
+    if line == text::nobody_may_start(&a.name) { format!("{line} {}", text::NOBODY_MAY_START_CLI) } else { line }
+}
+
+/// One line of `klopf agent list --json`. Contacts by name; the command only when it is on.
+fn agent_json(a: &klopf::store::Agent, name_of: &dyn Fn(&str) -> String) -> serde_json::Value {
+    let all = a.visible_to.iter().any(|id| id == klopf::store::ALL);
+    let seen: Vec<String> = a.visible_to.iter().filter(|id| *id != klopf::store::ALL).map(|id| name_of(id)).collect();
+    let on = &a.on_message;
+    let mut v = serde_json::json!({
+        "name": a.name,
+        "description": a.description,
+        "visibleToAll": all,
+        "visibleTo": seen,
+        "onMessage": on.level.as_str(),
+    });
+    if on.level == klopf::store::Level::Command {
+        v["command"] = serde_json::json!(on.command);
+        v["cwd"] = serde_json::json!(on.cwd);
+        v["startedBy"] = serde_json::json!(on.triggers.contacts.iter().map(|id| name_of(id)).collect::<Vec<_>>());
+        v["paused"] = serde_json::json!(on.paused);
+    }
+    v
+}
+
 async fn agent(client: &Client, connect: &klopf::connect::Connect, command: AgentCommand) -> Result<()> {
     let name = match command {
         AgentCommand::Add { name, description, on } => {
+            if on.misplaced() {
+                return Err(ClientError::Api(text::ON_MESSAGE_OPTIONS.into()).into());
+            }
             let a = match on.update() {
                 Some(update) => client.add_agent_with(&name, &description, &update).await?,
                 None => client.add_agent(&name, &description).await?,
             };
             println!("{}", text::agent_added(&a.name));
             if a.on_message.level != klopf::store::Level::Nothing {
-                println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+                println!("{}", on_message_line(&a));
             }
             print_connect(connect, &a.name);
+            return Ok(());
+        }
+        AgentCommand::List { json } => {
+            let agents = client.agents().await?;
+            let contacts = client.contacts().await?;
+            let name_of = |id: &str| {
+                contacts.iter().find(|c| c.device_id == id).map(|c| c.display_name()).unwrap_or_else(|| id.to_string())
+            };
+            if json {
+                for a in &agents {
+                    println!("{}", agent_json(a, &name_of));
+                }
+            } else if agents.is_empty() {
+                println!("{}", text::NO_AGENTS_CLI);
+            } else {
+                for a in &agents {
+                    println!("{}", text::agent_line(a, &name_of));
+                }
+            }
             return Ok(());
         }
         AgentCommand::Connect { name } => {
@@ -1077,11 +1139,14 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
             return Ok(());
         }
         AgentCommand::Set { name, on } => {
+            if on.misplaced() {
+                return Err(ClientError::Api(text::ON_MESSAGE_OPTIONS.into()).into());
+            }
             let Some(update) = on.update() else {
                 return Err(ClientError::Api(text::SET_NEEDS_LEVEL.into()).into());
             };
             let a = client.set_on_message(&name, &update).await?;
-            println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
+            println!("{}", on_message_line(&a));
             return Ok(());
         }
         AgentCommand::Runs { name, limit } => {
@@ -1125,6 +1190,7 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
     let list: Vec<String> = match command {
         AgentCommand::Add { .. }
         | AgentCommand::Connect { .. }
+        | AgentCommand::List { .. }
         | AgentCommand::Set { .. }
         | AgentCommand::Runs { .. }
         | AgentCommand::Resume { .. } => unreachable!(),

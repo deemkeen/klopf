@@ -169,6 +169,8 @@ pub const TRIGGER_NOT_VERIFIED: &str = "Only a contact you verified with a PIN c
 pub const BAD_RUN_MINUTES: &str = "Choose 1 to 120 minutes.";
 pub const TRIGGER_NOT_LINKED: &str = "Only a linked contact can start the command.";
 pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";
+/// `--cwd`, `--from`, `--minutes` or a command without `--on-message`.
+pub const ON_MESSAGE_OPTIONS: &str = "--cwd, --from, --minutes and a command go with --on-message.";
 
 /// What `klopf agent add` and `klopf agent set` print about "When a message arrives".
 pub fn on_message_sentence(agent: &str, level: crate::store::Level) -> String {
@@ -176,6 +178,62 @@ pub fn on_message_sentence(agent: &str, level: crate::store::Level) -> String {
         crate::store::Level::Nothing => format!("Messages for {agent} wait in its inbox."),
         crate::store::Level::Notify => format!("You get a notice when {agent} has a new message."),
         crate::store::Level::Command => format!("{agent} runs a command when a message arrives."),
+    }
+}
+
+/// `klopf agent list` with no agent.
+pub const NO_AGENTS_CLI: &str = "No agents yet. Add one with `klopf agent add <name>`.";
+
+/// One line of `klopf agent list`: who sees the agent and what a message does.
+/// `name_of` turns a device ID into the contact's name.
+pub fn agent_line(a: &crate::store::Agent, name_of: &dyn Fn(&str) -> String) -> String {
+    use crate::store::{ALL, Level};
+    let names = |ids: &[String]| ids.iter().map(|id| name_of(id)).collect::<Vec<_>>().join(", ");
+    let seen = if a.visible_to.is_empty() {
+        "hidden".to_string()
+    } else if a.visible_to.iter().any(|id| id == ALL) {
+        "seen by all contacts".to_string()
+    } else {
+        format!("seen by {}", names(&a.visible_to))
+    };
+    let on = &a.on_message;
+    let what = match on.level {
+        Level::Nothing => "Messages wait in its inbox.".to_string(),
+        Level::Notify => "You get a notice for each message.".to_string(),
+        Level::Command => {
+            let program = on.command.first().map(String::as_str).unwrap_or("its command");
+            let mut s = if on.triggers.contacts.is_empty() {
+                format!("A message would start {program}, but no contact may start it.")
+            } else {
+                format!("A message from {} starts {program}.", names(&on.triggers.contacts))
+            };
+            if on.paused {
+                s.push_str(&format!(" Paused until you run `klopf agent resume {}`.", a.name));
+            }
+            s
+        }
+    };
+    format!("{}: {seen}. {what}", a.name)
+}
+
+/// A command that no contact may start yet: on the Agents page, on Home and in the CLI.
+pub fn nobody_may_start(agent: &str) -> String {
+    format!("{agent} has a command, but no contact may start it yet.")
+}
+/// After `nobody_may_start` on the Agents page.
+pub const NOBODY_MAY_START_UI: &str =
+    "Turn a contact on under Started by. Only a contact verified with a PIN has a switch.";
+/// After `nobody_may_start` in the CLI.
+pub const NOBODY_MAY_START_CLI: &str =
+    "Add one with --from <contact>; only a contact verified with a PIN can be chosen.";
+
+/// What a message does for this agent, in one sentence; for a command nobody may start,
+/// says that instead.
+pub fn on_message_state(a: &crate::store::Agent) -> String {
+    if a.on_message.level == crate::store::Level::Command && a.on_message.triggers.contacts.is_empty() {
+        nobody_may_start(&a.name)
+    } else {
+        on_message_sentence(&a.name, a.on_message.level)
     }
 }
 
@@ -827,6 +885,18 @@ pub fn command_paused(agent: &str) -> String {
     format!("{agent} was started 20 times in the last hour. Its command is paused.")
 }
 /// The notice and the Activity row when a command was changed.
+/// After the message notice, when the message did not start the agent's command.
+pub fn command_not_started(why: crate::daemon::on_message::Why, from: &str) -> String {
+    use crate::daemon::on_message::Why;
+    let reason = match why {
+        Why::NotLinked => format!("{from} is no longer linked."),
+        Why::NotVerified => format!("{from} is not verified with a PIN."),
+        Why::NotChosen => format!("{from} is not chosen under Started by."),
+        Why::Paused => "the command is paused.".to_string(),
+        Why::Braked => "the conversation reached its limit of messages.".to_string(),
+    };
+    format!("Its command did not start: {reason}")
+}
 pub fn command_changed(agent: &str) -> String {
     format!("The command of {agent} was changed.")
 }
@@ -939,6 +1009,41 @@ pub fn ran_command(agent: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_line_says_who_sees_it_and_what_a_message_does() {
+        use crate::store::{ALL, Agent, Level, OnMessage, Triggers};
+        let name_of = |id: &str| match id {
+            "a1" => "Anna".to_string(),
+            "b2" => "Ben".to_string(),
+            other => other.to_string(),
+        };
+        let mut a = Agent {
+            name: "books".into(),
+            description: String::new(),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            visible_to: vec![],
+            on_message: OnMessage::default(),
+        };
+        assert_eq!(agent_line(&a, &name_of), "books: hidden. Messages wait in its inbox.");
+        a.visible_to = vec![ALL.into()];
+        a.on_message.level = Level::Notify;
+        assert_eq!(agent_line(&a, &name_of), "books: seen by all contacts. You get a notice for each message.");
+        a.visible_to = vec!["a1".into(), "b2".into()];
+        a.on_message.level = Level::Command;
+        a.on_message.command = vec!["claude".into(), "-p".into(), "Read the inbox.".into()];
+        assert_eq!(
+            agent_line(&a, &name_of),
+            "books: seen by Anna, Ben. A message would start claude, but no contact may start it."
+        );
+        a.on_message.triggers = Triggers { own: true, contacts: vec!["a1".into()] };
+        a.on_message.paused = true;
+        assert_eq!(
+            agent_line(&a, &name_of),
+            "books: seen by Anna, Ben. A message from Anna starts claude. \
+             Paused until you run `klopf agent resume books`."
+        );
+    }
 
     #[test]
     fn plural_forms() {

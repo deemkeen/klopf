@@ -573,3 +573,47 @@ fn version_names_the_version() {
         None => assert_eq!(text, format!("klopf {mine}\n")),
     }
 }
+
+/// `klopf agent list`: the agents on this computer, one line each, or JSON lines with --json.
+#[test]
+fn agent_list_names_the_agents_on_this_computer() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+
+    let empty = own.run(&["agent", "list"]);
+    assert!(empty.status.success(), "{}", stderr(&empty));
+    assert_eq!(stdout(&empty), "No agents yet. Add one with `klopf agent add <name>`.\n");
+    let empty_json = own.run(&["agent", "list", "--json"]);
+    assert_eq!(stdout(&empty_json), "", "no lines, no text");
+
+    for args in [
+        &["agent", "add", "tax", "--description", "Taxes"][..],
+        &["agent", "add", "books"][..],
+        &["agent", "set", "books", "--notify"][..],
+    ] {
+        let out = own.run(args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    }
+
+    let list = own.run(&["agent", "list"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert_eq!(
+        stdout(&list),
+        "books: hidden. You get a notice for each message.\n\
+         tax: hidden. Messages wait in its inbox.\n"
+    );
+
+    let json = own.run(&["agent", "list", "--json"]);
+    assert!(json.status.success(), "{}", stderr(&json));
+    let lines: Vec<serde_json::Value> =
+        stdout(&json).lines().map(|l| serde_json::from_str(l).expect("one JSON object per line")).collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["name"], "books");
+    assert_eq!(lines[0]["onMessage"], "notify");
+    assert_eq!(lines[1]["name"], "tax");
+    assert_eq!(lines[1]["description"], "Taxes");
+    assert_eq!(lines[1]["visibleToAll"], false);
+    assert_eq!(lines[1]["visibleTo"], serde_json::json!([]));
+    assert_eq!(lines[1]["onMessage"], "nothing");
+}

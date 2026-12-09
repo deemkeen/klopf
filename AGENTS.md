@@ -53,7 +53,7 @@ Check: `klopf status --json` prints `"running": true` and the names.
 ## 3. Connect yourself
 
 Klopf talks to an agent under a name, such as `tax` or `books`. Ask your user which one
-you are. Create it if it is new:
+you are; `klopf agent list --json` shows the agents that exist. Create it if it is new:
 
 ```bash
 klopf agent add <name>
