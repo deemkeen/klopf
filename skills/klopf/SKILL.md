@@ -418,7 +418,15 @@ klopf agent resume books                  # after the brake paused it
 
 `klopf agent add` takes the same options. `--from` names a contact who may start the
 command, any number of times; only a contact verified with a PIN can be chosen. Options
-left out keep their current values. No MCP tool reads or changes any of this.
+left out keep their current values, the command too: `klopf agent set books --on-message
+--from ben` only adds Ben. Verifying a contact does not choose it; that is a second step.
+No MCP tool reads or changes any of this.
+
+When a message does not start the command, your user gets a notice that says why, for
+example "books has a new message from Ben. Its command did not start: Ben is not chosen
+under Started by." The other reasons: the sender is not verified with a PIN, no longer
+linked, the command is paused, or the conversation reached its limit. `klopf logs` has a
+line "command not started" with the reason.
 
 ## 7. Linking with a person
 

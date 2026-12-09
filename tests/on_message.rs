@@ -270,9 +270,30 @@ async fn cli_agent_add_and_set() {
     let (ok, _, err) = cli(&anna, &["agent", "set", "worker", "--on-message", "--from", "Ben", "--", "true"]).await;
     assert!(!ok);
     assert!(err.contains("Only a contact you verified with a PIN can start the command."), "{err}");
-    // Options of a command need --on-message, and --on-message needs a command.
-    assert!(!cli(&anna, &["agent", "set", "worker", "--notify", "--cwd", cwd]).await.0);
-    assert!(!cli(&anna, &["agent", "set", "worker", "--on-message"]).await.0);
+    // Options of a command need --on-message.
+    for args in [
+        &["agent", "set", "worker", "--notify", "--cwd", cwd][..],
+        &["agent", "set", "worker", "--from", "Ben"][..],
+        &["agent", "set", "worker", "--minutes", "5"][..],
+        &["agent", "set", "worker", "--", "true"][..],
+    ] {
+        let (ok, _, err) = cli(&anna, args).await;
+        assert!(!ok, "{args:?}");
+        assert!(err.contains("--cwd, --from, --minutes and a command go with --on-message."), "{args:?}: {err}");
+    }
+
+    // --on-message without a command keeps the command: here only "Started by" changes.
+    anna.shared().store.set_verified(&_ben.id().to_string(), &klopf::proto::msg::now()).unwrap();
+    let (ok, _, err) = cli(&anna, &["agent", "set", "worker", "--on-message", "--from", "Ben"]).await;
+    assert!(ok, "{err}");
+    let shape = on_message(&anna, "worker").await;
+    assert_eq!(shape["command"], json!(["echo", "changed"]), "the command stays");
+    assert_eq!(shape["triggers"]["contacts"], json!([_ben.id().to_string()]));
+    // An agent with no command yet needs one.
+    let (ok, _, err) = cli(&anna, &["agent", "add", "bare", "--on-message"]).await;
+    assert!(!ok);
+    assert!(err.contains("Give the command as at most 32 arguments"), "{err}");
+
     assert!(!cli(&anna, &["agent", "add", "other", "--notify", "--on-message", "--", "true"]).await.0);
 
     let (ok, out, _) = cli(&anna, &["agent", "add", "pinger", "--notify"]).await;

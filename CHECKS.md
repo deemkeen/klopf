@@ -3405,3 +3405,33 @@ daemon, read only.
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 460 tests.
+
+## Why a command did not start
+
+Found by the author on 9 December 2026: a message to an agent with a command gave only the
+notice "next has a new message from Ben.", and nothing said why the script did not run.
+The sender was not verified with a PIN, so it could not be chosen under "Started by"; after
+verifying, it still was not chosen, and adding it meant typing the command again.
+
+- The decision in `src/daemon/on_message.rs` now names the reason (`Why`): not linked, not
+  verified, not chosen, paused, braked, checked in that order. The notice adds one
+  sentence, for example "Its command did not start: Ben is not chosen under Started by.",
+  and the log has `command not started` with `why`. A notice for `notify` is unchanged.
+  The contact's name goes through the same reduction as before. SPEC-STAGE3's notice
+  table has the new row; no protocol change.
+- `klopf agent set <name> --on-message --from <contact>` keeps the stored command. An
+  agent with no command yet still needs one ("Give the command as …").
+- Found on the way: `requires = "on_message"` on `--cwd`, `--from`, `--minutes` and the
+  command never held by itself, because clap counts a left-out flag as given; the error
+  came only through `--on-message` requiring a command. `OnMessageArgs::misplaced` now
+  checks it and says "--cwd, --from, --minutes and a command go with --on-message."
+
+Tests first, each failed before the change: `a_command_for_someone_else_gives_a_notice`
+(now with the reason), `a_verified_sender_not_chosen_is_named`, `a_paused_command_is_named`
+(tests/notices.rs), and in `cli_agent_add_and_set` (tests/on_message.rs) `--on-message
+--from Ben` keeping the command, an agent without a command, and the four misplaced
+options. Skill, reference, README and CHANGELOG ("Unreleased") updated. The conversation
+limit has no test of its own here; it uses the same path.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 462 tests.

@@ -134,7 +134,7 @@ async fn nothing_gives_no_notice() {
     assert!(notices(&anna).is_empty());
 }
 
-/// With "Run a command", a sender who may not start it gives a notice.
+/// With "Run a command", a sender who may not start it gives a notice that says why.
 #[tokio::test]
 async fn a_command_for_someone_else_gives_a_notice() {
     let (ben, anna, _l) = setup().await;
@@ -147,7 +147,50 @@ async fn a_command_for_someone_else_gives_a_notice() {
     send(&ben, "dev", "anna/review", "hi").await;
     // The changed command takes the first notice; the next comes 5 seconds later.
     assert!(eventually(10, || notices(&anna).len() == 2).await);
-    assert_eq!(sentences(&anna), ["The command of review was changed.", "review has a new message from Ben."]);
+    assert_eq!(
+        sentences(&anna),
+        [
+            "The command of review was changed.",
+            "review has a new message from Ben. Its command did not start: Ben is not verified with a PIN."
+        ]
+    );
+}
+
+/// Verified, but not chosen under "Started by": the notice says so.
+#[tokio::test]
+async fn a_verified_sender_not_chosen_is_named() {
+    let (ben, anna, _l) = setup().await;
+    anna.shared().store.set_verified(&ben.id().to_string(), &now()).unwrap();
+    level(
+        &anna,
+        "review",
+        json!({ "level": "command", "command": ["/usr/bin/true"], "triggers": { "own": true, "contacts": [] } }),
+    )
+    .await;
+    send(&ben, "dev", "anna/review", "hi").await;
+    assert!(eventually(10, || notices(&anna).len() == 2).await);
+    assert_eq!(
+        sentences(&anna)[1],
+        "review has a new message from Ben. Its command did not start: Ben is not chosen under Started by."
+    );
+}
+
+/// Chosen and verified, but the brake paused the command: the notice says so.
+#[tokio::test]
+async fn a_paused_command_is_named() {
+    let (ben, anna, _l) = setup().await;
+    anna.shared().store.set_verified(&ben.id().to_string(), &now()).unwrap();
+    level(
+        &anna,
+        "review",
+        json!({ "level": "command", "command": ["/usr/bin/true"], "triggers": { "own": true, "contacts": ["Ben"] } }),
+    )
+    .await;
+    assert!(anna.shared().store.pause_command("review").unwrap());
+    send(&ben, "dev", "anna/review", "hi").await;
+    assert!(eventually(10, || sentences(&anna).iter().any(|s| s.starts_with("review has a new message"))).await);
+    let last = sentences(&anna).into_iter().rfind(|s| s.starts_with("review has a new message")).unwrap();
+    assert_eq!(last, "review has a new message from Ben. Its command did not start: the command is paused.");
 }
 
 /// With "Run a command", a sender who may start it gives no notice: the command starts

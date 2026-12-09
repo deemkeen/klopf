@@ -5,6 +5,12 @@ the newest comes first. A release takes its text from its section here.
 
 ## Unreleased
 
+- A message that does not start an agent's command gives a notice that says why: the
+  sender is not verified, not chosen under "Started by", no longer linked, the command is
+  paused, or the conversation reached its limit. The log has the same reason.
+- `klopf agent set <name> --on-message --from <contact>` keeps the command; it no longer
+  has to be given again. `--cwd`, `--from`, `--minutes` and a command without
+  `--on-message` are refused with a clear message.
 - `klopf agent list` prints the agents on this computer, who sees each one and what a
   message does; `--json` prints one JSON line per agent.
 

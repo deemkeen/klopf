@@ -420,29 +420,36 @@ struct OnMessageArgs {
     /// You get a notice when a message for the agent arrives.
     #[arg(long, conflicts_with = "on_message")]
     notify: bool,
-    /// Run a command when a message arrives. Give the command and its arguments after `--`.
-    /// No shell reads it.
-    #[arg(long = "on-message", requires = "command")]
+    /// Run a command when a message arrives. Give the command and its arguments after `--`;
+    /// left out, the agent's current command stays. No shell reads it.
+    #[arg(long = "on-message")]
     on_message: bool,
     /// The working directory of the command, as a full path. Left out: the current one, or your
     /// home directory for an agent that had no command yet.
-    #[arg(long, requires = "on_message")]
+    #[arg(long)]
     cwd: Option<String>,
     /// A contact who may start the command, verified with a PIN. Any number of times. `own`
     /// (your other agents) is kept but has no effect yet. Left out: the current choice, or
     /// nobody for an agent that had no command yet.
-    #[arg(long = "from", value_name = "CONTACT", requires = "on_message")]
+    #[arg(long = "from", value_name = "CONTACT")]
     from: Vec<String>,
     /// End a run after this many minutes, 1 to 120. Left out: the current number, or 15 for an
     /// agent that had no command yet.
-    #[arg(long, requires = "on_message")]
+    #[arg(long)]
     minutes: Option<i64>,
     /// The command and its arguments.
-    #[arg(last = true, value_name = "COMMAND", requires = "on_message")]
+    #[arg(last = true, value_name = "COMMAND")]
     command: Vec<String>,
 }
 
 impl OnMessageArgs {
+    /// Options of a command given without `--on-message`. clap's `requires` cannot say this:
+    /// it counts a flag that was left out as given.
+    fn misplaced(&self) -> bool {
+        !self.on_message
+            && (self.cwd.is_some() || !self.from.is_empty() || self.minutes.is_some() || !self.command.is_empty())
+    }
+
     /// The update these flags ask for, or `None` without a level flag.
     fn update(self) -> Option<klopf::daemon::agents::OnMessageUpdate> {
         use klopf::{
@@ -456,7 +463,7 @@ impl OnMessageArgs {
             });
             return Some(OnMessageUpdate {
                 level: Level::Command,
-                command: Some(self.command),
+                command: (!self.command.is_empty()).then_some(self.command),
                 cwd: self.cwd,
                 triggers,
                 run_minutes: self.minutes,
@@ -1085,6 +1092,9 @@ fn agent_json(a: &klopf::store::Agent, name_of: &dyn Fn(&str) -> String) -> serd
 async fn agent(client: &Client, connect: &klopf::connect::Connect, command: AgentCommand) -> Result<()> {
     let name = match command {
         AgentCommand::Add { name, description, on } => {
+            if on.misplaced() {
+                return Err(ClientError::Api(text::ON_MESSAGE_OPTIONS.into()).into());
+            }
             let a = match on.update() {
                 Some(update) => client.add_agent_with(&name, &description, &update).await?,
                 None => client.add_agent(&name, &description).await?,
@@ -1123,6 +1133,9 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
             return Ok(());
         }
         AgentCommand::Set { name, on } => {
+            if on.misplaced() {
+                return Err(ClientError::Api(text::ON_MESSAGE_OPTIONS.into()).into());
+            }
             let Some(update) = on.update() else {
                 return Err(ClientError::Api(text::SET_NEEDS_LEVEL.into()).into());
             };

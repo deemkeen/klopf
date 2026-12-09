@@ -79,17 +79,17 @@ agent's inbox), a notice for you, or a command that Klopf runs:
     klopf agent set books --on-message --cwd ~/books --from anna --minutes 15 \
       -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
 
-The folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`;
-`klopf agent connect books` prints its JSON. Claude Code needs `--allowedTools mcp__klopf`
-after the prompt, because no person is there to allow the tools. The command is a program
-and its arguments; no shell reads it, and it learns only the agent's name and the number
-of new messages. It reads the messages itself and can answer,
-ask other agents, fetch files and hand on work, so one message can set a chain of agents
-on several computers going. Only contacts you verified with a PIN and named with `--from`
-can start it. Brakes stop a chain that runs away: after 20 starts in an hour the command
-pauses until you resume it, and after 20 messages in one conversation the next ones start
-nothing until you say so. `klopf agent runs books` lists the runs; the Agents page shows
-the end of their output.
+The folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`; `klopf
+agent connect books` prints its JSON. Claude Code needs `--allowedTools mcp__klopf` after
+the prompt, because no person is there to allow the tools. The command is a program and
+its arguments; no shell reads it, and it learns only the agent's name and the number of
+new messages. It reads the messages itself and can answer, ask other agents, fetch files
+and hand on work, so one message can set a chain of agents on several computers going.
+Only contacts you verified with a PIN and named with `--from` can start it; a message that
+starts nothing gives you a notice that says why. Brakes stop a chain that runs away: after
+20 starts in an hour the command pauses until you resume it, and after 20 messages in one
+conversation the next ones start nothing until you say so. `klopf agent runs books` lists
+the runs; the Agents page shows the end of their output.
 
 In a Claude Code session you run yourself, `klopf hook` shows new messages at your next
 prompt instead; see [docs/reference.md](docs/reference.md).

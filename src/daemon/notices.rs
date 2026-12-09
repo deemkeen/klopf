@@ -28,7 +28,8 @@ pub const MAX_NAME: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
     /// A message for an agent. `from` is the contact's name as the person sees it.
-    Message { agent: String, from: String },
+    /// `why` is set when the agent has a command that this message did not start.
+    Message { agent: String, from: String, why: Option<super::on_message::Why> },
     /// Someone knocks.
     Knock,
     /// A read waits for an OK.
@@ -51,7 +52,11 @@ impl Cause {
 
     fn sentence(&self) -> String {
         match self {
-            Cause::Message { agent, from } => text::notice_message(agent, &contact_name(from)),
+            Cause::Message { agent, from, why: None } => text::notice_message(agent, &contact_name(from)),
+            Cause::Message { agent, from, why: Some(why) } => {
+                let from = contact_name(from);
+                format!("{} {}", text::notice_message(agent, &from), text::command_not_started(*why, &from))
+            }
             Cause::Knock => text::NOTICE_KNOCK.into(),
             Cause::ReadWaits => text::NOTICE_READ_WAITS.into(),
             Cause::HeldWaits => text::NOTICE_HELD_WAITS.into(),
@@ -353,7 +358,7 @@ mod tests {
     use super::*;
 
     fn message(agent: &str, from: &str) -> Cause {
-        Cause::Message { agent: agent.into(), from: from.into() }
+        Cause::Message { agent: agent.into(), from: from.into(), why: None }
     }
 
     #[test]

@@ -110,7 +110,8 @@ A notice is a system notification with the title "Klopf" and one fixed sentence.
 
 | Cause | Sentence | Controlled by |
 | --- | --- | --- |
-| A message for an agent with `notify`, or with `command` when the sender may not start it | review has a new message from Ben. | The agent's level |
+| A message for an agent with `notify` | review has a new message from Ben. | The agent's level |
+| A message for an agent with `command` that did not start it | review has a new message from Ben. Its command did not start: Ben is not chosen under Started by. The other endings: "Ben is not verified with a PIN.", "Ben is no longer linked.", "the command is paused.", "the conversation reached its limit of messages." | The agent's level |
 | Several within a minute | review has 3 new messages. | The agent's level |
 | Someone knocks | Someone is knocking. | The switch "Tell me when something waits for me" |
 | A read waits for an OK | A read waits for your OK. | The same switch |

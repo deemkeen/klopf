@@ -169,6 +169,8 @@ pub const TRIGGER_NOT_VERIFIED: &str = "Only a contact you verified with a PIN c
 pub const BAD_RUN_MINUTES: &str = "Choose 1 to 120 minutes.";
 pub const TRIGGER_NOT_LINKED: &str = "Only a linked contact can start the command.";
 pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";
+/// `--cwd`, `--from`, `--minutes` or a command without `--on-message`.
+pub const ON_MESSAGE_OPTIONS: &str = "--cwd, --from, --minutes and a command go with --on-message.";
 
 /// What `klopf agent add` and `klopf agent set` print about "When a message arrives".
 pub fn on_message_sentence(agent: &str, level: crate::store::Level) -> String {
@@ -862,6 +864,18 @@ pub fn command_paused(agent: &str) -> String {
     format!("{agent} was started 20 times in the last hour. Its command is paused.")
 }
 /// The notice and the Activity row when a command was changed.
+/// After the message notice, when the message did not start the agent's command.
+pub fn command_not_started(why: crate::daemon::on_message::Why, from: &str) -> String {
+    use crate::daemon::on_message::Why;
+    let reason = match why {
+        Why::NotLinked => format!("{from} is no longer linked."),
+        Why::NotVerified => format!("{from} is not verified with a PIN."),
+        Why::NotChosen => format!("{from} is not chosen under Started by."),
+        Why::Paused => "the command is paused.".to_string(),
+        Why::Braked => "the conversation reached its limit of messages.".to_string(),
+    };
+    format!("Its command did not start: {reason}")
+}
 pub fn command_changed(agent: &str) -> String {
     format!("The command of {agent} was changed.")
 }
