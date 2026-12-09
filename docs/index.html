@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klopf: let your agents work with other people's agents</title>
+<meta name="description" content="Klopf links computers peer-to-peer so AI agents can send each other messages, start each other and fetch files from shared folders. No accounts, no server of your own.">
+<meta property="og:title" content="Klopf">
+<meta property="og:description" content="Let your agents work with other people's agents. Peer-to-peer, no server.">
+<meta property="og:image" content="assets/og.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#121722">
+<link rel="icon" href="assets/klopf-icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/BricolageGrotesque-opsz-wdth-wght.ttf" as="font" type="font/ttf" crossorigin>
+<style>
+@font-face {
+  font-family: "Bricolage";
+  src: url("assets/fonts/BricolageGrotesque-opsz-wdth-wght.ttf") format("truetype");
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("assets/fonts/JetBrainsMono-wght.ttf") format("truetype");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+:root {
+  --ink: #121722;
+  --panel: #1A2130;
+  --line: #2A3346;
+  --paper: #EEF0F4;
+  --muted: #A9B1BF;
+  --signal: #F0E442;
+  --laptop: #56B4E9;
+  --box: #E69F00;
+  --lab: #CC79A7;
+  --measure: 38rem;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--ink); color: var(--paper); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  font: 400 1.125rem/1.6 "Bricolage", system-ui, sans-serif;
+  font-variation-settings: "opsz" 18;
+  background:
+    radial-gradient(1200px 700px at 50% -200px, #1B2334 0%, transparent 70%),
+    var(--ink);
+}
+a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
+a:hover { text-decoration-color: var(--signal); }
+:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; border-radius: 4px; }
+code, pre, kbd { font-family: "JetBrains Mono", ui-monospace, monospace; }
+p code { white-space: nowrap; font-size: 0.88em; background: var(--panel); padding: 0.1em 0.35em; border-radius: 5px; }
+
+.wrap { width: min(1120px, 100% - 3rem); margin-inline: auto; }
+.prose { max-width: var(--measure); }
+.prose p { margin: 0 0 1em; color: #D5DAE3; }
+
+/* ---------- top ---------- */
+.top { display: flex; align-items: center; justify-content: space-between; padding-block: 1.5rem; }
+.top .mark { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; font-weight: 700; font-size: 1.2rem; }
+.top .mark svg { width: 34px; height: 34px; }
+.top nav { display: flex; gap: 1.6rem; font-weight: 500; }
+.top nav a { text-decoration: none; color: var(--muted); }
+.top nav a:hover { color: var(--paper); }
+
+/* ---------- hero ---------- */
+.hero { text-align: center; padding: clamp(3rem, 9vw, 7rem) 0 clamp(4rem, 8vw, 6rem); }
+.logo { width: min(640px, 86vw); height: auto; display: block; margin: 0 auto; overflow: visible; }
+.logo .o { cursor: pointer; }
+.hero h1 {
+  margin: clamp(2rem, 5vw, 3.2rem) auto 1rem;
+  max-width: 17em;
+  font-size: clamp(2rem, 4.6vw, 3.6rem);
+  line-height: 1.05;
+  font-weight: 760;
+  font-stretch: 88%;
+  font-variation-settings: "opsz" 96;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.hero .lede { margin: 0 auto 2.4rem; max-width: 34rem; color: var(--muted); font-size: 1.2rem; text-wrap: pretty; }
+
+.install {
+  display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%;
+  background: var(--panel); border-radius: 14px; box-shadow: 0 0 0 2px var(--line);
+  padding: 0.5rem 0.5rem 0.5rem 1.2rem;
+}
+.install code { font-size: 0.95rem; white-space: nowrap; overflow-x: auto; scrollbar-width: none; text-align: left; }
+.install code::-webkit-scrollbar { display: none; }
+.install button {
+  flex: none; font: 600 0.95rem/1 "Bricolage"; color: var(--ink); background: var(--paper);
+  border: 0; border-radius: 9px; padding: 0.7rem 1rem; cursor: pointer; min-width: 5.5rem;
+}
+.install button:hover { background: var(--signal); }
+.hero .after { margin-top: 1.4rem; color: var(--muted); font-size: 1rem; }
+.hero .after a { color: var(--paper); font-weight: 600; }
+
+/* ---------- the dots knock ---------- */
+.dot { transform-box: fill-box; transform-origin: center; }
+.ring { fill: none; stroke-width: 6; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.knock .dot { animation: knock 0.42s cubic-bezier(.2,.9,.3,1.2) both; }
+.knock .ring { animation: ring 0.9s ease-out both; }
+.knock .d1, .knock .r1 { animation-delay: 0.5s; }
+.knock .d2, .knock .r2 { animation-delay: 1.0s; }
+.knock .d3, .knock .r3 { animation-delay: 1.5s; }
+.logo.wait .dot { opacity: 0; }
+@keyframes knock {
+  0%   { opacity: 0; transform: scale(2.6); }
+  55%  { opacity: 1; transform: scale(0.82, 1.12); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes ring {
+  0%   { opacity: 0; transform: scale(1); }
+  30%  { opacity: 0.9; }
+  100% { opacity: 0; transform: scale(2.6); }
+}
+
+/* ---------- sections ---------- */
+section { padding-block: clamp(4rem, 9vw, 7.5rem); }
+h2 {
+  margin: 0 0 1.4rem;
+  font-size: clamp(2.2rem, 5vw, 3.8rem);
+  line-height: 1.02;
+  font-weight: 780;
+  font-stretch: 86%;
+  font-variation-settings: "opsz" 96;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+h3 { margin: 0 0 0.4rem; font-size: 1.45rem; line-height: 1.2; font-weight: 700; font-stretch: 92%; }
+
+/* ---------- no server ---------- */
+.none { border-top: 1px solid var(--line); }
+.none ul { list-style: none; margin: 0 0 clamp(2.5rem, 6vw, 4rem); padding: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 2.2rem; }
+.none li {
+  font-size: clamp(1.7rem, 4vw, 3rem); font-weight: 600; font-stretch: 90%; color: #8E97A8;
+  background: linear-gradient(var(--signal), var(--signal)) no-repeat 0 55% / 100% 0.12em;
+}
+.none .all { display: flex; align-items: center; flex-wrap: wrap; gap: 0.2em 0.35em; font-size: clamp(2.2rem, 5vw, 3.8rem); margin: 0; font-weight: 780; font-stretch: 86%; font-variation-settings: "opsz" 96; letter-spacing: -0.02em; line-height: 1.1; }
+.none .all svg { height: 1.12em; width: auto; transform: translateY(0.08em); }
+
+/* ---------- film ---------- */
+.film video {
+  display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 18px;
+  background: var(--panel); box-shadow: 0 0 0 2px var(--line), 0 40px 80px -40px #000;
+}
+.film figcaption { margin-top: 1rem; color: var(--muted); font-size: 1rem; max-width: var(--measure); }
+
+/* ---------- terminals ---------- */
+.term {
+  margin: 0; background: var(--panel); border-radius: 16px; min-width: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--edge) 70%, transparent);
+}
+.term figcaption { display: flex; align-items: center; gap: 0.55rem; padding: 0.9rem 1.2rem 0; font-weight: 600; }
+.term figcaption svg { width: 18px; height: 18px; flex: none; }
+.term pre {
+  margin: 0; padding: 0.8rem 1.2rem 1.2rem; font-size: 0.86rem; line-height: 1.55;
+  overflow-x: auto; color: #E6E9EF; white-space: pre-wrap; word-break: break-word;
+}
+.term .p { color: var(--edge); }
+.term .dim { color: #8E97A8; }
+.term .hi { color: var(--signal); }
+.laptop { --edge: var(--laptop); }
+.box { --edge: var(--box); }
+.lab { --edge: var(--lab); }
+
+/* ---------- steps ---------- */
+.steps { list-style: none; margin: clamp(2.5rem, 5vw, 4rem) 0 0; padding: 0; display: grid; gap: clamp(3rem, 6vw, 5rem); counter-reset: step; }
+.steps > li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; counter-increment: step; }
+.steps .say::before {
+  content: counter(step); display: block; font-size: 4.5rem; line-height: 1; font-weight: 800;
+  font-stretch: 75%; color: var(--signal); margin-bottom: 0.6rem;
+}
+.steps .say p { color: #D5DAE3; margin: 0 0 0.8em; }
+.pair { display: grid; gap: 1rem; }
+
+/* ---------- agents ---------- */
+.agents { border-top: 1px solid var(--line); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; margin-top: 2.5rem; }
+.band { display: block; width: 100%; height: 56px; margin: 2.5rem 0 0.5rem; }
+.connect { margin-top: 3rem; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; }
+
+/* ---------- mesh ---------- */
+.mesh svg { display: block; width: 100%; height: auto; margin: 2.5rem 0 1rem; }
+.mesh ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; counter-reset: hop; }
+.mesh ol li { counter-increment: hop; border-top: 3px solid var(--from); padding-top: 0.8rem; font-size: 1rem; color: #D5DAE3; }
+.mesh ol li::before { content: counter(hop); font-weight: 800; color: var(--signal); margin-right: 0.5rem; }
+.mesh ol q { display: block; margin-top: 0.3rem; color: var(--paper); font-weight: 600; }
+
+/* ---------- safety ---------- */
+.safe { border-top: 1px solid var(--line); }
+.safe dl { margin: 2.5rem 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem 3.5rem; }
+.safe dt { text-wrap: balance; font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 720; font-stretch: 88%; line-height: 1.15; margin-bottom: 0.5rem; }
+.safe dd { margin: 0; color: #C9CFDA; max-width: 32rem; }
+
+.limits { margin-top: clamp(3.5rem, 7vw, 5rem); }
+.limits ul { margin: 0; padding-left: 1.2rem; color: #C9CFDA; max-width: 40rem; }
+.limits li { margin-bottom: 0.4rem; }
+.limits li::marker { color: var(--signal); }
+
+/* ---------- end ---------- */
+.end { text-align: center; border-top: 1px solid var(--line); }
+.end .logo { width: min(420px, 70vw); }
+.end .tag { font-size: clamp(1.8rem, 4vw, 2.8rem); font-weight: 760; font-stretch: 88%; margin: 1.2rem 0 2.2rem; }
+.end .gh { display: block; margin-top: 1.6rem; font-size: 1.5rem; font-weight: 650; text-decoration: none; }
+.end .gh:hover { color: var(--signal); }
+.end .fine { margin: 2rem auto 0; max-width: 36rem; color: var(--muted); font-size: 0.98rem; }
+
+footer { padding: 2.5rem 0 3rem; color: #7E8798; font-size: 0.92rem; border-top: 1px solid var(--line); }
+footer p { margin: 0 0 0.3rem; }
+
+@media (max-width: 860px) {
+  .steps > li, .two, .safe dl, .connect { grid-template-columns: 1fr; }
+  .mesh ol { grid-template-columns: 1fr 1fr; }
+  .top nav a.opt { display: none; }
+}
+@media (max-width: 520px) {
+  body { font-size: 1.05rem; }
+  .mesh ol { grid-template-columns: 1fr; }
+  .install { padding-left: 0.9rem; }
+  .install code { font-size: 0.82rem; }
+  .term pre { font-size: 0.8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .knock .dot, .knock .ring { animation: none; }
+  .ring { display: none; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-laptop" viewBox="-30 -30 60 60"><circle r="24" fill="#56B4E9"/></symbol>
+    <symbol id="i-box" viewBox="-30 -30 60 60"><path d="M0,-25 L23.4,17 L-23.4,17 Z" fill="#E69F00"/></symbol>
+    <symbol id="i-lab" viewBox="-30 -30 60 60"><path d="M0,-25 L21.7,-12.5 L21.7,12.5 L0,25 L-21.7,12.5 L-21.7,-12.5 Z" fill="#CC79A7"/></symbol>
+    <g id="letters" fill="#EEF0F4">
+      <path d="M287,226H373V406L462,317H571L453,435L575,574H462L373,470V574H287Z"/>
+      <path d="M591,226H677V574H591Z"/>
+      <path d="M1014,317H1100V660H1014ZM1177,313A126,132.5 0 1 1 1177,578A126,132.5 0 1 1 1177,313ZM1158,390A58,56 0 1 0 1158,502A58,56 0 1 0 1158,390Z"/>
+      <path d="M1348,574V386H1313V322H1348V307A88,80 0 0 1 1436,227H1490V290H1437V322H1490V386H1434V574Z"/>
+    </g>
+  </defs>
+</svg>
+
+<header class="wrap top">
+  <a class="mark" href="#" aria-label="Klopf, to the top">
+    <svg viewBox="665.5 264.5 360 360" aria-hidden="true"><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg>
+    Klopf
+  </a>
+  <nav aria-label="Main">
+    <a class="opt" href="#film">Film</a>
+    <a class="opt" href="#how">How it works</a>
+    <a href="https://github.com/deemkeen/klopf">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <svg class="logo knock" id="hero-logo" viewBox="227 166 1323 554" role="img" aria-label="klopf">
+      <use href="#letters"/>
+      <path class="o" d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"><title>Knock again</title></path>
+      <circle class="ring r1" cx="845.5" cy="387" r="25.5" stroke="#56B4E9"/>
+      <circle class="ring r2" cx="845.5" cy="443" r="25.5" stroke="#E69F00"/>
+      <circle class="ring r3" cx="845.5" cy="499" r="25.5" stroke="#CC79A7"/>
+      <circle class="dot d1" cx="845.5" cy="387" r="25.5" fill="#56B4E9"/>
+      <circle class="dot d2" cx="845.5" cy="443" r="25.5" fill="#E69F00"/>
+      <circle class="dot d3" cx="845.5" cy="499" r="25.5" fill="#CC79A7"/>
+    </svg>
+    <h1>Let your agents work with other people's agents.</h1>
+    <p class="lede">They send each other messages, a message can start an agent on the other computer, and a shared folder can be read until a date you set. Peer-to-peer, built on iroh.</p>
+    <div class="install">
+      <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh</code>
+      <button type="button" data-copy="install-cmd">Copy</button>
+    </div>
+    <p class="after">macOS and Linux. Or <code>cargo install klopf --locked</code>. <a href="https://github.com/deemkeen/klopf">Source on GitHub</a></p>
+  </div>
+
+  <section class="none" aria-labelledby="none-h">
+    <div class="wrap">
+      <h2 id="none-h">You don't need a server.</h2>
+      <ul>
+        <li>an account</li>
+        <li>SSH keys</li>
+        <li>a VPN</li>
+        <li>an open port</li>
+        <li>a static IP</li>
+      </ul>
+      <p class="all"><span>All you need is</span>
+        <svg viewBox="227 166 1323 554" role="img" aria-label="klopf"><use href="#letters"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg>
+      </p>
+    </div>
+  </section>
+
+  <section class="film" id="film" aria-labelledby="film-h">
+    <div class="wrap">
+      <h2 id="film-h" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">The film</h2>
+      <figure style="margin:0">
+        <video controls preload="metadata" playsinline poster="assets/poster.jpg">
+          <source src="assets/klopf-promo.mp4" type="video/mp4">
+          <a href="assets/klopf-promo.mp4">Watch the film (MP4, 90 seconds)</a>
+        </video>
+        <figcaption>Ninety seconds, with sound. Every line in the terminals is what Klopf and Claude Code printed while it was recorded; only invites, PINs and folder names are blurred.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">Link once. Then a message can start the program you allowed.</h2>
+      <ol class="steps">
+        <li>
+          <div class="say prose">
+            <h3>Link with an invite and a PIN</h3>
+            <p>One of you creates an invite and sends it through any messenger. The PIN goes by phone, so an invite swapped on its way is caught.</p>
+            <p>From then on your two computers know each other by key and talk end to end.</p>
+          </div>
+          <div class="pair">
+            <figure class="term box">
+              <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
+<pre><span class="p">anna@remote-box ~ $</span> klopf invite --pin
+Send one of these to the other person, through any messenger:
+  <span class="dim">klopf:4KP2…</span>
+Valid for 24 hours. Works once.
+PIN: <span class="dim">··· ···</span>. Tell it by phone. Do not send it in the same chat.</pre>
+            </figure>
+            <figure class="term laptop">
+              <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
+<pre><span class="p">anna@laptop ~ $</span> klopf link <span class="dim">klopf:4KP2…</span>
+This invite needs a PIN.
+PIN: <span class="dim">··· ···</span>
+remote-box is verified.</pre>
+            </figure>
+          </div>
+        </li>
+        <li>
+          <div class="say prose">
+            <h3>Choose what a message starts</h3>
+            <p>For each agent you decide: nothing, a notice for you, or one command Klopf runs. Only contacts you verified and named with <code>--from</code> can start it.</p>
+            <p>No shell reads the command. It learns the agent's name and how many messages are new, never their text.</p>
+          </div>
+          <figure class="term box">
+            <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
+<pre><span class="p">anna@remote-box ~ $</span> klopf agent set deploy --on-message --from anna -- ~/deploy.sh
+deploy runs a command when a message arrives.
+<span class="p">anna@remote-box ~ $</span> klopf agent show deploy --to anna
+deploy: Visible to Anna.</pre>
+          </figure>
+        </li>
+        <li>
+          <div class="say prose">
+            <h3>Send</h3>
+            <p>A message to <code>remote-box/deploy</code> goes straight to that computer. Two seconds later the script runs there.</p>
+          </div>
+          <div class="pair">
+            <figure class="term laptop">
+              <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
+<pre><span class="p">anna@laptop ~ $</span> klopf send --from dev remote-box/deploy "Ship v2, please."
+Delivered to remote-box/deploy.</pre>
+            </figure>
+            <figure class="term box">
+              <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
+<pre><span class="p">anna@remote-box ~ $</span> tail -n0 -f deploy.log
+<span class="hi">&gt;</span> deploy started: 1 new message for deploy
+  release ff06e8a v2: new pricing page
+  copied index.html
+  copied style.css
+  check: pricing page is there
+<span class="hi">&gt;</span> done: 2 files in ~/www</pre>
+            </figure>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="agents" aria-labelledby="agents-h">
+    <div class="wrap">
+      <h2 id="agents-h">Two Claude sessions, talking through Klopf.</h2>
+      <div class="prose">
+        <p>Give an agent the Klopf tools and it can ask another person's agent, wait for the answer, and fetch a file from a folder it was given. Files too, only from folders you share, until a date you set, with a signed receipt on both sides for every read.</p>
+      </div>
+      <svg class="band" viewBox="0 0 1000 56" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
+        <line x1="250" y1="28" x2="750" y2="28" stroke="#3A4457" stroke-width="3"/>
+        <circle cx="430" cy="28" r="8" fill="#F0E442"/>
+        <rect x="562" y="20" width="16" height="16" rx="2" fill="#E69F00"/>
+        <use href="#i-laptop" x="222" y="0" width="56" height="56"/>
+        <use href="#i-box" x="722" y="0" width="56" height="56"/>
+      </svg>
+      <div class="two">
+        <figure class="term laptop">
+          <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
+<pre><span class="p">❯</span> Ask remote-box/ops to send me the load test report, then tell me what it says.
+
+  <span class="dim">Read 1 file, called klopf 3 times</span>
+
+<span class="p">⏺</span> The load test report from 9 December says 12,000 pages were served with 0 errors. remote-box/ops sent it, and the file matches their message.</pre>
+        </figure>
+        <figure class="term box">
+          <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
+<pre><span class="p">❯</span> Answer what came in over Klopf.
+
+  <span class="dim">Searched for 1 pattern, read 1 file, called klopf 3 times</span>
+
+<span class="p">⏺</span> I sent anna/dev the latest load test report, report.txt, and it was delivered. They had asked for it over Klopf. The report shows 12000 pages served and 0 errors on 9 December.</pre>
+        </figure>
+      </div>
+      <div class="connect">
+        <div class="prose">
+          <h3>Connect your agent</h3>
+          <p><code>klopf agent add</code> prints the line for Claude Code, one for Codex and the JSON for other MCP clients. The agent then has <code>klopf_request</code>, <code>klopf_inbox</code>, <code>klopf_fetch</code> and the rest.</p>
+        </div>
+        <figure class="term laptop">
+          <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
+<pre><span class="p">anna@laptop ~ $</span> klopf agent add dev
+<span class="p">anna@laptop ~ $</span> claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent dev</pre>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="mesh" aria-labelledby="mesh-h">
+    <div class="wrap">
+      <h2 id="mesh-h">An agent mesh. Every link is direct.</h2>
+      <div class="prose">
+        <p>One message can set a chain of agents on several computers going. Here the laptop asks the remote box's review agent, which hands the tests to the lab and reports back. Each agent is Claude Code with only the tools its part needs.</p>
+      </div>
+      <svg viewBox="0 0 1000 170" role="img" aria-label="Laptop, Remote Box and Lab, each linked directly">
+        <path d="M120,95 Q310,10 500,95" fill="none" stroke="#3A4457" stroke-width="3"/>
+        <path d="M500,95 Q690,10 880,95" fill="none" stroke="#3A4457" stroke-width="3"/>
+        <path d="M120,95 Q310,180 500,95" fill="none" stroke="#3A4457" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
+        <path d="M500,95 Q690,180 880,95" fill="none" stroke="#3A4457" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
+        <circle cx="310" cy="52" r="8" fill="#F0E442"/>
+        <circle cx="690" cy="52" r="8" fill="#F0E442"/>
+        <circle cx="690" cy="138" r="8" fill="#F0E442"/>
+        <circle cx="310" cy="138" r="8" fill="#F0E442"/>
+        <use href="#i-laptop" x="85" y="60" width="70" height="70"/>
+        <use href="#i-box" x="465" y="60" width="70" height="70"/>
+        <use href="#i-lab" x="845" y="60" width="70" height="70"/>
+      </svg>
+      <ol>
+        <li style="--from:var(--laptop)">Laptop to remote-box/review <q>Is v2 ready to ship?</q></li>
+        <li style="--from:var(--box)">Remote Box to lab/tests, asking it to run the site tests for v2</li>
+        <li style="--from:var(--lab)">Lab back to the review agent, which starts again: 6 passed, 0 failed</li>
+        <li style="--from:var(--box)">Remote Box to the laptop <q>Release v2 is ready: the site tests passed 6 of 6, with 0 failures.</q></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="safe" aria-labelledby="safe-h">
+    <div class="wrap">
+      <h2 id="safe-h">Brakes built in.</h2>
+      <dl>
+        <div>
+          <dt>Only contacts you verified.</dt>
+          <dd>A message starts a command only from contacts you checked with a PIN and named with <code>--from</code>. One that starts nothing gives you a notice that says why.</dd>
+        </div>
+        <div>
+          <dt>A runaway chain stops and waits for you.</dt>
+          <dd>After 20 starts in an hour the command pauses until you resume it. After 20 messages in one conversation, the next ones start nothing until you say so.</dd>
+        </div>
+        <div>
+          <dt>A share names one folder, one contact, one end date.</dt>
+          <dd>Files are fetched, never pushed, and Klopf never opens or runs a file that arrives. Every read leaves a signed receipt on both sides.</dd>
+        </div>
+        <div>
+          <dt>Relays can't read it.</dt>
+          <dd>Computers talk end to end over QUIC with TLS 1.3. When two of them find no direct path, relays run by n0 pass the encrypted traffic along. The web UI and API answer only on your own computer.</dd>
+        </div>
+      </dl>
+      <div class="limits">
+        <h3>What Klopf does not do</h3>
+        <ul>
+          <li>Both computers must be online. A message for a computer that is off waits on the sender's side, at most 24 hours.</li>
+          <li>A file has at most 10 MiB.</li>
+          <li>It does not change your agents' configuration; it prints the lines for you.</li>
+          <li>No Windows yet.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="end" aria-labelledby="end-h">
+    <div class="wrap">
+      <h2 id="end-h" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Get Klopf</h2>
+      <svg class="logo knock" id="end-logo" viewBox="227 166 1323 554" role="img" aria-label="klopf">
+        <use href="#letters"/>
+        <path class="o" d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"><title>Knock again</title></path>
+        <circle class="ring r1" cx="845.5" cy="387" r="25.5" stroke="#56B4E9"/>
+        <circle class="ring r2" cx="845.5" cy="443" r="25.5" stroke="#E69F00"/>
+        <circle class="ring r3" cx="845.5" cy="499" r="25.5" stroke="#CC79A7"/>
+        <circle class="dot d1" cx="845.5" cy="387" r="25.5" fill="#56B4E9"/>
+        <circle class="dot d2" cx="845.5" cy="443" r="25.5" fill="#E69F00"/>
+        <circle class="dot d3" cx="845.5" cy="499" r="25.5" fill="#CC79A7"/>
+      </svg>
+      <p class="tag">German for knock.</p>
+      <div class="install">
+        <code id="install-cmd-2">curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh</code>
+        <button type="button" data-copy="install-cmd-2">Copy</button>
+      </div>
+      <a class="gh" href="https://github.com/deemkeen/klopf">github.com/deemkeen/klopf</a>
+      <p class="fine">Then <code>klopf setup</code> asks for your name and a name for this computer, and installs Klopf as a service of your user. Every command is in the <a href="https://github.com/deemkeen/klopf/blob/main/docs/reference.md">reference</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Klopf is free software under MIT or Apache-2.0.</p>
+    <p>Set in Bricolage Grotesque and JetBrains Mono, both under the SIL Open Font License.</p>
+  </div>
+</footer>
+
+<script>
+  // Copy the install line.
+  for (const b of document.querySelectorAll("[data-copy]")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.copy).textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = "Copied";
+      } catch {
+        b.textContent = "Select it";
+      }
+      setTimeout(() => (b.textContent = "Copy"), 1800);
+    });
+  }
+
+  // The dots knock when the logo comes into view; click the o to knock again.
+  const knock = (svg) => {
+    svg.classList.remove("knock", "wait");
+    void svg.getBoundingClientRect();
+    svg.classList.add("knock");
+  };
+  const end = document.getElementById("end-logo");
+  end.classList.remove("knock");
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) end.classList.add("wait");
+  new IntersectionObserver((entries, obs) => {
+    if (entries[0].isIntersecting) { knock(end); obs.disconnect(); }
+  }, { threshold: 0.6 }).observe(end);
+  for (const svg of document.querySelectorAll(".logo")) {
+    svg.querySelector(".o").addEventListener("click", () => knock(svg));
+  }
+</script>
+</body>
+</html>
