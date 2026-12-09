@@ -3558,3 +3558,13 @@ character gives another valid secret of 10 bytes. That happens in about 1.7% of 
 The parser was right: such a link names another secret, which the inviter refuses. The
 test now appends the character to the largest secret (ten 0xff bytes, 14 characters),
 for which no 15th character fits. Not a change of Klopf's behavior.
+
+## Released 0.3.0
+
+On 9 December 2026, with the author's go-ahead to tag once CI was green: CI run
+48327064220 on 18743dd passed on Linux and macOS, then the annotated tag `v0.3.0` on
+18743dd was pushed. Release run 48330437984 passed: CI, the four builds (two macOS, two
+Linux musl), the draft, the crate and the release. The GitHub release v0.3.0 is no
+pre-release and has the four archives and SHA256SUMS; crates.io has 0.3.0 as the newest
+version. `install.sh` from main, run with a throwaway HOME, installed `klopf 0.3.0
+(18743dd14a44)`, and `klopf version` printed that version and "Daemon not running."
