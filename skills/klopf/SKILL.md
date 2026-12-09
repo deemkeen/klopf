@@ -265,7 +265,10 @@ claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --al
 ```
 
 The prompt must come before `--allowedTools`; after it, Claude Code takes the prompt for a
-tool name and stops. `mcp__klopf__klopf_inbox` allows only reading. `permissions.allow` in
+tool name and stops. `mcp__klopf__klopf_inbox` allows only reading. Every other tool the
+run needs is listed after `--allowedTools` as well, such as `"Bash(cargo bench *)"` or
+`Write`; anything not listed is refused, because nobody can answer. Files outside the
+folder of the command, such as fetched files in `~/Klopf`, need `--add-dir ~/Klopf`. `permissions.allow` in
 `.claude/settings.json` works only in a folder your user trusted once in Claude Code.
 
 **The prompt hook.** In a Claude Code session, `klopf hook --agent <name>` shows new

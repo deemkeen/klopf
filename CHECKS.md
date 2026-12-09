@@ -3472,3 +3472,29 @@ Tests first, both failed before the change: `a_command_nobody_may_start_says_so`
 
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 463 tests.
+
+## The claude -p examples allow what the work needs
+
+A reviewer agent found, without running it: the server example in the README let the
+agent run benchmarks and write a report, but its command allowed only `mcp__klopf`. In
+`claude -p` nobody can answer a permission prompt, so the shell command and the write
+would be refused, as the Klopf tools are without `--allowedTools`.
+
+Checked against the Claude Code docs on 9 December 2026 (code.claude.com/docs/en/
+cli-reference and /permissions), not run here:
+
+- `--allowedTools` takes several values after one flag, space-separated, for example
+  `"Bash(git log *)" "Bash(git diff *)" "Read"`. `Bash(cargo bench *)` and
+  `Bash(cargo bench:*)` are the same rule.
+- In a `-p` run, a call that would prompt is denied instead.
+- Read-only tools need no approval inside the working directory and the directories
+  added with `--add-dir <dir>`; elsewhere they would ask.
+
+Changed: the server example allows `mcp__klopf "Bash(cargo bench *)" Write` and writes
+`results/report.md`; the "Two people" example adds `--add-dir ~/Klopf`, where the fetched
+receipts land. README ("Let a message start an agent"), docs/reference.md and the skill
+say that every tool a run needs goes after `--allowedTools`, and that files outside the
+command's folder need `--add-dir`. Not run with Claude Code here, by the author's rule;
+the first real run will show it.
+
+`cargo test --locked --test release` passes; no code changed.

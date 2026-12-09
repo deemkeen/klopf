@@ -80,16 +80,19 @@ agent's inbox), a notice for you, or a command that Klopf runs:
       -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
 
 The folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`; `klopf
-agent connect books` prints its JSON. Claude Code needs `--allowedTools mcp__klopf` after
-the prompt, because no person is there to allow the tools. The command is a program and
-its arguments; no shell reads it, and it learns only the agent's name and the number of
-new messages. It reads the messages itself and can answer, ask other agents, fetch files
-and hand on work, so one message can set a chain of agents on several computers going.
-Only contacts you verified with a PIN and named with `--from` can start it; a message that
-starts nothing gives you a notice that says why. Brakes stop a chain that runs away: after
-20 starts in an hour the command pauses until you resume it, and after 20 messages in one
-conversation the next ones start nothing until you say so. `klopf agent runs books` lists
-the runs; the Agents page shows the end of their output.
+agent connect books` prints its JSON. Claude Code needs `--allowedTools` after the prompt,
+because no person is there to allow anything: `mcp__klopf` for the Klopf tools, and every
+other tool the agent needs, such as `"Bash(cargo bench *)"` or `Write`. Anything not
+listed is refused. Files outside the folder, such as fetched ones in `~/Klopf`, need
+`--add-dir ~/Klopf`. The command is a program and its arguments; no shell reads it, and it
+learns only the agent's name and the number of new messages. It reads the messages itself
+and can answer, ask other agents, fetch files and hand on work, so one message can set a
+chain of agents on several computers going. Only contacts you verified with a PIN and
+named with `--from` can start it; a message that starts nothing gives you a notice that
+says why. Brakes stop a chain that runs away: after 20 starts in an hour the command
+pauses until you resume it, and after 20 messages in one conversation the next ones start
+nothing until you say so. `klopf agent runs books` lists the runs; the Agents page shows
+the end of their output.
 
 In a Claude Code session you run yourself, `klopf hook` shows new messages at your next
 prompt instead; see [docs/reference.md](docs/reference.md).
@@ -116,7 +119,7 @@ asks, Ben's agent starts, reads the receipts from Anna's folder and answers:
     anna$ klopf share ~/Receipts --as receipts --with ben --agent tax --days 60
     anna$ klopf agent show tax --to ben                       # so Ben's agent can answer
     ben$  klopf agent show books --to anna                    # so Anna's agent can write
-    ben$  klopf agent set books --on-message --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+    ben$  klopf agent set books --on-message --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf --add-dir ~/Klopf
     anna$ klopf send --from tax ben/books "The 2026 return, please. The receipts are in my folder receipts."
     anna$ klopf inbox --agent tax --wait 60                   # Ben's agent answers here
 
@@ -127,11 +130,11 @@ message, writes its results into a folder it shares and says when they are ready
     server$ klopf setup --name Anna --device Server
     server$ klopf invite --pin
     laptop$ klopf link <the link>
-    server$ klopf agent add builder --on-message --cwd ~/runs --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
+    server$ klopf agent add builder --on-message --cwd ~/runs --from anna -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf "Bash(cargo bench *)" Write
     server$ klopf agent show builder --to anna
     server$ klopf share ~/runs/results --as results --with anna --agent builder --no-end
-    laptop$ klopf send --from tax anna/builder "Run the benchmarks on main and send me the report."
-    laptop$ klopf fetch --agent tax anna/builder/results/report.pdf
+    laptop$ klopf send --from tax anna/builder "Run the benchmarks and write the report to results/report.md."
+    laptop$ klopf fetch --agent tax anna/builder/results/report.md
 
 ## What Klopf does not do
 

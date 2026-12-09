@@ -139,8 +139,12 @@ tool name and stops:
     --allowedTools
     mcp__klopf
 
-`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. The
-folder of the command needs the MCP configuration above in its `.mcp.json`.
+`mcp__klopf` allows all Klopf tools; `mcp__klopf__klopf_inbox` allows only reading. Any
+other tool the agent needs goes after `--allowedTools` too, one argument each, such as
+`Bash(cargo bench *)` or `Write`; without a person, Claude Code refuses every call that
+would ask. Reading needs no entry inside the folder of the command; for another folder,
+such as `~/Klopf` with fetched files, add `--add-dir` and the folder. The folder of the
+command needs the MCP configuration above in its `.mcp.json`.
 `permissions.allow` in the folder's `.claude/settings.json` is no replacement: Claude
 Code ignores it in a folder you have not trusted once.
 
