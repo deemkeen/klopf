@@ -33,7 +33,7 @@ It puts `klopf` into `~/.local/bin` and says when that folder is not on the `PAT
 use `~/.local/bin/klopf` until a new shell has it. With Rust: `cargo binstall klopf` or
 `cargo install klopf --locked`.
 
-Check: `klopf --version`.
+Check: `klopf version`. It prints the version, and later also the daemon's.
 
 ## 2. Set up
 

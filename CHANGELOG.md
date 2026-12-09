@@ -3,7 +3,7 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.3.0 - 2026-12-09
 
 - A message that does not start an agent's command gives a notice that says why: the
   sender is not verified, not chosen under "Started by", no longer linked, the command is
@@ -13,6 +13,8 @@ the newest comes first. A release takes its text from its section here.
 - `klopf agent set <name> --on-message --from <contact>` keeps the command; it no longer
   has to be given again. `--cwd`, `--from`, `--minutes` and a command without
   `--on-message` are refused with a clear message.
+- `klopf version` prints the version of this Klopf and of the running daemon, or that none
+  runs; `--json` prints the same as one JSON line.
 - `klopf agent list` prints the agents on this computer, who sees each one and what a
   message does; `--json` prints one JSON line per agent.
 

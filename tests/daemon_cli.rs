@@ -537,9 +537,11 @@ fn agent_add_and_connect_print_the_connect_lines() {
 /// here is a stand-in that answers `/api/status` with another version.
 #[test]
 fn a_daemon_of_another_version_is_named() {
-    let own = Own::new();
+    // Bound first and kept, so no other test can take the port in between.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut own = Own::new();
+    own.port = listener.local_addr().unwrap().port();
     std::fs::write(own.data.path().join("api-token"), "ab".repeat(32)).unwrap();
-    let listener = TcpListener::bind(("127.0.0.1", own.port)).unwrap();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut buf = [0u8; 4096];
@@ -616,4 +618,39 @@ fn agent_list_names_the_agents_on_this_computer() {
     assert_eq!(lines[1]["visibleToAll"], false);
     assert_eq!(lines[1]["visibleTo"], serde_json::json!([]));
     assert_eq!(lines[1]["onMessage"], "nothing");
+}
+
+/// `klopf version`: this Klopf with its commit, and the version of the running daemon, or
+/// that none runs. Exit code 0 either way.
+#[test]
+fn version_names_this_klopf_and_the_daemon() {
+    let own = Own::new();
+    let mine = env!("CARGO_PKG_VERSION");
+    let first = match option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()) {
+        Some(c) => format!("klopf      {mine} ({})\n", &c[..c.len().min(12)]),
+        None => format!("klopf      {mine}\n"),
+    };
+
+    let down = own.run(&["version"]);
+    assert!(down.status.success(), "{}", stderr(&down));
+    assert_eq!(stdout(&down), format!("{first}Daemon     not running. Start it with `klopf daemon`.\n"));
+    let down_json = own.run(&["version", "--json"]);
+    assert!(down_json.status.success());
+    let v: serde_json::Value = serde_json::from_str(stdout(&down_json).trim()).unwrap();
+    assert_eq!(v["version"], mine);
+    assert_eq!(v["daemon"], serde_json::json!({ "running": false }));
+
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let up = own.run(&["version"]);
+    assert!(up.status.success(), "{}", stderr(&up));
+    let text = stdout(&up);
+    assert!(text.starts_with(&first), "{text}");
+    assert!(text.contains(&format!("Daemon     {mine}, PID ")), "{text}");
+    assert_eq!(stderr(&up), "", "same version: no note");
+    let up_json = own.run(&["version", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(stdout(&up_json).trim()).unwrap();
+    assert_eq!(v["daemon"]["running"], true);
+    assert_eq!(v["daemon"]["version"], mine);
+    assert!(v["daemon"]["pid"].as_u64().is_some_and(|p| p > 0), "{v}");
 }

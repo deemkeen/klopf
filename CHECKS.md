@@ -3498,3 +3498,32 @@ command's folder need `--add-dir`. Not run with Claude Code here, by the author'
 the first real run will show it.
 
 `cargo test --locked --test release` passes; no code changed.
+
+## 0.3.0 prepared, with klopf version
+
+On 9 December 2026 `command-why` (with `agent-list`) was merged into `main`, the version
+set to 0.3.0 in `Cargo.toml` and `Cargo.lock`, and "Unreleased" in CHANGELOG.md became
+"0.3.0 - 2026-12-09". `scripts/release-version.sh v0.3.0` prints `version=0.3.0` and
+`prerelease=false`.
+
+The author asked for `klopf version` before the release. It prints this Klopf's version
+(with the commit when the build has one) and the running daemon's version and PID, or
+"not running. Start it with `klopf daemon`." Exit code 0 either way. `--json` prints
+`{"version", "commit", "daemon": {"running", "version", "pid"}}`. A daemon of another
+version also gets the note on stderr, as every command does. Test first:
+`version_names_this_klopf_and_the_daemon` (tests/daemon_cli.rs, no daemon, then a
+daemon, text and JSON), which failed before the command existed. Documented in the
+skill, docs/reference.md, AGENTS.md (its check step) and the changelog.
+
+Run against the author's daemon (read only): "klopf 0.3.0" and "Daemon 0.2.0, PID
+57117", with the note "The daemon runs 0.2.0, this is 0.3.0. Run `klopf service
+restart`." That note is wrong for a daemon without a service, as the author's:
+`klopf service restart` then says no service is installed. Not changed here.
+
+Fixed on the way: `a_daemon_of_another_version_is_named` took a free port, let it go and
+bound it again later; running beside a test that starts a daemon, it once failed with
+"Address already in use". It now keeps the listener bound.
+
+`cargo publish --dry-run --locked --allow-dirty`: 74 files, 313.7 KiB compressed.
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 464 tests.

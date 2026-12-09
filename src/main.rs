@@ -85,6 +85,12 @@ enum Command {
         #[arg(short = 'f', long)]
         follow: bool,
     },
+    /// Show the version of this Klopf and of the running daemon.
+    Version {
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the own device ID and the state of the endpoint.
     Status {
         /// Print one JSON line instead of text.
@@ -523,6 +529,7 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Stop => service::stop(&data_dir, cli.port).await,
         Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
         Command::Status { json } => status(data_dir.clone(), cli.port, json).await,
+        Command::Version { json } => version(&data_dir, cli.port, json).await,
         Command::Invite { pin, json } => {
             let c = client()?;
             let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
@@ -1317,6 +1324,36 @@ async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
     }
     daemon.shutdown().await;
     tracing::info!("daemon stopped");
+    Ok(())
+}
+
+/// `klopf version`: this Klopf, and the daemon's version when one runs. A daemon that does
+/// not answer is "not running", with exit code 0: the version of this Klopf is the answer.
+async fn version(data_dir: &std::path::Path, port: u16, json: bool) -> Result<()> {
+    let commit = option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()).map(|c| &c[..c.len().min(12)]);
+    let daemon = match Client::new(data_dir, port) {
+        Ok(c) => match c.status().await {
+            Ok(s) => Some(s),
+            Err(ClientError::NotStarted | ClientError::NotRunning) => None,
+            Err(e) => return Err(e.into()),
+        },
+        Err(ClientError::NotStarted | ClientError::NotRunning) => None,
+        Err(e) => return Err(e.into()),
+    };
+    if json {
+        let daemon = match &daemon {
+            Some(s) => serde_json::json!({ "running": true, "version": s.version, "pid": s.pid }),
+            None => serde_json::json!({ "running": false }),
+        };
+        println!("{}", serde_json::json!({ "version": klopf::VERSION, "commit": commit, "daemon": daemon }));
+        return Ok(());
+    }
+    println!("klopf      {}", version_line());
+    match daemon {
+        Some(s) if s.version.is_empty() => println!("Daemon     older than 0.2.0, PID {}", s.pid),
+        Some(s) => println!("Daemon     {}, PID {}", s.version, s.pid),
+        None => println!("Daemon     {}", text::VERSION_NO_DAEMON),
+    }
     Ok(())
 }
 

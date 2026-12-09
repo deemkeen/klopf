@@ -10,6 +10,7 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf stop               # stop it
     klopf logs [-n 50] [-f]  # what it wrote: the last lines, with -f also every new one
     klopf status             # own device ID, whether others can reach this computer, the PID
+    klopf version [--json]   # the version of this Klopf and of the running daemon
     klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
     klopf contacts           # contacts and pending knocks

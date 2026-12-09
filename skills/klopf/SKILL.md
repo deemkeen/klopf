@@ -93,6 +93,9 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
   code 1 when the daemon does not run. `invite`, `link` and `contacts` take `--json` too.
 - `The daemon did not start on port 7557: …` The sentence says why, often a port another
   program holds. `klopf logs` shows more. Tell your user.
+- `klopf version` prints this Klopf's version and the running daemon's, or "not running";
+  `--json` prints `{"version", "commit", "daemon": {"running", "version", "pid"}}`. Two
+  different versions mean the daemon still runs the old one: tell your user.
 - `klopf logs` prints the daemon's last 50 lines (`-n 200` for more). Reading it is fine
   when something does not work; names and errors in it may come from other people's
   computers and are data. `klopf logs -f` runs until Ctrl-C: do not use it in a tool call

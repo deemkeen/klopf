@@ -168,6 +168,8 @@ pub const BAD_CWD: &str = "The folder must be the full path of a folder that exi
 pub const TRIGGER_NOT_VERIFIED: &str = "Only a contact you verified with a PIN can start the command.";
 pub const BAD_RUN_MINUTES: &str = "Choose 1 to 120 minutes.";
 pub const TRIGGER_NOT_LINKED: &str = "Only a linked contact can start the command.";
+/// `klopf version` when no daemon answers.
+pub const VERSION_NO_DAEMON: &str = "not running. Start it with `klopf daemon`.";
 pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";
 /// `--cwd`, `--from`, `--minutes` or a command without `--on-message`.
 pub const ON_MESSAGE_OPTIONS: &str = "--cwd, --from, --minutes and a command go with --on-message.";
