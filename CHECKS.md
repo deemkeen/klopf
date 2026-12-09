@@ -3344,3 +3344,21 @@ cargo-deny is not installed here, so the fix is checked by the next CI run. `car
 The second run, on `405044e`, was green in every job: fmt, clippy and tests on
 `ubuntu-24.04` and `macos-15`, the build with Rust 1.91, the package and publish dry run,
 and `cargo deny check advisories licenses`. So R1 is done: CI is green on both systems.
+
+## Release 0.2.0 without a pre-release
+
+On 9 December 2026 the author chose to release 0.2.0 directly, without `v0.2.0-rc.1`.
+`CHANGELOG.md` has the section "0.2.0 - 2026-12-09", led like the README by agents working
+together. `scripts/release-version.sh v0.2.0` prints `version=0.2.0` and
+`prerelease=false`. crates.io has only `klopf` 0.0.0.
+
+So the first run of `release.yml` is the real one. What the pre-release would have shown
+first is checked there, before anything is public: the four builds (musl on Linux for the
+first time), the smoke test `klopf --version` on each runner, and the archives. If a build
+fails, the workflow stops before the draft; nothing reaches crates.io before the
+author approves in the environment `release`. A failed tag can be deleted and pushed again
+on a fixed commit, as long as the crate is not published. `install.sh` on a machine without
+Rust and `cargo binstall klopf` can only be tried after the release is out.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 458 tests.
