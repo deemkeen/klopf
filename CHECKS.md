@@ -3384,3 +3384,24 @@ Checked afterwards on this Mac (arm64):
 
 Not checked: `install.sh` on Linux and on an Intel Mac, `cargo binstall klopf` (not
 installed here), `cargo install klopf --locked` from crates.io, and the steps of R6.
+
+## klopf agent list
+
+Asked by the author on 9 December 2026: a way to see the agents on this computer without
+the web UI. `klopf agent list` prints one line per agent: its name, who sees it (hidden,
+all contacts, or the contacts by name) and what a message does (waits in the inbox, a
+notice, or which program it starts and from whom, and whether the brake paused it).
+`--json` prints one JSON line per agent with `name`, `description`, `visibleToAll`,
+`visibleTo`, `onMessage` and, for a command, `command`, `cwd`, `startedBy` and `paused`.
+It reads `GET /api/agents` and `GET /api/contacts`, which exist; no protocol change.
+
+Tests first: `agent_list_names_the_agents_on_this_computer` (tests/daemon_cli.rs: no
+agents, two agents as text and as JSON lines) failed before the command existed;
+`an_agent_line_says_who_sees_it_and_what_a_message_does` (src/http/text.rs) covers
+hidden, all, named contacts, a command without and with a contact, and a paused command.
+Documented in docs/reference.md, the skill, AGENTS.md and an "Unreleased" section of
+CHANGELOG.md, which `scripts/release-version.sh` skips. Run once against the author's
+daemon, read only.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 460 tests.

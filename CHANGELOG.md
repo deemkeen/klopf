@@ -3,6 +3,11 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- `klopf agent list` prints the agents on this computer, who sees each one and what a
+  message does; `--json` prints one JSON line per agent.
+
 ## 0.2.0 - 2026-12-09
 
 The first public version.

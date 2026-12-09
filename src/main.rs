@@ -376,6 +376,12 @@ enum AgentCommand {
         #[command(flatten)]
         on: OnMessageArgs,
     },
+    /// List the agents on this computer: who sees each one and what a message does.
+    List {
+        /// One JSON line per agent instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the last runs of an agent's command.
     Runs {
         name: String,
@@ -1055,6 +1061,27 @@ fn print_connect(connect: &klopf::connect::Connect, agent: &str) {
     println!("\nThe Klopf tools appear after the program restarts.");
 }
 
+/// One line of `klopf agent list --json`. Contacts by name; the command only when it is on.
+fn agent_json(a: &klopf::store::Agent, name_of: &dyn Fn(&str) -> String) -> serde_json::Value {
+    let all = a.visible_to.iter().any(|id| id == klopf::store::ALL);
+    let seen: Vec<String> = a.visible_to.iter().filter(|id| *id != klopf::store::ALL).map(|id| name_of(id)).collect();
+    let on = &a.on_message;
+    let mut v = serde_json::json!({
+        "name": a.name,
+        "description": a.description,
+        "visibleToAll": all,
+        "visibleTo": seen,
+        "onMessage": on.level.as_str(),
+    });
+    if on.level == klopf::store::Level::Command {
+        v["command"] = serde_json::json!(on.command);
+        v["cwd"] = serde_json::json!(on.cwd);
+        v["startedBy"] = serde_json::json!(on.triggers.contacts.iter().map(|id| name_of(id)).collect::<Vec<_>>());
+        v["paused"] = serde_json::json!(on.paused);
+    }
+    v
+}
+
 async fn agent(client: &Client, connect: &klopf::connect::Connect, command: AgentCommand) -> Result<()> {
     let name = match command {
         AgentCommand::Add { name, description, on } => {
@@ -1067,6 +1094,25 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
                 println!("{}", text::on_message_sentence(&a.name, a.on_message.level));
             }
             print_connect(connect, &a.name);
+            return Ok(());
+        }
+        AgentCommand::List { json } => {
+            let agents = client.agents().await?;
+            let contacts = client.contacts().await?;
+            let name_of = |id: &str| {
+                contacts.iter().find(|c| c.device_id == id).map(|c| c.display_name()).unwrap_or_else(|| id.to_string())
+            };
+            if json {
+                for a in &agents {
+                    println!("{}", agent_json(a, &name_of));
+                }
+            } else if agents.is_empty() {
+                println!("{}", text::NO_AGENTS_CLI);
+            } else {
+                for a in &agents {
+                    println!("{}", text::agent_line(a, &name_of));
+                }
+            }
             return Ok(());
         }
         AgentCommand::Connect { name } => {
@@ -1125,6 +1171,7 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
     let list: Vec<String> = match command {
         AgentCommand::Add { .. }
         | AgentCommand::Connect { .. }
+        | AgentCommand::List { .. }
         | AgentCommand::Set { .. }
         | AgentCommand::Runs { .. }
         | AgentCommand::Resume { .. } => unreachable!(),

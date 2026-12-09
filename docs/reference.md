@@ -16,6 +16,7 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf agents <contact>   # the agents a contact shows you, as JSON lines
     klopf accept <contact>   # open the door for someone who knocked; also decline, block
     klopf agent add <name> [--description <text>]   # a new agent, hidden
+    klopf agent list [--json]                       # the agents on this computer: who sees them, what a message does
     klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
                                                     # with --cwd <folder>, --from <contact>, --minutes <n>
     klopf agent runs <name>                         # the last runs of its command; agent resume <name>

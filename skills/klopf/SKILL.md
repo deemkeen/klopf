@@ -392,7 +392,11 @@ books: Visible to Ben.
 ```
 
 `klopf agent add` also prints the connect lines of section 1; `klopf agent connect <name>`
-prints them again.
+prints them again. `klopf agent list` prints one line per agent on this computer: who sees
+it and what a message does; `--json` prints one JSON line per agent instead, with
+`name`, `description`, `visibleToAll`, `visibleTo` (contact names), `onMessage`
+(`nothing`, `notify` or `command`) and, for a command, `command`, `cwd`, `startedBy` and
+`paused`.
 
 - Names: 1 to 32 characters, lowercase letters, digits and dashes, starting with a
   letter or digit.

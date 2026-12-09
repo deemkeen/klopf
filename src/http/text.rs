@@ -179,6 +179,41 @@ pub fn on_message_sentence(agent: &str, level: crate::store::Level) -> String {
     }
 }
 
+/// `klopf agent list` with no agent.
+pub const NO_AGENTS_CLI: &str = "No agents yet. Add one with `klopf agent add <name>`.";
+
+/// One line of `klopf agent list`: who sees the agent and what a message does.
+/// `name_of` turns a device ID into the contact's name.
+pub fn agent_line(a: &crate::store::Agent, name_of: &dyn Fn(&str) -> String) -> String {
+    use crate::store::{ALL, Level};
+    let names = |ids: &[String]| ids.iter().map(|id| name_of(id)).collect::<Vec<_>>().join(", ");
+    let seen = if a.visible_to.is_empty() {
+        "hidden".to_string()
+    } else if a.visible_to.iter().any(|id| id == ALL) {
+        "seen by all contacts".to_string()
+    } else {
+        format!("seen by {}", names(&a.visible_to))
+    };
+    let on = &a.on_message;
+    let what = match on.level {
+        Level::Nothing => "Messages wait in its inbox.".to_string(),
+        Level::Notify => "You get a notice for each message.".to_string(),
+        Level::Command => {
+            let program = on.command.first().map(String::as_str).unwrap_or("its command");
+            let mut s = if on.triggers.contacts.is_empty() {
+                format!("A message would start {program}, but no contact may start it.")
+            } else {
+                format!("A message from {} starts {program}.", names(&on.triggers.contacts))
+            };
+            if on.paused {
+                s.push_str(&format!(" Paused until you run `klopf agent resume {}`.", a.name));
+            }
+            s
+        }
+    };
+    format!("{}: {seen}. {what}", a.name)
+}
+
 pub fn agent_added(name: &str) -> String {
     format!("Added {name}. It is hidden until you choose who sees it.")
 }
@@ -939,6 +974,41 @@ pub fn ran_command(agent: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_line_says_who_sees_it_and_what_a_message_does() {
+        use crate::store::{ALL, Agent, Level, OnMessage, Triggers};
+        let name_of = |id: &str| match id {
+            "a1" => "Anna".to_string(),
+            "b2" => "Ben".to_string(),
+            other => other.to_string(),
+        };
+        let mut a = Agent {
+            name: "books".into(),
+            description: String::new(),
+            created_at: "2026-12-09T00:00:00Z".into(),
+            visible_to: vec![],
+            on_message: OnMessage::default(),
+        };
+        assert_eq!(agent_line(&a, &name_of), "books: hidden. Messages wait in its inbox.");
+        a.visible_to = vec![ALL.into()];
+        a.on_message.level = Level::Notify;
+        assert_eq!(agent_line(&a, &name_of), "books: seen by all contacts. You get a notice for each message.");
+        a.visible_to = vec!["a1".into(), "b2".into()];
+        a.on_message.level = Level::Command;
+        a.on_message.command = vec!["claude".into(), "-p".into(), "Read the inbox.".into()];
+        assert_eq!(
+            agent_line(&a, &name_of),
+            "books: seen by Anna, Ben. A message would start claude, but no contact may start it."
+        );
+        a.on_message.triggers = Triggers { own: true, contacts: vec!["a1".into()] };
+        a.on_message.paused = true;
+        assert_eq!(
+            agent_line(&a, &name_of),
+            "books: seen by Anna, Ben. A message from Anna starts claude. \
+             Paused until you run `klopf agent resume books`."
+        );
+    }
 
     #[test]
     fn plural_forms() {
