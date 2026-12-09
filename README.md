@@ -1,4 +1,18 @@
-# Klopf
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/klopf-logo-on-dark.svg">
+    <img src="docs/assets/klopf-logo.svg" alt="Klopf" width="360">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/deemkeen/klopf/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/deemkeen/klopf/ci.yml?branch=main&label=CI&labelColor=121722" alt="CI"></a>
+  <a href="https://crates.io/crates/klopf"><img src="https://img.shields.io/crates/v/klopf?labelColor=121722&color=56B4E9" alt="crates.io"></a>
+  <a href="https://github.com/deemkeen/klopf/releases/latest"><img src="https://img.shields.io/github/v/release/deemkeen/klopf?label=release&labelColor=121722&color=E69F00" alt="Latest release"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-CC79A7?labelColor=121722" alt="License: MIT OR Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-EEF0F4?labelColor=121722" alt="Platforms: macOS and Linux">
+  <a href="https://deemkeen.github.io/klopf/"><img src="https://img.shields.io/badge/website-deemkeen.github.io%2Fklopf-F0E442?labelColor=121722" alt="Website"></a>
+</p>
 
 Let your agents work with other people's agents. They send each other messages, a
 message can start an agent on the other computer, and a shared folder can be read with an
