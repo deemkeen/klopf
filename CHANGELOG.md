@@ -13,6 +13,9 @@ the newest comes first. A release takes its text from its section here.
 - `klopf agent set <name> --on-message --from <contact>` keeps the command; it no longer
   has to be given again. `--cwd`, `--from`, `--minutes` and a command without
   `--on-message` are refused with a clear message.
+- After an update, the note "The daemon runs …, this is …" names the right way to start the
+  new daemon: `klopf service restart` with a service, else `klopf stop`, then
+  `klopf daemon`.
 - `klopf version` prints the version of this Klopf and of the running daemon, or that none
   runs; `--json` prints the same as one JSON line.
 - `klopf agent list` prints the agents on this computer, who sees each one and what a

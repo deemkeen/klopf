@@ -492,6 +492,7 @@ fn version_line() -> &'static str {
 }
 
 fn main() {
+    klopf::client::set_service_check(autostart::serves_here);
     let matches = Cli::command().version(version_line()).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if let Command::Hook { agent } = &cli.command {

@@ -502,6 +502,18 @@ pub async fn cmd_restart(data_dir: &Path, port: u16) -> Result<()> {
     Ok(())
 }
 
+/// Whether a loaded service of the user runs the daemon of this data directory and port, so
+/// that `klopf service restart` would restart it. Never fails: any doubt is "no".
+pub fn serves_here(data_dir: &Path, port: u16) -> bool {
+    let manager = Manager::detect();
+    if manager == Manager::None || !loaded(manager).unwrap_or(false) {
+        return false;
+    }
+    let Ok(spec) = Spec::here(data_dir, port) else { return false };
+    let content = file_path(manager).ok().flatten().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    serves(manager, &content, &spec)
+}
+
 /// `klopf service status`.
 pub async fn cmd_status(data_dir: &Path, port: u16) -> Result<()> {
     let manager = Manager::detect();

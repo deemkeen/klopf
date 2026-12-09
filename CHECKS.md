@@ -3517,8 +3517,8 @@ skill, docs/reference.md, AGENTS.md (its check step) and the changelog.
 
 Run against the author's daemon (read only): "klopf 0.3.0" and "Daemon 0.2.0, PID
 57117", with the note "The daemon runs 0.2.0, this is 0.3.0. Run `klopf service
-restart`." That note is wrong for a daemon without a service, as the author's:
-`klopf service restart` then says no service is installed. Not changed here.
+restart`." That note was wrong for a daemon without a service, as the author's:
+`klopf service restart` then says no service is installed. Fixed below.
 
 Fixed on the way: `a_daemon_of_another_version_is_named` took a free port, let it go and
 bound it again later; running beside a test that starts a daemon, it once failed with
@@ -3527,3 +3527,23 @@ bound it again later; running beside a test that starts a daemon, it once failed
 `cargo publish --dry-run --locked --allow-dirty`: 74 files, 313.7 KiB compressed.
 `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
 pass: 464 tests.
+
+## The version note names the right restart
+
+Asked by the author on 9 December 2026. The note "The daemon runs X, this is Y." now ends
+with "Run `klopf service restart`." only when a loaded service runs the daemon of this
+data directory and port (`autostart::serves_here`, the same check as
+`klopf service restart`), and with "Run `klopf stop`, then `klopf daemon`." otherwise.
+The library knows no service manager, so the CLI hands it the check
+(`klopf::client::set_service_check`); it runs only when the versions differ, once per
+process, because asking launchd or systemd starts a process.
+
+Tests first: `the_version_note_names_the_way_to_restart` (src/client.rs, both endings and
+no note for the same version) and `a_daemon_of_another_version_is_named` (no service:
+stop and start), both failed before the change. Run against the author's daemon (0.2.0,
+no service): the note says "Run `klopf stop`, then `klopf daemon`." The case with a
+service is covered by the unit test and the shared check, not by an end-to-end test.
+Skill error table and changelog updated.
+
+`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test --locked`
+pass: 465 tests.

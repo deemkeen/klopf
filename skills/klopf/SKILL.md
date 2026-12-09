@@ -509,7 +509,7 @@ contact, and a blocked computer gets no answer at all.
 | --- | --- | --- |
 | `The Klopf daemon is not running.` | No daemon on this port | Section 1 |
 | `The daemon did not start on port …` | `klopf daemon` failed, for example because the port is taken | Tell your user; `klopf logs` has the details |
-| `The daemon runs 0.2.0, this is 0.2.1. …` | Klopf was updated, the daemon still runs the old version. The command went on | Tell your user; `klopf service restart` starts the new one, theirs to run or yours if they agree |
+| `The daemon runs 0.2.0, this is 0.2.1. …` | Klopf was updated, the daemon still runs the old version. The command went on | Tell your user. The sentence ends with the way to start the new one: `klopf service restart` with a service, else `klopf stop`, then `klopf daemon`; theirs to run, or yours if they agree |
 | `This data was written by a newer Klopf …` | An older Klopf was installed over a newer one; the daemon does not start | Tell your user to install the newer version again |
 | `Give your name with --name and this computer's name with --device, …` | `klopf setup` without the names and without a terminal | Ask your user for both names |
 | `Klopf runs as your own user, never as root. …` | `klopf setup` or `klopf service install` under `sudo` | Run it again without `sudo` |

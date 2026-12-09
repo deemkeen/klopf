@@ -52,25 +52,44 @@ pub struct InviteView {
 
 /// Says once per process when the daemon is another version than this CLI: after an update
 /// the old daemon runs until it is started again. Only a note on stderr: the command goes on.
-fn note_version(resp: &reqwest::Response) {
+fn note_version(resp: &reqwest::Response, data_dir: &Path, port: u16) {
     static SAID: std::sync::Once = std::sync::Once::new();
     let Some(theirs) = resp.headers().get(crate::VERSION_HEADER).and_then(|v| v.to_str().ok()) else {
         return;
     };
-    if let Some(sentence) = version_mismatch(theirs, crate::VERSION) {
-        SAID.call_once(|| eprintln!("{sentence}"));
+    if theirs == crate::VERSION {
+        return;
     }
+    SAID.call_once(|| {
+        // Only now, and once: asking the service manager costs a process start.
+        let service = SERVICE_CHECK.get().is_some_and(|serves| serves(data_dir, port));
+        if let Some(sentence) = version_mismatch(theirs, crate::VERSION, service) {
+            eprintln!("{sentence}");
+        }
+    });
 }
 
-/// "The daemon runs 0.2.0, this is 0.2.1. Run `klopf service restart`."
-pub fn version_mismatch(daemon: &str, cli: &str) -> Option<String> {
-    (daemon != cli).then(|| format!("The daemon runs {daemon}, this is {cli}. Run `klopf service restart`."))
+/// Whether a service of the user runs the daemon of this data directory and port. The CLI
+/// sets it (`klopf::client::set_service_check`); the library knows no service manager.
+pub type ServiceCheck = fn(&Path, u16) -> bool;
+static SERVICE_CHECK: std::sync::OnceLock<ServiceCheck> = std::sync::OnceLock::new();
+
+pub fn set_service_check(check: ServiceCheck) {
+    let _ = SERVICE_CHECK.set(check);
+}
+
+/// "The daemon runs 0.2.0, this is 0.2.1." and how to start the new one: through the
+/// service when one runs this daemon, else by stopping and starting it.
+pub fn version_mismatch(daemon: &str, cli: &str, service: bool) -> Option<String> {
+    let how = if service { "Run `klopf service restart`." } else { "Run `klopf stop`, then `klopf daemon`." };
+    (daemon != cli).then(|| format!("The daemon runs {daemon}, this is {cli}. {how}"))
 }
 
 /// How long a status or stop call waits for the daemon's answer.
 const QUICK: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Client {
+    data_dir: std::path::PathBuf,
     port: u16,
     base: String,
     token: String,
@@ -80,7 +99,13 @@ pub struct Client {
 impl Client {
     pub fn new(data_dir: &Path, port: u16) -> Result<Self, ClientError> {
         let token = files::read_token(data_dir)?.ok_or(ClientError::NotStarted)?;
-        Ok(Client { port, base: format!("http://127.0.0.1:{port}/api"), token, http: local_http_client() })
+        Ok(Client {
+            data_dir: data_dir.to_path_buf(),
+            port,
+            base: format!("http://127.0.0.1:{port}/api"),
+            token,
+            http: local_http_client(),
+        })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
@@ -118,7 +143,7 @@ impl Client {
                 ClientError::Other(e.into())
             }
         })?;
-        note_version(&resp);
+        note_version(&resp, &self.data_dir, self.port);
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
@@ -453,5 +478,23 @@ mod deadline_tests {
         ] {
             assert!(parse_deadline(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::version_mismatch;
+
+    #[test]
+    fn the_version_note_names_the_way_to_restart() {
+        assert_eq!(version_mismatch("0.3.0", "0.3.0", true), None);
+        assert_eq!(
+            version_mismatch("0.2.0", "0.3.0", true).unwrap(),
+            "The daemon runs 0.2.0, this is 0.3.0. Run `klopf service restart`."
+        );
+        assert_eq!(
+            version_mismatch("0.2.0", "0.3.0", false).unwrap(),
+            "The daemon runs 0.2.0, this is 0.3.0. Run `klopf stop`, then `klopf daemon`."
+        );
     }
 }

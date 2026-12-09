@@ -557,7 +557,9 @@ fn a_daemon_of_another_version_is_named() {
     server.join().unwrap();
     let mine = env!("CARGO_PKG_VERSION");
     assert!(
-        stderr(&out).contains(&format!("The daemon runs 0.0.1, this is {mine}. Run `klopf service restart`.")),
+        // No service is installed here, so the way to restart is stop and start.
+        stderr(&out)
+            .contains(&format!("The daemon runs 0.0.1, this is {mine}. Run `klopf stop`, then `klopf daemon`.")),
         "{}",
         stderr(&out)
     );
