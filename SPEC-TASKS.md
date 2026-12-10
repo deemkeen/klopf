@@ -64,8 +64,10 @@ At any time the customer can lock a task, or everything from that contact.
 
 ## The toolbox
 
-A list of tools on the customer's computer. The operator proposes it, alone or with a
-task; the customer approves it as a whole or each change to it. A tool either names a
+A list of tools on the customer's computer, **one toolbox per contact**: Ben's tasks use
+only Ben's tools, and a tool of the same name from another provider is another tool. The
+operator proposes it, alone or with a task; the customer approves it as a whole or each
+change to it. A tool either names a
 program that is already there, or brings one (see "Delivered programs").
 
 ```json
@@ -126,14 +128,18 @@ parameters.
   Klopf also names words it finds in it, as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`,
   `nc`, `chmod`, `crontab`, `launchctl`, `systemctl`.
 - **A new version** is a new `sha256` and needs approval. Until then the approved version
-  stays in effect. No version is deleted while a task or the timeline refers to it.
+  stays in effect. Tasks always use the approved version of a tool; a call whose tool was
+  removed, or whose fixed value no longer fits, gets `tool_changed`. No version is deleted
+  while a task or the timeline refers to it.
 
 ## Diagnosis
 
-Per contact, the customer chooses which `read` tools that contact may run at any time.
-Klopf keeps an agent `diagnose` for it, visible only to contacts who have read tools
-there. Its operations are those tools with their parameters open. Every call is in the
-timeline. Diagnosis has no end date; the customer can lock it or shrink it.
+Per contact, the customer chooses which `read` tools of that contact's toolbox it may run
+at any time. Klopf keeps an agent `diagnose`, visible to the contacts that have such tools;
+to each it offers only its own, with their parameters open. Every call is in the
+timeline. Diagnosis has no end date; the customer can lock it or shrink it. A new version
+of a tool stays in the diagnosis only if it is still `read`; the approval page says
+"used by the diagnosis" and names the tasks that use the tool.
 
 ## A task
 
@@ -156,12 +162,17 @@ carry new or changed tools in `tools`, approved together with the task:
   ] }
 ```
 
+- `name`: `[a-z0-9][a-z0-9-]{0,31}`, unique among the contact's tasks. The agent is
+  `<contact>-<name>`, with the contact's name reduced to `[a-z0-9-]`; a name that is taken
+  refuses the proposal.
 - `fix` sets parameters for good; parameters not fixed stay open, within their type.
 - `days`: 1 to the customer's maximum (default maximum 7).
 - Klopf checks the proposal against the toolbox. An invalid proposal goes back with the
   first error and is never shown to the customer.
-- Only a verified contact with "may propose tasks" on can propose. Otherwise the proposal
-  is refused with that reason.
+- Only a verified contact with "may propose tasks" on, and not locked, can propose.
+  Otherwise the proposal is refused with that reason.
+- A proposal the customer does not answer within 7 days expires; the proposer gets
+  `expired`.
 - Proposals, amendments and closes go to the customer's agent `tasks`. Klopf creates it,
   visible to that contact, when "may propose tasks" is turned on. The operator shares
   `tools` with it, and Klopf fetches delivered programs as `tasks`.
@@ -187,19 +198,30 @@ answering with the task's operations, ending after the days. The proposer gets
 `approved` or `declined`.
 
 With "ask me each time", every `change` or `delete` call waits on Home with its sentence
-and its open values (a `text` in full) until the customer clicks Run or Refuse.
+and its open values (a `text` in full) until the customer clicks Run or Refuse. A waiting
+call is refused by itself when its deadline passes or the task is locked or ends.
 
-### Amendment, end, lock
+### Amendment, lock, end
+
+| | Who | What it is |
+| --- | --- | --- |
+| Approve, decline | Customer | The one decision on a waiting proposal or amendment. Final; a declined one must be proposed again |
+| Lock, unlock | Customer | A pause of an approved task, at any time and reversible. Changes nothing approved and does not extend the days |
+| End | Customer, the proposer, or the days running out | Final. The task answers only `closed` |
 
 - **Amendment** (`task.amend`): the whole new list of operations and optionally more
   days, within the maximum. The customer sees what is added, removed or changed. Until
-  approval the old operations stay in effect.
-- **End** (`task.close` from the proposer, or the days run out): the agent stops
-  answering except with `closed`. The task and its timeline stay until the customer
-  removes them.
+  approval the old operations stay in effect. An amendment still waiting when the task
+  ends is void.
 - **Lock** (customer): one button on the task, one on the contact ("Lock everything from
-  Ben"), which also locks the diagnosis. A running program is ended. Calls get `locked`.
-  Unlock is one button too.
+  Ben"). The contact lock also locks the diagnosis and refuses new proposals with
+  `locked`. A running program is ended. Calls get `locked`. Unlock is one button too.
+- **End:** `task.close` from the proposer, "End task" from the customer
+  (`klopf task end <name>`), or the days run out. The timeline says who ended it. The task
+  and its timeline stay until the customer removes them.
+- **The contact changes:** unlinked or blocked, all its tasks end and its diagnosis and
+  "may propose tasks" are off. No longer verified, all its tasks are locked until it is
+  verified again.
 
 ## A call and its answer
 
@@ -214,12 +236,25 @@ Each request gets one answer, as a reply:
 | --- | --- |
 | Ran, exit 0 | `{"ok": true, "op": "...", "output": "...", "truncated": false}` |
 | Ran, other exit | `{"ok": false, "op": "...", "error": "failed", "exit": 2, "output": "..."}` |
-| Refused | `{"ok": false, "error": "not_json" \| "unknown_op" \| "bad_param" \| "refused_by_customer" \| "locked" \| "closed" \| "tool_changed"}`, with `param` and `expected` for `bad_param` |
+| Refused | `{"ok": false, "error": "not_json" \| "unknown_op" \| "bad_param" \| "refused_by_customer" \| "locked" \| "closed" \| "tool_changed" \| "expired" \| "rate_limited"}`, with `param` and `expected` for `bad_param` |
+| Interrupted | `{"ok": false, "op": "...", "error": "interrupted"}` |
 | Too long | `{"ok": false, "op": "...", "error": "timeout"}` |
 
-Standard error stays in the customer's log. Execution follows Stage 3's runner: one run
-per agent at a time, its brakes, a time limit that ends the program and its children. The
-environment holds only `PATH=/usr/bin:/bin`, `LANG=C.UTF-8`, `HOME` and `KLOPF_AGENT`.
+- **A short deadline.** A call has a deadline of 15 minutes unless the dispatcher sets
+  another (at most 24 hours). A call that arrives later, after the customer's computer was
+  offline, does not run: `expired`. A change should not run hours after it was asked for.
+- **Never twice.** A call that is sent again with the same request ID gets the stored
+  answer; the program does not run a second time. `klopf task call` and the MCP tool
+  retry this way.
+- **Interrupted.** If the daemon stops during a run, the program is ended and the answer
+  is `interrupted`. It is not run again by itself.
+- **Limits instead of Stage 3's brakes.** Calls are not a conversation: the limit of 20
+  messages does not apply. A task takes at most 60 calls an hour, the diagnosis 60 per
+  contact; past that, calls get `rate_limited`. Nothing pauses, so nothing needs "Resume".
+- **Running.** One call at a time per task. The program starts in the task's own folder,
+  `tasks/<agent>/` in the data directory, kept until the task is removed. Standard error
+  stays in the customer's log. A time limit ends the program and its children. The
+  environment holds only `PATH=/usr/bin:/bin`, `LANG=C.UTF-8`, `HOME` and `KLOPF_AGENT`.
 
 ## The timeline
 
@@ -241,6 +276,12 @@ version of the program that ran.
 the task, every tool version with its program text, who delivered and who approved what
 and when, and the timeline with the outputs. It is the customer's evidence.
 
+**The operator's side** keeps its own record of what it sent and received: proposals,
+programs with their SHA-256, calls and answers. It exports the same way. With two records
+of the same events, neither side depends on the other's. The operator's switch "Ask me
+before anything is sent to Anna" also holds proposals and amendments, so a person on the
+provider's side can read a program before it goes out.
+
 ## Where it is set
 
 | Side | What |
@@ -249,15 +290,18 @@ and when, and the timeline with the outputs. It is the customer's evidence.
 | Customer, contact page | "May propose tasks", the diagnosis tools, the maximum days |
 | Customer, Tasks page | Toolbox, tasks, timelines, export |
 | Operator, MCP | `klopf_toolbox` (read the customer's toolbox), `klopf_task_propose`, `klopf_task_amend`, `klopf_task_close`; calls go through `klopf_request` |
-| Operator, CLI | The same as `klopf task …` and `klopf toolbox propose <file>` |
+| Operator, CLI | `klopf toolbox <contact>`, `klopf task propose <contact> <file>`, `klopf task amend <contact>/<name> <file>`, `klopf task close <contact>/<name>`, `klopf task call <contact>/<name> <op> [param=value …]` |
+| Customer, CLI | `klopf tasks`, `klopf task show|approve|decline|lock|unlock|end|export <name>`, `klopf task lock --contact <contact>`, `klopf toolbox [show <tool>]`; waiting calls in `klopf held` |
 
 ## Data model
 
 - `toolbox`: one row per tool, with the approved JSON and the approved program version.
 - `tool_versions`: SHA-256, the program text, the contact and device that delivered it,
   when it was approved and by which click.
+- `toolbox` and `tool_versions` are per contact.
 - `tasks`: name, contact, purpose, ops (JSON), state (`proposed`, `active`, `locked`,
-  `closed`, `expired`, `declined`), ends at, ask-each-time.
+  `ended`, `declined`, `expired`), who ended it, ends at, ask-each-time.
+- `task_calls`: request ID, task, answer, so that a repeated call gets the same answer.
 - `diagnosis`: contact, tool.
 - `task_events`: the timeline.
 
@@ -283,9 +327,13 @@ on Anna's computer.
    the old version until she approves.
 7. The stored copy of a program is changed on disk. The next call gets `tool_changed` and
    nothing runs, until Anna approves the tool again.
-8. Anna locks everything from Ben. Calls to the task and to `diagnose` get `locked`.
-9. After unlock, Ben closes the task. Calls get `closed`; Anna's timeline shows every
-   step, and the export holds both versions of `cert-renew.sh` with their approvals.
+8. Anna locks everything from Ben. Calls to the task and to `diagnose` get `locked`, and a
+   new proposal is refused with `locked`.
+9. After unlock, the dispatcher sends a `cert_renew` call again with the same request ID:
+   it gets the stored answer, and the program does not run a second time.
+10. Ben closes the task. Calls get `closed`; Anna's timeline shows every
+   step, and the export holds both versions of `cert-renew.sh` with their approvals. A
+   second task that Anna ends herself shows "Ended by you" in its timeline.
 
 ## Milestones
 
@@ -294,11 +342,15 @@ on Anna's computer.
 | T1 | Toolbox: rules, types, delivered programs, hashes, approval | Unit tests for every rule and type; a wrong hash and a changed program are refused |
 | T2 | Calls: checking, running without a shell, answers | A test program records argv, env and stdin: only checked values arrive |
 | T3 | Diagnosis | Steps 1, 2 and 8 of the acceptance test |
-| T4 | Tasks: proposal, approval, ask each time, amendment, end, lock, export | Steps 3 to 9 |
+| T4 | Tasks: proposal, approval, ask each time, amendment, lock, end, export | Steps 3 to 10 |
 | T5 | Acceptance | The test passes with two people |
 
 ## Known limits
 
+- **One file per tool.** A delivered program cannot bring helper files; what it needs goes
+  into the one script.
+- **Outputs may hold secrets.** What a program prints goes to the operator and stays in
+  both records. The operator writes programs that print only what the work needs.
 - **No sandbox,** by decision. An approved program can do whatever the customer's user
   can. The contract between operator and customer covers it; Klopf provides the evidence.
 - **The customer's user, not root.** Programs run as the user that runs Klopf. Work that
@@ -306,6 +358,12 @@ on Anna's computer.
 
 ## Verify first
 
+- [ ] **Approving for a computer without a screen.** The work often happens on a server,
+      while the customer sits at their own computer. As written, approvals, the timeline
+      and the lock are on the Klopf of the computer where the programs run. A server's
+      Klopf would need to name the customer's own Klopf as its approver, and take
+      approvals, locks and ends from it. That is a link between two daemons of one person
+      and a sizable part of its own. Decide before T4 whether it belongs in this spec.
 - [x] Notices for calls: one summary a day, decided by the author on Dec 10, 2026. What
       waits for the customer still gives a notice right away.
 - [x] Interpreters for delivered programs: any absolute path to an existing file, decided
