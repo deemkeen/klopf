@@ -3811,3 +3811,25 @@ package holds `src/`, `skills/`, the licenses, the README and the manifests, and
 private data. `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
 and `cargo test --locked` pass: 526 tests in 30 suites. Nothing is pushed and no tag is
 set.
+
+## 0.4.1 prepared: watch and the pager
+
+On 11 December 2026. In a real `klopf watch` on another computer, the first `y` after
+`s` (the program shown through `less`) did nothing; the second approved. The cause:
+`watch`'s reader thread read the terminal all the time, also while `less`, which reads
+the same terminal in single keys, showed the program, so keys went to the wrong reader.
+It now reads a line only when a prompt asks (`watch::Input::on_demand`; unit test
+`a_line_is_read_only_when_a_prompt_wants_one`). The approval's line for a word parameter
+now names its characters in words.
+
+Checked in a pseudo-terminal with `PAGER=less` against two own test daemons (ports 7560
+and 7561), a proposal with a new program, keys `s`, `q`, `y`, `r`: the installed 0.4.0
+lost the keys (`less` stayed open, nothing was approved); 0.4.1 left `less` on `q`, took
+the first `y` and approved.
+
+`main` fast-forwarded to the fix, the version set to 0.4.1 in `Cargo.toml` and
+`Cargo.lock`, the changelog dated "0.4.1 - 2026-12-11". `scripts/release-version.sh
+v0.4.1` prints `version=0.4.1`, `prerelease=false`. `cargo publish --dry-run --locked
+--allow-dirty`: 87 files, 405.1 KiB compressed. `cargo fmt --check`, `cargo clippy
+--locked --all-targets -D warnings` and `cargo test --locked` (527 tests in 30 suites)
+pass. v0.4.0 is not tagged yet; nothing is pushed.

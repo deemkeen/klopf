@@ -3,7 +3,7 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.4.1 - 2026-12-11
 
 - `klopf watch` reads a line only when a prompt asks for one. Before, it read the
   terminal all the time, also while the pager showed a program: the `q` that leaves `less`
