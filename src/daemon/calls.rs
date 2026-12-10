@@ -116,17 +116,14 @@ pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Opt
         Err(a) => return refuse(&parsed.op, *a),
     };
     let name = op.name().to_owned();
-    // Only the approved version of a program runs.
-    let program = match &op.tool.sha256 {
-        Some(sha) => match super::tasks::program_path(shared, r.contact, sha)? {
-            Ok(p) => Some(p),
-            Err(why) => {
-                tracing::warn!(agent = r.agent, op = %name, "{why}");
-                return refuse(&name, CallAnswer::of_op(&name, code::TOOL_CHANGED));
-            }
-        },
-        None => None,
-    };
+    // Only the approved version of a program runs: refused here at once if the stored copy
+    // changed, and checked again right before it starts.
+    if let Some(sha) = &op.tool.sha256
+        && let Err(why) = super::tasks::program_path(shared, r.contact, sha)?
+    {
+        tracing::warn!(agent = r.agent, op = %name, "{why}");
+        return refuse(&name, CallAnswer::of_op(&name, code::TOOL_CHANGED));
+    }
     let params_json = serde_json::to_string(&values)?;
     if ask && op.tool.kind != crate::tasks::toolbox::Kind::Read {
         let deadline = r.deadline.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -149,7 +146,7 @@ pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Opt
         }
         return Ok(None);
     }
-    execute(shared, r, op, &values, program, false).await
+    execute(shared, r, op, &values, false).await
 }
 
 /// Starts a checked call: one at a time per agent, within its deadline and the limit. Runs
@@ -159,7 +156,6 @@ async fn execute(
     r: &Request<'_>,
     op: &Op,
     values: &BTreeMap<String, String>,
-    program: Option<PathBuf>,
     waited: bool,
 ) -> Result<Option<CallAnswer>> {
     let name = op.name().to_owned();
@@ -193,6 +189,17 @@ async fn execute(
         },
         None => {}
     }
+    // The stored copy is checked against its SHA-256 right before every run.
+    let program = match &op.tool.sha256 {
+        Some(sha) => match super::tasks::program_path(shared, r.contact, sha)? {
+            Ok(p) => Some(p),
+            Err(why) => {
+                tracing::warn!(agent = r.agent, op = %name, "{why}");
+                return refuse(CallAnswer::of_op(&name, code::TOOL_CHANGED));
+            }
+        },
+        None => None,
+    };
     match shared.store.start_call(r.contact, r.agent, r.request_id, r.from_agent, &name, shared.store.limit()?)? {
         None => return Ok(None),
         Some(false) => return refuse(CallAnswer::of_op(&name, code::RATE_LIMITED)),
@@ -267,7 +274,13 @@ async fn run(
             if locks.changed().await.is_err() {
                 return std::future::pending::<()>().await;
             }
-            let contact_locked = shared.store.contact(contact).ok().flatten().is_some_and(|c| c.locked);
+            // Locked, no longer verified, blocked or removed: nothing of theirs runs on.
+            let contact_locked = shared
+                .store
+                .contact(contact)
+                .ok()
+                .flatten()
+                .is_none_or(|c| c.locked || !c.verified || c.state != crate::store::ContactState::Accepted);
             let task_stopped =
                 shared.store.task(agent).ok().flatten().is_some_and(|t| t.state != crate::store::TaskState::Active);
             if contact_locked || task_stopped {
@@ -401,8 +414,13 @@ pub fn operations(shared: &Shared, contact: &str, agent: &str) -> Result<Option<
         let ops = super::task_agents::ops_of(shared, &task)?;
         return Ok(Some(if task.ask_each_time { Offer::Ask(ops) } else { Offer::Ops(ops) }));
     }
-    // As for tasks: a contact no longer verified is locked until it is verified again.
-    if shared.store.contact(contact)?.is_none_or(|c| c.locked || !c.verified) {
+    // As for tasks: a contact no longer verified is locked until it is verified again; one
+    // blocked or no longer linked gets nothing.
+    if shared
+        .store
+        .contact(contact)?
+        .is_none_or(|c| c.locked || !c.verified || c.state != crate::store::ContactState::Accepted)
+    {
         return Ok(Some(Offer::Refused(code::LOCKED)));
     }
     Ok(Some(Offer::Ops(super::diagnosis::operations(shared, contact)?)))
@@ -470,14 +488,12 @@ async fn run_allowed(shared: &Shared, w: &crate::store::WaitingCall) -> Result<(
         Ok((_, v)) => v,
         Err(_) => return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED)),
     };
-    let program = match &op.tool.sha256 {
-        Some(sha) => match super::tasks::program_path(shared, &w.contact, sha)? {
-            Ok(p) => Some(p),
-            Err(_) => return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED)),
-        },
-        None => None,
-    };
-    if let Some(a) = execute(shared, &r, op, &values, program, true).await? {
+    if let Some(sha) = &op.tool.sha256
+        && super::tasks::program_path(shared, &w.contact, sha)?.is_err()
+    {
+        return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED));
+    }
+    if let Some(a) = execute(shared, &r, op, &values, true).await? {
         reply(shared, &w.contact, &w.agent, &w.from_agent, &w.request_id, &a)?;
     }
     Ok(())
@@ -605,21 +621,23 @@ pub fn send_call(
     body.extend(params.clone());
     let text = serde_json::Value::Object(body).to_string();
     let address = format!("{}/{name}", target.device_id);
-    let m = match super::messages::send(shared, from, &address, &text, None, Some(deadline))? {
-        Ok(m) => m,
-        Err(super::messages::SendError::TooLong) => {
-            return Ok(Err(OperatorError::Call(crate::http::text::CALL_TOO_LONG.into())));
-        }
-        Err(e) => return Ok(Err(OperatorError::Send(e.to_string()))),
-    };
+    // Recorded before it is queued, so that it goes out marked as a call.
+    let id = crate::proto::msg::new_id();
     let record = crate::store::OperatorCall {
-        id: m.id.clone(),
+        id: id.clone(),
         contact: target.device_id.clone(),
         agent: name.to_owned(),
         from_agent: from.to_owned(),
         op: op.to_owned(),
     };
     shared.store.insert_operator_call(&record, &serde_json::Value::Object(params.clone()).to_string())?;
+    let m = match super::messages::send_call(shared, from, &address, &text, &id, deadline)? {
+        Ok(m) => m,
+        Err(super::messages::SendError::TooLong) => {
+            return Ok(Err(OperatorError::Call(crate::http::text::CALL_TOO_LONG.into())));
+        }
+        Err(e) => return Ok(Err(OperatorError::Send(e.to_string()))),
+    };
     tracing::info!(to = name, op, "call sent");
     let to = format!("{}/{name}", super::tasks::handle(&target));
     Ok(Ok(CallSent { held: m.state == "held", id: m.id, contact: target.device_id, to }))

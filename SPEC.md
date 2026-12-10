@@ -178,6 +178,10 @@ Step 8 runs in one database transaction and checks the pair again, for two copie
 
 A reply is a new request in the other direction with `args.replyTo` set to the original `id`.
 
+A call to a task or the diagnosis (SPEC-TASKS.md) carries `args.call: true`. A receiver
+refuses such a message with `not_found` when its `to` is any other agent. Older receivers
+ignore the field.
+
 ### The sender's outbox
 
 - A message starts in state `queued` and is tried at once.

@@ -166,7 +166,8 @@ for its user: on `klopf setup --json`, `klopf service install --json`,
 `klopf invite --json`, `klopf link --json`, `klopf contacts --json`,
 and `klopf agent list --json`; and to read tasks, `klopf tasks --json`,
 `klopf task show --json`, `klopf toolbox --json` and `klopf task call --json`. `klopf link
---json` asks for no PIN; check it with `klopf verify`. `klopf receipt show --json` is
+--json` asks for no PIN; check it with `klopf verify`. `klopf agent list --json` prints one
+JSON line per agent. `klopf receipt show --json` is
 different: it saves the receipt as a JSON file in the current folder and says where.
 
 ## When a message arrives

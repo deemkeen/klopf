@@ -454,8 +454,9 @@ impl KlopfMcp {
     }
 
     #[tool(description = "End a task you proposed, as <contact>/<task name>; the task's agent works too. \
-        Returns the message `id`, and `held` true if your user has to release it first. Its calls are \
-        refused with `ended` from then on; the answer, with state done, arrives in klopf_inbox from <contact>/tasks. Your own \
+        Returns the message `id`, and `held` true if your user has to release it first. The answer arrives \
+        in klopf_inbox from <contact>/tasks: once it says done, the task's calls are refused with `ended`; \
+        a refusal (not_allowed, not_verified, locked, bad_proposal) leaves the task as it was. Your own \
         Klopf refuses it at once with bad_proposal: (an address that is not <contact>/<task name>) or not_sent:.")]
     async fn klopf_task_end(&self, Parameters(args): Parameters<TaskEndArgs>) -> Result<CallToolResult, McpError> {
         let client = match self.client().await {

@@ -216,6 +216,8 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
                 Err(e) => internal(e),
             };
         }
+        // A call to an agent that is neither a task nor the diagnosis: no such operation here.
+        Ok(false) if args.call => return err(ErrorCode::NotFound),
         Ok(false) => {}
         Err(e) => return internal(e),
     }
@@ -332,13 +334,27 @@ pub fn send_with_ref(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, reply_to, file_ref, deadline, true)
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, true, None)
+}
+
+/// As [`send`], for a call with the ID it was recorded under, so that it goes out marked
+/// as a call: the contact's Klopf then refuses it with `not_found` if no task or diagnosis
+/// of theirs has that name, instead of handing it to an ordinary agent.
+pub fn send_call(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    id: &str,
+    deadline: Duration,
+) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, None, None, Some(deadline), true, Some(id))
 }
 
 /// As [`send`], for a request that carries nothing of the person's, such as reading a
 /// contact's toolbox: like a folder list, it goes out with the hold switch on.
 pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, None, false)
+    send_message(shared, from, to, text, None, None, None, false, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -351,6 +367,7 @@ fn send_message(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
     may_hold: bool,
+    id: Option<&str>,
 ) -> Result<Result<Message, SendError>> {
     if shared.store.agent(from)?.is_none() {
         return Ok(Err(SendError::NoSuchAgent));
@@ -408,7 +425,7 @@ fn send_message(
     };
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
     let m = shared.store.queue_message_with_ref(
-        &new_id(),
+        &id.map_or_else(new_id, str::to_owned),
         &contact.device_id,
         from,
         agent,
@@ -600,6 +617,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
             args: RequestArgs {
                 text: m.text.clone(),
                 reply_to: m.reply_to.clone(),
+                call: store.operator_call(&m.id)?.is_some(),
                 file_ref: m
                     .ref_label
                     .clone()

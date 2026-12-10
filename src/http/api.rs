@@ -550,6 +550,11 @@ fn on_message_error(e: OnMessageError) -> Response {
 }
 
 pub async fn delete_agent(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
+    match shared.store.is_klopf_agent(&name) {
+        Ok(true) => return error(StatusCode::CONFLICT, text::KLOPF_AGENT_DELETE),
+        Ok(false) => {}
+        Err(e) => return internal(e),
+    }
     match agents::delete(&shared, &name) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),

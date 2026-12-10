@@ -401,6 +401,10 @@ Decided in T5 (from the acceptance run and the two audits):
   run) answers with the output so far; `watch` says "Started, then ended: <code>." and the
   timeline the same, not "Not run" or "Refused". A task of a contact no longer verified
   says it is locked until a new PIN check.
+- A call goes out with `args.call: true`; a contact's Klopf refuses it with `not_found`
+  when it names an ordinary agent. The program's SHA-256 is checked right before it
+  starts, after any wait. A blocked or removed contact gets no diagnosis, and any change
+  wakes a running call to check the contact again.
 - A call the person allowed that waits for the call before it says "Allowed; runs after
   the call before it." in the timeline. If Klopf stops meanwhile, it answers
   `interrupted` at the next start, without `output`, since it never started.

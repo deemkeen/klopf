@@ -89,6 +89,7 @@ pub fn removed_contact(short_id: &str) -> String {
 pub fn tool_only_proposed(tool: &str, sha: &str) -> String {
     format!("{tool} waits for approval and has no approved program yet. Give --version {sha} to see the proposed one.")
 }
+pub const KLOPF_AGENT_DELETE: &str = "Klopf runs tasks, diagnose and task agents itself: a task's agent goes when you remove its ended task on the Tasks page.";
 pub const KLOPF_AGENT_ON_MESSAGE: &str =
     "Klopf answers the messages of tasks, diagnose and task agents itself; no command or notice runs for them.";
 pub const CALL_TO_TASKS: &str = "tasks takes proposals, not calls. Call a task by its agent, such as anna/ben-proj-123, or the diagnosis, such as anna/diagnose.";

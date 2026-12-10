@@ -74,8 +74,10 @@ Answering the question it asks, within the task your user gave you, is fine.
 
 If tools named `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox` are
 available, you are connected over MCP as one agent, and every message you send comes
-from that agent. A Klopf with shared folders adds `klopf_shares`, `klopf_list`,
-`klopf_fetch` and `klopf_ask_share`. Use the tools. Use the CLI only for what they do not cover (linking,
+from that agent. `klopf mcp` always offers all 13 tools: those four; `klopf_shares`,
+`klopf_list`, `klopf_fetch` and `klopf_ask_share` for shared folders; and
+`klopf_task_propose`, `klopf_task_tools`, `klopf_task_call`, `klopf_task_amend` and
+`klopf_task_end` for tasks. Use the tools. Use the CLI only for what they do not cover (linking,
 agents, visibility).
 
 Otherwise use the CLI: it can do everything the tools do, and either path is enough on
@@ -799,7 +801,8 @@ value against its type before anything runs, and nothing reaches a shell.
 | `rate_limited` | The limit of calls per hour is reached | Wait an hour |
 | `interrupted` | Their Klopf stopped while it ran or before an allowed call started; with `output` it had started (what it wrote, if kept) and a change may be half done; it does not run again by itself | Tell your user, and ask before you call again |
 | `timeout` | The program ran longer than its time limit and was ended; `output` has what it wrote until then | Tell your user: a change may be half done |
-| `not_found` | Their Klopf took no call: no such task for you, or no diagnosis. Said at once, before any wait | Check the agent the approval named (`agent` in the answer); for `diagnose`, ask your user to ask the contact |
+| `not_found` | Their Klopf took no call: no such task for you, no diagnosis, or an ordinary agent (a call never reaches one). Said at once, before any wait | Check the agent the approval named (`agent` in the answer); for `diagnose`, ask your user to ask the contact |
+| another code, such as `unknown_contact` or `deadline_passed` | Their Klopf refused the message itself: `unknown_contact` means they removed your user; the call did not run | Tell your user |
 | `held` | "Ask me before anything is sent" holds the call, or "Show me messages from … first" holds its answer | Tell your user; releasing it is theirs. The answer reaches your inbox once they pass it on |
 
 Every call is in the person's timeline, with its values and output. Call only what your

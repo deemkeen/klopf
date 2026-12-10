@@ -3758,8 +3758,8 @@ queued behind a running one started after a lock or end (round 17); an allowed c
 behind another showed "Waits for your OK." and was lost if Klopf stopped (round 18).
 
 The spec asks for audits until one finds nothing. After round 18, the user decided that
-was enough: its medium finding is fixed, and its nine low findings stay open for after
-0.4.0:
+was enough: its medium finding is fixed. Its nine low findings were then fixed too,
+without another audit round (see "The last nine findings" below):
 - the program's SHA-256 is checked before the per-agent wait, not after it;
 - `diagnose` does not check that the contact is still linked, and blocking or removing a
   contact does not end a running diagnosis read;
@@ -3776,3 +3776,25 @@ was enough: its medium finding is fixed, and its nine low findings stay open for
 
 C1 to C10 hold, by the last audits. `cargo fmt`, `cargo clippy --all-targets -D warnings`
 and `cargo test` (525 tests in 30 suites) pass.
+
+## The last nine findings
+
+On 10 December 2026, on branch `tasks`, the nine low findings of round 18, at the user's
+request:
+- The program's SHA-256 is checked inside `execute`, after the per-agent wait and the
+  re-check of the offer, right before the run.
+- The diagnosis needs a linked contact. `Shared::bump` also wakes running calls, and the
+  watcher of a running call ends it when the contact is locked, no longer verified,
+  blocked or gone.
+- A call goes out with `args.call: true`, its operator record written before it is
+  queued. A contact's Klopf refuses it with `not_found` when it names an ordinary agent
+  (`tests/task_flow.rs`: `a_call_to_an_ordinary_agent_is_refused_and_reaches_no_inbox`:
+  the agent's inbox stays empty).
+- `DELETE /api/agents/{name}` answers 409 for Klopf's own agents, before anything ends.
+- Docs: the skill's `interrupted`, `not_found` and other-code rows, its list of all 13 MCP
+  tools, the `klopf_task_end` description, the reference's `agent list --json`, and in
+  http-api.md `-d '{}'`, plain-text errors, `seq`, the `to` of a call, the 30-day default
+  of `expires` and the DELETE 409.
+
+`cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (526 tests in 30
+suites) pass.

@@ -92,6 +92,11 @@ the newest comes first. A release takes its text from its section here.
 - The tasks of a contact no longer verified are locked until a new PIN check, and the
   Tasks page says so. A removed contact's tasks and diagnosis calls stay on the Tasks
   page, under "a removed contact (…)".
+- A call goes out marked as one: a contact's Klopf refuses a call to an ordinary agent with
+  `not_found` instead of putting it in that agent's inbox. A program's SHA-256 is checked
+  right before it starts, also after waiting for the call before it. A blocked or removed
+  contact gets no diagnosis, and a running diagnosis read of theirs ends.
+  `DELETE /api/agents/{name}` answers 409 for Klopf's own agents.
 
 ## 0.3.0 - 2026-12-09
 

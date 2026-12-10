@@ -719,3 +719,16 @@ async fn a_call_waiting_behind_a_running_one_obeys_a_lock_made_meanwhile() {
     assert!(lines.contains("Started, then ended: locked."), "{lines}");
     assert!(lines.contains("Refused: locked."), "{lines}");
 }
+
+#[tokio::test]
+async fn a_call_to_an_ordinary_agent_is_refused_and_reaches_no_inbox() {
+    let w = world().await;
+    klopf::daemon::agents::add(w.anna.shared(), "books", "Bookkeeping").unwrap().unwrap();
+    let ben_id = w.ben.id().to_string();
+    klopf::daemon::agents::set_visible(w.anna.shared(), "books", &ben_id, true).unwrap();
+    let (status, r) = call(&w, "Anna/books", "help", json!({}), 20).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::CONFLICT, Some("not_found")), "{r}");
+    let (status, inbox) = api(&w.anna, Method::GET, "/inbox?agent=books&peek=true", None).await;
+    assert_eq!(status, StatusCode::OK, "{inbox}");
+    assert_eq!(inbox.as_array().map(Vec::len), Some(0), "nothing arrived for books: {inbox}");
+}
