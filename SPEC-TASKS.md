@@ -248,13 +248,34 @@ Each request gets one answer, as a reply:
   retry this way.
 - **Interrupted.** If the daemon stops during a run, the program is ended and the answer
   is `interrupted`. It is not run again by itself.
-- **Limits instead of Stage 3's brakes.** Calls are not a conversation: the limit of 20
-  messages does not apply. A task takes at most 60 calls an hour, the diagnosis 60 per
-  contact; past that, calls get `rate_limited`. Nothing pauses, so nothing needs "Resume".
+- **The limit.** A task takes at most the limit (below) of calls an hour, the diagnosis
+  as many per contact; past that, calls get `rate_limited`. Nothing pauses, so nothing
+  needs "Resume". Calls are not a conversation: the conversation limit does not apply.
 - **Running.** One call at a time per task. The program starts in the task's own folder,
   `tasks/<agent>/` in the data directory, kept until the task is removed. Standard error
   stays in the customer's log. A time limit ends the program and its children. The
   environment holds only `PATH=/usr/bin:/bin`, `LANG=C.UTF-8`, `HOME` and `KLOPF_AGENT`.
+
+## The limit
+
+One number for every limit on how often something may start or run, instead of Stage 3's
+20 and a separate one for tasks. Other limits, such as sizes and the pace of notices, stay
+as they are. It is a setting of the computer: **"Limit", default 60, from 1 to 1,000.**
+
+| Where | What is counted | When it is reached |
+| --- | --- | --- |
+| An agent's command (Stage 3) | Starts in the last hour | The command pauses and the person gets a notice, as today. "Resume" starts it again |
+| A conversation (Stage 3) | Messages that may start a command | Further messages start nothing. "Continue" allows as many again |
+| A task | Calls in the last hour | Calls get `rate_limited` |
+| The diagnosis | Calls of one contact in the last hour | Calls get `rate_limited` |
+
+- **Set** on the Settings page and with `klopf settings --limit <n>`; `klopf settings`
+  prints it. Never over MCP.
+- **A change** takes effect at once, is shown in Activity and gives a notice: "The limit
+  was changed from 60 to 120." Counts already made stay.
+- **This changes Stage 3:** its brakes read the setting instead of the fixed 20, so the
+  default rises from 20 to 60. Sentences that name the number, such as "The next 20
+  messages of this conversation can start a command again.", take it from the setting.
 
 ## The timeline
 
@@ -348,6 +369,7 @@ Ran, exit 0. [o] show output
 - `task_calls`: request ID, task, answer, so that a repeated call gets the same answer.
 - `diagnosis`: contact, tool.
 - `task_events`: the timeline.
+- The setting `limit`, beside the other settings of the computer.
 
 ## Acceptance test
 
@@ -383,6 +405,7 @@ on Anna's computer.
 
 | | What | Done when |
 | --- | --- | --- |
+| T0 | The limit: the setting, Stage 3's brakes and sentences read it | Default 60; the 61st start in an hour pauses a command; `klopf settings --limit 5` makes the 6th pause it, gives the notice and shows in Activity. Can ship before the rest |
 | T1 | Toolbox: rules, types, delivered programs, hashes, approval | Unit tests for every rule and type; a wrong hash and a changed program are refused |
 | T2 | Calls: checking, running without a shell, answers | A test program records argv, env and stdin: only checked values arrive |
 | T3 | Diagnosis | Steps 1, 2 and 8 of the acceptance test |
