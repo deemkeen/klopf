@@ -186,7 +186,7 @@ async fn a_paused_command_is_named() {
         json!({ "level": "command", "command": ["/usr/bin/true"], "triggers": { "own": true, "contacts": ["Ben"] } }),
     )
     .await;
-    assert!(anna.shared().store.pause_command("review").unwrap());
+    assert!(anna.shared().store.pause_command("review", 60).unwrap());
     send(&ben, "dev", "anna/review", "hi").await;
     assert!(eventually(10, || sentences(&anna).iter().any(|s| s.starts_with("review has a new message"))).await);
     let last = sentences(&anna).into_iter().rfind(|s| s.starts_with("review has a new message")).unwrap();

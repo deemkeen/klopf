@@ -16,6 +16,8 @@ pub mod html;
 pub mod receipts;
 mod run_ui;
 mod share;
+pub mod tasks_api;
+mod tasks_ui;
 pub mod text;
 mod ui;
 mod waiting_ui;
@@ -110,7 +112,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/invites", post(api::create_invite))
         .route("/link", post(api::link))
         .route("/contacts", get(api::contacts))
-        .route("/contacts/{id}", axum::routing::patch(api::patch_contact).delete(api::delete_contact))
+        .route("/contacts/{id}", get(api::get_contact).patch(api::patch_contact).delete(api::delete_contact))
         .route("/contacts/{id}/accept", post(api::accept))
         .route("/contacts/{id}/decline", post(api::decline))
         .route("/contacts/{id}/block", post(api::block))
@@ -120,6 +122,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/agents/{name}/visibility", axum::routing::put(api::put_visibility))
         .route("/agents/{name}/on-message", axum::routing::put(api::put_on_message))
         .route("/agents/{name}/on-message/resume", post(api::resume_command))
+        .route("/conversations/{id}/continue", post(api::continue_conversation))
         .route("/runs", get(api::list_runs))
         .route("/messages", post(api::post_message))
         .route("/messages/{id}", get(api::get_message))
@@ -133,6 +136,16 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/fetches", post(files::post_fetch))
         .route("/requests/{id}", get(files::get_request))
         .route("/events", get(files::events))
+        .route("/toolbox", get(tasks_api::get_toolbox))
+        .route("/tasks/propose", post(tasks_api::propose))
+        .route("/tasks/tools", post(tasks_api::tools))
+        .route("/tasks/call", post(tasks_api::call))
+        .route("/tasks/amend", post(tasks_api::amend))
+        .route("/tasks/end", post(tasks_api::end))
+        .route("/tasks", get(tasks_api::list_tasks))
+        .route("/tasks/{agent}", get(tasks_api::get_task).delete(tasks_api::delete_task))
+        .route("/tasks/{agent}/export", get(tasks_api::export_task))
+        .route("/tasks/{agent}/{action}", post(tasks_api::task_action))
         .route("/approvals", get(receipts::list_approvals))
         .route("/approvals/{seq}/allow", post(receipts::allow))
         .route("/approvals/{seq}/decline", post(receipts::decline))

@@ -3,6 +3,101 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- Tasks, part one: the toolbox. A verified contact you let propose tasks (contact page or
+  `klopf contact tasks <contact> on`) can propose tools: fixed commands with checked
+  parameters, optionally with a program from a folder they share with your new agent
+  `tasks`. Klopf fetches each program, checks its SHA-256, size and that it is text, and
+  keeps it read-only. A proposal waits on Home and in `klopf approvals` with each program
+  as "new program, 84 lines" or "changed program, 6 lines changed", [Show], and hints such
+  as `rm` or `curl`; `klopf allow`/`deny` decide it, and it expires after 7 days. The
+  Tasks page and `klopf toolbox <contact> [<tool>] [--version <sha256>]` show the toolbox.
+  The names `tasks` and `diagnose` are reserved.
+- Tasks, part two: the diagnosis. On a contact's page or with
+  `klopf contact diagnose <contact> <tool>…`, you let a contact run some approved read
+  tools at any time through your agent `diagnose`. Each call is checked against the
+  tool's types and runs without a shell, in its own folder, with four environment
+  variables, its time limit and the limit per hour; a repeated request is answered from
+  the record and not run twice. Every call is on the Tasks page and in
+  `klopf task show diagnose`. "Lock everything from Ben" (Home, the contact page,
+  `klopf task lock --contact <c>`) ends a running program and refuses calls and proposals
+  with `locked` until you unlock.
+- Tasks, part three: tasks. A proposal may name a task: a few operations, each a tool with
+  values fixed for good, for some days (at most 7, or what `klopf contact max-days` sets).
+  Home shows "Ben would like for 3 days:", the operations and the proposer's words, and you
+  choose "run right away" or "ask me each time" (`klopf allow <n> --changes now|ask`).
+  Approved, it is an agent such as `ben-proj-123` that only Ben sees. Under "ask me each
+  time" a change waits on Home with Run and Refuse. The proposer may amend a task (new
+  operations, more days) and end it; you lock, unlock, end and export it on the Tasks
+  page or with `klopf tasks`, `klopf task show|lock|unlock|end|export <agent>`, and remove
+  an ended one on the Tasks page. The
+  export holds every version of its programs with their approvals and the timeline. A
+  removed or blocked contact ends its tasks.
+- `klopf watch [--contact <contact>]` makes the decisions of Home in a console, for a
+  server without a screen: proposals, amendments and waiting calls one at a time, `y` or
+  `n`, `r` or `e` for a task's changes, `s`, `d` and `o` to read a program, its changes or
+  an output, and `l` to lock everything from a contact. It needs a terminal; Enter alone
+  and Ctrl-C decide nothing. The API adds `GET /contacts/{id}`.
+- For the one who calls: `klopf task call --from <agent> <contact>/<agent> <op>
+  [param=value …]`, for a task's agent or `diagnose`, and over MCP `klopf_task_call`; the API adds `POST /tasks/call`,
+  `GET /tasks/diagnose`, and `diagnose` and `locked` on contacts.
+- For the one who proposes: `klopf task propose --from <agent> <contact> <file>`,
+  `klopf task tools --from <agent> <contact>`, `klopf task amend` and
+  `klopf task end --from`, and over MCP `klopf_task_propose`, `klopf_task_tools`,
+  `klopf_task_amend` and `klopf_task_end`. The API adds `GET /toolbox`,
+  `POST /tasks/propose`, `POST /tasks/tools`, `POST /tasks/amend`, `POST /tasks/end`, the
+  task routes under `/tasks/{agent}`, and `mayPropose` and `maxDays` on contacts. A
+  refusal starts with its code (`bad_proposal: …`, `no_answer: …`) over MCP and in the CLI.
+  With "Ask me before anything is sent" on, a proposal, amendment, end or call is held and Klopf says so;
+  reading a toolbox is never held. Amend and end take a task's name or its agent.
+  `klopf task call` exits with 2 when there is no answer yet or the call is held.
+- A task's timeline also shows when you approved its tools and when you locked or
+  unlocked its contact, and a refused call with its values. `klopf allow` names the task
+  it started and when it ends, and `klopf approvals` shows a proposal as Home does, with
+  `klopf toolbox … --version` to read each new program. An amendment marks its operations
+  "New:" and "Changed:", and a changed tool names the diagnosis and the tasks that use it.
+  The contact page sets the longest task a contact may propose, and says why "may propose
+  tasks" could not be turned on. A notice names the task a proposal starts or changes. Home says after an approval
+  what `klopf allow` says. Home, `klopf watch` and `klopf approvals` show every tool with
+  how it runs and its parameters. A usage error of the CLI exits with 1. A call's answer is
+  cut to one message of 16,384 bytes (`truncated`); the person's timeline keeps the output up to the tool's `max_output`. A
+  `text` parameter takes at most 12,288 bytes. A task op whose tool changed so that a fixed
+  value no longer fits answers `tool_changed` instead of taking other values. Nothing is
+  sent from an agent the contact cannot see. `watch`, `klopf approvals` and `klopf task
+  show` escape control characters; `klopf task show` prints versions and outputs.
+  Approving checks a proposal again against what changed since it arrived. An answer held
+  for you reaches no agent until you pass it on. The diagnosis of a contact no longer
+  verified is locked.
+- One limit for how often a command may start: 60 starts in an hour and 60 messages per
+  conversation, instead of 20 each. It also counts the calls of each task, and of a contact's diagnosis, in an hour. Change it from 1 to 1,000 on the Agents page or with
+  `klopf settings --limit <n>`; `klopf settings` prints it. A change shows in Activity and
+  gives a notice. No agent can change it.
+- `klopf continue <message-id>` and `POST /api/conversations/{id}/continue` let a
+  conversation past the limit start the command again, as "Continue" on its page does.
+- On a computer without Klopf set up, commands say "Run `klopf setup` first." instead of
+  `klopf daemon`.
+- `klopf ask` says the ask is on its way and how to see its state, instead of "Asked.".
+- A fetch's state over MCP carries `kind`, like messages and asks. The API and MCP say a
+  bad `deadlineMinutes` in minutes.
+- The docs: `--from` replaces the list of who may start a command, sharing a folder
+  makes the agent visible, every command and option is in the reference (a test keeps
+  it so), and AGENTS.md and the skill list the same decisions as the user's.
+- A program ended while it ran (its time limit, the daemon stopping, a lock or an end)
+  answers with what it wrote so far, and `watch` and the timeline say "Started, then
+  ended: <code>."; one killed by a signal answers `failed` with `exit` 128 + the signal.
+  A call waiting behind another checks again, once it may start, everything the person
+  decided meanwhile; an allowed one says so in the timeline, and answers `interrupted` if
+  Klopf stops before it starts.
+- The tasks of a contact no longer verified are locked until a new PIN check, and the
+  Tasks page says so. A removed contact's tasks and diagnosis calls stay on the Tasks
+  page, under "a removed contact (…)".
+- A call goes out marked as one: a contact's Klopf refuses a call to an ordinary agent with
+  `not_found` instead of putting it in that agent's inbox. A program's SHA-256 is checked
+  right before it starts, also after waiting for the call before it. A blocked or removed
+  contact gets no diagnosis, and a running diagnosis read of theirs ends.
+  `DELETE /api/agents/{name}` answers 409 for Klopf's own agents.
+
 ## 0.3.0 - 2026-12-09
 
 - A message that does not start an agent's command gives a notice that says why: the

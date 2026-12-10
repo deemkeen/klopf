@@ -25,11 +25,14 @@ fn internal(e: anyhow::Error) -> Response {
 
 // ---------- approvals ----------
 
-/// A read that waits for the person's decision.
+/// A read or a proposal that waits for the person's decision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalView {
     pub seq: i64,
+    /// `read`, or `proposal` for tools a contact proposes (SPEC-TASKS).
+    #[serde(default = "read_kind")]
+    pub kind: String,
     /// The contact, as an agent writes it.
     pub contact: String,
     /// The contact's agent that asks.
@@ -40,12 +43,97 @@ pub struct ApprovalView {
     pub created_at: String,
     /// The sentence the web UI shows.
     pub text: String,
+    /// A proposal: its tools, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::daemon::tasks::ProposedTool>,
+    /// A proposal with programs: who is responsible for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// A task, an amendment or a call: its operations, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<crate::daemon::tasks::ProposedOp>,
+    /// The proposer's words about the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// Approving needs `changes`: `now` or `ask`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_changes: bool,
+    /// A call: the task, and the values it brings beyond the fixed ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, String>,
+    /// The contact's device ID, and its name as shown here.
+    #[serde(default)]
+    pub contact_id: String,
+    #[serde(default)]
+    pub who: String,
+    /// A call: its request ID; the answer is in the task's timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+fn read_kind() -> String {
+    "read".into()
 }
 
 pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
-    Ok(approvals::waiting(shared)?
+    let proposals = crate::daemon::tasks::waiting(shared)?.into_iter().map(|w| ApprovalView {
+        seq: w.approval.seq,
+        kind: "proposal".into(),
+        text: w.heading(),
+        note: w.responsibility(),
+        purpose: w.purpose(),
+        needs_changes: w.asks_changes(),
+        task: w.proposal.body.task.as_ref().and_then(|t| t.agent.clone()),
+        values: Default::default(),
+        contact_id: w.proposal.contact.clone(),
+        who: w.name.clone(),
+        request: None,
+        contact: w.handle,
+        agent: w.proposal.from_agent,
+        share: String::new(),
+        path: String::new(),
+        deadline: w.approval.deadline,
+        created_at: w.approval.created_at,
+        tools: w.tools,
+        ops: w.ops,
+    });
+    let calls = crate::daemon::task_agents::waiting_call_views(shared)?.into_iter().map(|c| ApprovalView {
+        seq: c.call.approval,
+        kind: "call".into(),
+        text: text::call_heading(&c.name, &c.task_name),
+        note: None,
+        purpose: None,
+        needs_changes: false,
+        task: Some(c.call.agent.clone()),
+        values: c.values,
+        contact_id: c.call.contact.clone(),
+        who: c.name,
+        request: Some(c.call.request_id.clone()),
+        contact: c.handle,
+        agent: c.call.from_agent,
+        share: String::new(),
+        path: String::new(),
+        deadline: c.call.deadline,
+        created_at: c.call.created_at,
+        tools: vec![],
+        ops: vec![c.op],
+    });
+    let mut all: Vec<ApprovalView> = approvals::waiting(shared)?
         .into_iter()
         .map(|w| ApprovalView {
+            kind: read_kind(),
+            tools: Vec::new(),
+            ops: Vec::new(),
+            purpose: None,
+            needs_changes: false,
+            task: None,
+            values: Default::default(),
+            contact_id: w.approval.contact.clone(),
+            who: w.name.clone(),
+            request: None,
+            note: None,
             text: w.sentence(),
             seq: w.approval.seq,
             contact: w.handle,
@@ -55,7 +143,11 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             deadline: w.approval.deadline,
             created_at: w.approval.created_at,
         })
-        .collect())
+        .chain(proposals)
+        .chain(calls)
+        .collect();
+    all.sort_by_key(|a| a.seq);
+    Ok(all)
 }
 
 /// `GET /approvals`: the waiting approvals, oldest first.
@@ -70,27 +162,98 @@ pub async fn list_approvals(State(shared): State<Arc<Shared>>) -> Response {
 pub struct Decision {
     pub seq: i64,
     pub state: String,
+    /// `read`, `proposal`, `amendment` or `call`.
+    #[serde(default)]
+    pub kind: String,
+    /// An approved task: its agent and when it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, rename = "endsAt", skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<String>,
 }
 
-async fn decide(shared: &Shared, seq: i64, allow: bool) -> Response {
-    match approvals::decide(shared, seq, allow) {
-        Ok(true) => {
-            let state = if allow { "allowed" } else { "declined" };
-            Json(Decision { seq, state: state.into() }).into_response()
+impl Decision {
+    /// What the person is told: the same on Home, in `klopf allow`/`deny` and in `watch`.
+    pub fn sentence(&self) -> String {
+        match (self.state.as_str(), self.kind.as_str(), &self.agent, &self.ends_at) {
+            ("approved", "amendment", _, _) => text::AMENDMENT_APPROVED.into(),
+            ("approved", _, Some(agent), Some(ends)) => text::watch_approved(agent, &text::weekday_time(ends)),
+            ("approved", _, _, _) => text::APPROVED.into(),
+            ("ran", _, _, _) => text::CALL_RUNS.into(),
+            ("declined", "call", _, _) => text::CALL_REFUSED.into(),
+            ("declined", _, _, _) => text::APPROVAL_DECLINED.into(),
+            _ => text::ALLOWED_ONCE.into(),
         }
-        Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+    }
+}
+
+/// Decides one approval and says what came of it, for the API and for Home.
+pub(crate) fn decide_one(
+    shared: &Shared,
+    seq: i64,
+    allow: bool,
+    changes: Option<approvals::Changes>,
+) -> anyhow::Result<Result<Option<Decision>, approvals::DecideError>> {
+    // The task a proposal starts, to name it in the answer, and what is decided.
+    let proposal = shared.store.proposal_of_approval(seq)?;
+    let kind = match (&proposal, shared.store.approval(seq)?) {
+        (Some(p), _) if p.is_amendment() => "amendment".to_owned(),
+        (_, Some(a)) => a.kind.as_str().to_owned(),
+        (_, None) => String::new(),
+    };
+    let task = proposal.filter(|p| !p.is_amendment()).and_then(|p| p.body.task.map(|t| (p.contact, t.name)));
+    Ok(match approvals::decide_with(shared, seq, allow, changes)? {
+        Ok(Some(d)) => {
+            let started = match (&task, d) {
+                (Some((contact, name)), approvals::Decided::Approved) => shared.store.task_by_name(contact, name)?,
+                _ => None,
+            };
+            Ok(Some(Decision {
+                seq,
+                state: d.as_str().into(),
+                kind,
+                agent: started.as_ref().map(|t| t.agent.clone()),
+                ends_at: started.map(|t| t.ends_at),
+            }))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => Err(e),
+    })
+}
+
+async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -> Response {
+    let changes = match changes.map(|c| approvals::Changes::parse(c).ok_or(())) {
+        None => None,
+        Some(Ok(c)) => Some(c),
+        Some(Err(())) => return error(StatusCode::BAD_REQUEST, text::BAD_CHANGES),
+    };
+    match decide_one(shared, seq, allow, changes) {
+        Ok(Ok(Some(d))) => Json(d).into_response(),
+        Ok(Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+        Ok(Err(e @ (approvals::DecideError::NameTaken(_) | approvals::DecideError::NoLongerFits(_)))) => {
+            error(StatusCode::CONFLICT, &e.to_string())
+        }
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e) => internal(e),
     }
 }
 
-/// `POST /approvals/{seq}/allow`: Allow once.
-pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    decide(&shared, seq, true).await
+/// The body of an allow: `changes` for a proposal of a task.
+#[derive(Debug, Default, Deserialize)]
+pub struct AllowBody {
+    #[serde(default)]
+    pub changes: Option<String>,
+}
+
+/// `POST /approvals/{seq}/allow`: Allow once, approve, or run.
+pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>, body: Option<Json<AllowBody>>) -> Response {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    decide(&shared, seq, true, body.changes.as_deref()).await
 }
 
 /// `POST /approvals/{seq}/decline`.
 pub async fn decline(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    decide(&shared, seq, false).await
+    decide(&shared, seq, false, None).await
 }
 
 // ---------- receipts ----------

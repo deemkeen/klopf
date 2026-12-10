@@ -293,6 +293,9 @@ pub struct RequestArgs {
     /// A file in a folder the sender shares with the receiver.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub file_ref: Option<FileRef>,
+    /// A call to a task or the diagnosis: refused with `not_found` by any other agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub call: bool,
 }
 
 /// `args.ref` of `message.send`: a file in a folder the sender shares with the receiver.
@@ -909,7 +912,7 @@ mod tests {
             to: "b".into(),
             action: MESSAGE_SEND.into(),
             grant: None,
-            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None }.into(),
+            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None, call: false }.into(),
             deadline: "d".into(),
         };
         let v: Value = serde_json::from_slice(&encode(&Msg::Request(r))).unwrap();

@@ -3568,3 +3568,233 @@ Linux musl), the draft, the crate and the release. The GitHub release v0.3.0 is 
 pre-release and has the four archives and SHA256SUMS; crates.io has 0.3.0 as the newest
 version. `install.sh` from main, run with a throwaway HOME, installed `klopf 0.3.0
 (18743dd14a44)`, and `klopf version` printed that version and "Daemon not running."
+
+## T0 of SPEC-TASKS: the limit and the consistency of 0.3.0
+
+On 10 December 2026, on branch `tasks`. The limit is the setting `limit`, 60 unless set,
+1 to 1,000. Stage 3's brakes read it, and a pause keeps the limit it came after, so
+"was started 5 times" stays true after a change. Pauses recorded before this version
+read as 20. Schema version 10 lets `events` hold `limit_changed`. Set on the Agents page
+(the spec said a Settings page, which Klopf does not have; the spec now says the Agents
+page), with `klopf settings --limit` and `PUT /api/settings`, never over MCP. A change
+gives a notice and an Activity row; the same value again gives neither.
+
+C1 to C10 of SPEC-TASKS hold. `klopf continue <message-id>` and
+`POST /api/conversations/{id}/continue` take the ID of any message of the conversation,
+since the CLI and agents see IDs, not the row numbers of the web page. Two drifts found
+on the way and fixed: reference.md said the folder for received files and its space can
+be changed in the web UI (only through the API), and the "Continue" count adds to what
+the last "Continue" allowed, which the docs now say as "as many again".
+
+Tests: `tests/reference.rs` reads `klopf --help` recursively and finds every command and
+long option in `docs/reference.md`, and checks that AGENTS.md and the skill list the same
+decisions as the user's. Brake tests run with limits of 5, 6 and 20. With a test daemon
+on port 7560 and its own HOME, the Agents page changed the limit from 60 to 120 and
+said so, Activity showed the row, and `klopf settings` printed, refused 5000 with exit
+code 1 and gave `{"limit":30}` with `--json`. `cargo fmt`, `cargo clippy --all-targets
+-D warnings` and `cargo test` pass.
+
+## T1 of SPEC-TASKS: the toolbox
+
+On 10 December 2026, on branch `tasks`. `src/tasks/toolbox.rs` holds every rule of a tool
+and every parameter type with its canonical form, the hint words and the line diff;
+`src/tasks/proposal.rs` the wire format and the refusal codes. Unit tests cover each rule
+and type (names, labels and placeholders, `run`, `{program}`, `source` with `sha256`,
+limits, `text` only through standard input, int/enum/ip/cidr/date/word/text with their
+values), the program check (hash, 1 MiB, text) and the diff. Schema version 11 adds
+`proposals`, `toolbox`, `tool_versions`, `agents.kind`, `contacts.may_propose` and the
+kind of an approval.
+
+How requests travel was open in the spec; SPEC-TASKS now says it ("How requests
+travel"): ordinary messages to `tasks` that Klopf reads itself, answered by a reply
+through the outbox. The switch creates `tasks` and shows it only to that contact;
+`tasks` and `diagnose` cannot be added, deleted or listed as own agents.
+
+`tests/tasks.rs` runs two daemons: a proposal from Ben's `dev` is fetched from the folder
+Ben shares with Anna's `tasks`, stored read-only, shown on Home with [Show] and the
+responsibility line, approved with `/approvals/{n}/allow`, answered `approved` in dev's
+inbox, and read back with `POST /tasks/tools` without entering the inbox. A wrong hash is
+refused by Ben's Klopf, and sent past that check, by Anna's with `bad_program` before
+anything waits. A stored program that changed is refused, one that is gone is written
+again from the database. A changed program shows as "changed program, 1 line changed"
+with its diff while the approved version stays, also after Decline. Without the switch
+the answer is `not_allowed`, naming Anna. `tests/two_paths.rs` has the two new MCP tools
+and checks that the skill names every refusal code. Found on the way: the first refusal
+sentence named the proposer instead of the customer. `cargo fmt`, `cargo clippy
+--all-targets -D warnings` and `cargo test` pass.
+
+## T2 of SPEC-TASKS: calls
+
+On 10 December 2026, on branch `tasks`. `src/tasks/call.rs` reads a call, checks it
+against an operation (an approved tool with the task's fixed values) and makes every
+answer of the spec's table; unit tests cover each refusal, defaults, fixed values and
+`help`. `src/daemon/calls.rs` runs a checked operation: the program directly, never a
+shell, in `tasks/<agent>/` (0700), with `env_clear` and only `PATH`, `LANG`, `HOME` and
+`KLOPF_AGENT`, in its own process group, standard output cut at `max_output`, standard
+error into the log, and the time limit ending the group through `/bin/kill` as the Stage 3
+runner does. Schema version 12 adds `task_calls`. Messages to an agent Klopf runs, other
+than `tasks`, now go to the call path; no such agent offers operations before T3, so the
+glue is in place but first reached there. Decisions the spec left open are under "Decided
+in T2" in SPEC-TASKS.
+
+`tests/calls.rs`, with programs that record what they get (`printf` prints each argument
+on a line, `env`, `pwd`, `cat`): an IPv6 address, a network, a date, a word and a fixed
+int arrive as whole arguments in canonical form; `; rm -rf /`, host bits, `$(reboot)`,
+`-rf`, a space and backticks are refused with `bad_param` before anything starts; the
+environment is exactly the four variables; the folder is the task's; text arrives whole on
+standard input and the output is cut with `truncated`. A repeated request ID gets the
+stored answer and the counting program ran once; a stored program that changed answers
+`tool_changed`; the third program in an hour at a limit of 3 answers `rate_limited`; a
+program that hangs ends at its time limit of 1 second together with the `sleep` it
+started; a call left running answers `interrupted` after a restart. `cargo fmt`, `cargo
+clippy --all-targets -D warnings` and `cargo test` pass.
+
+## T3 of SPEC-TASKS: the diagnosis
+
+On 10 December 2026, on branch `tasks`. Schema version 13 adds `diagnosis`,
+`contacts.locked_at`, the values and program version of each call, `task_events` and
+`operator_calls`. `src/daemon/diagnosis.rs` sets a contact's diagnosis (read tools of its
+toolbox only), keeps `diagnose` visible to exactly the contacts with tools in it, and locks
+and unlocks; a lock ends a running call of that contact. Calls to `diagnose` from the
+network now reach the call path of T2, and a call that arrives again is answered from the
+record. The operator calls with `klopf task call`, `klopf_task_call` or
+`POST /api/tasks/call`; the customer sets the diagnosis and the lock on the contact page,
+on Home (the lock beside a proposal), with `klopf contact diagnose` and
+`klopf task lock|unlock --contact`, or `PATCH /api/contacts/{id}`, and reads the timeline
+on the Tasks page, with `klopf task show diagnose` or `GET /api/tasks/diagnose`.
+
+`tests/diagnosis.rs`, steps 1, 2 and 8 with two daemons: Ben proposes `cert_expiry`,
+`cert_renew` and `nap`; Anna approves on Home (where the lock is offered) and lets Ben run
+the two read tools; a change tool is refused for the diagnosis. Before that, Ben's call is
+refused at once with `not_found`. Ben's dispatcher calls `cert_expiry` for shop.example and
+gets `shop.example 2027-03-01`; `cert_renew` is `unknown_op` there, a domain with `; reboot`
+is `bad_param`, `help` lists the two. Anna's timeline holds the call with its values, the
+SHA-256 of the program that ran and its output, also on the Tasks page. Anna locks while
+`nap` runs: it ends at once with `locked`; the next call gets `locked` and a proposal is
+refused with `locked`; after unlock the call works again, and the timeline shows both.
+Emptied, the diagnosis hides `diagnose` again. The docs tests cover the new commands and
+`klopf_task_call`, and the skill names every call code. `cargo fmt`, `cargo clippy
+--all-targets -D warnings` and `cargo test` pass.
+
+## T4 of SPEC-TASKS: tasks
+
+On 10 December 2026, on branch `tasks`. Schema version 14 adds `tasks`, the kind of a
+proposal (`propose` or `amend`), `contacts.max_days`, approvals of kind `call` with their
+task, and calls in state `waiting`. `src/daemon/task_agents.rs` checks a task against the
+toolbox (name, days within the maximum, each operation's tool and fixed values), creates
+its agent `<contact>-<name>` visible only to that contact, offers its operations to calls,
+locks, ends (waiting calls refused, waiting amendments void), sweeps tasks whose days ran
+out or whose contact is gone, and writes the export. A `change` or `delete` call to a task
+under "ask me each time" waits as an approval; Run checks it again against the task and
+runs it, Refuse answers `refused_by_customer`. The customer decides with
+`klopf allow <n> --changes now|ask`, on Home (the Changes choice, Run, Refuse, Lock) and on
+the Tasks page (each task with its operations, timeline, Lock or Unlock, End, Export,
+Remove), with `klopf tasks`, `klopf task show|lock|unlock|end|export <agent>` and
+`klopf contact max-days`, or the API under `/tasks/{agent}`. The operator amends and ends
+with `klopf task amend`, `klopf task end --from`, `klopf_task_amend`, `klopf_task_end`,
+`POST /tasks/amend` and `POST /tasks/end`.
+
+`tests/task_flow.rs`, steps 3 to 10 with two daemons: a proposal with a wrong SHA-256, one
+using a tool not in the toolbox and one over 7 days are refused and never shown. The task
+proj-123 shows as "Ben would like for 3 days:" with its three operations, new programs and
+Ben's words; approving without the Changes choice is refused, with "ask" it creates
+`ben-proj-123`, and the answer names it. A read runs at once; `cert_renew` waits on Home
+until Run and then runs with `shop.example`; a refused `web_reload` answers
+`refused_by_customer`; `domain=evil.example` is `bad_param` and does not wait. A new
+version of `cert-renew.sh` shows "changed program, 1 line changed"; a call before the
+approval runs the old one, after it the new one. A changed stored copy gives
+`tool_changed` and does not wait; approving the tool again restores the copy. Locking the
+task refuses a waiting call and the next call with `locked`; after unlock the same request
+ID sent again gets the stored answer and the program does not run again. An amendment
+shows its operations as same and removed; Ben ends the task, the amendment is void and
+calls get `ended`. The timeline holds every step, the export both versions with their
+approvals. A second task approved with "now" runs at once, is locked and ended on the
+Tasks page ("Ended by you.") and removed. A second test approves an amendment: the new
+operation runs only after approval, and the task has one day more; `maxDays` 2 refuses a
+proposal of 3 days. `cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test`
+(510 tests in 29 suites) pass. Not checked by eye in a browser: Home and the Tasks page;
+the tests read their HTML.
+
+## T4b of SPEC-TASKS: `klopf watch`
+
+On 10 December 2026, on branch `tasks`. `src/watch.rs` shows what waits for the person
+through the local API, one item at a time, oldest first: proposals, amendments and calls
+under "ask me each time", with the sentences of Home, and decides with `y`/`n`, `r`/`e`
+for a task's changes, `s`/`d`/`o` to read through the pager, and `l` to lock everything
+from the contact. Enter alone asks again. `klopf watch [--contact <contact>]` feeds it
+lines from the terminal and refuses to start when standard input is not one. Approvals
+now carry `contactId`, `who` and, for a call, `request`; timeline lines carry `request`;
+`GET /api/contacts/{id}` resolves a contact by name.
+
+`tests/watch.rs`: with two daemons and watch driven line by line, Ben proposes proj-123;
+watch shows "Ben would like for 3 days:", each operation with "new program, 2 lines",
+the responsibility sentence and Ben's words. Enter decides nothing, `s` shows the
+programs, `y` then Enter then `e` approves with "ask me each time" and prints "Approved:
+ben-proj-123, until …". A waiting `cert_renew` shows as "Ben wants to: …", `y` runs it,
+"Ran, exit 0." and `o` shows `renewed shop.example`, which Ben also gets. A waiting
+`web_reload` is answered with `l`: everything from Ben is locked, the call gets `locked`,
+and so does the next. When the input ends, watching ends. `klopf watch` with a pipe as
+input exits with 1 and the sentence that it needs a terminal, without creating `~/Klopf`.
+`cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (512 tests in 30
+suites) pass. Not tried by hand in a real terminal or over SSH; the test drives the same
+code with lines instead of a keyboard.
+
+## T5 of SPEC-TASKS: acceptance with two people, and the audit
+
+On 10 December 2026, on branch `tasks`. The acceptance test ran with two real daemons on
+this Mac, Ben (port 7560) and Anna (port 7561), each with its own data folder and HOME,
+driven through the CLI; `tests/task_flow.rs` runs steps 3 to 10 the same way on every
+`cargo test`. A live check sent a 30,000-byte output: it arrived as 16,328 bytes with
+`truncated: true`.
+
+Then eighteen read-only audits, each by an agent that had not written the code, compared
+every surface of 0.4.0 with each other and with the spec. Their findings, all fixed before
+the next round: rounds 3 to 18 found 7, 14, 10, 10, 4, 15, 6, 13, 7, 7, 3, 5, 5, 3, 9 and
+10. Those that mattered most: a new program version could widen an approved task (round
+8); a waiting call could run with a fixed value the person had not seen (round 10); an
+answer over 16,384 bytes never arrived (round 7); `l` locked nothing at watch's output
+prompt (round 15); a program ended while it ran was reported as not run (round 16); a call
+queued behind a running one started after a lock or end (round 17); an allowed call queued
+behind another showed "Waits for your OK." and was lost if Klopf stopped (round 18).
+
+The spec asks for audits until one finds nothing. After round 18, the user decided that
+was enough: its medium finding is fixed. Its nine low findings were then fixed too,
+without another audit round (see "The last nine findings" below):
+- the program's SHA-256 is checked before the per-agent wait, not after it;
+- `diagnose` does not check that the contact is still linked, and blocking or removing a
+  contact does not end a running diagnosis read;
+- a call to an ordinary agent arrives as a plain message, and the caller is told an answer
+  will come;
+- `interrupted` after a crash carries an empty `output`;
+- the skill's table lacks rejection codes such as `unknown_contact`;
+- the `klopf_task_end` description does not say it holds only once the reply says `done`;
+- the skill's section 1 names fewer MCP tools than `klopf mcp` registers;
+- the reference says `klopf agent list --json` prints one JSON line, not one per agent;
+- http-api.md: a bodiless POST with the helper needs `-d '{}'`, `POST /tasks/call`'s `to`
+  and `seq` are not spelled out, malformed requests get plain text, the 30-day default of
+  `expires` is not named, and `DELETE /agents/{name}` answers 404 for Klopf's own agents.
+
+C1 to C10 hold, by the last audits. `cargo fmt`, `cargo clippy --all-targets -D warnings`
+and `cargo test` (525 tests in 30 suites) pass.
+
+## The last nine findings
+
+On 10 December 2026, on branch `tasks`, the nine low findings of round 18, at the user's
+request:
+- The program's SHA-256 is checked inside `execute`, after the per-agent wait and the
+  re-check of the offer, right before the run.
+- The diagnosis needs a linked contact. `Shared::bump` also wakes running calls, and the
+  watcher of a running call ends it when the contact is locked, no longer verified,
+  blocked or gone.
+- A call goes out with `args.call: true`, its operator record written before it is
+  queued. A contact's Klopf refuses it with `not_found` when it names an ordinary agent
+  (`tests/task_flow.rs`: `a_call_to_an_ordinary_agent_is_refused_and_reaches_no_inbox`:
+  the agent's inbox stays empty).
+- `DELETE /api/agents/{name}` answers 409 for Klopf's own agents, before anything ends.
+- Docs: the skill's `interrupted`, `not_found` and other-code rows, its list of all 13 MCP
+  tools, the `klopf_task_end` description, the reference's `agent list --json`, and in
+  http-api.md `-d '{}'`, plain-text errors, `seq`, the `to` of a call, the 30-day default
+  of `expires` and the DELETE 409.
+
+`cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (526 tests in 30
+suites) pass.

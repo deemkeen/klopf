@@ -85,6 +85,24 @@ enum Command {
         #[arg(short = 'f', long)]
         follow: bool,
     },
+    /// Show the limit, or change it with --limit. The limit counts the starts of a command
+    /// in an hour, the messages of a conversation that can start it, and the calls of each
+    /// task (and of a contact's diagnosis) in an hour.
+    Settings {
+        /// The new limit, from 1 to 1,000. Only the person changes it, never an agent.
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Let a conversation that reached the limit start the command again, for as many
+    /// messages as the limit says. The ID is that of any of its messages, as `klopf inbox`
+    /// prints it.
+    Continue {
+        /// The ID of a message of the conversation.
+        message_id: String,
+    },
     /// Show the version of this Klopf and of the running daemon.
     Version {
         /// Print one JSON line instead of text.
@@ -130,7 +148,7 @@ enum Command {
         #[arg(num_args = 0.., trailing_var_arg = true)]
         note: Vec<String>,
     },
-    /// List the messages and asks that wait for your OK.
+    /// List what waits for your OK: messages, asks, task proposals, amendments, ends and calls.
     Held,
     /// Send one held item. The number comes from `klopf held`, for example m12 or a3.
     Release { n: String },
@@ -170,7 +188,7 @@ enum Command {
     },
     /// Print the state of a message, fetch or ask you sent, as one JSON line.
     Request {
-        /// The ID that send, fetch or ask printed.
+        /// The ID that send, fetch, ask or a task command (call, propose, amend, end) printed.
         id: String,
     },
     /// Open the door for someone who knocked.
@@ -275,7 +293,7 @@ enum Command {
         #[arg(long, conflicts_with = "received")]
         agent: Option<String>,
     },
-    /// Set a new end date for a shared folder.
+    /// Set a new end date for a shared folder; a share that ended is active again.
     Extend {
         label: String,
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -297,12 +315,53 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// List the reads that wait for your OK.
+    /// List the reads, proposals and calls that wait for your OK.
     Approvals,
-    /// Allow one waiting read, once. The number comes from `klopf approvals`.
-    Allow { n: i64 },
-    /// Decline one waiting read. The number comes from `klopf approvals`.
+    /// Allow one waiting read once, approve a proposal, or run a waiting call. The number
+    /// comes from `klopf approvals`.
+    Allow {
+        n: i64,
+        /// For a proposal of a task, required: its changes run right away (now) or each
+        /// waits for your OK (ask).
+        #[arg(long, value_parser = ["now", "ask"])]
+        changes: Option<String>,
+    },
+    /// Decline one waiting read, proposal or call. The number comes from `klopf approvals`.
     Deny { n: i64 },
+    /// Decide proposals and waiting calls in this console, one at a time, as on Home: for a
+    /// computer without a screen, through SSH. Needs a person at a terminal; Ctrl-C ends
+    /// watching and decides nothing.
+    Watch {
+        /// Only this contact's items. Nickname, name, or the first 8 or more characters of
+        /// the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
+    /// List the tasks here, newest first.
+    Tasks {
+        /// Print one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the tools a contact may use here; with a tool, its program.
+    Toolbox {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// One tool: print its program.
+        tool: Option<String>,
+        /// Another version of the tool's program, by its sha256: print it and what changed.
+        #[arg(long, value_name = "SHA256", requires = "tool")]
+        version: Option<String>,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tasks: propose, amend, end and call them at a contact; show, lock, end and export the
+    /// ones here.
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
     /// List receipts of files you served and fetched.
     Receipts {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -339,7 +398,143 @@ enum ServiceCommand {
 }
 
 #[derive(Subcommand)]
+enum TaskCommand {
+    /// Propose tools or a task to a contact: a JSON file with "tools" and "remove", and for
+    /// a task "name", "purpose", "days" and "ops". The answer arrives in the inbox of --from.
+    Propose {
+        /// Your agent that sends; it shares the folder with the programs with <contact>/tasks.
+        #[arg(long)]
+        from: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// The proposal, a JSON file.
+        file: PathBuf,
+    },
+    /// Read the toolbox a contact keeps for you, as JSON.
+    Tools {
+        /// Your agent that asks.
+        #[arg(long)]
+        from: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+    /// Call an operation of a contact's task or diagnosis and wait for the answer. Prints the
+    /// output; exits with 1 if the call failed or was refused, and with 2 if it has no answer
+    /// yet or is held: the answer then arrives in the inbox, so do not call again.
+    Call {
+        /// Your agent that calls; the answer replies to it.
+        #[arg(long)]
+        from: String,
+        /// <contact>/<agent>: a task's agent as its approval named it, such as
+        /// anna/ben-proj-123, or <contact>/diagnose for the diagnosis.
+        to: String,
+        /// The operation; help lists them.
+        op: String,
+        /// The values, each as param=value.
+        #[arg(value_name = "PARAM=VALUE")]
+        params: Vec<String>,
+        /// The call's deadline, such as 15m, 2h or 1d, at most 24 hours. Default 15 minutes.
+        #[arg(long, value_name = "TIME")]
+        deadline: Option<String>,
+        /// Wait up to this many seconds for the answer, at most 600. Later, it arrives in the
+        /// inbox of --from.
+        #[arg(long, default_value_t = 60)]
+        wait: u64,
+        /// Print the request ID and the whole answer as one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Amend a task you proposed: a JSON file with the whole new "ops" and, if you like, "days"
+    /// more. The answer arrives in the inbox of --from.
+    Amend {
+        /// Your agent that proposed the task.
+        #[arg(long)]
+        from: String,
+        /// <contact>/<task name>, as you proposed it, such as anna/proj-123.
+        to: String,
+        /// The amendment, a JSON file.
+        file: PathBuf,
+    },
+    /// End a task: here, <agent> as `klopf tasks` lists it; at a contact, --from and
+    /// <contact>/<task name>.
+    End {
+        /// Your agent that proposed the task, for a task at a contact.
+        #[arg(long)]
+        from: Option<String>,
+        /// <agent> here, or <contact>/<task name>, such as anna/proj-123.
+        task: String,
+    },
+    /// Write the evidence of a task as one JSON file: the task, every program version with who
+    /// delivered and approved it, and the timeline with the outputs.
+    Export {
+        /// The task's agent, as `klopf tasks` lists it.
+        agent: String,
+        /// The file to write. Default: <agent>.json in the current folder.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Read a task here, or the diagnosis, with its timeline: every call and every change.
+    Show {
+        /// The task's agent, or diagnose.
+        agent: String,
+        /// For diagnose: only this contact (nickname, name, or the first 8 or more characters
+        /// of the device ID). A task belongs to one contact already.
+        #[arg(long)]
+        contact: Option<String>,
+        /// Print one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lock a task, or with --contact everything from a contact: no call runs; a running
+    /// program ends.
+    Lock {
+        /// The task's agent.
+        #[arg(required_unless_present = "contact", conflicts_with = "contact")]
+        agent: Option<String>,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
+    /// Unlock a task, or with --contact a contact you locked.
+    Unlock {
+        /// The task's agent.
+        #[arg(required_unless_present = "contact", conflicts_with = "contact")]
+        agent: Option<String>,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum ContactCommand {
+    /// "Ben may propose tasks": on or off. On shows Ben your agent tasks; only for a contact
+    /// you checked a PIN with.
+    Tasks {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
+    /// Choose the read tools of a contact's toolbox it may run at any time, through the agent
+    /// diagnose. The list replaces the one before; --none empties it.
+    Diagnose {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// Tool names from `klopf toolbox <contact>`; only read tools.
+        #[arg(required_unless_present = "none", conflicts_with = "none")]
+        tools: Vec<String>,
+        /// No tool: the contact no longer sees diagnose.
+        #[arg(long)]
+        none: bool,
+    },
+    /// The longest task a contact may propose: 1 to 365 days. New contacts: 7.
+    MaxDays {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = clap::value_parser!(u32).range(1..=365))]
+        days: u32,
+    },
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -366,7 +561,8 @@ enum ReceiptCommand {
 enum AgentCommand {
     /// Add an agent. It is hidden until you show it to someone.
     Add {
-        /// Lowercase letters, digits and dashes, up to 32 characters.
+        /// 1 to 32 characters: lowercase letters, digits and dashes, starting with a letter or
+        /// digit.
         name: String,
         #[arg(long, default_value = "")]
         description: String,
@@ -434,9 +630,10 @@ struct OnMessageArgs {
     /// home directory for an agent that had no command yet.
     #[arg(long)]
     cwd: Option<String>,
-    /// A contact who may start the command, verified with a PIN. Any number of times. `own`
-    /// (your other agents) is kept but has no effect yet. Left out: the current choice, or
-    /// nobody for an agent that had no command yet.
+    /// A contact who may start the command, verified with a PIN. Any number of times: the
+    /// list replaces the current one, so name every contact who may. `own` (your other
+    /// agents) is kept but has no effect yet. Left out: the current choice, or nobody for an
+    /// agent that had no command yet.
     #[arg(long = "from", value_name = "CONTACT")]
     from: Vec<String>,
     /// End a run after this many minutes, 1 to 120. Left out: the current number, or 15 for an
@@ -493,8 +690,14 @@ fn version_line() -> &'static str {
 
 fn main() {
     klopf::client::set_service_check(autostart::serves_here);
-    let matches = Cli::command().version(version_line()).get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // A usage error ends with exit code 1 like every other error; 2 belongs to
+    // `klopf task call` (sent, no answer yet). Help and version keep 0.
+    let usage = |e: clap::Error| -> ! {
+        let _ = e.print();
+        std::process::exit(if e.use_stderr() { 1 } else { 0 })
+    };
+    let matches = Cli::command().version(version_line()).try_get_matches().unwrap_or_else(|e| usage(e));
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| usage(e));
     if let Command::Hook { agent } = &cli.command {
         // Exit code 0 in every case: a person's prompt must never be blocked by Klopf.
         hook(cli.data_dir.clone(), cli.port, agent);
@@ -531,6 +734,30 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
         Command::Status { json } => status(data_dir.clone(), cli.port, json).await,
         Command::Version { json } => version(&data_dir, cli.port, json).await,
+        Command::Continue { message_id } => {
+            let answer: serde_json::Value =
+                client()?.post(&format!("/conversations/{message_id}/continue"), &serde_json::json!({})).await?;
+            println!("{}", answer["message"].as_str().unwrap_or_default());
+            Ok(())
+        }
+        Command::Settings { limit, json } => {
+            let c = client()?;
+            let before: klopf::daemon::settings::Settings = c.get("/settings").await?;
+            let after: klopf::daemon::settings::Settings = match limit {
+                Some(n) => c.put("/settings", &serde_json::json!({ "limit": n })).await?,
+                None => before.clone(),
+            };
+            if json {
+                println!("{}", serde_json::json!({ "limit": after.limit }));
+            } else if limit.is_none() {
+                println!("{}", text::limit_line(after.limit));
+            } else if before.limit == after.limit {
+                println!("{}", text::limit_unchanged(after.limit));
+            } else {
+                println!("{}", text::limit_changed(before.limit, after.limit));
+            }
+            Ok(())
+        }
         Command::Invite { pin, json } => {
             let c = client()?;
             let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
@@ -562,7 +789,7 @@ async fn run(cli: Cli) -> Result<()> {
             let a = client()?.ask_share(&from, &to, &note.join(" ")).await?;
             match a.state.as_str() {
                 "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
-                _ => println!("{}", text::ASK_SENT),
+                _ => println!("{}", text::ASK_ON_ITS_WAY),
             }
             println!("ID {}", a.id);
             Ok(())
@@ -608,6 +835,26 @@ async fn run(cli: Cli) -> Result<()> {
             }
             client()?.decide_held(kind, seq, true).await?;
             println!("{}", text::PASSED_ON);
+            Ok(())
+        }
+        Command::Contact { command: ContactCommand::Tasks { contact, state } } => {
+            let on = state == "on";
+            let c = client()?.set_may_propose(&contact, on).await?;
+            println!("{}", text::may_propose(&c.display_name(), on));
+            Ok(())
+        }
+        Command::Contact { command: ContactCommand::Diagnose { contact, tools, none: _ } } => {
+            let c = client()?.set_diagnosis(&contact, &tools).await?;
+            // As Klopf stored it: trimmed, once each, sorted.
+            let mut stored: Vec<String> = tools.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
+            stored.sort();
+            stored.dedup();
+            println!("{}", text::diagnosis_set(&c.display_name(), &stored));
+            Ok(())
+        }
+        Command::Contact { command: ContactCommand::MaxDays { contact, days } } => {
+            let c = client()?.set_max_days(&contact, days).await?;
+            println!("{}", text::max_days_set(&c.display_name(), c.max_days));
             Ok(())
         }
         Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {
@@ -727,18 +974,279 @@ async fn run(cli: Cli) -> Result<()> {
                 println!("{}", text::NO_APPROVALS);
             }
             for a in list {
-                println!("{}  {}", a.seq, a.text);
+                if a.kind != "proposal" {
+                    println!("{}  {}", a.seq, terminal_safe(&a.text));
+                    for o in &a.ops {
+                        println!("     {}", terminal_safe(&o.sentence));
+                    }
+                    for (k, v) in &a.values {
+                        println!("     {k}: {}", terminal_safe(v));
+                    }
+                    continue;
+                }
+                let mut lines = klopf::watch::proposal_lines(&a).into_iter();
+                println!("{}  {}", a.seq, terminal_safe(&lines.next().unwrap_or_default()));
+                for line in lines.map(|l| terminal_safe(&l)) {
+                    // The operations and tools are indented by two; the notes by none.
+                    match line.strip_prefix("  ") {
+                        Some(op) => println!("     {op}"),
+                        None => println!("   {line}"),
+                    }
+                }
+                for t in a.tools.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state != "same")) {
+                    let sha = &t.program.as_ref().expect("filtered").sha256;
+                    println!("   {}", text::show_program_hint(&a.contact, &t.name, sha));
+                }
+                if a.needs_changes {
+                    println!("   {}", text::CHANGES_HINT);
+                }
             }
             Ok(())
         }
-        Command::Allow { n } => {
-            client()?.decide_approval(n, true).await?;
-            println!("{}", text::ALLOWED_ONCE);
+        Command::Allow { n, changes } => {
+            let d = match client()?.decide_approval_with(n, true, changes.as_deref()).await {
+                Ok(d) => d,
+                Err(ClientError::Api(m)) if m == klopf::daemon::approvals::DecideError::ChangesNeeded.to_string() => {
+                    return Err(ClientError::Api(text::CLI_CHANGES_NEEDED.into()).into());
+                }
+                Err(ClientError::Api(m)) if m == klopf::daemon::approvals::DecideError::ChangesNotHere.to_string() => {
+                    return Err(ClientError::Api(text::CLI_CHANGES_NOT_HERE.into()).into());
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let sentence = d.sentence();
+            println!("{sentence}");
+            Ok(())
+        }
+        Command::Watch { contact } => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() {
+                return Err(ClientError::Api(text::WATCH_NEEDS_TERMINAL.into()).into());
+            }
+            let client = client()?;
+            let contact = match contact {
+                Some(c) => Some(client.contact(&c).await?),
+                None => None,
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lines() {
+                    let Ok(line) = line else { break };
+                    if tx.blocking_send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let w = klopf::watch::Watch {
+                client: &client,
+                contact,
+                pager: std::io::stdout().is_terminal(),
+                every: std::time::Duration::from_secs(1),
+            };
+            let mut out = std::io::stdout();
+            klopf::watch::run(&w, &mut rx, &mut out).await?;
+            Ok(())
+        }
+        Command::Tasks { json } => {
+            let list = client()?.tasks().await?;
+            if json {
+                println!("{}", serde_json::to_string(&list)?);
+            } else if list.is_empty() {
+                println!("{}", text::NO_TASKS);
+            }
+            if !json {
+                for t in list {
+                    println!("{}  {}", t.agent, t.sentence);
+                }
+            }
             Ok(())
         }
         Command::Deny { n } => {
-            client()?.decide_approval(n, false).await?;
-            println!("{}", text::APPROVAL_DECLINED);
+            let d = client()?.decide_approval(n, false).await?;
+            println!("{}", d.sentence());
+            Ok(())
+        }
+        Command::Toolbox { contact, tool: None, json, .. } => {
+            let view = client()?.toolbox(&contact).await?;
+            if json {
+                println!("{}", serde_json::to_string(&view)?);
+                return Ok(());
+            }
+            if view.tools.is_empty() {
+                println!("{}", text::EMPTY_TOOLBOX);
+            }
+            for t in view.tools {
+                println!(
+                    "{}  {}  ({})",
+                    t.tool.name,
+                    terminal_safe(&t.sentence),
+                    text::approved_on(&day(&t.approved_at))
+                );
+            }
+            Ok(())
+        }
+        Command::Toolbox { contact, tool: Some(tool), version, json } => {
+            let d = client()?.tool(&contact, &tool, version.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string(&d)?);
+                return Ok(());
+            }
+            if let Some(t) = &d.tool {
+                println!("{} {}", t.kind.sign(), terminal_safe(&t.sentence(&Default::default())));
+                println!("{} {}", text::RUNS, terminal_safe(&t.run.join(" ")));
+            }
+            match (&d.diff, &d.program) {
+                (Some(diff), _) => {
+                    for line in diff {
+                        match line {
+                            klopf::tasks::toolbox::DiffLine::Same(l) => println!("  {}", terminal_safe(l)),
+                            klopf::tasks::toolbox::DiffLine::Removed(l) => println!("- {}", terminal_safe(l)),
+                            klopf::tasks::toolbox::DiffLine::Added(l) => println!("+ {}", terminal_safe(l)),
+                        }
+                    }
+                }
+                (None, Some(p)) => {
+                    print!("{}{}", klopf::watch::safe_lines(p), if p.ends_with('\n') { "" } else { "\n" })
+                }
+                (None, None) => {}
+            }
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Propose { from, contact, file } } => {
+            let body = std::fs::read_to_string(&file)
+                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
+            let proposal: serde_json::Value = serde_json::from_str(&body).map_err(|e| ClientError::Coded {
+                code: "not_json".into(),
+                message: format!("{} is not JSON: {e}", file.display()),
+                id: None,
+            })?;
+            let a = client()?.propose(&from, &contact, &proposal).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Tools { from, contact } } => {
+            let t = client()?.remote_toolbox(&from, &contact).await?;
+            println!("{}", serde_json::to_string(&t)?);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Call { from, to, op, params, deadline, wait, json } } => {
+            let sent = async {
+                let mut values = serde_json::Map::new();
+                for p in &params {
+                    let Some((k, v)) = p.split_once('=') else {
+                        let message = text::param_form(p);
+                        return Err(ClientError::Coded { code: "bad_call".into(), message, id: None });
+                    };
+                    values.insert(k.to_owned(), v.into());
+                }
+                let deadline = match deadline.as_deref().map(klopf::client::parse_deadline) {
+                    None => None,
+                    Some(Ok(minutes)) => Some(minutes),
+                    Some(Err(e)) => {
+                        return Err(ClientError::Coded { code: "bad_call".into(), message: e.into(), id: None });
+                    }
+                };
+                client()?.call(&from, &to, &op, &values, deadline, Some(wait)).await
+            };
+            let r = match sent.await {
+                Ok(r) => r,
+                // Sent, but no answer yet: it arrives in the inbox. Exit code 2, so that a
+                // script does not send the call again under a new request ID. Any other
+                // refusal exits with 1; with --json each goes to standard output too.
+                Err(ClientError::Coded { code, message, id }) => {
+                    let later = code == "no_answer" || code == "held";
+                    if json {
+                        println!("{}", serde_json::json!({ "code": code, "error": message, "id": id }));
+                    } else {
+                        eprintln!("{code}: {message}");
+                    }
+                    std::process::exit(if later { 2 } else { 1 })
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                print_call_answer(&r.answer);
+            }
+            if r.answer.ok { Ok(()) } else { std::process::exit(1) }
+        }
+        Command::Task { command: TaskCommand::Show { agent, contact, json } } => {
+            let t = client()?.task(&agent, contact.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string(&t)?);
+            } else if t.timeline.is_empty() {
+                println!("{}", text::EMPTY_TIMELINE);
+            } else {
+                for line in &t.timeline {
+                    println!("{}  {}", short_time(&line.entry.at), terminal_safe(&line.sentence));
+                    // A call: the version that ran and its output, indented.
+                    if let Some(sha) = &line.entry.sha256 {
+                        println!("       {} {}", text::VERSION_RAN, &sha[..sha.len().min(12)]);
+                    }
+                    let output = line.entry.answer.as_deref().and_then(klopf::tasks::call::CallAnswer::of);
+                    if let Some(out) = output.and_then(|a| a.output).filter(|o| !o.is_empty()) {
+                        for l in out.lines() {
+                            println!("       │ {}", terminal_safe(l));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        Command::Task { command: cmd @ (TaskCommand::Lock { .. } | TaskCommand::Unlock { .. }) } => {
+            let (on, agent, contact) = match cmd {
+                TaskCommand::Lock { agent, contact } => (true, agent, contact),
+                TaskCommand::Unlock { agent, contact } => (false, agent, contact),
+                _ => unreachable!("matched above"),
+            };
+            match (agent, contact) {
+                (_, Some(contact)) => {
+                    let c = client()?.set_locked(&contact, on).await?;
+                    println!("{}", text::locked_sentence(&c.display_name(), on));
+                }
+                (Some(agent), None) => {
+                    let t = client()?.task_action(&agent, if on { "lock" } else { "unlock" }).await?;
+                    println!("{}", t.sentence);
+                }
+                (None, None) => unreachable!("clap requires one"),
+            }
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Amend { from, to, file } } => {
+            let body = std::fs::read_to_string(&file)
+                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
+            let amendment: serde_json::Value = serde_json::from_str(&body).map_err(|e| ClientError::Coded {
+                code: "not_json".into(),
+                message: format!("{} is not JSON: {e}", file.display()),
+                id: None,
+            })?;
+            let a = client()?.amend(&from, &to, &amendment).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::End { from: Some(from), task } } => {
+            let a = client()?.end_task(&from, &task).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::End { from: None, task } } => {
+            if task.contains('/') {
+                return Err(ClientError::Api(text::END_NEEDS_FROM.into()).into());
+            }
+            let t = client()?.task_action(&task, "end").await?;
+            println!("{}", t.sentence);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Export { agent, out } } => {
+            let export = client()?.export_task(&agent).await?;
+            let out = out.unwrap_or_else(|| PathBuf::from(format!("{agent}.json")));
+            std::fs::write(&out, serde_json::to_string_pretty(&export)?)
+                .map_err(|e| ClientError::Api(format!("Cannot write {}: {e}", out.display())))?;
+            println!("{}", text::exported(&out.display().to_string()));
             Ok(())
         }
         Command::Receipts { contact } => {
@@ -792,11 +1300,7 @@ fn held_number(n: &str) -> Result<(&'static str, i64)> {
 /// Text from another person's agent, safe to print on a terminal: every control character
 /// but the tab is written as an escape such as `\u{1b}`, so no escape sequence reaches the
 /// terminal and no carriage return overwrites what the person reads.
-fn terminal_safe(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != '\t' { c.escape_default().to_string() } else { c.to_string() })
-        .collect()
-}
+use klopf::watch::terminal_safe;
 
 /// The longest `klopf hook` takes before it gives up and prints nothing.
 const HOOK_TIME: std::time::Duration = std::time::Duration::from_secs(5);
@@ -1180,12 +1684,11 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
         }
         AgentCommand::Show { ref name, .. } | AgentCommand::Hide { ref name, .. } => name.clone(),
     };
-    let agent = client
-        .agents()
-        .await?
-        .into_iter()
-        .find(|a| a.name == name)
-        .ok_or_else(|| ClientError::Api(text::NO_SUCH_AGENT.into()))?;
+    let Some(agent) = client.agents().await?.into_iter().find(|a| a.name == name) else {
+        // Klopf's own agents are not listed: the daemon says why it refuses them.
+        client.set_visibility(&name, &[]).await?;
+        return Err(ClientError::Api(text::NO_SUCH_AGENT.into()).into());
+    };
     let contacts = client.contacts().await?;
     let resolve = |reference: &str| -> Result<String> {
         match find_in(&contacts, reference) {
@@ -1454,4 +1957,36 @@ fn print_receipt(export: &klopf::proto::receipt::Export, strict: bool) -> Result
         println!("{}", text::ACK_MISSING);
     }
     Ok(())
+}
+
+/// A call's answer for a person: the output, or why there is none.
+fn print_call_answer(a: &klopf::tasks::call::CallAnswer) {
+    if let Some(out) = a.output.as_deref().filter(|o| !o.is_empty()) {
+        // From the other person's computer: no escape sequence reaches this terminal.
+        print!("{}", klopf::watch::safe_lines(out));
+        if !out.ends_with('\n') {
+            println!();
+        }
+    }
+    if let Some(ops) = &a.ops {
+        for op in ops {
+            println!("{}  {}  {}", op.op, op.kind, op.label);
+            for (name, p) in &op.params {
+                println!("    {name}: {}", p.expected);
+            }
+        }
+    }
+    if a.truncated == Some(true) {
+        eprintln!("{}", text::OUTPUT_CUT);
+    }
+    if !a.ok {
+        eprintln!("{}", text::call_refused(a));
+    }
+}
+
+/// `2026-12-10T10:14:03Z` as `2026-12-10 10:14` in local time.
+fn short_time(at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|_| at.to_owned())
 }

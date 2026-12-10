@@ -290,7 +290,12 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
             "klopf_list",
             "klopf_request",
             "klopf_shares",
-            "klopf_status"
+            "klopf_status",
+            "klopf_task_amend",
+            "klopf_task_call",
+            "klopf_task_end",
+            "klopf_task_propose",
+            "klopf_task_tools"
         ]
     );
     // SPEC-STAGE3: no tool reads or changes what happens when a message arrives, its runs,
@@ -403,7 +408,7 @@ async fn mcp_without_a_daemon_explains_instead_of_failing() {
     .await;
     mcp.notify("notifications/initialized").await;
     let err = mcp.tool("klopf_contacts", json!({})).await.unwrap_err();
-    assert!(err.contains("klopf daemon"), "{err}");
+    assert!(err.contains("Run `klopf setup` first."), "{err}");
     mcp.stop().await;
 }
 

@@ -316,7 +316,7 @@ async fn cli_agent_add_and_set() {
 async fn a_deadline_per_message() {
     let (ben, anna, _l) = setup().await;
     for bad in [0, 1441, -5] {
-        let (status, _) = api(
+        let (status, e) = api(
             &ben,
             Method::POST,
             "/messages",
@@ -324,6 +324,7 @@ async fn a_deadline_per_message() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} minutes");
+        assert_eq!(e["error"], "Choose a deadline of 1 to 1,440 minutes.");
     }
     let before = chrono::Utc::now();
     let (status, sent) = api(
@@ -441,7 +442,12 @@ fn no_mcp_tool_touches_the_settings_of_the_person() {
             "klopf_list",
             "klopf_request",
             "klopf_shares",
-            "klopf_status"
+            "klopf_status",
+            "klopf_task_amend",
+            "klopf_task_call",
+            "klopf_task_end",
+            "klopf_task_propose",
+            "klopf_task_tools"
         ]
     );
     for tool in &tools {

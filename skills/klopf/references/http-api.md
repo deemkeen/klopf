@@ -24,7 +24,10 @@ klopf_api() { curl -s -H "Authorization: Bearer $(cat "$KLOPF_DIR/api-token")" \
 ```
 
 Errors come back as `{"error": "<one sentence>"}` with a 4xx or 5xx status. Some carry
-a `code` as well, for example `no_share`, `bad_path`, `not_listed` or `label_taken`.
+a `code` as well, for example `no_share`, `bad_path`, `not_listed` or `label_taken`. A
+body or query that is not valid JSON or lacks a required field gets a plain-text 400, 415
+or 422 instead. Since the helper always sends `Content-Type: application/json`, give a
+POST without a body `-d '{}'`.
 
 In paths, `{id}` is a contact named by nickname, name, or 8 or more characters of the
 device ID, the same as in the CLI. A contact's agent is written `ben/books`.
@@ -56,7 +59,8 @@ under that label with the receiving agent, or with all agents of the contact. Fo
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):
 Klopf stops trying to deliver it then.
 
-`GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. An
+`GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. It
+returns at most 100 messages; with 100, call again for the rest. An
 item that points to a file carries `ref` with `from`, `share` and `path`. Each item has
 `deadline`, the sender's deadline for delivery, and `pos`, its place in the inbox: `after`
 counts in `pos`, not in `seq`. With `peek=true` it reads without waiting and without moving
@@ -97,12 +101,12 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `GET /grants?direction=given&contact=<id>` | Shared folders with their state. `direction` is `given` or `received`. A given one includes its folder and exceptions |
-| `POST /grants` | Shares a folder. Body below. Returns the grant and `skipped`, the number of entries left out because of their names |
+| `POST /grants` | Shares a folder. Body below. Returns the grant, `skipped`, the number of entries left out because of their names, and `madeVisible`: `true` when the agent that shares was hidden from the contact and is now visible to them |
 | `PATCH /grants/{id}` with `expires` or `exceptions` | Changes a given share. A new `expires` on an ended one makes it active again |
 | `DELETE /grants/{id}` | Ends a given share now |
 | `GET /folders?path=<absolute path>&files=1` | Sub-folders of a local folder, and with `files=1` its files. Names only. Without `path` it starts at the home directory |
-| `GET /approvals` | Reads that wait for your user's OK |
-| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch |
+| `GET /approvals` | Reads, proposals and calls that wait for your user's OK, each with `seq`, the number `/approvals/{seq}/allow` and `/decline` take. Each has `kind`: `read`; `proposal` with `tools` (one line each: `name`, `kind`, `sentence`, `run`, `change`, `params` (one sentence per parameter: its name and the values it takes), `program` with `summary` and `uses`, and for a changed tool `usedBy`, the sentence that names the diagnosis and the tasks that use it), `note`, and for a task or amendment `task` (its agent), `ops` (`sentence`, `change`: `new`, `changed`, `same`, `remove`), `purpose` and `needsChanges`; or `call` with `task`, `ops` (its one operation, `change` `call`), `values` and `request`. Each also has `contactId` and `who`, the contact's name here |
+| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch; an approved proposal puts its tools into the contact's toolbox and starts its task; an allowed call runs. A proposal of a task needs the body `{"changes": "now"}` or `{"changes": "ask"}` (400 without it, and for anything else). Returns `state`: `allowed`, `approved`, `ran` (the call was let run; whether it did, and its answer, is in the timeline) or `declined`, and `kind`: `read`, `proposal`, `amendment` or `call`; for an approved task also its `agent` and `endsAt`. Without `changes` for a task, the error says to choose `now` or `ask`; 409 if one of your user's own agents has the task's agent name (the proposal keeps waiting), or if the proposal no longer fits what changed since it arrived (the reason is in `error`; it can only be declined). **Your user's** |
 
 ```json
 { "agent": "books", "contact": "b81d04e7", "toAgent": "tax",
@@ -112,7 +116,7 @@ All of these are **your user's**.
 ```
 
 `toAgent` may be `*` for all agents of the contact. `mode` is `ask` ("Ask me first") or
-`hide` ("Not shared"). `expires` is a local date or `null` for no end.
+`hide` ("Not shared"). `expires` is a local date or `null` for no end; left out, the share ends after 30 days.
 
 ## Asks and held items
 
@@ -124,6 +128,23 @@ All of these are **your user's**.
 | `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent) |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
 | `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
+
+## Tasks
+
+| Call | Does |
+| --- | --- |
+| `GET /toolbox?contact=<id>` | The tools a contact may use here: `contact`, `mayPropose`, `diagnosis` (the tools it may run at any time), `locked`, `tools` (each `tool`, `sentence`, `approvedAt`) |
+| `GET /toolbox?contact=<id>&tool=<name>&version=<sha256>` | One tool: `contact`, the approved `tool`, the `sha256` and `program` of the approved version or of `version`, its `diff` to the approved one, and `versions` |
+| `POST /tasks/propose` with `{"from": "dev", "contact": "anna", "proposal": {"tools": [...], "remove": [...]}}` | Proposes tools, a task (`name`, `purpose`, `days`, `ops`) or both to a contact, like `klopf task propose`. Returns `id`, `to`, `message` and, when "Ask me before anything is sent" holds it, `held: true`; 400 with `code` `bad_proposal` (also when it is longer than one message of 16,384 bytes), `bad_tool`, `bad_program` or `not_json`, or `not_sent` when nothing could be sent (no such contact or agent, not linked, or `from` hidden from the contact, so the answer could not reach it). The approved answer names the task's `agent` and `endsAt` |
+| `POST /tasks/amend` with `{"from": "dev", "to": "anna/proj-123", "amendment": {"ops": [...], "days": 1}}` | Amends a task you proposed, like `klopf task amend`; `to` names the task by its name or its agent. Returns `id`, `to`, `message` and, when held for your user's OK, `held: true`. Whether it was approved arrives later in the inbox, as a reply to `id`. 400 with `code` `bad_proposal` (an address that is not `<contact>/<task name>`, or longer than one message), `not_json` or `not_sent` (as for propose). A task they do not have comes back later as a refused reply to `id` |
+| `POST /tasks/end` with `{"from": "dev", "to": "anna/proj-123"}` | Ends a task you proposed, like `klopf task end --from`; `to` names the task by its name or its agent. Returns `id`, `to`, `message` and, when held, `held: true`. The reply to `id` with `state` `done` arrives later in the inbox. 400 with `code` `bad_proposal` (an address that is not `<contact>/<task name>`) or `not_sent` (as for propose). A task they do not have comes back later as a refused reply to `id` |
+| `POST /tasks/tools` with `{"from": "dev", "contact": "anna"}` | The toolbox a contact keeps for you, like `klopf task tools`: `contact` and `tools`. Waits up to 30 seconds; 504 with `code` `no_answer`, 409 with the refusal's `code` (`not_allowed`, `not_verified`, `locked`, `too_large` when the toolbox does not fit one answer, or the code of a rejection on the way, such as `expired`), 400 with `not_sent`. Like a folder list, it goes out with "Ask me before anything is sent" on |
+| `POST /tasks/call` with `{"from": "dev", "to": "anna/diagnose", "op": "cert_expiry", "params": {"domain": "shop.example"}}` | Calls an operation and waits for the answer, like `klopf task call`. `to` is `<contact>/<task agent>`, such as `anna/ben-proj-123`, or `<contact>/diagnose`; a call to an ordinary agent is refused with `not_found`. 400 with `code` `bad_call` (address, `<contact>/tasks`, which takes no calls, operation name, parameter, deadline, or longer than one message of 16,384 bytes, counted as JSON) or `not_sent` (as for propose). Optional `deadlineMinutes` (1 to 1440, default 15) and `wait` (seconds, default 60, at most 600). Returns `id`, `to` and `answer`: `ok`, `op`, `output`, `truncated`, or `error` with `exit`, `param` and `expected` as they apply. 409 if their Klopf took no call (`code` `not_found`: no diagnosis or task for you; or another rejection, such as `expired` when it could not be delivered in time) or the call or its answer is held for your user's OK (`code` `held`, with `id` and `to`); 504 with `code` `no_answer`, `id` and `to`: the answer arrives in the inbox later, for example when the call waits for the person; if their computer stays off past the deadline, none comes and `GET /requests/{id}` shows `expired` |
+| `GET /tasks` | The tasks here, newest first: `agent`, `name`, `contact`, `who`, `purpose`, `state` (`active`, `locked`, `ended`), `askEachTime`, `createdAt`, `endsAt`, `endedAt`, `endedBy` (`you`, `proposer`, `days`, `contact`), `ops`, `sentence`, and `contactLocked: true` when everything from its contact is locked or the contact is no longer verified (no call runs, whatever `state` says). **Your user's** |
+| `GET /tasks/{agent}?contact=<id>` | A task (`task`, as above) and its timeline, or for `diagnose` the timeline of the diagnosis, oldest first: `timeline`, each with `at`, `contact`, `who`, `kind` (`call`, `diagnosis`, `locked`, `unlocked`, `proposed`, `approved`, `amended`, `amendment_declined`, `ended`, `tools_approved`, `contact_locked`, `contact_unlocked`), `op`, `params`, `sha256`, `answer`, `state` (of a call: `waiting`, `running`, `done`), `request` (of a call) and `sentence`. **Your user's** |
+| `POST /tasks/{agent}/lock`, `/unlock`, `/end` | Locks, unlocks or ends a task here; returns the task. 409 to lock or unlock an ended one. **Your user's** |
+| `GET /tasks/{agent}/export` | The evidence of a task: `task`, `contact`, `proposals`, `versions` (each `tool`, `sha256`, `program`, `deliveredBy`, `deliveredAt`, `approvedAt`), `timeline` and `exportedAt`. **Your user's** |
+| `DELETE /tasks/{agent}` | Removes an ended task and its timeline; 404 if there is no such task, 409 if it has not ended. **Your user's** |
 
 ## Receipts and events
 
@@ -137,10 +158,12 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing` and `holdIncoming` |
+| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming`, `mayPropose`, `locked` and `maxDays` |
+| `GET /contacts/{id}` | One contact, by nickname, name or the first 8 or more characters of its device ID; 404 or 409 if none or several fit |
 | `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
-| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
+| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming`, `mayPropose` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), "Ben may propose tasks" (only for a verified contact, 400 otherwise; 409 if one of your user's own agents is named `tasks`), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
+| `PATCH /contacts/{id}` with `diagnose`, `locked` or `maxDays` | The read tools of the contact's toolbox it may run at any time (a list of names; `[]` for none; 400 for a tool that is not a read tool; 409 if one of your user's own agents is named `diagnose`), "Lock everything from Ben" (`true` or `false`), and the longest task it may propose (1 to 365 days, default 7). **Your user's** Fields apply one after another; a field refused with 400 or 409 leaves the ones before it changed, so send one at a time when that matters (a bad `maxDays` changes nothing) |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |
 | `POST /contacts/{id}/accept`, `/decline`, `/block` | Same as the CLI. **Your user's** |
 | `POST /contacts/{id}/pin` | A PIN for this contact, valid for 10 minutes: `pin` and `expiresAt`. **Your user's**; never print or send the PIN |
@@ -152,11 +175,12 @@ All of these are **your user's**.
 | --- | --- |
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone, and `onMessage` (below), with `paused` and `lastRun` |
 | `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` unless the body carries `onMessage`, the same object as for the next call; that part is **your user's** |
-| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. **Your user's** |
-| `POST /agents/{name}/on-message/resume` | Ends the pause after 20 starts in an hour. 409 if the command is not paused. **Your user's** |
-| `GET /runs?agent=<name>` | The runs of an agent's command, newest first: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`) |
-| `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |
-| `DELETE /agents/{name}` | Deletes the agent. **Your user's** |
+| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf answers their messages itself. **Your user's** |
+| `POST /agents/{name}/on-message/resume` | Ends the pause after the limit's number of starts in an hour. 409 if the command is not paused. **Your user's** |
+| `POST /conversations/{id}/continue` | The conversation of message `id`, any of its messages, may start the command again, for as many messages as the limit says; `klopf continue`. Returns `limit`, the messages the conversation may now hold. 404 if there is no such message. **Your user's** |
+| `GET /runs?agent=<name>&limit=<n>` | The runs of an agent's command, newest first, 50 unless `limit` says otherwise, at most 500: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`). **Your user's** |
+| `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf sets who sees them from the contact's switches. **Your user's** |
+| `DELETE /agents/{name}` | Deletes the agent; 409 for `tasks`, `diagnose` and task agents, which Klopf runs itself. **Your user's** |
 
 The body of `PUT /agents/{name}/on-message`; only `level` is required:
 
@@ -177,18 +201,22 @@ yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 ## Settings and status
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
-`unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`, and
-`pausedAgents`: the agents whose command the brake paused, and `pid`, the daemon's process ID.
+`unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`,
+`pausedAgents`: the agents whose command the brake paused, `pid`, the daemon's process ID,
+and `version`, the daemon's Klopf version. Every answer also carries it in the header
+`x-klopf-version`.
 
 `POST /shutdown` stops the daemon, as Ctrl-C would, and answers `202` with `stopping` and
 `pid` before it goes. `klopf stop` calls it and waits until the port is closed. **Your
 user's**: nobody can reach this computer while it is stopped.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,
-`inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `scanner` and `notices`. `PUT /settings`
+`inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `limit`, `scanner` and `notices`. `PUT /settings`
 with any of these fields except `scanner` and `notices` changes them; all are **your
 user's**. `notifyWaiting` is the switch "Tell me when something waits for me";
-`notices` says whether this computer can show notices at all. `inviteOnly: true` drops every
+`notices` says whether this computer can show notices at all. `limit` (60 unless set, 1 to
+1,000) counts the starts of a command in an hour, the messages of a conversation that
+can start it, and the calls of each task (and of a contact's diagnosis) in an hour; a change shows in Activity and gives a notice. `inviteOnly: true` drops every
 knock without a valid invite. `verifiedOnly: true` shares folders only with contacts
 verified with a PIN. `scanner` says whether a scanner command is set; it is set only in
 `config.json` in the data directory, never through the API.
@@ -197,4 +225,4 @@ verified with a PIN. `scanner` says whether a scanner command is set; it is set 
 `{"pin": true}` it also returns `pin`. `POST /link` with
 `{"target": "<link or text line>"}` is `klopf link`. Its `outcome` is `linked`,
 `knocked`, `invite_refused`, `declined` or `pin_needed`; for `pin_needed` the digits go
-to `POST /contacts/{id}/verify`.
+to `POST /contacts/{id}/verify`. Both are **your user's**.

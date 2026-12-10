@@ -375,27 +375,43 @@ async fn only_a_chosen_verified_contact_starts_the_command() {
 
 // ---------- brakes ----------
 
-/// The 21st start in an hour pauses the command, gives the notice, and starts nothing until
-/// "Resume", which ends the pause and starts the count anew.
+/// Sets the limit in the store, without the notice of a change, which would delay the
+/// notices a test waits for.
+fn limit(d: &TestDaemon, n: u32) {
+    d.shared().store.set_limit(n).unwrap();
+}
+
+/// Sets the limit through the local API, as the Agents page and `klopf settings` do.
+async fn set_limit(d: &TestDaemon, n: u32) {
+    let (status, s) = api(d, Method::PUT, "/settings", Some(json!({ "limit": n }))).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["limit"], n);
+}
+
+/// With the limit at 5, the 6th start in an hour pauses the command, gives the notice, and
+/// starts nothing until "Resume", which ends the pause and starts the count anew.
 #[tokio::test]
-async fn the_21st_start_in_an_hour_pauses_the_command() {
+async fn the_start_past_the_limit_pauses_the_command() {
     let (ben, anna, _l) = setup().await;
     let work = tempfile::tempdir().unwrap();
     command(&anna, "true", work.path(), 1).await;
+    limit(&anna, 5);
     let store = &anna.shared().store;
-    for _ in 0..20 {
+    for _ in 0..5 {
         let seq = store.start_run("review", RunReason::Message, &ben.id().to_string(), 1).unwrap();
         store.finish_run(seq, RunResult::Ok, Some(0)).unwrap();
     }
     let notices_before = sentences(&anna).len();
-    send(&ben, "anna/review", "the 21st").await;
+    send(&ben, "anna/review", "the 6th").await;
     assert!(eventually(5, || store.agent("review").unwrap().unwrap().on_message.paused).await, "paused");
-    assert_eq!(runs(&anna).len(), 20, "the 21st did not start");
+    assert_eq!(runs(&anna).len(), 5, "the 6th did not start");
     assert!(
         eventually(5, || sentences(&anna)
-            .contains(&"review was started 20 times in the last hour. Its command is paused.".to_owned()))
+            .contains(&"review was started 5 times in the last hour. Its command is paused.".to_owned()))
         .await
     );
+    let (_, agents) = page(&anna, "/agents").await;
+    assert!(agents.contains("Paused after 5 starts in an hour"), "{agents}");
     assert_eq!(sentences(&anna).len(), notices_before + 1);
     let (_, status) = api(&anna, Method::GET, "/status", None).await;
     assert_eq!(status["pausedAgents"], json!(["review"]));
@@ -405,7 +421,7 @@ async fn the_21st_start_in_an_hour_pauses_the_command() {
     // Paused: nothing starts.
     send(&ben, "anna/review", "while paused").await;
     quiet(1000).await;
-    assert_eq!(runs(&anna).len(), 20);
+    assert_eq!(runs(&anna).len(), 5);
 
     // Resume, then the next message starts it.
     let (status, a) = api(&anna, Method::POST, "/agents/review/on-message/resume", None).await;
@@ -414,18 +430,19 @@ async fn the_21st_start_in_an_hour_pauses_the_command() {
     let (status, _) = api(&anna, Method::POST, "/agents/review/on-message/resume", None).await;
     assert_eq!(status, StatusCode::CONFLICT, "not paused any more");
     send(&ben, "anna/review", "after resume").await;
-    assert!(eventually(10, || ended(&anna).len() == 21).await, "it starts again");
+    assert!(eventually(10, || ended(&anna).len() == 6).await, "it starts again");
     assert!(!store.agent("review").unwrap().unwrap().on_message.paused);
 }
 
-/// Up to 20 messages of a conversation start the command; the 21st is delivered and starts
-/// nothing, and the person gets a notice. "Continue" allows 20 more.
+/// With the limit at 6, up to 6 messages of a conversation start the command; the 7th is
+/// delivered and starts nothing, and the person gets a notice. "Continue" allows 6 more.
 #[tokio::test]
-async fn the_21st_message_of_a_conversation_starts_nothing() {
+async fn the_message_past_the_limit_of_a_conversation_starts_nothing() {
     let (ben, anna, _l) = setup().await;
     let work = tempfile::tempdir().unwrap();
     command(&anna, "true", work.path(), 1).await;
-    // Ben's first message, then 18 more of the conversation in Anna's store: Anna's answers
+    limit(&anna, 6);
+    // Ben's first message, then 4 more of the conversation in Anna's store: Anna's answers
     // and Ben's replies to them.
     let first = send(&ben, "anna/review", "first").await;
     assert!(eventually(10, || ended(&anna).len() == 1).await);
@@ -433,7 +450,7 @@ async fn the_21st_message_of_a_conversation_starts_nothing() {
     let store = &anna.shared().store;
     let deadline = "2999-01-01T00:00:00Z";
     let mut reply_to = first;
-    for i in 0..9 {
+    for i in 0..2 {
         let answer = format!("answer-{i}");
         store.queue_message(&answer, &ben_id, "review", "dev", "ok", Some(&reply_to), deadline).unwrap();
         let next = format!("reply-{i}");
@@ -443,28 +460,37 @@ async fn the_21st_message_of_a_conversation_starts_nothing() {
     let last_answer = "answer-last";
     store.queue_message(last_answer, &ben_id, "review", "dev", "ok", Some(&reply_to), deadline).unwrap();
     let seq = store.inbox("review", 0, 100).unwrap().last().unwrap().seq;
-    assert_eq!(store.conversation_size(seq).unwrap().unwrap().1, 20, "19 + the last answer");
+    assert_eq!(store.conversation_size(seq).unwrap().unwrap().1, 6, "5 + the last answer");
     // The read cursor moves past them, as if `review` read them.
     let pos = store.inbox("review", 0, 100).unwrap().last().unwrap().inbox_pos.unwrap();
     store.advance_inbox_cursor("review", pos).unwrap();
 
-    // The 20th... is Anna's last answer; Ben's next reply is the 21st.
-    send_reply(&ben, "anna/review", "the 21st", Some(last_answer)).await;
+    // The 6th is Anna's last answer; Ben's next reply is the 7th.
+    send_reply(&ben, "anna/review", "the 7th", Some(last_answer)).await;
     assert!(eventually(5, || sentences(&anna).len() == 1).await, "a notice instead");
     quiet(800).await;
     assert_eq!(runs(&anna).len(), 1, "no start");
 
-    // "Continue" on the conversation's page allows 20 more.
-    let seq_21 = store.inbox("review", pos, 10).unwrap()[0].seq;
-    let (status, page) = page(&anna, &format!("/activity/{seq_21}")).await;
+    // "Continue" on the conversation's page allows 6 more.
+    let seq_7 = store.inbox("review", pos, 10).unwrap()[0].seq;
+    let (status, page) = page(&anna, &format!("/activity/{seq_7}")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Continue"), "the page offers Continue");
     let token = api_token(&anna);
-    let (status, page) = post_form(&anna, &format!("/activity/{seq_21}/continue"), &[("token", &token)]).await;
+    let (status, page) = post_form(&anna, &format!("/activity/{seq_7}/continue"), &[("token", &token)]).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("The next 20 messages of this conversation can start a command again."));
-    send_reply(&ben, "anna/review", "the 22nd", Some(last_answer)).await;
+    assert!(page.contains("The next 6 messages of this conversation can start a command again."));
+    send_reply(&ben, "anna/review", "the 8th", Some(last_answer)).await;
     assert!(eventually(10, || ended(&anna).len() == 2).await, "starts again");
+
+    // The same over the API, as `klopf continue` does, with the ID of any message of it.
+    let (status, a) = api(&anna, Method::POST, &format!("/conversations/{last_answer}/continue"), None).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    assert_eq!(a["message"], "The next 6 messages of this conversation can start a command again.");
+    assert_eq!(a["limit"], 13 + 6, "6 more than the first Continue allowed");
+    let (status, e) = api(&anna, Method::POST, "/conversations/01NOSUCHMESSAGE/continue", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(e["error"], "This message does not exist.");
 }
 
 // ---------- the change record ----------
@@ -749,17 +775,17 @@ async fn home_and_activity_show_runs_and_pauses() {
     command(&anna, "true", work.path(), 1).await;
     send(&ben, "anna/review", "hi").await;
     assert!(eventually(10, || ended(&anna).len() == 1).await);
-    assert!(anna.shared().store.pause_command("review").unwrap());
+    assert!(anna.shared().store.pause_command("review", 60).unwrap());
 
     let (_, home) = page(&anna, "/").await;
-    assert!(home.contains("review was started 20 times in the last hour. Its command is paused."));
+    assert!(home.contains("review was started 60 times in the last hour. Its command is paused."));
     assert!(home.contains(r#"action="/agents/review/resume""#));
     let (_, agents) = page(&anna, "/agents").await;
-    assert!(agents.contains("Paused after 20 starts in an hour"));
+    assert!(agents.contains("Paused after 60 starts in an hour"));
     let (_, activity) = page(&anna, "/activity").await;
     assert!(activity.contains("review ran its command."));
     assert!(activity.contains("The command of review was changed."));
-    assert!(activity.contains("review was started 20 times in the last hour. Its command is paused."));
+    assert!(activity.contains("review was started 60 times in the last hour. Its command is paused."));
     let (_, files_only) = page(&anna, "/activity?show=files").await;
     assert!(!files_only.contains("ran its command"), "runs are not files");
 
@@ -831,6 +857,7 @@ async fn a_restart_keeps_the_brake_of_a_conversation() {
     let (ben, anna, lookup) = setup().await;
     let work = tempfile::tempdir().unwrap();
     command(&anna, "true", work.path(), 1).await;
+    limit(&anna, 20);
     let first = send(&ben, "anna/review", "first").await;
     assert!(eventually(10, || ended(&anna).len() == 1).await);
     let ben_id = ben.id().to_string();
@@ -917,4 +944,38 @@ async fn a_command_nobody_may_start_says_so() {
     assert_eq!(status, StatusCode::OK, "{a}");
     let (_, html) = page(&anna, "/agents").await;
     assert!(!html.contains(line), "gone once a contact is chosen");
+}
+
+// ---------- the limit ----------
+
+/// The limit is one setting, 60 unless changed, from 1 to 1,000. A change is in Activity and
+/// gives a notice; a value outside the range is refused with the sentence.
+#[tokio::test]
+async fn the_limit_is_a_setting_with_a_record() {
+    let (_ben, anna, _l) = setup().await;
+    let (_, s) = api(&anna, Method::GET, "/settings", None).await;
+    assert_eq!(s["limit"], 60, "the default");
+    for bad in [0, 1001] {
+        let (status, e) = api(&anna, Method::PUT, "/settings", Some(json!({ "limit": bad }))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(e["error"], "Give the limit as a number from 1 to 1,000.", "{e}");
+    }
+    let before = sentences(&anna).len();
+    set_limit(&anna, 120).await;
+    assert!(eventually(5, || sentences(&anna).contains(&"The limit was changed from 60 to 120.".to_owned())).await);
+    // The same value again is no change: no second notice.
+    set_limit(&anna, 120).await;
+    quiet(300).await;
+    assert_eq!(sentences(&anna).len(), before + 1);
+    let (_, activity) = page(&anna, "/activity").await;
+    assert!(activity.contains("The limit was changed from 60 to 120."), "{activity}");
+    // The Agents page shows it and changes it.
+    let (_, agents) = page(&anna, "/agents").await;
+    assert!(agents.contains(r#"name="limit" value="120""#), "{agents}");
+    let token = api_token(&anna);
+    let (status, agents) = post_form(&anna, "/settings/limit", &[("token", &token), ("limit", "30")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(agents.contains(r#"name="limit" value="30""#));
+    let (_, agents) = post_form(&anna, "/settings/limit", &[("token", &token), ("limit", "0")]).await;
+    assert!(agents.contains("Give the limit as a number from 1 to 1,000."));
 }

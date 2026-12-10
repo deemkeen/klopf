@@ -93,6 +93,19 @@ pub struct Contact {
     /// "Show me messages from Ben before my agents get them".
     #[serde(default)]
     pub hold_incoming: bool,
+    /// "Ben may propose tasks" (SPEC-TASKS).
+    #[serde(default)]
+    pub may_propose: bool,
+    /// "Lock everything from Ben": no call runs and no proposal is taken.
+    #[serde(default)]
+    pub locked: bool,
+    /// The longest task this contact may propose, in days.
+    #[serde(default = "default_max_days", rename = "maxDays")]
+    pub max_days: u32,
+}
+
+fn default_max_days() -> u32 {
+    crate::tasks::proposal::DEFAULT_MAX_DAYS
 }
 
 impl Contact {
@@ -113,7 +126,7 @@ impl Contact {
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
                        created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing, \
-                       hold_incoming";
+                       hold_incoming, may_propose, locked_at, max_days";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -135,6 +148,9 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         verified_at: r.get(12)?,
         hold_outgoing: r.get::<_, i64>(13)? != 0,
         hold_incoming: r.get::<_, i64>(14)? != 0,
+        may_propose: r.get::<_, i64>(15)? != 0,
+        locked: r.get::<_, Option<String>>(16)?.is_some(),
+        max_days: r.get::<_, i64>(17)?.clamp(1, i64::from(crate::tasks::proposal::MAX_DAYS)) as u32,
     })
 }
 

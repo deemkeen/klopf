@@ -49,6 +49,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/link", post(link))
         .route("/settings/invite-only", post(invite_only))
         .route("/settings/notify-waiting", post(notify_waiting))
+        .route("/settings/limit", post(set_limit))
         .route("/i", get(landing))
         .route("/c", get(landing))
         .route("/contacts", get(contacts))
@@ -62,6 +63,9 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/on-message", post(run_ui::save))
         .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
+        .route("/tasks", get(super::tasks_ui::tasks))
+        .route("/tasks/{agent}/{action}", post(super::tasks_ui::task_action))
+        .route("/tasks/{agent}/export", get(super::tasks_ui::export))
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
         .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
@@ -387,11 +391,12 @@ async fn approval_action(
         "decline" => false,
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
-    let page = crate::daemon::approvals::decide(&shared, seq, allow).and_then(|done| {
-        let notice = match (done, allow) {
-            (true, true) => (text::ALLOWED_ONCE.to_owned(), true),
-            (true, false) => (text::APPROVAL_DECLINED.to_owned(), true),
-            (false, _) => (text::NO_SUCH_APPROVAL.to_owned(), false),
+    let changes = f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c));
+    let page = super::receipts::decide_one(&shared, seq, allow, changes).and_then(|done| {
+        let notice = match done {
+            Ok(Some(d)) => (d.sentence(), true),
+            Ok(None) => (text::NO_SUCH_APPROVAL.to_owned(), false),
+            Err(e) => (e.to_string(), false),
         };
         home_page(&shared, HomeView { approval: Some(notice), ..Default::default() })
     });
@@ -497,6 +502,63 @@ async fn invite_only(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Resp
     let update = SettingsUpdate { invite_only: Some(f.contains_key("invite_only")), ..Default::default() };
     let page = settings::apply(&shared, update)
         .and_then(|_| home_page(&shared, HomeView { invite_only_saved: true, ..Default::default() }));
+    render(&shared, page)
+}
+
+/// The card "Limit" on the Agents page (SPEC-TASKS, "The limit").
+fn limit_card(
+    shared: &Shared,
+    token: &str,
+    answer: Option<&((String, bool), Option<String>)>,
+) -> anyhow::Result<String> {
+    let value = match answer {
+        Some((_, Some(typed))) => typed.clone(),
+        _ => shared.store.limit()?.to_string(),
+    };
+    let answer = answer.map(|((m, ok), _)| feedback(m, *ok)).unwrap_or_default();
+    Ok(format!(
+        r#"<section class="card" id="limit-card">
+<h2>{title}</h2>
+{form}
+{answer}
+</section>"#,
+        title = esc(text::LIMIT_TITLE),
+        form = form(
+            "/settings/limit",
+            token,
+            &format!(
+                r#"<label for="limit">{label}</label>
+<div class="inline"><input id="limit" name="limit" value="{value}" inputmode="numeric" required aria-describedby="limit-hint"> <button>{save}</button></div>
+<p class="hint" id="limit-hint">{hint}</p>"#,
+                label = esc(text::LIMIT_LABEL),
+                value = esc(&value),
+                save = esc(text::SAVE),
+                hint = esc(text::LIMIT_HINT),
+            )
+        ),
+    ))
+}
+
+/// `POST /settings/limit` from the Agents page.
+async fn set_limit(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let typed = f.get("limit").map(|v| v.trim().to_owned()).unwrap_or_default();
+    let page = (|| {
+        let answer = match typed.parse::<u32>() {
+            Ok(to) => {
+                let from = shared.store.limit()?;
+                match settings::apply(&shared, SettingsUpdate { limit: Some(to), ..Default::default() })? {
+                    Ok(_) if from == to => ((text::limit_unchanged(to), true), None),
+                    Ok(_) => ((text::limit_changed(from, to), true), None),
+                    Err(e) => ((e.to_string(), false), Some(typed.clone())),
+                }
+            }
+            Err(_) => ((settings::Invalid::LimitInvalid.to_string(), false), Some(typed.clone())),
+        };
+        agents_page(&shared, AgentsView { limit: Some(answer), ..Default::default() })
+    })();
     render(&shared, page)
 }
 
@@ -730,6 +792,7 @@ pub(super) struct ContactView {
     pub(super) pin: Option<PinView>,
     /// The hold switch that was just saved.
     pub(super) hold_saved: Option<waiting_ui::HoldSaved>,
+    pub(super) diagnosis_saved: bool,
 }
 
 impl ContactView {
@@ -739,8 +802,17 @@ impl ContactView {
     }
 
     /// The contact page after the hold switch was saved.
+    pub(super) fn diagnosis_saved() -> Self {
+        ContactView { diagnosis_saved: true, ..Default::default() }
+    }
+
     pub(super) fn hold_saved(which: waiting_ui::HoldSaved) -> Self {
         ContactView { hold_saved: Some(which), ..Default::default() }
+    }
+
+    /// The contact page with a refusal at the top, such as of "Ben may propose tasks".
+    pub(super) fn refused(message: String) -> Self {
+        ContactView { renamed: Some((message, false)), ..Default::default() }
     }
 
     /// The contact page with an answer in "Folders you share".
@@ -820,6 +892,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             + &files_ui::files_section(shared, &c, view.saved_type.as_deref())?
             + &waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
             + &waiting_ui::hold_section(shared, &c, view.hold_saved)?
+            + &waiting_ui::diagnosis_section(shared, &c, view.diagnosis_saved)?
     } else {
         waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
     };
@@ -1087,6 +1160,8 @@ pub(super) struct AgentsView {
     pub saved: Option<(String, String)>,
     pub ask_delete: Option<String>,
     pub deleted: Option<String>,
+    /// The answer to the limit's form, and what was typed if it failed.
+    pub limit: Option<((String, bool), Option<String>)>,
 }
 
 async fn agents(State(shared): State<Arc<Shared>>) -> Response {
@@ -1193,6 +1268,8 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
             ),
         ));
     }
+
+    body.push_str(&limit_card(shared, token, view.limit.as_ref())?);
 
     let (typed_name, typed_description) = view.typed.clone().unwrap_or_default();
     let added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
@@ -1313,7 +1390,7 @@ async fn agent_visibility(State(shared): State<Arc<Shared>>, Path(name): Path<St
 
 /// Returns false, and changes nothing, for an unknown agent or a contact that is not linked.
 fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: bool) -> anyhow::Result<bool> {
-    if shared.store.agent(agent)?.is_none() {
+    if shared.store.agent(agent)?.is_none() || shared.store.is_klopf_agent(agent)? {
         return Ok(false);
     }
     if contact == ALL {

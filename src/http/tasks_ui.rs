@@ -1,0 +1,236 @@
+//! The Tasks page (SPEC-TASKS): the toolbox each contact keeps here, its tasks with their
+//! timelines, and what it ran through the diagnosis.
+
+use std::sync::Arc;
+
+use axum::{
+    Form,
+    extract::{Path, State},
+    response::Response,
+};
+
+use super::{
+    html::{Nav, Page, button_form, esc},
+    tasks_api::TimelineLine,
+    text,
+    ui::{Fields, render},
+};
+use crate::{daemon::Shared, store::TaskState};
+
+/// The newest lines of a timeline the page shows; `klopf task show` has all.
+const TIMELINE_LINES: usize = 50;
+
+pub(super) async fn tasks(State(shared): State<Arc<Shared>>) -> Response {
+    render(&shared, tasks_page(&shared))
+}
+
+fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
+    let mut cards = String::new();
+    // Every contact, and a removed one whose tasks or diagnosis calls stay until removed.
+    let mut whose: Vec<(String, String, bool)> =
+        shared.store.contacts()?.iter().map(|c| (c.device_id.clone(), c.display_name(), c.may_propose)).collect();
+    let mut gone: Vec<String> = shared.store.tasks(None)?.into_iter().map(|t| t.contact).collect();
+    gone.extend(
+        super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, None)?.into_iter().map(|l| l.entry.contact),
+    );
+    for id in gone {
+        if !whose.iter().any(|(d, ..)| *d == id) {
+            whose.push((id.clone(), text::removed_contact(&id[..8.min(id.len())]), false));
+        }
+    }
+    for (device_id, name, may_propose) in whose {
+        let tools = shared.store.toolbox(&device_id)?;
+        let timeline = super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, Some(&device_id))?;
+        if tools.is_empty() && !may_propose && timeline.is_empty() && shared.store.tasks(Some(&device_id))?.is_empty() {
+            continue;
+        }
+        let rows: String = tools
+            .iter()
+            .map(|t| {
+                let program = t
+                    .tool
+                    .sha256
+                    .as_deref()
+                    .map(|s| format!(r#" · <code title="{s}">{}</code>"#, esc(&s[..12.min(s.len())])))
+                    .unwrap_or_default();
+                format!(
+                    r#"<li class="row" id="tool-{id}-{name}"><div class="grow">{sign} {label}<br><span class="muted small"><code>{tool}</code> · <code>{run}</code>{program} · {approved}</span></div></li>"#,
+                    id = esc(&device_id[..8.min(device_id.len())]),
+                    name = esc(&t.tool.name),
+                    sign = t.tool.kind.sign(),
+                    label = esc(&t.tool.sentence(&Default::default())),
+                    tool = esc(&t.tool.name),
+                    run = esc(&t.tool.run.join(" ")),
+                    approved = esc(&text::approved_on(&super::ui::date(&t.approved_at))),
+                )
+            })
+            .collect();
+        let list = if rows.is_empty() {
+            format!(r#"<p class="empty">{}</p>"#, esc(text::EMPTY_TOOLBOX))
+        } else {
+            format!(r#"<ul class="rows">{rows}</ul>"#)
+        };
+        let diagnosis = shared.store.diagnosis(&device_id)?;
+        let runs = if timeline.is_empty() && diagnosis.is_empty() {
+            String::new()
+        } else {
+            let lines = timeline_list(&timeline);
+            format!(
+                r#"<div id="diagnosis-{id}"><h3>{title}</h3><p class="hint">{now}</p>{lines}</div>"#,
+                id = esc(&device_id),
+                title = esc(&text::diagnosis_title(&name)),
+                now = esc(&text::diagnosis_set(&name, &diagnosis)),
+            )
+        };
+        let mut tasks = String::new();
+        for t in shared.store.tasks(Some(&device_id))? {
+            tasks.push_str(&task_card(shared, &t)?);
+        }
+        cards.push_str(&format!(
+            r#"<section class="card"><h2><a href="/contacts/{id}">{title}</a></h2>{list}{tasks}{runs}</section>"#,
+            id = esc(&device_id),
+            title = esc(&text::toolbox_title(&name)),
+        ));
+    }
+    if cards.is_empty() {
+        cards = format!(r#"<section class="card"><p class="empty">{}</p></section>"#, esc(text::NO_TOOLBOX));
+    }
+    Ok(Page {
+        nav: Nav::Tasks,
+        kind: "tasks",
+        url: "/tasks".into(),
+        live: true,
+        top_bar: true,
+        body: format!(r#"<h1>{}</h1>{cards}"#, esc(text::NAV_TASKS)),
+    })
+}
+
+/// The newest lines of a timeline, newest first, with outputs behind Show.
+fn timeline_list(timeline: &[TimelineLine]) -> String {
+    let lines: String = timeline
+        .iter()
+        .rev()
+        .take(TIMELINE_LINES)
+        .map(|l| {
+            let output = l
+                .entry
+                .answer
+                .as_deref()
+                .and_then(crate::tasks::call::CallAnswer::of)
+                .and_then(|a| a.output)
+                .filter(|o| !o.is_empty())
+                .map(|o| format!(r#"<details><summary>{}</summary><pre>{}</pre></details>"#, esc(text::SHOW), esc(&o)))
+                .unwrap_or_default();
+            let version = l
+                .entry
+                .sha256
+                .as_deref()
+                .map(|s| format!(r#" · <code title="{s}">{}</code>"#, esc(&s[..12.min(s.len())])))
+                .unwrap_or_default();
+            format!(
+                r#"<li class="row"><div class="grow">{sentence}<br><span class="muted small">{when}{version}</span>{output}</div></li>"#,
+                sentence = esc(&l.sentence),
+                when = esc(&super::ui::date(&l.entry.at)),
+            )
+        })
+        .collect();
+    if lines.is_empty() {
+        format!(r#"<p class="empty">{}</p>"#, esc(text::EMPTY_TIMELINE))
+    } else {
+        format!(r#"<ul class="rows">{lines}</ul>"#)
+    }
+}
+
+/// One task: what it is, its buttons and its timeline.
+fn task_card(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<String> {
+    let view = super::tasks_api::task_view(shared, t)?;
+    let timeline = super::tasks_api::timeline(shared, &t.agent, Some(&t.contact))?;
+    let token = shared.token();
+    let path = |action: &str| format!("/tasks/{}/{action}", t.agent);
+    let mut buttons = match t.state {
+        TaskState::Active => button_form(&path("lock"), token, &text::lock_task_label(&t.name), "secondary", &[]),
+        TaskState::Locked => button_form(&path("unlock"), token, &text::unlock_task_label(&t.name), "", &[]),
+        TaskState::Ended => String::new(),
+    };
+    if t.state == TaskState::Ended {
+        buttons.push_str(&button_form(&path("delete"), token, text::REMOVE_TASK, "secondary", &[]));
+    } else {
+        buttons.push_str(&button_form(&path("end"), token, text::END_TASK, "danger", &[]));
+    }
+    buttons.push_str(&format!(
+        r#"<a class="button secondary" href="/tasks/{}/export" download="{}.json">{}</a>"#,
+        esc(&t.agent),
+        esc(&t.agent),
+        esc(text::EXPORT_TASK)
+    ));
+    let ops: String = view.ops.iter().map(|o| format!("<li>{}</li>", esc(o))).collect();
+    let purpose = if view.purpose.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<p class="small"><em>{}</em></p>"#, esc(&text::their_words(&view.who, &view.purpose)))
+    };
+    let changes = if t.ask_each_time { text::CHANGES_ASK } else { text::CHANGES_NOW };
+    Ok(format!(
+        r#"<div class="task task-{state}" id="task-{agent}"><h3>{sentence}</h3><ul class="proposal">{ops}</ul>{purpose}<p class="hint">{changes_label} {changes} · <code>{agent}</code></p><div class="actions">{buttons}</div>{lines}</div>"#,
+        state = esc(view.state.as_str()),
+        agent = esc(&t.agent),
+        sentence = esc(&view.sentence),
+        changes_label = esc(text::CHANGES),
+        changes = esc(changes),
+        lines = timeline_list(&timeline),
+    ))
+}
+
+/// `POST /tasks/{agent}/{action}` from the page: lock, unlock, end, or delete an ended task.
+pub(super) async fn task_action(
+    State(shared): State<Arc<Shared>>,
+    Path((agent, action)): Path<(String, String)>,
+    Form(f): Fields,
+) -> Response {
+    if !super::ui::token_ok(&shared, &f) {
+        return super::ui::stale();
+    }
+    let page = (|| -> anyhow::Result<Page> {
+        let Some(task) = shared.store.task(&agent)? else { return tasks_page(&shared) };
+        let open = task.state != TaskState::Ended;
+        match action.as_str() {
+            "lock" if open => _ = crate::daemon::task_agents::set_locked(&shared, &agent, true)?,
+            "unlock" if open => _ = crate::daemon::task_agents::set_locked(&shared, &agent, false)?,
+            "end" if open => _ = crate::daemon::task_agents::end(&shared, &agent, "you")?,
+            "delete" if !open => {
+                shared.store.delete_task(&agent)?;
+                shared.bump();
+            }
+            _ => {}
+        }
+        if f.get("page").map(String::as_str) == Some("home") {
+            let sentence = shared.store.task(&agent)?.map(|t| super::tasks_api::task_view(&shared, &t)).transpose()?;
+            return super::ui::home_with_notice(&shared, (sentence.map(|v| v.sentence).unwrap_or_default(), true));
+        }
+        tasks_page(&shared)
+    })();
+    render(&shared, page)
+}
+
+/// `GET /tasks/{agent}/export` from the page: the evidence as a JSON download.
+pub(super) async fn export(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {
+    use axum::{
+        http::{StatusCode, header},
+        response::IntoResponse,
+    };
+    let found =
+        shared.store.task(&agent).and_then(|t| t.map(|t| crate::daemon::task_agents::export(&shared, &t)).transpose());
+    match found {
+        Ok(Some(x)) => {
+            let body = serde_json::to_string_pretty(&x).unwrap_or_default() + "\n";
+            let disposition = format!("attachment; filename=\"{agent}.json\"");
+            ([(header::CONTENT_TYPE, "application/json".to_owned()), (header::CONTENT_DISPOSITION, disposition)], body)
+                .into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, text::NO_SUCH_TASK).into_response(),
+        Err(e) => {
+            tracing::error!("export: {e:#}");
+            (StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL).into_response()
+        }
+    }
+}

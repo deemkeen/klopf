@@ -220,11 +220,15 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// All own agents, by name.
+    /// All own agents, by name. Agents Klopf runs itself, such as `tasks`, are not among them.
     pub fn agents(&self) -> Result<Vec<Agent>> {
+        self.agents_of("SELECT name FROM agents WHERE kind = 'own' ORDER BY name")
+    }
+
+    fn agents_of(&self, query: &str) -> Result<Vec<Agent>> {
         let names: Vec<String> = {
             let conn = self.conn();
-            let mut stmt = conn.prepare("SELECT name FROM agents ORDER BY name")?;
+            let mut stmt = conn.prepare(query)?;
             stmt.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         let mut out = Vec::with_capacity(names.len());
@@ -236,8 +240,11 @@ impl Store {
         Ok(out)
     }
 
-    /// Deletes an agent and its visibility rows.
+    /// Deletes an own agent and its visibility rows. An agent Klopf runs itself stays.
     pub fn delete_agent(&self, name: &str) -> Result<bool> {
+        if self.is_klopf_agent(name)? {
+            return Ok(false);
+        }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM visibility WHERE agent = ?1", [name])?;
@@ -286,7 +293,8 @@ impl Store {
     /// The agents a contact may see: the visibility filter. The caller checks that the
     /// contact is accepted.
     pub fn agents_visible_to_contact(&self, device_id: &str) -> Result<Vec<Agent>> {
-        Ok(self.agents()?.into_iter().filter(|a| a.visible_to_contact(device_id)).collect())
+        let all = self.agents_of("SELECT name FROM agents ORDER BY name")?;
+        Ok(all.into_iter().filter(|a| a.visible_to_contact(device_id)).collect())
     }
 }
 

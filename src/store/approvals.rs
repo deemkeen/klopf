@@ -56,6 +56,12 @@ pub struct Approval {
     pub deadline: String,
     pub created_at: String,
     pub decided_at: Option<String>,
+    /// `read`, `proposal` for a proposal of tools or a task, or `call` for a call that waits.
+    pub kind: String,
+    /// The proposal it decides.
+    pub proposal: Option<i64>,
+    /// A call: the task it is for.
+    pub task: Option<String>,
 }
 
 fn state_str<S: serde::Serializer>(s: &ApprovalState, ser: S) -> std::result::Result<S::Ok, S::Error> {
@@ -69,7 +75,7 @@ impl Approval {
     }
 }
 
-const COLUMNS: &str = "seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at";
+const COLUMNS: &str = "seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at, kind, proposal, task";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
     Ok(Approval {
@@ -83,6 +89,9 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
         deadline: r.get(7)?,
         created_at: r.get(8)?,
         decided_at: r.get(9)?,
+        kind: r.get(10)?,
+        proposal: r.get(11)?,
+        task: r.get(12)?,
     })
 }
 
@@ -125,7 +134,7 @@ impl Store {
             return Ok(Opened::Known(known));
         }
         let waiting: i64 = tx.query_row(
-            "SELECT count(*) FROM approvals WHERE contact = ?1 AND state = 'waiting' AND deadline > ?2",
+            "SELECT count(*) FROM approvals WHERE contact = ?1 AND kind = 'read' AND state = 'waiting' AND deadline > ?2",
             params![a.contact, now],
             |r| r.get(0),
         )?;
@@ -151,13 +160,14 @@ impl Store {
     }
 
     /// The approvals that wait for the person, oldest first. Only those whose deadline has not
-    /// passed and whose grant is still active: the others can no longer be served.
+    /// passed and, for a read, whose grant is still active: the others can no longer be served.
     pub fn waiting_approvals(&self) -> Result<Vec<Approval>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {} FROM approvals a WHERE a.state = 'waiting' AND a.deadline > ?1
-               AND EXISTS (SELECT 1 FROM grants g WHERE g.direction = 'given' AND g.id = a.grant_id
-                           AND g.contact = a.contact AND g.state = 'active')
+               AND (a.kind IN ('proposal', 'call')
+                    OR EXISTS (SELECT 1 FROM grants g WHERE g.direction = 'given' AND g.id = a.grant_id
+                               AND g.contact = a.contact AND g.state = 'active'))
              ORDER BY a.seq",
             COLUMNS.split(", ").map(|c| format!("a.{c}")).collect::<Vec<_>>().join(", ")
         ))?;
@@ -172,7 +182,8 @@ impl Store {
     pub fn decide_approval(&self, seq: i64, allow: bool) -> Result<bool> {
         let now = now();
         let n = self.conn().execute(
-            "UPDATE approvals SET state = ?2, decided_at = ?3 WHERE seq = ?1 AND state = 'waiting' AND deadline > ?3",
+            "UPDATE approvals SET state = ?2, decided_at = ?3
+             WHERE seq = ?1 AND kind = 'read' AND state = 'waiting' AND deadline > ?3",
             params![seq, if allow { "allowed" } else { "declined" }, now],
         )?;
         Ok(n == 1)
@@ -181,7 +192,8 @@ impl Store {
     /// Marks the approvals whose deadline has passed without a decision as expired.
     pub fn expire_approvals(&self) -> Result<usize> {
         Ok(self.conn().execute(
-            "UPDATE approvals SET state = 'expired', decided_at = ?1 WHERE state = 'waiting' AND deadline <= ?1",
+            "UPDATE approvals SET state = 'expired', decided_at = ?1
+             WHERE kind = 'read' AND state = 'waiting' AND deadline <= ?1",
             [now()],
         )?)
     }

@@ -32,7 +32,6 @@ use super::{
 use crate::store::{Level, RunReason, RunResult};
 
 /// Starts per agent within an hour before the command is paused.
-pub const STARTS_PER_HOUR: u32 = 20;
 /// The most output kept of a run, in bytes.
 pub const LOG_LIMIT: u64 = 1 << 20;
 /// Runs older than this are forgotten.
@@ -140,10 +139,11 @@ async fn run_once(shared: &Shared, name: &str, reason: RunReason, started_by: &s
         return Ok(());
     }
     let hour_ago = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    if shared.store.starts_since(name, &hour_ago)? >= STARTS_PER_HOUR {
-        if shared.store.pause_command(name)? {
-            tracing::warn!(agent = name, "command paused after {STARTS_PER_HOUR} starts in an hour");
-            notices::notify(shared, Cause::CommandPaused { agent: name.to_owned() });
+    let limit = shared.store.limit()?;
+    if shared.store.starts_since(name, &hour_ago)? >= limit {
+        if shared.store.pause_command(name, limit)? {
+            tracing::warn!(agent = name, "command paused after {limit} starts in an hour");
+            notices::notify(shared, Cause::CommandPaused { agent: name.to_owned(), limit });
             shared.bump();
         }
         return Ok(());
@@ -378,7 +378,7 @@ const KILL_PROGRAMS: [&str; 2] = ["/bin/kill", "/usr/bin/kill"];
 /// `kill -KILL -- -<pid>` reaches the programs it started too; `Child::kill` alone would end
 /// only the command itself. Through the system's `kill` program, so Klopf needs no library
 /// for signals.
-async fn end(child: &mut tokio::process::Child) {
+pub(crate) async fn end(child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id()
         && let Some(kill) = KILL_PROGRAMS.iter().find(|p| std::path::Path::new(p).is_file())

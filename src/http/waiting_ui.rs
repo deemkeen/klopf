@@ -68,6 +68,94 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
                 + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
         ));
     }
+    for w in crate::daemon::tasks::waiting(shared)? {
+        let seq = w.approval.seq;
+        let mut lines = String::new();
+        for o in &w.ops {
+            lines.push_str(&format!(r#"<li class="op-{}">{}</li>"#, esc(&o.change), esc(&o.sentence)));
+        }
+        for t in &w.tools {
+            let mut line = esc(&t.sentence);
+            if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
+                line.push_str(&format!(" · {}", esc(&p.summary)));
+                line.push_str(&program_details(shared, &w.proposal.contact, &t.name, &p.sha256)?);
+                if !p.uses.is_empty() {
+                    let words: Vec<String> = p.uses.iter().map(|u| format!("<code>{}</code>", esc(u))).collect();
+                    line.push_str(&format!(" · uses: {}", words.join(", ")));
+                }
+            }
+            if let Some(u) = &t.used_by {
+                line.push_str(&format!(" · {}", esc(u)));
+            }
+            if !t.run.is_empty() {
+                line.push_str(&format!(
+                    r#"<br><span class="muted small">{} <code>{}</code></span>"#,
+                    esc(text::RUNS),
+                    esc(&t.run.join(" "))
+                ));
+            }
+            for p in &t.params {
+                line.push_str(&format!(r#"<br><span class="muted small">{}</span>"#, esc(p)));
+            }
+            lines.push_str(&format!("<li>{line}</li>"));
+        }
+        let mut note = w.responsibility().map(|n| format!(r#"<p class="small">{}</p>"#, esc(&n))).unwrap_or_default();
+        if let Some(p) = w.purpose() {
+            note.push_str(&format!(r#"<p class="small"><em>{}</em></p>"#, esc(&text::their_words(&w.name, &p))));
+        }
+        let approve = if w.asks_changes() {
+            super::html::form(
+                &format!("/approvals/{seq}/allow"),
+                token,
+                &format!(
+                    r#"<fieldset class="changes"><legend>{legend}</legend><label><input type="radio" name="changes" value="now"> {now}</label> <label><input type="radio" name="changes" value="ask" checked> {ask}</label></fieldset><button>{approve}</button>"#,
+                    legend = esc(text::CHANGES),
+                    now = esc(text::CHANGES_NOW),
+                    ask = esc(text::CHANGES_ASK),
+                    approve = esc(text::APPROVE),
+                ),
+            )
+        } else {
+            button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
+        };
+        rows.push_str(&format!(
+            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal">{lines}</ul>{note}<span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
+            heading = esc(&w.heading()),
+            when = esc(&ago(&w.approval.created_at)),
+            buttons = approve
+                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[])
+                + &button_form(
+                    &format!("/contacts/{}/lock", w.proposal.contact),
+                    token,
+                    &text::lock_label(&name_of(&w.proposal.contact)),
+                    "danger",
+                    &[("page", "home")]
+                ),
+        ));
+    }
+    for c in crate::daemon::task_agents::waiting_call_views(shared)? {
+        let seq = c.call.approval;
+        let values: String = c
+            .values
+            .iter()
+            .map(|(k, v)| format!(r#"<li><code>{}</code>: <pre class="value">{}</pre></li>"#, esc(k), esc(v)))
+            .collect();
+        rows.push_str(&format!(
+            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal"><li>{sentence}</li>{values}</ul><span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
+            heading = esc(&text::call_heading(&c.name, &c.task_name)),
+            sentence = esc(&c.op.sentence),
+            when = esc(&ago(&c.call.created_at)),
+            buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::RUN, "", &[])
+                + &button_form(&format!("/approvals/{seq}/decline"), token, text::REFUSE, "secondary", &[])
+                + &button_form(
+                    &format!("/tasks/{}/lock", c.call.agent),
+                    token,
+                    &text::lock_task_label(&c.task_name),
+                    "danger",
+                    &[("page", "home")]
+                ),
+        ));
+    }
     for h in held_items(shared)? {
         let base = format!("/waiting/{}/{}", h.kind, h.seq);
         // An incoming message is passed on to the own agent, an outgoing one is sent.
@@ -128,6 +216,29 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
         r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
 "#,
         title = esc(text::WAITING_FOR_YOU),
+    ))
+}
+
+/// [Show] for a delivered program: its text, or the difference to the approved version.
+fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<String> {
+    let Some((program, diff)) = crate::daemon::tasks::program_and_diff(shared, contact, tool, sha256)? else {
+        return Ok(String::new());
+    };
+    let body = match diff {
+        Some(diff) => diff
+            .iter()
+            .map(|d| match d {
+                crate::tasks::toolbox::DiffLine::Same(l) => format!("  {}", esc(l)),
+                crate::tasks::toolbox::DiffLine::Removed(l) => format!(r#"<del>- {}</del>"#, esc(l)),
+                crate::tasks::toolbox::DiffLine::Added(l) => format!(r#"<ins>+ {}</ins>"#, esc(l)),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => esc(&program),
+    };
+    Ok(format!(
+        r#" <details class="program"><summary>{}</summary><pre class="held-text">{body}</pre></details>"#,
+        esc(text::SHOW)
     ))
 }
 
@@ -274,6 +385,7 @@ pub(super) fn verify_section(shared: &Shared, c: &Contact, view: &PinView) -> an
 pub(super) enum HoldSaved {
     Outgoing,
     Incoming,
+    Tasks,
 }
 
 /// The switches "Ask me before anything is sent to Anna" and "Show me messages from Anna
@@ -313,7 +425,7 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
         .collect();
     let asks = if asks.is_empty() { String::new() } else { format!(r#"<ul class="rows">{asks}</ul>"#) };
     Ok(format!(
-        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}<p class="hint">{line}</p></li><li id="hold-incoming">{switch_in}<p class="hint">{line_in}</p></li></ul></section>"#,
+        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}<p class="hint">{line}</p></li><li id="hold-incoming">{switch_in}<p class="hint">{line_in}</p></li><li id="may-propose">{switch_tasks}<p class="hint">{line_tasks}</p></li></ul></section>"#,
         asks_card = if asks.is_empty() {
             String::new()
         } else {
@@ -339,6 +451,91 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
             saved == Some(HoldSaved::Incoming)
         ),
         line_in = esc(text::HOLD_INCOMING_LINE),
+        switch_tasks = switch(
+            &format!("/contacts/{}/tasks", c.device_id),
+            token,
+            &[],
+            &text::may_propose_label(&name),
+            c.may_propose,
+            !c.verified && !c.may_propose,
+            saved == Some(HoldSaved::Tasks)
+        ),
+        line_tasks = esc(&if c.verified { text::may_propose_hint(&name) } else { text::MAY_PROPOSE_NEEDS_PIN.into() }),
+    ))
+}
+
+/// The diagnosis of a contact and "Lock everything from Ben", on the contact page.
+pub(super) fn diagnosis_section(shared: &Shared, c: &Contact, saved: bool) -> anyhow::Result<String> {
+    if c.state != ContactState::Accepted {
+        return Ok(String::new());
+    }
+    let reads: Vec<_> = shared
+        .store
+        .toolbox(&c.device_id)?
+        .into_iter()
+        .filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read)
+        .collect();
+    if reads.is_empty() && !c.may_propose && !c.locked {
+        return Ok(String::new());
+    }
+    let token = shared.token();
+    let name = c.display_name();
+    let chosen = shared.store.diagnosis(&c.device_id)?;
+    let boxes = if reads.is_empty() {
+        format!(r#"<p class="hint">{}</p>"#, esc(&text::no_reads(&name)))
+    } else {
+        let rows: String = reads
+            .iter()
+            .map(|t| {
+                format!(
+                    r#"<li><label><input type="checkbox" name="tool-{tool}"{checked}> {sign} {label} <code>{tool}</code></label></li>"#,
+                    tool = esc(&t.tool.name),
+                    checked = if chosen.contains(&t.tool.name) { " checked" } else { "" },
+                    sign = t.tool.kind.sign(),
+                    label = esc(&t.tool.sentence(&Default::default())),
+                )
+            })
+            .collect();
+        let saved = if saved { format!(r#" <span class="saved">{}</span>"#, esc(text::SAVED)) } else { String::new() };
+        super::html::form(
+            &format!("/contacts/{}/diagnose", c.device_id),
+            token,
+            &format!(
+                r#"<p>{}</p><ul class="plain">{rows}</ul><button>{}</button>{saved}"#,
+                esc(&text::diagnosis_question(&name)),
+                esc(text::SAVE)
+            ),
+        )
+    };
+    let lock = if c.locked {
+        format!(
+            r#"<p class="locked">{}</p>{}"#,
+            esc(&text::locked_sentence(&name, true)),
+            button_form(&format!("/contacts/{}/unlock", c.device_id), token, &text::unlock_label(&name), "", &[])
+        )
+    } else {
+        button_form(&format!("/contacts/{}/lock", c.device_id), token, &text::lock_label(&name), "danger", &[])
+    };
+    let days = if c.may_propose {
+        super::html::form(
+            &format!("/contacts/{}/max-days", c.device_id),
+            token,
+            &format!(
+                r#"<p><label>{} <input type="number" name="days" min="1" max="{max}" value="{now}" required></label> <button class="secondary">{}</button></p>"#,
+                esc(&text::max_days_label(&name)),
+                esc(text::SAVE),
+                max = crate::tasks::proposal::MAX_DAYS,
+                now = c.max_days,
+            ),
+        )
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        r#"<section class="card" id="diagnosis"><h2>{}</h2>{boxes}{days}<div class="actions">{lock}</div><p class="hint"><a href="/tasks#diagnosis-{id}">{}</a></p></section>"#,
+        esc(text::DIAGNOSIS),
+        esc(text::SEE_TIMELINE),
+        id = esc(&c.device_id),
     ))
 }
 
@@ -372,6 +569,41 @@ pub(super) async fn contact_pin_action(
             shared.store.set_hold_outgoing(id, f.contains_key("visible"))?;
             shared.bump();
             contact_page(shared, id, ContactView::hold_saved(HoldSaved::Outgoing))
+        }
+        "tasks" if c.state == ContactState::Accepted => {
+            let on = f.contains_key("visible");
+            match crate::daemon::tasks::set_may_propose(shared, c, on)? {
+                Ok(_) => contact_page(shared, id, ContactView::hold_saved(HoldSaved::Tasks)),
+                Err(e) => contact_page(shared, id, ContactView::refused(e.to_string())),
+            }
+        }
+        "diagnose" if c.state == ContactState::Accepted => {
+            let tools: Vec<String> = f.keys().filter_map(|k| k.strip_prefix("tool-")).map(str::to_owned).collect();
+            match crate::daemon::diagnosis::set(shared, c, &tools)? {
+                Ok(_) => contact_page(shared, id, ContactView::diagnosis_saved()),
+                Err(e) => contact_page(shared, id, ContactView::refused(e.to_string())),
+            }
+        }
+        "max-days" if c.state == ContactState::Accepted => {
+            match f.get("days").and_then(|d| d.trim().parse::<u32>().ok()) {
+                Some(days) if (1..=crate::tasks::proposal::MAX_DAYS).contains(&days) => {
+                    shared.store.set_max_days(id, days)?;
+                    shared.bump();
+                    contact_page(shared, id, Default::default())
+                }
+                _ => contact_page(shared, id, ContactView::refused(text::BAD_MAX_DAYS.into())),
+            }
+        }
+        "lock" | "unlock" => {
+            crate::daemon::diagnosis::set_locked(shared, c, action == "lock")?;
+            if f.get("page").map(String::as_str) == Some("home") {
+                let name = c.display_name();
+                return Ok(Some(super::ui::home_with_notice(
+                    shared,
+                    (text::locked_sentence(&name, action == "lock"), true),
+                )));
+            }
+            contact_page(shared, id, Default::default())
         }
         "hold-incoming" if c.state == ContactState::Accepted => {
             shared.store.set_hold_incoming(id, f.contains_key("visible"))?;

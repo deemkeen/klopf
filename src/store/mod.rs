@@ -11,6 +11,14 @@ mod invites;
 mod messages;
 mod pins;
 mod runs;
+mod task_rows;
+
+/// The time now to the millisecond, for the timeline of a task, where several things can
+/// happen in one second.
+pub(crate) fn now_precise() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+mod tasks;
 
 use std::{path::Path, sync::Mutex};
 
@@ -35,7 +43,11 @@ pub use grants::{
 pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
-pub use runs::{CONVERSATION_LIMIT, ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
+pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
+pub use task_rows::{TaskRow, TaskState, WaitingCall};
+pub use tasks::{
+    CallRow, CallSlot, Decided, OperatorCall, ProposalRow, ProposalState, TimelineEntry, ToolRow, ToolVersion,
+};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -363,8 +375,229 @@ CREATE INDEX IF NOT EXISTS events_age ON events (at);
 INSERT INTO settings (key, value) VALUES ('notify_waiting', '1') ON CONFLICT (key) DO NOTHING;
 "#;
 
-const MIGRATIONS: &[&str] =
-    &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9];
+/// Version 10: the limit (SPEC-TASKS, "The limit"). `events` takes `limit_changed`; a pause
+/// keeps the limit it came after in `code`.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE events_new (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL,
+    direction  TEXT NOT NULL,
+    contact    TEXT NOT NULL,
+    own_agent  TEXT NOT NULL,
+    peer_agent TEXT NOT NULL,
+    kind       TEXT NOT NULL
+        CHECK (kind IN ('list', 'refused', 'command_changed', 'command_paused', 'limit_changed')),
+    grant_id   TEXT,
+    path       TEXT,
+    code       TEXT,
+    count      INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO events_new (seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count)
+    SELECT seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+CREATE INDEX IF NOT EXISTS events_contact ON events (contact, at);
+CREATE INDEX IF NOT EXISTS events_age ON events (at);
+"#;
+
+/// Version 11: the toolbox (SPEC-TASKS, "Data model").
+///
+/// - `agents.kind`: `own`, or `klopf` for an agent Klopf runs itself, such as `tasks`.
+/// - `contacts.may_propose`: the switch "Ben may propose tasks".
+/// - `tool_versions`: every program a contact delivered, with who approved it and when.
+/// - `toolbox`: the approved tools of each contact.
+/// - `proposals`: what contacts proposed, and the answer.
+/// - `approvals.kind` and `approvals.proposal`: a proposal waits beside the reads, under the
+///   same numbers.
+const SCHEMA_V11: &str = r#"
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own', 'klopf'));
+ALTER TABLE contacts ADD COLUMN may_propose INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS tool_versions (
+    contact      TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    program      TEXT NOT NULL,
+    delivered_by TEXT NOT NULL,
+    delivered_at TEXT NOT NULL,
+    approved_at  TEXT,
+    approval     INTEGER,
+    PRIMARY KEY (contact, sha256)
+);
+
+CREATE TABLE IF NOT EXISTS toolbox (
+    contact     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    sha256      TEXT,
+    approved_at TEXT NOT NULL,
+    approval    INTEGER NOT NULL,
+    PRIMARY KEY (contact, name)
+);
+
+CREATE TABLE IF NOT EXISTS proposals (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact     TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    state       TEXT NOT NULL
+        CHECK (state IN ('fetching', 'waiting', 'approved', 'declined', 'refused', 'expired')),
+    error       TEXT,
+    reason      TEXT,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    decided_at  TEXT,
+    UNIQUE (contact, request_id)
+);
+
+ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'proposal'));
+ALTER TABLE approvals ADD COLUMN proposal INTEGER;
+"#;
+
+/// Version 12: calls of operations (SPEC-TASKS, "A call and its answer"). One row per
+/// request, so that a repeated request gets the stored answer and the program never runs
+/// twice. `started_at` is set when the program starts: those count toward the limit.
+const SCHEMA_V12: &str = r#"
+CREATE TABLE IF NOT EXISTS task_calls (
+    contact     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    op          TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('running', 'done')),
+    answer      TEXT,
+    created_at  TEXT NOT NULL,
+    started_at  TEXT,
+    finished_at TEXT,
+    PRIMARY KEY (contact, agent, request_id)
+);
+CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
+"#;
+
+/// Version 13: the diagnosis and the timeline (SPEC-TASKS).
+///
+/// - `diagnosis`: the read tools of a contact's toolbox it may run at any time.
+/// - `contacts.locked_at`: "Lock everything from Ben".
+/// - `task_calls.params` and `.sha256`: the checked values and the program version that ran.
+/// - `task_events`: the rest of the timeline, such as a lock or a change of the diagnosis.
+/// - `operator_calls`: the calls this computer sent, so that their answers stay out of the
+///   inbox.
+const SCHEMA_V13: &str = r#"
+CREATE TABLE IF NOT EXISTS diagnosis (
+    contact TEXT NOT NULL,
+    tool    TEXT NOT NULL,
+    PRIMARY KEY (contact, tool)
+);
+ALTER TABLE contacts ADD COLUMN locked_at TEXT;
+ALTER TABLE task_calls ADD COLUMN params TEXT;
+ALTER TABLE task_calls ADD COLUMN sha256 TEXT;
+CREATE TABLE IF NOT EXISTS task_events (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact TEXT NOT NULL,
+    agent   TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    detail  TEXT NOT NULL DEFAULT '',
+    at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_events_agent ON task_events (agent, contact, at);
+CREATE TABLE IF NOT EXISTS operator_calls (
+    id         TEXT PRIMARY KEY,
+    contact    TEXT NOT NULL,
+    agent      TEXT NOT NULL,
+    from_agent TEXT NOT NULL,
+    op         TEXT NOT NULL,
+    params     TEXT NOT NULL,
+    sent_at    TEXT NOT NULL
+);
+"#;
+
+/// Version 14: tasks (SPEC-TASKS, "A task").
+///
+/// - `tasks`: one row per approved task, the agent `<contact>-<name>`; proposed, declined and
+///   expired ones stay in `proposals`.
+/// - `proposals.kind`: `propose` or `amend`.
+/// - `contacts.max_days`: the longest task the person allows this contact, default 7.
+/// - `approvals` takes `call` as a kind, for a call under "ask me each time", and names its
+///   `task`; `task_calls` takes `waiting` as a state and names its `approval`. Both tables
+///   are rebuilt for their new checks.
+const SCHEMA_V14: &str = r#"
+CREATE TABLE IF NOT EXISTS tasks (
+    agent         TEXT PRIMARY KEY,
+    contact       TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    purpose       TEXT NOT NULL DEFAULT '',
+    ops           TEXT NOT NULL,
+    state         TEXT NOT NULL CHECK (state IN ('active', 'locked', 'ended')),
+    ask_each_time INTEGER NOT NULL,
+    created_at    TEXT NOT NULL,
+    ends_at       TEXT NOT NULL,
+    ended_at      TEXT,
+    ended_by      TEXT,
+    proposal      INTEGER NOT NULL,
+    UNIQUE (contact, name)
+);
+ALTER TABLE proposals ADD COLUMN kind TEXT NOT NULL DEFAULT 'propose' CHECK (kind IN ('propose', 'amend'));
+ALTER TABLE contacts ADD COLUMN max_days INTEGER NOT NULL DEFAULT 7;
+
+CREATE TABLE approvals_v14 (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact     TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    grant_id    TEXT NOT NULL,
+    peer_agent  TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'declined', 'expired')),
+    deadline    TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    decided_at  TEXT,
+    kind        TEXT NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'proposal', 'call')),
+    proposal    INTEGER,
+    task        TEXT,
+    UNIQUE (contact, request_id)
+);
+INSERT INTO approvals_v14 (seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at,
+                           decided_at, kind, proposal)
+    SELECT seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at, kind, proposal
+    FROM approvals;
+DROP TABLE approvals;
+ALTER TABLE approvals_v14 RENAME TO approvals;
+CREATE INDEX IF NOT EXISTS approvals_state ON approvals (state, deadline);
+
+CREATE TABLE task_calls_v14 (
+    contact     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    op          TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'done')),
+    answer      TEXT,
+    created_at  TEXT NOT NULL,
+    started_at  TEXT,
+    finished_at TEXT,
+    params      TEXT,
+    sha256      TEXT,
+    approval    INTEGER,
+    PRIMARY KEY (contact, agent, request_id)
+);
+INSERT INTO task_calls_v14 (contact, agent, request_id, from_agent, op, state, answer, created_at, started_at,
+                            finished_at, params, sha256)
+    SELECT contact, agent, request_id, from_agent, op, state, answer, created_at, started_at, finished_at, params, sha256
+    FROM task_calls;
+DROP TABLE task_calls;
+ALTER TABLE task_calls_v14 RENAME TO task_calls;
+CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
+"#;
+
+/// Version 15: `task_calls.tool`, the tool as approved when the call ran, so that the
+/// timeline names what ran even after a new version or a removal.
+const SCHEMA_V15: &str = r#"
+ALTER TABLE task_calls ADD COLUMN tool TEXT;
+"#;
+
+const MIGRATIONS: &[&str] = &[
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
+];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
 fn refuse_newer(conn: &Connection) -> Result<()> {
@@ -406,7 +639,14 @@ pub mod keys {
     pub const NOTIFY_WAITING: &str = "notify_waiting";
     /// Stage 3: the counter that `messages.inbox_pos` takes its numbers from.
     pub const INBOX_POS: &str = "inbox_pos";
+    /// The limit: starts or calls an hour, and messages per conversation.
+    pub const LIMIT: &str = "limit";
 }
+
+/// The limit unless the person set another (SPEC-TASKS, "The limit").
+pub const DEFAULT_LIMIT: u32 = 60;
+/// The highest limit the person can set.
+pub const MAX_LIMIT: u32 = 1000;
 
 pub struct Store {
     conn: Mutex<Connection>,

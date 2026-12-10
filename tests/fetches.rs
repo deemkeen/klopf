@@ -525,7 +525,7 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
     let folder = inbox(&w.anna).join(format!("scriptalertnamescript-{}", &ben_id[..8]));
     assert!(contact.contains(&esc_html(&format!("Files from {evil} are in"))), "{contact}");
-    assert!(contact.contains(&format!("<code>{}</code>. 1 MB of 500 MB used.", esc_html(&folder.to_string_lossy()))));
+    assert!(contact.contains(&format!("<code>{}</code>. 1 MiB of 500 MiB used.", esc_html(&folder.to_string_lossy()))));
     for label in ["Documents and text", "Images", "Code as plain text"] {
         assert!(contact.contains(label), "{label}");
     }

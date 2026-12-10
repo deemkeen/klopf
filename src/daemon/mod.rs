@@ -4,6 +4,8 @@ pub mod acks;
 pub mod agents;
 pub mod approvals;
 pub mod asks;
+pub mod calls;
+pub mod diagnosis;
 pub mod documents;
 pub mod fetches;
 pub mod files;
@@ -21,6 +23,8 @@ pub mod running;
 pub mod scanner;
 pub mod serve;
 pub mod settings;
+pub mod task_agents;
+pub mod tasks;
 pub mod typecheck;
 
 use std::{
@@ -84,6 +88,8 @@ pub struct Shared {
     outbox_changed: tokio::sync::watch::Sender<u64>,
     /// The `seq` of the newest incoming message, for inbox calls that wait.
     pub inbox_seq: tokio::sync::watch::Sender<i64>,
+    /// Counts locks of contacts, so that a running call of a contact just locked ends.
+    pub(crate) lock_seq: tokio::sync::watch::Sender<u64>,
     rate: messages::RateLimiter,
     /// The features each device listed in its last `hello`, in either direction.
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
@@ -99,8 +105,12 @@ pub struct Shared {
     fetching: fetches::Running,
     /// One fetch per contact at a time, so that each sees the quota the others took.
     fetch_locks: linking::KnockLocks,
+    /// One call at a time per agent (SPEC-TASKS).
+    pub(crate) call_locks: linking::KnockLocks,
     ack_wakeup: tokio::sync::Notify,
     ask_wakeup: tokio::sync::Notify,
+    /// Wakes the worker for proposals (SPEC-TASKS).
+    pub(crate) tasks_wakeup: tokio::sync::Notify,
     /// The tries of acknowledgements sent again.
     acks: acks::Pending,
     /// For tests only: the fetching side leaves out the acknowledgement on the stream of a
@@ -154,6 +164,8 @@ impl Shared {
 
     pub fn bump(&self) {
         self.rev.fetch_add(1, Ordering::Relaxed);
+        // Any change may be a block, a removal or a lost verification: a running call looks.
+        self.lock_seq.send_modify(|n| *n += 1);
     }
 
     /// The API token, for embedding in pages served to an allowed host. Never log it.
@@ -327,6 +339,7 @@ impl Daemon {
             outbox_wakeup: Default::default(),
             outbox_changed: tokio::sync::watch::Sender::new(0),
             inbox_seq: tokio::sync::watch::Sender::new(0),
+            lock_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
             peer_features: Default::default(),
             known_agents: Default::default(),
@@ -337,8 +350,10 @@ impl Daemon {
             fetch_changed: tokio::sync::watch::Sender::new(0),
             fetching: Default::default(),
             fetch_locks: Default::default(),
+            call_locks: Default::default(),
             ack_wakeup: Default::default(),
             ask_wakeup: Default::default(),
+            tasks_wakeup: Default::default(),
             acks: Default::default(),
             skip_ack_on_stream: AtomicBool::new(false),
             pins: pin::PinState::default(),
@@ -358,9 +373,13 @@ impl Daemon {
         acks::spawn_ack_sender(shared.clone());
         asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
+        tasks::spawn_worker(shared.clone());
         notices::spawn_notifier(shared.clone());
         if let Err(e) = runner::startup(&shared) {
             tracing::error!("runner at startup: {e:#}");
+        }
+        if let Err(e) = calls::startup(&shared) {
+            tracing::error!("calls at startup: {e:#}");
         }
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {

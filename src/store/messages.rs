@@ -333,6 +333,16 @@ impl Store {
         Ok(())
     }
 
+    /// Queues a sent message again, due now, with the same ID. For tests.
+    #[doc(hidden)]
+    pub fn queue_again(&self, id: &str) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET state = 'queued', error = NULL, done_at = NULL, next_try_at = ?2
+             WHERE direction = 'out' AND id = ?1",
+            params![id, now()],
+        )? > 0)
+    }
+
     /// Makes every queued message to a contact due now, for example because it just
     /// connected to us. Returns how many.
     pub fn retry_now(&self, contact: Option<&str>) -> Result<usize> {
@@ -421,6 +431,77 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(if hold { Stored::Held(seq) } else { Stored::New(seq) })
+    }
+
+    /// Stores an answer of a contact's Klopf to a request of ours (SPEC-TASKS) outside every
+    /// inbox: the one who asked waits for it by the ID it sent, and no agent starts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_quiet_answer(
+        &self,
+        contact: &str,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: &str,
+        deadline: &str,
+    ) -> Result<Stored> {
+        let now = now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)
+             ON CONFLICT DO NOTHING",
+            params![contact, id, now],
+        )?;
+        if n == 0 {
+            return Ok(Stored::Known);
+        }
+        tx.execute(
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+        )?;
+        let seq = tx.last_insert_rowid();
+        set_thread(&tx, seq)?;
+        tx.commit()?;
+        Ok(Stored::New(seq))
+    }
+
+    /// The first message a contact sent in answer to our message `id`, unless it is held for
+    /// the person ("Show me messages from … first"): then no agent gets it yet.
+    pub fn answer_to(&self, contact: &str, id: &str) -> Result<Option<Message>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND contact = ?1 AND reply_to = ?2
+                     AND state != 'held_in' ORDER BY seq LIMIT 1"
+                ),
+                params![contact, id],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// Whether an answer to our message `id` arrived and is held for the person.
+    pub fn answer_held(&self, contact: &str, id: &str) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE direction = 'in' AND contact = ?1 AND reply_to = ?2
+             AND state = 'held_in')",
+            params![contact, id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Records a request as handled. Returns false if it was handled before.
+    pub fn mark_seen(&self, contact: &str, id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)
+             ON CONFLICT DO NOTHING",
+            params![contact, id, now()],
+        )?;
+        Ok(n == 1)
     }
 
     /// An incoming message by the contact and the sender's ID.

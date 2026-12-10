@@ -64,7 +64,8 @@ for example:
 
 The agent then has the Klopf tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
 `klopf_inbox` for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and
-`klopf_ask_share` for shared folders. [skills/klopf](skills/klopf/SKILL.md) teaches an
+`klopf_ask_share` for shared folders, and `klopf_task_propose`, `klopf_task_tools`,
+`klopf_task_call`, `klopf_task_amend` and `klopf_task_end` for tasks. [skills/klopf](skills/klopf/SKILL.md) teaches an
 agent how to use them; for Claude Code, copy it to `~/.claude/skills/klopf`. An agent with
 a shell can do all of this for you with [AGENTS.md](AGENTS.md).
 
@@ -103,9 +104,11 @@ learns only the agent's name and the number of new messages. It reads the messag
 and can answer, ask other agents, fetch files and hand on work, so one message can set a
 chain of agents on several computers going. Only contacts you verified with a PIN and
 named with `--from` can start it; a message that starts nothing gives you a notice that
-says why. Brakes stop a chain that runs away: after 20 starts in an hour the command
-pauses until you resume it, and after 20 messages in one conversation the next ones start
-nothing until you say so. `klopf agent runs books` lists the runs; the Agents page shows
+says why. One limit stops a chain that runs away, 60 unless you change it with
+`klopf settings --limit <n>`: after that many starts in an hour the command pauses until
+you resume it, and after that many messages in one conversation the next ones start
+nothing until you continue it. It also counts the calls of each task, and of a contact's
+diagnosis, in an hour. `klopf agent runs books` lists the runs; the Agents page shows
 the end of their output.
 
 In a Claude Code session you run yourself, `klopf hook` shows new messages at your next
@@ -124,6 +127,30 @@ The file lands in `~/Klopf/Anna-…/books/receipts/`. Anna can end the share at 
 (`klopf unshare receipts --with ben`), mark parts as "Ask me first" (`--ask <path>`) or
 leave them out (`--hide <path>`). Every read leaves a signed receipt on both sides:
 `klopf receipts`.
+
+## Let someone you trust run a few things here
+
+Tasks are for a technician who looks after your server, or anyone you trust with a few
+fixed operations on your computer: check a certificate, renew it, read a log. They
+propose tools and a task; you approve each one, see every call with its values and its
+output, and can lock or end it at any time. Nothing runs that you did not approve.
+
+Anna's server, the customer's side, after a PIN check with Ben:
+
+    anna$ klopf contact tasks ben on             # Ben may propose tools and tasks
+    anna$ klopf approvals                        # what waits; or the Home page, or klopf watch
+    anna$ klopf allow <n> --changes ask          # approve a task; ask me before each change. deny <n> declines
+    anna$ klopf tasks                            # the tasks here
+    anna$ klopf task show ben-proj-123           # every call, change and decision
+    anna$ klopf task lock --contact ben          # stop everything from Ben at once
+
+Ben, the operator's side, shares the folder with his programs and proposes:
+
+    ben$ klopf share ~/tools --as tools --with anna/tasks --agent dev --no-end
+    ben$ klopf task propose --from dev anna proposal.json
+    ben$ klopf task call --from dev anna/ben-proj-123 cert_expiry
+
+[docs/reference.md](docs/reference.md#tasks) has the proposal file and every rule.
 
 ## Two uses
 
@@ -178,7 +205,8 @@ Rust 1.91 or newer:
 The binary is `target/release/klopf`. Every command, the service, "When a message
 arrives" and where data lives are in [docs/reference.md](docs/reference.md). The
 specification is in [SPEC.md](SPEC.md), [SPEC-STAGE2.md](SPEC-STAGE2.md),
-[SPEC-STAGE3.md](SPEC-STAGE3.md) and [SPEC-RELEASE.md](SPEC-RELEASE.md); what was checked
+[SPEC-STAGE3.md](SPEC-STAGE3.md), [SPEC-RELEASE.md](SPEC-RELEASE.md) and
+[SPEC-TASKS.md](SPEC-TASKS.md); what was checked
 is in [CHECKS.md](CHECKS.md).
 
 ## License

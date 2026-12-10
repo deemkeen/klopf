@@ -133,6 +133,13 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     // turn a delivered message into a refused one for the sender. A list is not stored.
     match shared.store.seen_outcome(&device, &req.id) {
         Ok(Some(outcome)) if outcome == "done" => {
+            if req.action == MESSAGE_SEND
+                && req.to != crate::tasks::TASKS_AGENT
+                && super::tasks::is_klopf_agent(shared, &req.to).unwrap_or(false)
+                && let Err(e) = super::calls::receive_again(shared, &device, &req)
+            {
+                return internal(e);
+            }
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
             return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
         }
@@ -162,8 +169,18 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         e.retry_after = Some(wait);
         return Reply::Frame(Msg::Error(e));
     }
-    // 6. A hidden agent and a missing one get the same answer.
+    // 6. A hidden agent and a missing one get the same answer. The agent `tasks` answers
+    // everyone with a proposal, so a contact learns why it may not propose (SPEC-TASKS),
+    // also before any contact had the switch on and the agent exists.
+    let to_tasks = req.action == MESSAGE_SEND && req.to == crate::tasks::TASKS_AGENT;
+    let tasks_here = to_tasks
+        && match shared.store.agent(&req.to) {
+            Ok(None) => true,
+            Ok(Some(_)) => shared.store.is_klopf_agent(&req.to).unwrap_or(false),
+            Err(e) => return internal(e),
+        };
     match shared.store.agent(&req.to) {
+        _ if tasks_here => {}
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
         Ok(_) => return err(ErrorCode::NotFound),
         Err(e) => return internal(e),
@@ -180,6 +197,40 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     }
     if args.file_ref.as_ref().is_some_and(|r| !r.is_valid()) {
         return err(ErrorCode::BadRequest);
+    }
+    // Messages to an agent Klopf runs itself are Klopf's to read, and an answer to our
+    // `task.tools` waits for whoever asked, outside the inbox.
+    match super::tasks::is_klopf_agent(shared, &req.to).map(|k| k || tasks_here) {
+        Ok(true) if req.to != crate::tasks::TASKS_AGENT => {
+            // A call: its run may take a while, so it goes on in the background, and the
+            // answer follows as a reply.
+            if let Err(e) = shared.store.mark_seen(&device, &req.id) {
+                return internal(e);
+            }
+            super::calls::receive(shared, &device, &req, &args.text, deadline);
+            return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
+        }
+        Ok(true) => {
+            return match super::tasks::receive(shared, remote, &req, &args.text) {
+                Ok(()) => Reply::Frame(Msg::Result(ResultMsg::done(&req.id))),
+                Err(e) => internal(e),
+            };
+        }
+        // A call to an agent that is neither a task nor the diagnosis: no such operation here.
+        Ok(false) if args.call => return err(ErrorCode::NotFound),
+        Ok(false) => {}
+        Err(e) => return internal(e),
+    }
+    match super::tasks::is_quiet_answer(shared, &device, &req.from, args.reply_to.as_deref()) {
+        Ok(true) => {
+            let reply_to = args.reply_to.as_deref().expect("checked");
+            return match super::tasks::store_quiet(shared, &device, &req, &args.text, reply_to, &fmt_time(deadline)) {
+                Ok(()) => Reply::Frame(Msg::Result(ResultMsg::done(&req.id))),
+                Err(e) => internal(e),
+            };
+        }
+        Ok(false) => {}
+        Err(e) => return internal(e),
     }
     // 8. Stored, and the outcome recorded, in one transaction. It checks the pair again, for
     // two copies of one request that arrive at the same time.
@@ -283,6 +334,41 @@ pub fn send_with_ref(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, true, None)
+}
+
+/// As [`send`], for a call with the ID it was recorded under, so that it goes out marked
+/// as a call: the contact's Klopf then refuses it with `not_found` if no task or diagnosis
+/// of theirs has that name, instead of handing it to an ordinary agent.
+pub fn send_call(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    id: &str,
+    deadline: Duration,
+) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, None, None, Some(deadline), true, Some(id))
+}
+
+/// As [`send`], for a request that carries nothing of the person's, such as reading a
+/// contact's toolbox: like a folder list, it goes out with the hold switch on.
+pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, None, None, None, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_message(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
+    deadline: Option<Duration>,
+    may_hold: bool,
+    id: Option<&str>,
+) -> Result<Result<Message, SendError>> {
     if shared.store.agent(from)?.is_none() {
         return Ok(Err(SendError::NoSuchAgent));
     }
@@ -334,12 +420,12 @@ pub fn send_with_ref(
     // With the hold switch on, the message waits for the person, and only an agent visible to
     // the contact may send to it.
     let held = match super::asks::held_for(shared, &contact, from)? {
-        Ok(h) => h,
+        Ok(h) => h && may_hold,
         Err(_) => return Ok(Err(SendError::AgentHidden)),
     };
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
     let m = shared.store.queue_message_with_ref(
-        &new_id(),
+        &id.map_or_else(new_id, str::to_owned),
         &contact.device_id,
         from,
         agent,
@@ -531,6 +617,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
             args: RequestArgs {
                 text: m.text.clone(),
                 reply_to: m.reply_to.clone(),
+                call: store.operator_call(&m.id)?.is_some(),
                 file_ref: m
                     .ref_label
                     .clone()

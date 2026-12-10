@@ -213,8 +213,16 @@ pub async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
     }
 }
 
+/// `GET /contacts/{id}`: one contact, by nickname, name or the start of its device ID.
+pub async fn get_contact(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    match lookup(&shared, &reference) {
+        Ok(c) => Json(c).into_response(),
+        Err(resp) => resp,
+    }
+}
+
 /// Finds the contact named in the path, or answers 404 or 409.
-fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
+pub(super) fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
     match shared.store.find_contact(reference) {
         Ok(Lookup::Found(c)) => Ok(*c),
         Ok(Lookup::NotFound) => Err(error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT)),
@@ -290,6 +298,19 @@ pub struct ContactUpdate {
     /// "Show me messages from Ben before my agents get them". Left out: unchanged.
     #[serde(default, rename = "holdIncoming")]
     pub hold_incoming: Option<bool>,
+    /// "Ben may propose tasks" (SPEC-TASKS). Only for a verified contact. Left out: unchanged.
+    #[serde(default, rename = "mayPropose")]
+    pub may_propose: Option<bool>,
+    /// The read tools of the contact's toolbox it may run at any time; empty: none. Left
+    /// out: unchanged.
+    #[serde(default)]
+    pub diagnose: Option<Vec<String>>,
+    /// "Lock everything from Ben". Left out: unchanged.
+    #[serde(default)]
+    pub locked: Option<bool>,
+    /// The longest task this contact may propose, 1 to 365 days. Left out: unchanged.
+    #[serde(default, rename = "maxDays")]
+    pub max_days: Option<u32>,
 }
 
 pub async fn patch_contact(
@@ -301,6 +322,10 @@ pub async fn patch_contact(
         Ok(c) => c,
         Err(resp) => return resp,
     };
+    // A value that cannot be right is refused before anything changes.
+    if update.max_days.is_some_and(|d| !(1..=crate::tasks::proposal::MAX_DAYS).contains(&d)) {
+        return error(StatusCode::BAD_REQUEST, text::BAD_MAX_DAYS);
+    }
     if let Some(types) = &update.types {
         let mut groups = vec![];
         for t in types {
@@ -317,6 +342,40 @@ pub async fn patch_contact(
     }
     if let Some(on) = update.hold_outgoing {
         if let Err(e) = shared.store.set_hold_outgoing(&contact.device_id, on) {
+            return internal(e);
+        }
+        shared.bump();
+    }
+    if let Some(on) = update.may_propose {
+        match crate::daemon::tasks::set_may_propose(&shared, &contact, on) {
+            Ok(Ok(())) => {}
+            Ok(Err(e @ crate::daemon::tasks::SwitchError::NotVerified)) => {
+                return error(StatusCode::BAD_REQUEST, &e.to_string());
+            }
+            Ok(Err(e)) => return error(StatusCode::CONFLICT, &e.to_string()),
+            Err(e) => return internal(e),
+        }
+    }
+    if let Some(tools) = &update.diagnose {
+        match crate::daemon::diagnosis::set(&shared, &contact, tools) {
+            Ok(Ok(())) => {}
+            Ok(Err(e @ crate::daemon::diagnosis::DiagnoseError::NotARead(_))) => {
+                return error(StatusCode::BAD_REQUEST, &e.to_string());
+            }
+            Ok(Err(e)) => return error(StatusCode::CONFLICT, &e.to_string()),
+            Err(e) => return internal(e),
+        }
+    }
+    if let Some(on) = update.locked
+        && let Err(e) = crate::daemon::diagnosis::set_locked(&shared, &contact, on)
+    {
+        return internal(e);
+    }
+    if let Some(days) = update.max_days {
+        if !(1..=crate::tasks::proposal::MAX_DAYS).contains(&days) {
+            return error(StatusCode::BAD_REQUEST, text::BAD_MAX_DAYS);
+        }
+        if let Err(e) = shared.store.set_max_days(&contact.device_id, days) {
             return internal(e);
         }
         shared.bump();
@@ -424,7 +483,9 @@ pub struct NewAgent {
 pub async fn add_agent(State(shared): State<Arc<Shared>>, Json(new): Json<NewAgent>) -> Response {
     match agents::add_with(&shared, &new.name, &new.description, new.on_message.as_ref(), ChangedBy::Api) {
         Ok(Ok(agent)) => (StatusCode::CREATED, Json(agent)).into_response(),
-        Ok(Err(AgentError::Add(e @ AddError::BadName))) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(AgentError::Add(e @ (AddError::BadName | AddError::Reserved)))) => {
+            error(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Ok(Err(AgentError::Add(e @ AddError::Taken))) => error(StatusCode::CONFLICT, &e.to_string()),
         Ok(Err(AgentError::OnMessage(e))) => on_message_error(e),
         Err(e) => internal(e),
@@ -479,13 +540,21 @@ pub async fn list_runs(State(shared): State<Arc<Shared>>, Query(q): Query<RunsQu
 fn on_message_error(e: OnMessageError) -> Response {
     let status = match e {
         OnMessageError::NoSuchAgent | OnMessageError::NoSuchContact => StatusCode::NOT_FOUND,
-        OnMessageError::Ambiguous | OnMessageError::NotLinked | OnMessageError::NotVerified => StatusCode::CONFLICT,
+        OnMessageError::Ambiguous
+        | OnMessageError::NotLinked
+        | OnMessageError::NotVerified
+        | OnMessageError::KlopfAgent => StatusCode::CONFLICT,
         OnMessageError::BadCommand | OnMessageError::BadCwd | OnMessageError::BadMinutes => StatusCode::BAD_REQUEST,
     };
     error_with_code(status, &e.to_string(), e.code())
 }
 
 pub async fn delete_agent(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
+    match shared.store.is_klopf_agent(&name) {
+        Ok(true) => return error(StatusCode::CONFLICT, text::KLOPF_AGENT_DELETE),
+        Ok(false) => {}
+        Err(e) => return internal(e),
+    }
     match agents::delete(&shared, &name) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
@@ -508,6 +577,12 @@ pub async fn put_visibility(
     match shared.store.agent(&name) {
         Ok(Some(_)) => {}
         Ok(None) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => return internal(e),
+    }
+    // tasks, diagnose and the task agents: Klopf sets who sees them from the contact's switches.
+    match shared.store.is_klopf_agent(&name) {
+        Ok(true) => return error(StatusCode::CONFLICT, &text::klopf_agent_visibility(&name)),
+        Ok(false) => {}
         Err(e) => return internal(e),
     }
     let mut ids = Vec::with_capacity(v.contacts.len());
@@ -621,7 +696,7 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
     let deadline = match new.deadline_minutes.map(messages::deadline_of_minutes) {
         None => None,
         Some(Some(d)) => Some(d),
-        Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE),
+        Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE_MINUTES),
     };
     let queued =
         messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, deadline);
@@ -975,17 +1050,41 @@ pub struct ApiError {
     /// A local error code of SPEC-STAGE2, where one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// The message the error is about, where one was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// `POST /conversations/{id}/continue`: the conversation of a message may start the command
+/// again, for as many messages as the limit says. `id` is the ID of any of its messages.
+pub async fn continue_conversation(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    let done = (|| -> anyhow::Result<Option<i64>> {
+        let Some(seq) = shared.store.message_seq(&id)? else { return Ok(None) };
+        let Some((thread, _)) = shared.store.conversation_size(seq)? else { return Ok(None) };
+        let limit = shared.store.continue_conversation(thread)?;
+        tracing::info!(thread, "conversation continued");
+        shared.bump();
+        Ok(Some(limit))
+    })();
+    match done {
+        Ok(Some(limit)) => {
+            let message = shared.store.limit().map(text::conversation_continued).unwrap_or_default();
+            Json(serde_json::json!({ "limit": limit, "message": message })).into_response()
+        }
+        Ok(None) => error(StatusCode::NOT_FOUND, text::MESSAGE_GONE),
+        Err(e) => internal(e),
+    }
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(ApiError { error: message.into(), code: None })).into_response()
+    (status, Json(ApiError { error: message.into(), code: None, id: None })).into_response()
 }
 
 pub fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
-    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
+    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned), id: None })).into_response()
 }
 
-fn internal(e: anyhow::Error) -> Response {
+pub(super) fn internal(e: anyhow::Error) -> Response {
     tracing::error!("api: {e:#}");
     error(StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL)
 }
