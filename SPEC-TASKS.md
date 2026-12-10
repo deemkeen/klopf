@@ -117,8 +117,9 @@ parameters.
   from the proposer's shared folder, checks its SHA-256 and stores it read-only under
   `tools/<sha256>` in its data directory. A wrong hash, a file over 1 MiB or a file that is
   not UTF-8 text refuses the proposal. Nothing runs before approval.
-- **Readable.** Only text: a script for the interpreter the tool names. A binary is
-  refused, so the program stays readable for an audit.
+- **Readable.** Only text: a script for the interpreter the tool names in `run`, any
+  absolute path to an existing file. A binary is refused, so the program stays readable
+  for an audit.
 - **On the approval page,** per program: "new program, 84 lines" or "changed program,
   6 lines changed", with [Show] for the text or the difference to the approved version,
   and the line "Klopf does not check what this program does. Ben is responsible for it."
@@ -303,5 +304,5 @@ on Anna's computer.
 ## Verify first
 
 - [ ] A notice for every change call, or one summary a day.
-- [ ] Interpreters for delivered programs: any absolute path, or a fixed list such as
-      `/bin/sh`, `/bin/bash`, `/usr/bin/python3`.
+- [x] Interpreters for delivered programs: any absolute path to an existing file, decided
+      by the author on Dec 10, 2026. No fixed list.
