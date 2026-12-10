@@ -282,11 +282,55 @@ of the same events, neither side depends on the other's. The operator's switch "
 before anything is sent to Anna" also holds proposals and amendments, so a person on the
 provider's side can read a program before it goes out.
 
+## Approving in a console: `klopf watch`
+
+The programs often run on a server without a screen, where nobody opens Home. The same
+decisions can be made in a console on that computer, usually through SSH from the
+customer's own computer: `ssh shop-server klopf watch --contact Ben`. Home and `watch` are
+two ways to the same decisions; either can be used, and what one decides, the other shows
+as decided.
+
+```
+$ klopf watch --contact Ben
+Waiting for Ben. Ctrl-C ends watching; it decides nothing.
+
+Ben would like for 3 days:
+  🔍 Read when the certificate of shop.example expires
+  ✏️ Renew the certificate of shop.example · new program, 84 lines · uses: rm
+  ✏️ Reload the web server
+Klopf does not check what Ben's programs do. Ben is responsible for them.
+Ben's words: "PROJ-123: certificate of shop.example expires in 4 days."
+
+[y] approve  [n] decline  [s] show program  [l] lock everything from Ben  > y
+Changes: [r] run right away  [e] ask me each time  > e
+Approved: ben-proj-123, until Fri 10:05.
+
+✏️ Ben wants to: Renew the certificate of shop.example
+[y] run  [n] refuse  > y
+Ran, exit 0. [o] show output
+```
+
+- **What it shows:** what waits for the customer, one item at a time, oldest first:
+  proposals, amendments, calls under "ask me each time". With nothing waiting it waits for
+  the next. The sentences are the ones Home shows. `s` shows a program, `d` the changed
+  lines of an amendment or a new version, `o` an output, all through a pager.
+- **`--contact <contact>`** shows only that contact's items; without it, all contacts'.
+- **`l`** locks everything from that contact at once, at any prompt.
+- **The daily summary** is printed in `watch` when it is due, since a server shows no
+  notices.
+- **Only a person decides.** `watch` refuses to start when standard input is not a
+  terminal. Enter alone decides nothing; only `y` or `n` do. There is no `--yes`, and no
+  other command approves without a prompt. Ctrl-C ends watching and leaves everything
+  waiting.
+- **Through the local API.** `watch` uses the same calls as Home. It needs no new link,
+  no new protocol and no network beyond the SSH session the customer opened.
+
 ## Where it is set
 
 | Side | What |
 | --- | --- |
 | Customer, Home | Approve or decline proposals, run or refuse waiting calls, lock and unlock |
+| Customer, console | `klopf watch [--contact <contact>]`: the same decisions, one at a time |
 | Customer, contact page | "May propose tasks", the diagnosis tools, the maximum days |
 | Customer, Tasks page | Toolbox, tasks, timelines, export |
 | Operator, MCP | `klopf_toolbox` (read the customer's toolbox), `klopf_task_propose`, `klopf_task_amend`, `klopf_task_close`; calls go through `klopf_request` |
@@ -343,10 +387,15 @@ on Anna's computer.
 | T2 | Calls: checking, running without a shell, answers | A test program records argv, env and stdin: only checked values arrive |
 | T3 | Diagnosis | Steps 1, 2 and 8 of the acceptance test |
 | T4 | Tasks: proposal, approval, ask each time, amendment, lock, end, export | Steps 3 to 10 |
+| T4b | `klopf watch` | Steps 3, 4 and 8 decided in `watch` instead of Home; `watch` with a pipe as input refuses to start |
 | T5 | Acceptance | The test passes with two people |
 
 ## Known limits
 
+- **Someone has to look.** With neither Home nor `watch` open, the customer notices a
+  proposal only through a notice, and on a server not at all. Proposals expire after 7
+  days and waiting calls after their deadline, which is safe but slow. The operator tells
+  the customer through their usual channel that something waits.
 - **One file per tool.** A delivered program cannot bring helper files; what it needs goes
   into the one script.
 - **Outputs may hold secrets.** What a program prints goes to the operator and stays in
@@ -358,12 +407,10 @@ on Anna's computer.
 
 ## Verify first
 
-- [ ] **Approving for a computer without a screen.** The work often happens on a server,
-      while the customer sits at their own computer. As written, approvals, the timeline
-      and the lock are on the Klopf of the computer where the programs run. A server's
-      Klopf would need to name the customer's own Klopf as its approver, and take
-      approvals, locks and ends from it. That is a link between two daemons of one person
-      and a sizable part of its own. Decide before T4 whether it belongs in this spec.
+- [x] Approving for a computer without a screen: `klopf watch` in a console on that
+      computer, usually over SSH, decided by the author on Dec 10, 2026. Home stays.
+      Approving one computer's tasks from another Klopf, several servers in one window,
+      is a later spec of its own if `watch` is not enough.
 - [x] Notices for calls: one summary a day, decided by the author on Dec 10, 2026. What
       waits for the customer still gives a notice right away.
 - [x] Interpreters for delivered programs: any absolute path to an existing file, decided
