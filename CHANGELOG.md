@@ -3,7 +3,7 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.4.0 - 2026-12-10
 
 - Tasks, part one: the toolbox. A verified contact you let propose tasks (contact page or
   `klopf contact tasks <contact> on`) can propose tools: fixed commands with checked

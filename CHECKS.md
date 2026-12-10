@@ -3798,3 +3798,16 @@ request:
 
 `cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (526 tests in 30
 suites) pass.
+
+## 0.4.0 prepared
+
+On 10 December 2026 `tasks` was merged into `main`, the version set to 0.4.0 in
+`Cargo.toml` and `Cargo.lock`, and "Unreleased" in CHANGELOG.md became "0.4.0 -
+2026-12-10". `scripts/release-version.sh v0.4.0` prints `version=0.4.0` and
+`prerelease=false`; the built binary says `klopf 0.4.0`.
+
+`cargo publish --dry-run --locked --allow-dirty`: 87 files, 404.3 KiB compressed; the
+package holds `src/`, `skills/`, the licenses, the README and the manifests, and no
+private data. `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
+and `cargo test --locked` pass: 526 tests in 30 suites. Nothing is pushed and no tag is
+set.
