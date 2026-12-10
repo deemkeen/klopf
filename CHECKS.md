@@ -3568,3 +3568,28 @@ Linux musl), the draft, the crate and the release. The GitHub release v0.3.0 is 
 pre-release and has the four archives and SHA256SUMS; crates.io has 0.3.0 as the newest
 version. `install.sh` from main, run with a throwaway HOME, installed `klopf 0.3.0
 (18743dd14a44)`, and `klopf version` printed that version and "Daemon not running."
+
+## T0 of SPEC-TASKS: the limit and the consistency of 0.3.0
+
+On 10 December 2026, on branch `tasks`. The limit is the setting `limit`, 60 unless set,
+1 to 1,000. Stage 3's brakes read it, and a pause keeps the limit it came after, so
+"was started 5 times" stays true after a change. Pauses recorded before this version
+read as 20. Schema version 10 lets `events` hold `limit_changed`. Set on the Agents page
+(the spec said a Settings page, which Klopf does not have; the spec now says the Agents
+page), with `klopf settings --limit` and `PUT /api/settings`, never over MCP. A change
+gives a notice and an Activity row; the same value again gives neither.
+
+C1 to C10 of SPEC-TASKS hold. `klopf continue <message-id>` and
+`POST /api/conversations/{id}/continue` take the ID of any message of the conversation,
+since the CLI and agents see IDs, not the row numbers of the web page. Two drifts found
+on the way and fixed: reference.md said the folder for received files and its space can
+be changed in the web UI (only through the API), and the "Continue" count adds to what
+the last "Continue" allowed, which the docs now say as "as many again".
+
+Tests: `tests/reference.rs` reads `klopf --help` recursively and finds every command and
+long option in `docs/reference.md`, and checks that AGENTS.md and the skill list the same
+decisions as the user's. Brake tests run with limits of 5, 6 and 20. With a test daemon
+on port 7560 and its own HOME, the Agents page changed the limit from 60 to 120 and
+said so, Activity showed the row, and `klopf settings` printed, refused 5000 with exit
+code 1 and gave `{"limit":30}` with `--json`. `cargo fmt`, `cargo clippy --all-targets
+-D warnings` and `cargo test` pass.

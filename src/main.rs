@@ -85,6 +85,23 @@ enum Command {
         #[arg(short = 'f', long)]
         follow: bool,
     },
+    /// Show the limit, or change it with --limit. The limit counts the starts of a command
+    /// in an hour, and the messages of a conversation that can start it.
+    Settings {
+        /// The new limit, from 1 to 1,000. Only the person changes it, never an agent.
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Print one JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Let a conversation that reached the limit start the command again, for as many
+    /// messages as the limit says. The ID is that of any of its messages, as `klopf inbox`
+    /// prints it.
+    Continue {
+        /// The ID of a message of the conversation.
+        message_id: String,
+    },
     /// Show the version of this Klopf and of the running daemon.
     Version {
         /// Print one JSON line instead of text.
@@ -366,7 +383,8 @@ enum ReceiptCommand {
 enum AgentCommand {
     /// Add an agent. It is hidden until you show it to someone.
     Add {
-        /// Lowercase letters, digits and dashes, up to 32 characters.
+        /// 1 to 32 characters: lowercase letters, digits and dashes, starting with a letter or
+        /// digit.
         name: String,
         #[arg(long, default_value = "")]
         description: String,
@@ -434,9 +452,10 @@ struct OnMessageArgs {
     /// home directory for an agent that had no command yet.
     #[arg(long)]
     cwd: Option<String>,
-    /// A contact who may start the command, verified with a PIN. Any number of times. `own`
-    /// (your other agents) is kept but has no effect yet. Left out: the current choice, or
-    /// nobody for an agent that had no command yet.
+    /// A contact who may start the command, verified with a PIN. Any number of times: the
+    /// list replaces the current one, so name every contact who may. `own` (your other
+    /// agents) is kept but has no effect yet. Left out: the current choice, or nobody for an
+    /// agent that had no command yet.
     #[arg(long = "from", value_name = "CONTACT")]
     from: Vec<String>,
     /// End a run after this many minutes, 1 to 120. Left out: the current number, or 15 for an
@@ -531,6 +550,30 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
         Command::Status { json } => status(data_dir.clone(), cli.port, json).await,
         Command::Version { json } => version(&data_dir, cli.port, json).await,
+        Command::Continue { message_id } => {
+            let answer: serde_json::Value =
+                client()?.post(&format!("/conversations/{message_id}/continue"), &serde_json::json!({})).await?;
+            println!("{}", answer["message"].as_str().unwrap_or_default());
+            Ok(())
+        }
+        Command::Settings { limit, json } => {
+            let c = client()?;
+            let before: klopf::daemon::settings::Settings = c.get("/settings").await?;
+            let after: klopf::daemon::settings::Settings = match limit {
+                Some(n) => c.put("/settings", &serde_json::json!({ "limit": n })).await?,
+                None => before.clone(),
+            };
+            if json {
+                println!("{}", serde_json::json!({ "limit": after.limit }));
+            } else if limit.is_none() {
+                println!("{}", text::limit_line(after.limit));
+            } else if before.limit == after.limit {
+                println!("{}", text::limit_unchanged(after.limit));
+            } else {
+                println!("{}", text::limit_changed(before.limit, after.limit));
+            }
+            Ok(())
+        }
         Command::Invite { pin, json } => {
             let c = client()?;
             let i = if pin { c.invite_with_pin().await? } else { c.invite().await? };
@@ -562,7 +605,7 @@ async fn run(cli: Cli) -> Result<()> {
             let a = client()?.ask_share(&from, &to, &note.join(" ")).await?;
             match a.state.as_str() {
                 "held" => println!("{}", text::WAITING_FOR_YOUR_OK),
-                _ => println!("{}", text::ASK_SENT),
+                _ => println!("{}", text::ASK_ON_ITS_WAY),
             }
             println!("ID {}", a.id);
             Ok(())

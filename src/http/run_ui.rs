@@ -188,7 +188,7 @@ pub(super) fn section(
     let paused = if a.on_message.paused {
         format!(
             r#"<div class="paused" role="status"><p><strong>{}</strong></p>{}</div>"#,
-            esc(text::PAUSED_AFTER),
+            esc(&text::paused_after(shared.store.pause_limit(&a.name)?)),
             button_form(&format!("/agents/{}/resume", a.name), token, text::RESUME, "", &[])
         )
     } else {
@@ -311,7 +311,7 @@ pub(super) fn paused_rows(shared: &Shared) -> anyhow::Result<String> {
         rows.push_str(&format!(
             r#"<li class="row" id="paused-{id}"><div class="grow">{sentence}</div><div class="actions">{button}</div></li>"#,
             id = esc(&name),
-            sentence = esc(&text::command_paused(&name)),
+            sentence = esc(&text::command_paused(&name, shared.store.pause_limit(&name)?)),
             button = button_form(&format!("/agents/{name}/resume"), token, text::RESUME, "", &[("back", "home")]),
         ));
     }
@@ -378,7 +378,7 @@ pub(super) async fn continue_conversation(
                 shared.store.continue_conversation(thread)?;
                 tracing::info!(thread, "conversation continued");
                 shared.bump();
-                (text::CONVERSATION_CONTINUED.to_owned(), true)
+                (text::conversation_continued(shared.store.limit()?), true)
             }
             None => (text::MESSAGE_GONE.to_owned(), false),
         };
@@ -401,10 +401,21 @@ pub(super) fn run_row(r: &Run, contacts: &[Contact]) -> String {
     )
 }
 
-/// A row of Activity for a changed or paused command.
+/// A row of Activity for a changed or paused command, or a changed limit.
 pub(super) fn command_row(e: &CommandEvent) -> String {
-    let sentence =
-        if e.kind == "command_paused" { text::command_paused(&e.agent) } else { text::command_changed(&e.agent) };
+    let number = |s: Option<&str>| s.and_then(|v| v.parse().ok());
+    let sentence = match e.kind.as_str() {
+        // A pause recorded before the limit was a setting came after 20 starts.
+        "command_paused" => text::command_paused(&e.agent, number(e.source.as_deref()).unwrap_or(20)),
+        "limit_changed" => {
+            let mut parts = e.source.as_deref().unwrap_or_default().split(' ');
+            match (number(parts.next()), number(parts.next())) {
+                (Some(from), Some(to)) => text::limit_changed(from, to),
+                _ => text::LIMIT_TITLE.to_owned(),
+            }
+        }
+        _ => text::command_changed(&e.agent),
+    };
     format!(
         r#"<li class="row command"><span class="rowtext"><span class="line"><strong>{sentence}</strong></span><span class="line muted small">{ago}</span></span></li>"#,
         sentence = esc(&sentence),

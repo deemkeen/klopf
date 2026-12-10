@@ -3,6 +3,23 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- One limit for how often a command may start: 60 starts in an hour and 60 messages per
+  conversation, instead of 20 each. Change it from 1 to 1,000 on the Agents page or with
+  `klopf settings --limit <n>`; `klopf settings` prints it. A change shows in Activity and
+  gives a notice. No agent can change it.
+- `klopf continue <message-id>` and `POST /api/conversations/{id}/continue` let a
+  conversation past the limit start the command again, as "Continue" on its page does.
+- On a computer without Klopf set up, commands say "Run `klopf setup` first." instead of
+  `klopf daemon`.
+- `klopf ask` says the ask is on its way and how to see its state, instead of "Asked.".
+- A fetch's state over MCP carries `kind`, like messages and asks. The API and MCP say a
+  bad `deadlineMinutes` in minutes.
+- The docs: `--from` replaces the list of who may start a command, sharing a folder
+  makes the agent visible, every command and option is in the reference (a test keeps
+  it so), and AGENTS.md and the skill list the same decisions as the user's.
+
 ## 0.3.0 - 2026-12-09
 
 - A message that does not start an agent's command gives a notice that says why: the

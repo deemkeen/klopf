@@ -56,7 +56,8 @@ under that label with the receiving agent, or with all agents of the contact. Fo
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):
 Klopf stops trying to deliver it then.
 
-`GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. An
+`GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. It
+returns at most 100 messages; with 100, call again for the rest. An
 item that points to a file carries `ref` with `from`, `share` and `path`. Each item has
 `deadline`, the sender's deadline for delivery, and `pos`, its place in the inbox: `after`
 counts in `pos`, not in `seq`. With `peek=true` it reads without waiting and without moving
@@ -97,7 +98,7 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `GET /grants?direction=given&contact=<id>` | Shared folders with their state. `direction` is `given` or `received`. A given one includes its folder and exceptions |
-| `POST /grants` | Shares a folder. Body below. Returns the grant and `skipped`, the number of entries left out because of their names |
+| `POST /grants` | Shares a folder. Body below. Returns the grant, `skipped`, the number of entries left out because of their names, and `madeVisible`: `true` when the agent that shares was hidden from the contact and is now visible to them |
 | `PATCH /grants/{id}` with `expires` or `exceptions` | Changes a given share. A new `expires` on an ended one makes it active again |
 | `DELETE /grants/{id}` | Ends a given share now |
 | `GET /folders?path=<absolute path>&files=1` | Sub-folders of a local folder, and with `files=1` its files. Names only. Without `path` it starts at the home directory |
@@ -153,8 +154,9 @@ All of these are **your user's**.
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone, and `onMessage` (below), with `paused` and `lastRun` |
 | `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` unless the body carries `onMessage`, the same object as for the next call; that part is **your user's** |
 | `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. **Your user's** |
-| `POST /agents/{name}/on-message/resume` | Ends the pause after 20 starts in an hour. 409 if the command is not paused. **Your user's** |
-| `GET /runs?agent=<name>` | The runs of an agent's command, newest first: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`) |
+| `POST /agents/{name}/on-message/resume` | Ends the pause after the limit's number of starts in an hour. 409 if the command is not paused. **Your user's** |
+| `POST /conversations/{id}/continue` | The conversation of message `id`, any of its messages, may start the command again, for as many messages as the limit says; `klopf continue`. Returns `limit`, the messages the conversation may now hold. 404 if there is no such message. **Your user's** |
+| `GET /runs?agent=<name>&limit=<n>` | The runs of an agent's command, newest first, 50 unless `limit` says otherwise, at most 500: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`). **Your user's** |
 | `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. **Your user's** |
 | `DELETE /agents/{name}` | Deletes the agent. **Your user's** |
 
@@ -177,18 +179,22 @@ yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 ## Settings and status
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
-`unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`, and
-`pausedAgents`: the agents whose command the brake paused, and `pid`, the daemon's process ID.
+`unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`,
+`pausedAgents`: the agents whose command the brake paused, `pid`, the daemon's process ID,
+and `version`, the daemon's Klopf version. Every answer also carries it in the header
+`x-klopf-version`.
 
 `POST /shutdown` stops the daemon, as Ctrl-C would, and answers `202` with `stopping` and
 `pid` before it goes. `klopf stop` calls it and waits until the port is closed. **Your
 user's**: nobody can reach this computer while it is stopped.
 
 `GET /settings` returns `name`, `deviceLabel`, `inviteOnly`, `inboxDir`,
-`inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `scanner` and `notices`. `PUT /settings`
+`inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `limit`, `scanner` and `notices`. `PUT /settings`
 with any of these fields except `scanner` and `notices` changes them; all are **your
 user's**. `notifyWaiting` is the switch "Tell me when something waits for me";
-`notices` says whether this computer can show notices at all. `inviteOnly: true` drops every
+`notices` says whether this computer can show notices at all. `limit` (60 unless set, 1 to
+1,000) counts the starts of a command in an hour and the messages of a conversation that
+can start it; a change shows in Activity and gives a notice. `inviteOnly: true` drops every
 knock without a valid invite. `verifiedOnly: true` shares folders only with contacts
 verified with a PIN. `scanner` says whether a scanner command is set; it is set only in
 `config.json` in the data directory, never through the API.
@@ -197,4 +203,4 @@ verified with a PIN. `scanner` says whether a scanner command is set; it is set 
 `{"pin": true}` it also returns `pin`. `POST /link` with
 `{"target": "<link or text line>"}` is `klopf link`. Its `outcome` is `linked`,
 `knocked`, `invite_refused`, `declined` or `pin_needed`; for `pin_needed` the digits go
-to `POST /contacts/{id}/verify`.
+to `POST /contacts/{id}/verify`. Both are **your user's**.

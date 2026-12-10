@@ -32,6 +32,9 @@ pub struct Settings {
     /// Whether this computer can show notices. Read only.
     #[serde(default)]
     pub notices: bool,
+    /// Starts or calls an hour, and messages per conversation (SPEC-TASKS, "The limit").
+    #[serde(default)]
+    pub limit: u32,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -44,6 +47,7 @@ pub struct SettingsUpdate {
     pub inbox_quota_mb: Option<u64>,
     pub verified_only: Option<bool>,
     pub notify_waiting: Option<bool>,
+    pub limit: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -58,6 +62,8 @@ pub enum Invalid {
     InboxNotAbsolute,
     #[error("Give the space per contact as a number of MB, at least 1.")]
     QuotaInvalid,
+    #[error("Give the limit as a number from 1 to 1,000.")]
+    LimitInvalid,
 }
 
 pub fn read(shared: &Shared) -> Result<Settings> {
@@ -72,6 +78,7 @@ pub fn read(shared: &Shared) -> Result<Settings> {
         verified_only: s.flag(keys::VERIFIED_ONLY)?,
         notify_waiting: s.flag(keys::NOTIFY_WAITING)?,
         notices: shared.notices.available(),
+        limit: s.limit()?,
     })
 }
 
@@ -102,6 +109,9 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     if update.inbox_quota_mb == Some(0) || update.inbox_quota_mb.is_some_and(|q| q > 1_000_000) {
         return Ok(Err(Invalid::QuotaInvalid));
     }
+    if update.limit.is_some_and(|n| !(1..=crate::store::MAX_LIMIT).contains(&n)) {
+        return Ok(Err(Invalid::LimitInvalid));
+    }
 
     let mut card_changed = false;
     if let Some(n) = name.filter(|n| current.name.as_ref() != Some(n)) {
@@ -130,6 +140,13 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     }
     if let Some(q) = update.inbox_quota_mb {
         s.set_setting(keys::INBOX_QUOTA_MB, &q.to_string())?;
+    }
+    if let Some(to) = update.limit {
+        let from = s.set_limit(to)?;
+        if from != to {
+            tracing::info!(from, to, "limit changed");
+            super::notices::notify(shared, super::notices::Cause::LimitChanged { from, to });
+        }
     }
     shared.bump();
     if card_changed && let Err(e) = super::running::announce(shared) {

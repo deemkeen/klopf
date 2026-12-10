@@ -272,7 +272,8 @@ as they are. It is a setting of the computer: **"Limit", default 60, from 1 to 1
 | A task | Calls in the last hour | Calls get `rate_limited` |
 | The diagnosis | Calls of one contact in the last hour | Calls get `rate_limited` |
 
-- **Set** on the Settings page and with `klopf settings --limit <n>`; `klopf settings`
+- **Set** on the Agents page, next to the commands it brakes, and with
+  `klopf settings --limit <n>`; `klopf settings`
   prints it. Never over MCP.
 - **A change** takes effect at once, is shown in Activity and gives a notice: "The limit
   was changed from 60 to 120." Counts already made stay.
@@ -380,7 +381,7 @@ appears. The rules:
 | Export | Tasks page | – | `klopf task export <agent> [--out <file>]` | `GET /api/tasks/{agent}/export` |
 | See the toolbox | Tasks page | – | `klopf toolbox <contact>` | `GET /api/toolbox?contact=` |
 | May propose, diagnosis tools, maximum days | Contact page | – | `klopf contact tasks <c> on\|off`, `klopf contact diagnose <c> <tool>… \| --none`, `klopf contact max-days <c> <n>` | `PATCH /api/contacts/{id}` |
-| The limit | Settings page | – | `klopf settings [--limit <n>]` | `GET`, `PUT /api/settings` |
+| The limit | Agents page | – | `klopf settings [--limit <n>]` | `GET`, `PUT /api/settings` |
 | Daily summary | Notice | Printed | – | – |
 
 `watch` is for deciding and for the emergency lock. Unlock, end and export are on the

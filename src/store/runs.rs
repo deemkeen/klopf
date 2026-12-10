@@ -92,14 +92,14 @@ pub struct CommandEvent {
     pub seq: i64,
     pub at: String,
     pub agent: String,
-    /// `command_changed` or `command_paused`.
+    /// `command_changed`, `command_paused` or `limit_changed`.
     pub kind: String,
-    /// For a change: `page` or `api`.
+    /// For a change: `page` or `api`. For a pause: the limit then. For the limit: "old new".
     pub source: Option<String>,
 }
 
-/// The messages one conversation may hold before it starts nothing more.
-pub const CONVERSATION_LIMIT: i64 = 20;
+/// How many starts a pause recorded before the limit was a setting came after.
+const OLD_LIMIT: u32 = 20;
 
 const RUN_COLUMNS: &str = "seq, agent, reason, started_by, new_count, started_at, ended_at, exit_code, result";
 
@@ -194,7 +194,7 @@ impl Store {
 
     /// Pauses an agent's command and records it. Returns false if it was paused already or
     /// there is no such agent.
-    pub fn pause_command(&self, agent: &str) -> Result<bool> {
+    pub fn pause_command(&self, agent: &str, limit: u32) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let at = now();
@@ -202,13 +202,56 @@ impl Store {
             tx.execute("UPDATE agents SET paused_at = ?2 WHERE name = ?1 AND paused_at IS NULL", params![agent, at])?;
         if n == 1 {
             tx.execute(
-                "INSERT INTO events (at, direction, contact, own_agent, peer_agent, kind)
-                 VALUES (?1, 'local', '', ?2, '', 'command_paused')",
-                params![at, agent],
+                "INSERT INTO events (at, direction, contact, own_agent, peer_agent, kind, code)
+                 VALUES (?1, 'local', '', ?2, '', 'command_paused', ?3)",
+                params![at, agent, limit.to_string()],
             )?;
         }
         tx.commit()?;
         Ok(n == 1)
+    }
+
+    /// After how many starts the agent's last pause came: the limit at that time.
+    pub fn pause_limit(&self, agent: &str) -> Result<u32> {
+        let code: Option<Option<String>> = self
+            .conn()
+            .query_row(
+                "SELECT code FROM events WHERE kind = 'command_paused' AND own_agent = ?1 ORDER BY seq DESC LIMIT 1",
+                [agent],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(code.flatten().and_then(|c| c.parse().ok()).unwrap_or(OLD_LIMIT))
+    }
+
+    /// The limit (SPEC-TASKS, "The limit").
+    pub fn limit(&self) -> Result<u32> {
+        Ok(self
+            .setting(super::keys::LIMIT)?
+            .and_then(|v| v.parse().ok())
+            .filter(|n| (1..=super::MAX_LIMIT).contains(n))
+            .unwrap_or(super::DEFAULT_LIMIT))
+    }
+
+    /// Sets the limit and records the change for Activity. Returns the old value.
+    pub fn set_limit(&self, limit: u32) -> Result<u32> {
+        let old = self.limit()?;
+        if old != limit {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![super::keys::LIMIT, limit.to_string()],
+            )?;
+            tx.execute(
+                "INSERT INTO events (at, direction, contact, own_agent, peer_agent, kind, code)
+                 VALUES (?1, 'local', '', '', '', 'limit_changed', ?2)",
+                params![now(), format!("{old} {limit}")],
+            )?;
+            tx.commit()?;
+        }
+        Ok(old)
     }
 
     /// Ends a pause. Returns false if the command was not paused.
@@ -255,7 +298,8 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT seq, at, own_agent, kind, code FROM events
-             WHERE kind IN ('command_changed', 'command_paused') AND (?1 IS NULL OR own_agent = ?1)
+             WHERE kind IN ('command_changed', 'command_paused', 'limit_changed')
+               AND (?1 IS NULL OR own_agent = ?1)
              ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![agent, limit], |r| {
@@ -278,18 +322,27 @@ impl Store {
         Ok(Some((thread, n)))
     }
 
-    /// How many messages the conversation may hold and still start a command: 20, and 20
-    /// more for every "Continue".
+    /// How many messages the conversation may hold and still start a command: the limit, and
+    /// as many more for every "Continue".
     pub fn conversation_limit(&self, thread: i64) -> Result<i64> {
-        Ok(self.setting(&allow_key(thread))?.and_then(|v| v.parse().ok()).unwrap_or(CONVERSATION_LIMIT))
+        match self.setting(&allow_key(thread))?.and_then(|v| v.parse().ok()) {
+            Some(n) => Ok(n),
+            None => Ok(i64::from(self.limit()?)),
+        }
     }
 
-    /// "Continue": the conversation may hold 20 messages more than it has now.
+    /// The newest row of the message with this ID, in or out.
+    pub fn message_seq(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self.conn().query_row("SELECT MAX(seq) FROM messages WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// "Continue": the conversation may hold as many messages more than it has now as the
+    /// limit says.
     pub fn continue_conversation(&self, thread: i64) -> Result<i64> {
         let size: i64 =
             self.conn()
                 .query_row("SELECT COUNT(*) FROM messages WHERE COALESCE(thread, seq) = ?1", [thread], |r| r.get(0))?;
-        let limit = size.max(self.conversation_limit(thread)?) + CONVERSATION_LIMIT;
+        let limit = size.max(self.conversation_limit(thread)?) + i64::from(self.limit()?);
         self.set_setting(&allow_key(thread), &limit.to_string())?;
         Ok(limit)
     }
@@ -343,8 +396,8 @@ mod tests {
         let (_d, s) = store();
         s.add_agent("review", "").unwrap();
         s.start_run("review", RunReason::Message, "x", 1).unwrap();
-        assert!(s.pause_command("review").unwrap());
-        assert!(!s.pause_command("review").unwrap(), "once");
+        assert!(s.pause_command("review", 60).unwrap());
+        assert!(!s.pause_command("review", 60).unwrap(), "once");
         assert_eq!(s.paused_agents().unwrap(), ["review"]);
         assert!(s.agent("review").unwrap().unwrap().on_message.paused);
         assert_eq!(s.starts_since("review", "2000-01-01T00:00:00Z").unwrap(), 0, "runs before the pause");
@@ -387,19 +440,40 @@ mod tests {
         }
         let (thread, size) = s.conversation_size(last).unwrap().unwrap();
         assert_eq!(size, 6, "three in, three answers, each a reply");
-        assert_eq!(s.conversation_limit(thread).unwrap(), CONVERSATION_LIMIT);
-        assert_eq!(s.continue_conversation(thread).unwrap(), CONVERSATION_LIMIT * 2);
+        assert_eq!(s.conversation_limit(thread).unwrap(), 60);
+        assert_eq!(s.continue_conversation(thread).unwrap(), 120);
         assert_eq!(s.conversation_size(9999).unwrap(), None);
     }
 
     /// Command events are no file events: `events`, which `GET /api/events` and the file
     /// rows of Activity read, leaves them out.
     #[test]
+    fn the_limit_is_60_unless_set_and_a_pause_keeps_its_own() {
+        let (_d, s) = store();
+        assert_eq!(s.limit().unwrap(), 60);
+        s.set_setting(crate::store::keys::LIMIT, "5").unwrap();
+        assert_eq!(s.limit().unwrap(), 5);
+        assert_eq!(s.set_limit(7).unwrap(), 5);
+        assert_eq!(s.set_limit(7).unwrap(), 7, "no change, no event");
+        let changes: Vec<_> =
+            s.command_events(None, 10).unwrap().into_iter().filter(|e| e.kind == "limit_changed").collect();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].source.as_deref(), Some("5 7"));
+        s.set_setting(crate::store::keys::LIMIT, "5").unwrap();
+        s.add_agent("review", "").unwrap();
+        assert!(s.pause_command("review", 5).unwrap());
+        assert_eq!(s.pause_limit("review").unwrap(), 5);
+        // A pause recorded before the limit was a setting was after 20 starts.
+        s.conn().execute("UPDATE events SET code = NULL WHERE kind = 'command_paused'", []).unwrap();
+        assert_eq!(s.pause_limit("review").unwrap(), 20);
+    }
+
+    #[test]
     fn command_events_are_not_file_events() {
         let (_d, s) = store();
         s.add_agent("review", "").unwrap();
         s.record_command_change("review", ChangedBy::Api).unwrap();
-        s.pause_command("review").unwrap();
+        s.pause_command("review", 60).unwrap();
         assert_eq!(s.command_events(None, 10).unwrap().len(), 2);
         assert!(s.events(None, 10).unwrap().is_empty());
     }

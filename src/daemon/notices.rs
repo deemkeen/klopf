@@ -39,15 +39,23 @@ pub enum Cause {
     /// An ask for a folder arrived. `from` is the contact's name.
     AskForFolder { from: String },
     /// The brake paused an agent's command. Always sent.
-    CommandPaused { agent: String },
+    CommandPaused { agent: String, limit: u32 },
     /// An agent's command was changed. Always sent.
     CommandChanged { agent: String },
+    /// The limit was changed. Always sent.
+    LimitChanged { from: u32, to: u32 },
 }
 
 impl Cause {
     /// Whether the switch "Tell me when something waits for me" controls it.
     fn waits_for_person(&self) -> bool {
-        !matches!(self, Cause::Message { .. } | Cause::CommandPaused { .. } | Cause::CommandChanged { .. })
+        !matches!(
+            self,
+            Cause::Message { .. }
+                | Cause::CommandPaused { .. }
+                | Cause::CommandChanged { .. }
+                | Cause::LimitChanged { .. }
+        )
     }
 
     fn sentence(&self) -> String {
@@ -61,7 +69,8 @@ impl Cause {
             Cause::ReadWaits => text::NOTICE_READ_WAITS.into(),
             Cause::HeldWaits => text::NOTICE_HELD_WAITS.into(),
             Cause::AskForFolder { from } => text::notice_ask(&contact_name(from)),
-            Cause::CommandPaused { agent } => text::command_paused(agent),
+            Cause::CommandPaused { agent, limit } => text::command_paused(agent, *limit),
+            Cause::LimitChanged { from, to } => text::limit_changed(*from, *to),
             Cause::CommandChanged { agent } => text::command_changed(agent),
         }
     }

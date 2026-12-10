@@ -621,7 +621,7 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
     let deadline = match new.deadline_minutes.map(messages::deadline_of_minutes) {
         None => None,
         Some(Some(d)) => Some(d),
-        Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE),
+        Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE_MINUTES),
     };
     let queued =
         messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, deadline);
@@ -975,6 +975,27 @@ pub struct ApiError {
     /// A local error code of SPEC-STAGE2, where one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+
+/// `POST /conversations/{id}/continue`: the conversation of a message may start the command
+/// again, for as many messages as the limit says. `id` is the ID of any of its messages.
+pub async fn continue_conversation(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    let done = (|| -> anyhow::Result<Option<i64>> {
+        let Some(seq) = shared.store.message_seq(&id)? else { return Ok(None) };
+        let Some((thread, _)) = shared.store.conversation_size(seq)? else { return Ok(None) };
+        let limit = shared.store.continue_conversation(thread)?;
+        tracing::info!(thread, "conversation continued");
+        shared.bump();
+        Ok(Some(limit))
+    })();
+    match done {
+        Ok(Some(limit)) => {
+            let message = shared.store.limit().map(text::conversation_continued).unwrap_or_default();
+            Json(serde_json::json!({ "limit": limit, "message": message })).into_response()
+        }
+        Ok(None) => error(StatusCode::NOT_FOUND, text::MESSAGE_GONE),
+        Err(e) => internal(e),
+    }
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {

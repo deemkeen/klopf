@@ -8,20 +8,30 @@ what happens when a message arrives, and where files and data go. The skill in
 
     klopf daemon             # start the daemon in the background; prints the web UI and its PID
     klopf stop               # stop it
-    klopf logs [-n 50] [-f]  # what it wrote: the last lines, with -f also every new one
-    klopf status             # own device ID, whether others can reach this computer, the PID
+    klopf logs [--lines 50] [--follow]   # what it wrote: the last lines, with --follow (-f) also every new one
+                                         # -n is short for --lines
+    klopf status [--json]    # own device ID, whether others can reach this computer, the PID
     klopf version [--json]   # the version of this Klopf and of the running daemon
-    klopf invite [--pin]     # create an invite: a link and a text line, with --pin also a PIN
+    klopf settings           # the limit; --limit <n> changes it, from 1 to 1,000; --json
+    klopf invite [--pin] [--json]   # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
-    klopf contacts           # contacts and pending knocks
+    klopf contacts [--json]  # contacts and pending knocks
     klopf agents <contact>   # the agents a contact shows you, as JSON lines
-    klopf accept <contact>   # open the door for someone who knocked; also decline, block
+    klopf accept <contact>   # open the door for someone who knocked
+    klopf decline <contact>  # decline a knock
+    klopf block <contact>    # block a device: its knocks get no answer
     klopf agent add <name> [--description <text>]   # a new agent, hidden
+                                                    # with the options of agent set: --nothing, --notify,
+                                                    # --on-message, --cwd, --from, --minutes
     klopf agent list [--json]                       # the agents on this computer: who sees them, what a message does
     klopf agent set <name> --notify                 # or --nothing, or --on-message -- <command>
                                                     # --on-message without a command keeps the current one
                                                     # with --cwd <folder>, --from <contact>, --minutes <n>
-    klopf agent runs <name>                         # the last runs of its command; agent resume <name>
+                                                    # --from names every contact who may start it: the list
+                                                    # replaces the current one
+    klopf agent runs <name> [--limit 10]            # the last runs of its command, newest first
+    klopf agent resume <name>                       # start a paused command again
+    klopf continue <message-id>                     # a conversation past the limit may start it again
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
@@ -35,20 +45,32 @@ Shared folders:
 
     klopf share <folder> --as <label> --with <contact>[/<agent>]   # for 30 days; --days, --until, --no-end
                                                                    # --ask <path>, --hide <path>
+                                                                   # --agent <name>: your agent that shares, when
+                                                                   # this computer has more than one
+                                                                   # makes the agent visible to the contact
     klopf shares [--received]                # what you share, or what others share with you
     klopf shares --agent <name>              # what klopf_shares gives this agent, as JSON
-    klopf extend <label> --with <contact> --days <n>
-    klopf unshare <label> --with <contact>
-    klopf approvals                          # reads that wait for your OK; allow <n>, deny <n>
+    klopf extend <label> --with <contact> --days <n>   # a new end date; a share that ended is active again
+                                                       # --agent <name>: when two of your agents share a
+                                                       # folder under this name
+    klopf unshare <label> --with <contact>   # --agent <name>, as for extend
+    klopf approvals                          # reads that wait for your OK
+    klopf allow <n>                          # allow one waiting read, once
+    klopf deny <n>                           # decline one waiting read
     klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
     klopf ask --from <agent> <contact>/<agent> <note>              # ask for a folder
-    klopf held                               # items held for your OK; release <n>, pass <n>, discard <n>
+    klopf held                               # items held for your OK
+    klopf release <n>                        # send one held item, for example m12 or a3
+    klopf pass <n>                           # pass one held incoming message on to its agent, for example i7
+    klopf discard <n>                        # discard one held item
     klopf contact hold-incoming <contact> on # messages from them wait for your "Pass on"; off again
     klopf pin <contact>                      # a PIN to tell by phone; the other side runs verify
     klopf verify <contact> --pin <digits>
-    klopf receipts [--contact <contact>]     # receipts; receipt show <id> [--json], receipt verify <file>
+    klopf receipts [--contact <contact>]     # receipts of files you served and fetched
+    klopf receipt show <id> [--json]         # one receipt; with --json, save it for receipt verify
+    klopf receipt verify <file>              # check an exported receipt; needs no daemon
 
 `klopf agent add <name>` and `klopf agent connect <name>` print the lines that connect an
 agent, with the full path to `klopf` if it is not on your PATH; the Agents page shows the
@@ -82,7 +104,7 @@ the web UI.
 `klopf daemon` starts the daemon as a process of its own and returns once it answers. It
 runs in a process group of its own, without a terminal, so closing the shell or the
 terminal window does not end it. What it writes goes to `klopf.log` in the data directory
-(mode 0600); at a start, a log over 10 MB moves to `klopf.log.1`. `klopf logs` prints the
+(mode 0600); at a start, a log over 10 MiB moves to `klopf.log.1`. `klopf logs` prints the
 last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl-C.
 `klopf stop` asks the daemon through the local API to stop, as Ctrl-C would, and waits
 until it has. If the port is taken, `klopf daemon` says so and ends with exit code 1.
@@ -95,7 +117,7 @@ the web UI: it installs the service, starts the daemon, stores the two names and
 the next step. On a terminal it asks for the names when the flags are left out. Run again,
 it changes nothing and says so.
 
-`klopf service install` makes the daemon a service of your user: a LaunchAgent in
+`klopf service install [--json]` makes the daemon a service of your user: a LaunchAgent in
 `~/Library/LaunchAgents/klopf.daemon.plist` on macOS, a systemd user unit in
 `~/.config/systemd/user/klopf.service` on Linux. It runs as you, never as root, starts when
 you log in and starts again after a crash, not after `klopf stop`. The service file keeps
@@ -110,9 +132,12 @@ On Linux the user's services stop at logout unless linger is on; `klopf setup` t
 `klopf setup` says so, starts the daemon as `klopf daemon` does, and you start it again
 after a restart.
 
-`--json` on `setup`, `status`, `invite`, `link` and `contacts` prints one JSON line instead
-of text, so an agent with a shell can do the setup for its user. `klopf link --json` asks
-for no PIN; check it with `klopf verify`.
+`--json` prints one JSON line instead of text, so an agent with a shell can do the setup
+for its user: on `klopf setup --json`, `klopf service install --json`,
+`klopf status --json`, `klopf version --json`, `klopf settings --json`,
+`klopf invite --json`, `klopf link --json`, `klopf contacts --json`,
+`klopf agent list --json` and `klopf receipt show --json`. `klopf link --json` asks for no
+PIN; check it with `klopf verify`.
 
 ## When a message arrives
 
@@ -123,9 +148,21 @@ it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
 server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
 "Started by" (`--from`) can start it. With none ticked, the Agents page, Home and
 `klopf agent add`/`set` say that no contact may start it yet, and a message that starts
-nothing gives a notice that says why. Brakes stop a command that
-starts too often: after 20 starts in an hour it pauses until you resume it, and after 20 messages
-in one conversation the next ones start nothing until you click "Continue" on its page.
+nothing gives a notice that says why. `--from` names every contact who may start it: the
+list replaces the current one, so name the others again to keep them.
+
+One limit brakes a command that starts too often, 60 unless you change it, from 1 to
+1,000, on the Agents page or with `klopf settings --limit <n>`. No agent can change it.
+After that many starts in an hour the command pauses until you resume it, on Home, the
+Agents page or with `klopf agent resume`. After that many messages in one conversation the
+next ones start nothing until you continue it: "Continue" on its page,
+`klopf continue <message-id>` with the ID of any of its messages, or
+`POST /api/conversations/{id}/continue`; each allows as many again. A change of the limit shows in Activity and gives a notice.
+
+The other settings have no CLI command. "Only accept invites" and "Tell me when something
+waits for me" are on Home; the folder for received files, its space per contact and
+sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`,
+`inboxQuotaMb`, `verifiedOnly`). All of them also go through `PUT /api/settings`.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
 at most 1 MiB); the Agents page shows its last 20 lines under "Output of the last run".
 
@@ -168,7 +205,7 @@ With it on, Ben's messages wait on Home with their full text until you click "Pa
 
 Files are fetched, never pushed. A fetched file lands in the folder `Klopf` in your home
 directory, under one folder per contact, with at most 500 MB per contact. Both can be
-changed in the web UI. Before a file is kept, Klopf checks its name, size, checksum and
+changed with `PUT /api/settings` (`inboxDir`, `inboxQuotaMb`). Before a file is kept, Klopf checks its name, size, checksum and
 type, and marks it as coming from outside. It never opens or runs it.
 
 An optional scanner checks each file first. It is set only in `config.json` in the data

@@ -147,7 +147,8 @@ pub const AGENTS_HINT_CODE: &str = "klopf mcp --agent <name>";
 pub const AGENTS_HINT_AFTER: &str = " appear here by themselves, hidden.";
 pub const ADD_AGENT_TITLE: &str = "Add agent";
 pub const AGENT_NAME: &str = "Name";
-pub const AGENT_NAME_RULE: &str = "Lowercase letters, digits and dashes, up to 32 characters.";
+pub const AGENT_NAME_RULE: &str =
+    "1 to 32 characters: lowercase letters, digits and dashes, starting with a letter or digit.";
 pub const AGENT_DESCRIPTION: &str = "Description, optional";
 pub const ADD_AGENT_BUTTON: &str = "Add agent";
 pub const ALL_CONTACTS: &str = "All contacts";
@@ -317,7 +318,7 @@ pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
 pub fn fetch_reason(code: &str, name: &str) -> String {
     match code {
         "not_found" => "There is no such file in the shared folder.".into(),
-        "too_large" => "The file is larger than 10 MB.".into(),
+        "too_large" => "The file is larger than 10 MiB.".into(),
         "quota" => format!("Your folder for files from {name} is full."),
         "corrupt" => "The file arrived damaged, or its receipt did not match. Nothing was kept.".into(),
         "type_blocked" => format!("You do not accept this type of file from {name}."),
@@ -399,7 +400,7 @@ pub fn refusal_reason(code: &str) -> String {
         "no_grant" => "No share fits the request.".into(),
         "grant_expired" => "The share has ended.".into(),
         "not_found" => "There is no such file in the shared folder.".into(),
-        "too_large" => "The file is larger than 10 MB.".into(),
+        "too_large" => "The file is larger than 10 MiB.".into(),
         "denied" => "You declined.".into(),
         "busy" => "Too many requests at once.".into(),
         other => other.into(),
@@ -444,6 +445,8 @@ pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
 /// Stage 3: `deadlineMinutes` and `klopf send --deadline` outside 1 minute to 24 hours.
 pub const BAD_DEADLINE: &str = "Choose a deadline of 1 minute to 24 hours, for example 30m, 2h or 1d.";
+/// The same over the API and MCP, which take minutes.
+pub const BAD_DEADLINE_MINUTES: &str = "Choose a deadline of 1 to 1,440 minutes.";
 pub const BAD_TYPES: &str = "Use documents, images and code as the types.";
 pub const NO_SUCH_REQUEST: &str = "There is no outgoing message, fetch or ask with that ID.";
 pub const FIELD_FROM: &str = "From";
@@ -787,6 +790,9 @@ pub fn ask_title(name: &str) -> String {
 pub const NOTE: &str = "Note";
 pub const ASK: &str = "Ask";
 pub const ASK_SENT: &str = "Asked. The other person decides.";
+/// `klopf ask`: the ask is queued, not yet delivered.
+pub const ASK_ON_ITS_WAY: &str =
+    "The ask is on its way. The other person decides; `klopf request <id>` shows its state.";
 pub const ASK_DISMISSED: &str = "Dismissed.";
 pub const NO_SUCH_ASK: &str = "There is no open ask with that number.";
 pub const BAD_ASK_DIRECTION: &str = "Use in or out as the direction.";
@@ -883,10 +889,9 @@ pub const NOTICES_NOT_AVAILABLE: &str = "Notices are not available on this syste
 // ---------- Stage 3: running a command ----------
 
 /// The notice and the line on Home when the brake paused a command.
-pub fn command_paused(agent: &str) -> String {
-    format!("{agent} was started 20 times in the last hour. Its command is paused.")
+pub fn command_paused(agent: &str, limit: u32) -> String {
+    format!("{agent} was started {limit} times in the last hour. Its command is paused.")
 }
-/// The notice and the Activity row when a command was changed.
 /// After the message notice, when the message did not start the agent's command.
 pub fn command_not_started(why: crate::daemon::on_message::Why, from: &str) -> String {
     use crate::daemon::on_message::Why;
@@ -899,6 +904,7 @@ pub fn command_not_started(why: crate::daemon::on_message::Why, from: &str) -> S
     };
     format!("Its command did not start: {reason}")
 }
+/// The notice and the Activity row when a command was changed.
 pub fn command_changed(agent: &str) -> String {
     format!("The command of {agent} was changed.")
 }
@@ -909,7 +915,9 @@ pub fn command_not_paused(agent: &str) -> String {
     format!("The command of {agent} is not paused.")
 }
 pub const RESUME: &str = "Resume";
-pub const PAUSED_AFTER: &str = "Paused after 20 starts in an hour";
+pub fn paused_after(limit: u32) -> String {
+    format!("Paused after {limit} starts in an hour")
+}
 pub const COMMAND_NOT_STARTED: &str = "The command could not be started.";
 
 /// The program of a command is not where the daemon looks: "claude was not found. …"
@@ -947,7 +955,27 @@ pub fn conversation_braked(count: i64) -> String {
         "This conversation holds {count} messages. Further messages in it are delivered and start no command until you continue."
     )
 }
-pub const CONVERSATION_CONTINUED: &str = "The next 20 messages of this conversation can start a command again.";
+pub fn conversation_continued(limit: u32) -> String {
+    format!("The next {limit} messages of this conversation can start a command again.")
+}
+
+// ---------- the limit ----------
+
+/// The notice, the Activity row and `klopf settings --limit` when the limit changed.
+pub fn limit_changed(from: u32, to: u32) -> String {
+    format!("The limit was changed from {from} to {to}.")
+}
+/// `klopf settings --limit` with the value it already has.
+pub fn limit_unchanged(limit: u32) -> String {
+    format!("The limit is {limit} already.")
+}
+/// The line of `klopf settings`.
+pub fn limit_line(limit: u32) -> String {
+    format!("Limit      {limit} starts or calls an hour, and messages per conversation")
+}
+pub const LIMIT_TITLE: &str = "Limit";
+pub const LIMIT_LABEL: &str = "Starts of a command in an hour, and messages of a conversation that can start it";
+pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it.";
 
 /// Seconds as "42 seconds" or "3 minutes".
 pub fn duration_words(secs: i64) -> String {

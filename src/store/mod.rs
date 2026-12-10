@@ -35,7 +35,7 @@ pub use grants::{
 pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
-pub use runs::{CONVERSATION_LIMIT, ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
+pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -363,8 +363,33 @@ CREATE INDEX IF NOT EXISTS events_age ON events (at);
 INSERT INTO settings (key, value) VALUES ('notify_waiting', '1') ON CONFLICT (key) DO NOTHING;
 "#;
 
+/// Version 10: the limit (SPEC-TASKS, "The limit"). `events` takes `limit_changed`; a pause
+/// keeps the limit it came after in `code`.
+const SCHEMA_V10: &str = r#"
+CREATE TABLE events_new (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at         TEXT NOT NULL,
+    direction  TEXT NOT NULL,
+    contact    TEXT NOT NULL,
+    own_agent  TEXT NOT NULL,
+    peer_agent TEXT NOT NULL,
+    kind       TEXT NOT NULL
+        CHECK (kind IN ('list', 'refused', 'command_changed', 'command_paused', 'limit_changed')),
+    grant_id   TEXT,
+    path       TEXT,
+    code       TEXT,
+    count      INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO events_new (seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count)
+    SELECT seq, at, direction, contact, own_agent, peer_agent, kind, grant_id, path, code, count FROM events;
+DROP TABLE events;
+ALTER TABLE events_new RENAME TO events;
+CREATE INDEX IF NOT EXISTS events_contact ON events (contact, at);
+CREATE INDEX IF NOT EXISTS events_age ON events (at);
+"#;
+
 const MIGRATIONS: &[&str] =
-    &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9];
+    &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
 fn refuse_newer(conn: &Connection) -> Result<()> {
@@ -406,7 +431,14 @@ pub mod keys {
     pub const NOTIFY_WAITING: &str = "notify_waiting";
     /// Stage 3: the counter that `messages.inbox_pos` takes its numbers from.
     pub const INBOX_POS: &str = "inbox_pos";
+    /// The limit: starts or calls an hour, and messages per conversation.
+    pub const LIMIT: &str = "limit";
 }
+
+/// The limit unless the person set another (SPEC-TASKS, "The limit").
+pub const DEFAULT_LIMIT: u32 = 60;
+/// The highest limit the person can set.
+pub const MAX_LIMIT: u32 = 1000;
 
 pub struct Store {
     conn: Mutex<Connection>,

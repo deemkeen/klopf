@@ -13,7 +13,7 @@ use crate::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("Klopf has not been started on this computer yet. Run `klopf daemon` first.")]
+    #[error("Klopf is not set up on this computer yet. Run `klopf setup` first.")]
     NotStarted,
     #[error("The Klopf daemon is not running. Start it with `klopf daemon`.")]
     NotRunning,

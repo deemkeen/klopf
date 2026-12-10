@@ -316,7 +316,7 @@ async fn cli_agent_add_and_set() {
 async fn a_deadline_per_message() {
     let (ben, anna, _l) = setup().await;
     for bad in [0, 1441, -5] {
-        let (status, _) = api(
+        let (status, e) = api(
             &ben,
             Method::POST,
             "/messages",
@@ -324,6 +324,7 @@ async fn a_deadline_per_message() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} minutes");
+        assert_eq!(e["error"], "Choose a deadline of 1 to 1,440 minutes.");
     }
     let before = chrono::Utc::now();
     let (status, sent) = api(

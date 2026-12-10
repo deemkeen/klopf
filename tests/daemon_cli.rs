@@ -656,3 +656,27 @@ fn version_names_this_klopf_and_the_daemon() {
     assert_eq!(v["daemon"]["version"], mine);
     assert!(v["daemon"]["pid"].as_u64().is_some_and(|p| p > 0), "{v}");
 }
+
+/// `klopf settings` prints the limit; `--limit` changes it, and a value outside 1 to 1,000
+/// is refused with the sentence and exit code 1.
+#[test]
+fn settings_shows_and_changes_the_limit() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let out = own.run(&["settings"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "Limit      60 starts or calls an hour, and messages per conversation\n");
+    let out = own.run(&["settings", "--limit", "120"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "The limit was changed from 60 to 120.\n");
+    let out = own.run(&["settings", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(stdout(&out).trim()).unwrap();
+    assert_eq!(v["limit"], 120);
+    let out = own.run(&["settings", "--limit", "0"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out), "Give the limit as a number from 1 to 1,000.\n");
+    let out = own.run(&["continue", "01NOSUCHMESSAGE"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out), "This message does not exist.\n");
+}

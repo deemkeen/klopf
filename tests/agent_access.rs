@@ -403,7 +403,7 @@ async fn mcp_without_a_daemon_explains_instead_of_failing() {
     .await;
     mcp.notify("notifications/initialized").await;
     let err = mcp.tool("klopf_contacts", json!({})).await.unwrap_err();
-    assert!(err.contains("klopf daemon"), "{err}");
+    assert!(err.contains("Run `klopf setup` first."), "{err}");
     mcp.stop().await;
 }
 

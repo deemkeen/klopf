@@ -49,6 +49,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/link", post(link))
         .route("/settings/invite-only", post(invite_only))
         .route("/settings/notify-waiting", post(notify_waiting))
+        .route("/settings/limit", post(set_limit))
         .route("/i", get(landing))
         .route("/c", get(landing))
         .route("/contacts", get(contacts))
@@ -497,6 +498,63 @@ async fn invite_only(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Resp
     let update = SettingsUpdate { invite_only: Some(f.contains_key("invite_only")), ..Default::default() };
     let page = settings::apply(&shared, update)
         .and_then(|_| home_page(&shared, HomeView { invite_only_saved: true, ..Default::default() }));
+    render(&shared, page)
+}
+
+/// The card "Limit" on the Agents page (SPEC-TASKS, "The limit").
+fn limit_card(
+    shared: &Shared,
+    token: &str,
+    answer: Option<&((String, bool), Option<String>)>,
+) -> anyhow::Result<String> {
+    let value = match answer {
+        Some((_, Some(typed))) => typed.clone(),
+        _ => shared.store.limit()?.to_string(),
+    };
+    let answer = answer.map(|((m, ok), _)| feedback(m, *ok)).unwrap_or_default();
+    Ok(format!(
+        r#"<section class="card" id="limit-card">
+<h2>{title}</h2>
+{form}
+{answer}
+</section>"#,
+        title = esc(text::LIMIT_TITLE),
+        form = form(
+            "/settings/limit",
+            token,
+            &format!(
+                r#"<label for="limit">{label}</label>
+<div class="inline"><input id="limit" name="limit" value="{value}" inputmode="numeric" required aria-describedby="limit-hint"> <button>{save}</button></div>
+<p class="hint" id="limit-hint">{hint}</p>"#,
+                label = esc(text::LIMIT_LABEL),
+                value = esc(&value),
+                save = esc(text::SAVE),
+                hint = esc(text::LIMIT_HINT),
+            )
+        ),
+    ))
+}
+
+/// `POST /settings/limit` from the Agents page.
+async fn set_limit(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let typed = f.get("limit").map(|v| v.trim().to_owned()).unwrap_or_default();
+    let page = (|| {
+        let answer = match typed.parse::<u32>() {
+            Ok(to) => {
+                let from = shared.store.limit()?;
+                match settings::apply(&shared, SettingsUpdate { limit: Some(to), ..Default::default() })? {
+                    Ok(_) if from == to => ((text::limit_unchanged(to), true), None),
+                    Ok(_) => ((text::limit_changed(from, to), true), None),
+                    Err(e) => ((e.to_string(), false), Some(typed.clone())),
+                }
+            }
+            Err(_) => ((settings::Invalid::LimitInvalid.to_string(), false), Some(typed.clone())),
+        };
+        agents_page(&shared, AgentsView { limit: Some(answer), ..Default::default() })
+    })();
     render(&shared, page)
 }
 
@@ -1087,6 +1145,8 @@ pub(super) struct AgentsView {
     pub saved: Option<(String, String)>,
     pub ask_delete: Option<String>,
     pub deleted: Option<String>,
+    /// The answer to the limit's form, and what was typed if it failed.
+    pub limit: Option<((String, bool), Option<String>)>,
 }
 
 async fn agents(State(shared): State<Arc<Shared>>) -> Response {
@@ -1193,6 +1253,8 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
             ),
         ));
     }
+
+    body.push_str(&limit_card(shared, token, view.limit.as_ref())?);
 
     let (typed_name, typed_description) = view.typed.clone().unwrap_or_default();
     let added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
