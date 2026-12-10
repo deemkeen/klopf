@@ -5,6 +5,7 @@ pub mod agents;
 pub mod approvals;
 pub mod asks;
 pub mod calls;
+pub mod diagnosis;
 pub mod documents;
 pub mod fetches;
 pub mod files;
@@ -86,6 +87,8 @@ pub struct Shared {
     outbox_changed: tokio::sync::watch::Sender<u64>,
     /// The `seq` of the newest incoming message, for inbox calls that wait.
     pub inbox_seq: tokio::sync::watch::Sender<i64>,
+    /// Counts locks of contacts, so that a running call of a contact just locked ends.
+    pub(crate) lock_seq: tokio::sync::watch::Sender<u64>,
     rate: messages::RateLimiter,
     /// The features each device listed in its last `hello`, in either direction.
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
@@ -333,6 +336,7 @@ impl Daemon {
             outbox_wakeup: Default::default(),
             outbox_changed: tokio::sync::watch::Sender::new(0),
             inbox_seq: tokio::sync::watch::Sender::new(0),
+            lock_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
             peer_features: Default::default(),
             known_agents: Default::default(),

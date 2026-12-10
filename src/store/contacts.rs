@@ -96,6 +96,9 @@ pub struct Contact {
     /// "Ben may propose tasks" (SPEC-TASKS).
     #[serde(default)]
     pub may_propose: bool,
+    /// "Lock everything from Ben": no call runs and no proposal is taken.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Contact {
@@ -116,7 +119,7 @@ impl Contact {
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
                        created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing, \
-                       hold_incoming, may_propose";
+                       hold_incoming, may_propose, locked_at";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -139,6 +142,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         hold_outgoing: r.get::<_, i64>(13)? != 0,
         hold_incoming: r.get::<_, i64>(14)? != 0,
         may_propose: r.get::<_, i64>(15)? != 0,
+        locked: r.get::<_, Option<String>>(16)?.is_some(),
     })
 }
 

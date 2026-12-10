@@ -394,6 +394,53 @@ enum TaskCommand {
         /// Nickname, name, or the first 8 or more characters of the device ID.
         contact: String,
     },
+    /// Call an operation of a contact's task or diagnosis and wait for the answer. Prints the
+    /// output; exits with 1 if the call failed or was refused.
+    Call {
+        /// Your agent that calls; the answer replies to it.
+        #[arg(long)]
+        from: String,
+        /// <contact>/<name>: a task, or <contact>/diagnose for the diagnosis.
+        to: String,
+        /// The operation; help lists them.
+        op: String,
+        /// The values, each as param=value.
+        #[arg(value_name = "PARAM=VALUE")]
+        params: Vec<String>,
+        /// The call's deadline, such as 15m, 2h or 1d, at most 24 hours. Default 15 minutes.
+        #[arg(long, value_name = "TIME")]
+        deadline: Option<String>,
+        /// Wait up to this many seconds for the answer, at most 600. Later, it arrives in the
+        /// inbox of --from.
+        #[arg(long, default_value_t = 60)]
+        wait: u64,
+        /// Print the request ID and the whole answer as one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read the timeline of the diagnosis here: every call and every change, oldest first.
+    Show {
+        /// diagnose.
+        agent: String,
+        /// Only this contact: nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+        /// Print one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Lock everything from a contact: no call runs, no proposal is taken.
+    Lock {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: String,
+    },
+    /// Unlock a contact you locked.
+    Unlock {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        #[arg(long)]
+        contact: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -405,6 +452,18 @@ enum ContactCommand {
         contact: String,
         #[arg(value_parser = ["on", "off"])]
         state: String,
+    },
+    /// Choose the read tools of a contact's toolbox it may run at any time, through the agent
+    /// diagnose. The list replaces the one before; --none empties it.
+    Diagnose {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// Tool names from `klopf toolbox <contact>`; only read tools.
+        #[arg(required_unless_present = "none", conflicts_with = "none")]
+        tools: Vec<String>,
+        /// No tool: the contact no longer sees diagnose.
+        #[arg(long)]
+        none: bool,
     },
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
@@ -708,6 +767,11 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::may_propose(&c.display_name(), on));
             Ok(())
         }
+        Command::Contact { command: ContactCommand::Diagnose { contact, tools, none: _ } } => {
+            let c = client()?.set_diagnosis(&contact, &tools).await?;
+            println!("{}", text::diagnosis_set(&c.display_name(), &tools));
+            Ok(())
+        }
         Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {
             let on = state == "on";
             let c = client()?.set_hold_incoming(&contact, on).await?;
@@ -904,6 +968,50 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Task { command: TaskCommand::Tools { from, contact } } => {
             let t = client()?.remote_toolbox(&from, &contact).await?;
             println!("{}", serde_json::to_string(&t)?);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Call { from, to, op, params, deadline, wait, json } } => {
+            let mut values = serde_json::Map::new();
+            for p in &params {
+                let Some((k, v)) = p.split_once('=') else {
+                    return Err(ClientError::Api(text::param_form(p)).into());
+                };
+                values.insert(k.to_owned(), v.into());
+            }
+            let deadline = match deadline.as_deref().map(klopf::client::parse_deadline) {
+                None => None,
+                Some(Ok(minutes)) => Some(minutes),
+                Some(Err(e)) => return Err(ClientError::Api(e.into()).into()),
+            };
+            let r = client()?.call(&from, &to, &op, &values, deadline, Some(wait)).await?;
+            if json {
+                println!("{}", serde_json::to_string(&r)?);
+            } else {
+                print_call_answer(&r.answer);
+            }
+            if r.answer.ok { Ok(()) } else { std::process::exit(1) }
+        }
+        Command::Task { command: TaskCommand::Show { agent, contact, json } } => {
+            let t = client()?.task(&agent, contact.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string(&t)?);
+            } else if t.timeline.is_empty() {
+                println!("{}", text::EMPTY_TIMELINE);
+            } else {
+                for line in &t.timeline {
+                    println!("{}  {}", short_time(&line.entry.at), line.sentence);
+                }
+            }
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Lock { contact } } => {
+            let c = client()?.set_locked(&contact, true).await?;
+            println!("{}", text::locked_sentence(&c.display_name(), true));
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Unlock { contact } } => {
+            let c = client()?.set_locked(&contact, false).await?;
+            println!("{}", text::locked_sentence(&c.display_name(), false));
             Ok(())
         }
         Command::Receipts { contact } => {
@@ -1619,4 +1727,35 @@ fn print_receipt(export: &klopf::proto::receipt::Export, strict: bool) -> Result
         println!("{}", text::ACK_MISSING);
     }
     Ok(())
+}
+
+/// A call's answer for a person: the output, or why there is none.
+fn print_call_answer(a: &klopf::tasks::call::CallAnswer) {
+    if let Some(out) = a.output.as_deref().filter(|o| !o.is_empty()) {
+        print!("{out}");
+        if !out.ends_with('\n') {
+            println!();
+        }
+    }
+    if let Some(ops) = &a.ops {
+        for op in ops {
+            println!("{}  {}  {}", op.op, op.kind, op.label);
+            for (name, p) in &op.params {
+                println!("    {name}: {}", p.expected);
+            }
+        }
+    }
+    if a.truncated == Some(true) {
+        eprintln!("{}", text::OUTPUT_CUT);
+    }
+    if !a.ok {
+        eprintln!("{}", text::call_refused(a));
+    }
+}
+
+/// `2026-12-10T10:14:03Z` as `2026-12-10 10:14` in local time.
+fn short_time(at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|_| at.to_owned())
 }

@@ -23,6 +23,128 @@ pub fn no_toolbox_answer(contact: &str) -> String {
     format!("{contact}'s Klopf did not answer within 30 seconds. The computer may be offline; try again later.")
 }
 pub const NO_SUCH_TOOL: &str = "This contact has no such tool here.";
+pub const NO_SUCH_TASK: &str = "No such task here.";
+pub fn call_not_delivered(to: &str, state: &str, error: Option<&str>) -> String {
+    match (state, error) {
+        ("rejected", Some("not_found")) => {
+            format!("{to} does not take calls from you: no such task, or the person chose no diagnosis for you.")
+        }
+        ("rejected", Some(e)) => format!("{to} did not take the call: {e}."),
+        _ => format!("The call to {to} expired before it arrived."),
+    }
+}
+pub const EMPTY_TIMELINE: &str = "Nothing happened yet.";
+pub const OUTPUT_CUT: &str = "The output was longer than the tool allows; the rest was cut.";
+pub fn param_form(p: &str) -> String {
+    format!("{p}: write each value as param=value.")
+}
+pub fn diagnosis_set(who: &str, tools: &[String]) -> String {
+    if tools.is_empty() {
+        format!("{who} can no longer run anything at any time.")
+    } else {
+        format!("{who} may run at any time: {}.", tools.join(", "))
+    }
+}
+pub const DIAGNOSIS: &str = "Diagnosis";
+pub const SEE_TIMELINE: &str = "See every call on the Tasks page";
+pub fn diagnosis_question(who: &str) -> String {
+    format!("What may {who} read at any time, without asking you?")
+}
+pub fn no_reads(who: &str) -> String {
+    format!(
+        "{who} has no read tool in your toolbox yet. Once you approve one, you can let {who} run it at any time here."
+    )
+}
+pub fn lock_label(who: &str) -> String {
+    format!("Lock everything from {who}")
+}
+pub fn unlock_label(who: &str) -> String {
+    format!("Unlock {who}")
+}
+pub fn diagnosis_title(who: &str) -> String {
+    format!("What {who} ran here")
+}
+pub fn locked_sentence(who: &str, on: bool) -> String {
+    if on {
+        format!("Everything from {who} is locked: no call runs and no proposal is taken.")
+    } else {
+        format!("{who} is unlocked.")
+    }
+}
+/// Why a call gave no output, in a sentence.
+pub fn call_refused(a: &crate::tasks::call::CallAnswer) -> String {
+    use crate::tasks::call::code;
+    let op = a.op.as_deref().unwrap_or("The call");
+    match a.error.as_deref().unwrap_or_default() {
+        code::FAILED => match a.exit {
+            Some(n) => format!("{op} failed with exit code {n}."),
+            None => format!("{op} failed: the program could not be started."),
+        },
+        code::BAD_PARAM => format!(
+            "bad_param: {} takes {}.",
+            a.param.as_deref().unwrap_or("a parameter"),
+            a.expected.as_deref().unwrap_or("another value")
+        ),
+        code::NOT_JSON => "not_json: the call is not one JSON object.".into(),
+        code::UNKNOWN_OP => format!("unknown_op: there is no {op} here. help lists the operations."),
+        code::LOCKED => "locked: the person locked everything from you.".into(),
+        code::ENDED => "ended: the task has ended.".into(),
+        code::TOOL_CHANGED => {
+            "tool_changed: the stored program changed; it runs again once the person approves it.".into()
+        }
+        code::EXPIRED => "expired: the deadline passed before it ran.".into(),
+        code::RATE_LIMITED => "rate_limited: the limit of calls per hour is reached.".into(),
+        code::REFUSED_BY_CUSTOMER => "refused_by_customer: the person refused this call.".into(),
+        code::INTERRUPTED => "interrupted: Klopf stopped while it ran; it does not run again by itself.".into(),
+        code::TIMEOUT => "timeout: the program took longer than its time limit and was ended.".into(),
+        other => format!("{other}."),
+    }
+}
+pub fn no_call_answer(to: &str, from: &str, id: &str) -> String {
+    format!(
+        "{to} did not answer yet. The answer arrives in the inbox of {from} as a reply to {id}; \
+         the call ran once at most."
+    )
+}
+
+/// A call in a timeline: who, the label with its values, the version, and what came of it.
+pub fn timeline_call(
+    who: &str,
+    tool: Option<&crate::tasks::toolbox::Tool>,
+    op: &str,
+    values: &std::collections::BTreeMap<String, String>,
+    answer: Option<&crate::tasks::call::CallAnswer>,
+) -> String {
+    let what = match tool {
+        Some(t) => format!("{} {who}: {}", t.kind.sign(), t.sentence(values)),
+        None => format!("{who}: {op}"),
+    };
+    let outcome = match answer {
+        None => "Runs now.".to_owned(),
+        Some(a) if a.ok => match a.truncated {
+            Some(true) => "Done; the output was cut.".to_owned(),
+            _ => "Done.".to_owned(),
+        },
+        Some(a) => match (a.error.as_deref(), a.exit) {
+            (Some("failed"), Some(code)) => format!("Failed with exit code {code}."),
+            (Some("failed"), None) => "Failed: the program could not be started.".to_owned(),
+            (Some(e), _) => format!("Refused: {e}."),
+            (None, _) => "Failed.".to_owned(),
+        },
+    };
+    format!("{what}. {outcome}")
+}
+
+/// Another line of a timeline.
+pub fn timeline_event(who: &str, kind: &str, detail: &str) -> String {
+    match kind {
+        "diagnosis" if detail.is_empty() => format!("You took every tool out of {who}'s diagnosis."),
+        "diagnosis" => format!("You let {who} run at any time: {}.", detail.replace(' ', ", ")),
+        "locked" => format!("You locked everything from {who}."),
+        "unlocked" => format!("You unlocked {who}."),
+        other => format!("{who}: {other} {detail}"),
+    }
+}
 pub const NO_SUCH_VERSION: &str = "This contact delivered no program with this sha256.";
 pub const NAV_ACTIVITY: &str = "Activity";
 // The colors switch in the top bar. Each says what is on now and what a click does.

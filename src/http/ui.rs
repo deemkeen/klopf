@@ -788,6 +788,7 @@ pub(super) struct ContactView {
     pub(super) pin: Option<PinView>,
     /// The hold switch that was just saved.
     pub(super) hold_saved: Option<waiting_ui::HoldSaved>,
+    pub(super) diagnosis_saved: bool,
 }
 
 impl ContactView {
@@ -797,6 +798,10 @@ impl ContactView {
     }
 
     /// The contact page after the hold switch was saved.
+    pub(super) fn diagnosis_saved() -> Self {
+        ContactView { diagnosis_saved: true, ..Default::default() }
+    }
+
     pub(super) fn hold_saved(which: waiting_ui::HoldSaved) -> Self {
         ContactView { hold_saved: Some(which), ..Default::default() }
     }
@@ -878,6 +883,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             + &files_ui::files_section(shared, &c, view.saved_type.as_deref())?
             + &waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
             + &waiting_ui::hold_section(shared, &c, view.hold_saved)?
+            + &waiting_ui::diagnosis_section(shared, &c, view.diagnosis_saved)?
     } else {
         waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
     };

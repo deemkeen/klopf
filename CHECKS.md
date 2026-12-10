@@ -3648,3 +3648,30 @@ stored answer and the counting program ran once; a stored program that changed a
 program that hangs ends at its time limit of 1 second together with the `sleep` it
 started; a call left running answers `interrupted` after a restart. `cargo fmt`, `cargo
 clippy --all-targets -D warnings` and `cargo test` pass.
+
+## T3 of SPEC-TASKS: the diagnosis
+
+On 10 December 2026, on branch `tasks`. Schema version 13 adds `diagnosis`,
+`contacts.locked_at`, the values and program version of each call, `task_events` and
+`operator_calls`. `src/daemon/diagnosis.rs` sets a contact's diagnosis (read tools of its
+toolbox only), keeps `diagnose` visible to exactly the contacts with tools in it, and locks
+and unlocks; a lock ends a running call of that contact. Calls to `diagnose` from the
+network now reach the call path of T2, and a call that arrives again is answered from the
+record. The operator calls with `klopf task call`, `klopf_task_call` or
+`POST /api/tasks/call`; the customer sets the diagnosis and the lock on the contact page,
+on Home (the lock beside a proposal), with `klopf contact diagnose` and
+`klopf task lock|unlock --contact`, or `PATCH /api/contacts/{id}`, and reads the timeline
+on the Tasks page, with `klopf task show diagnose` or `GET /api/tasks/diagnose`.
+
+`tests/diagnosis.rs`, steps 1, 2 and 8 with two daemons: Ben proposes `cert_expiry`,
+`cert_renew` and `nap`; Anna approves on Home (where the lock is offered) and lets Ben run
+the two read tools; a change tool is refused for the diagnosis. Before that, Ben's call is
+refused at once with `not_found`. Ben's dispatcher calls `cert_expiry` for shop.example and
+gets `shop.example 2027-03-01`; `cert_renew` is `unknown_op` there, a domain with `; reboot`
+is `bad_param`, `help` lists the two. Anna's timeline holds the call with its values, the
+SHA-256 of the program that ran and its output, also on the Tasks page. Anna locks while
+`nap` runs: it ends at once with `locked`; the next call gets `locked` and a proposal is
+refused with `locked`; after unlock the call works again, and the timeline shows both.
+Emptied, the diagnosis hides `diagnose` again. The docs tests cover the new commands and
+`klopf_task_call`, and the skill names every call code. `cargo fmt`, `cargo clippy
+--all-targets -D warnings` and `cargo test` pass.

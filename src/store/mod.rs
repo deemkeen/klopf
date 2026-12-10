@@ -37,7 +37,9 @@ pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
-pub use tasks::{CallRow, CallSlot, Decided, ProposalRow, ProposalState, ToolRow, ToolVersion};
+pub use tasks::{
+    CallRow, CallSlot, Decided, OperatorCall, ProposalRow, ProposalState, TimelineEntry, ToolRow, ToolVersion,
+};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -464,9 +466,46 @@ CREATE TABLE IF NOT EXISTS task_calls (
 CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
 "#;
 
+/// Version 13: the diagnosis and the timeline (SPEC-TASKS).
+///
+/// - `diagnosis`: the read tools of a contact's toolbox it may run at any time.
+/// - `contacts.locked_at`: "Lock everything from Ben".
+/// - `task_calls.params` and `.sha256`: the checked values and the program version that ran.
+/// - `task_events`: the rest of the timeline, such as a lock or a change of the diagnosis.
+/// - `operator_calls`: the calls this computer sent, so that their answers stay out of the
+///   inbox.
+const SCHEMA_V13: &str = r#"
+CREATE TABLE IF NOT EXISTS diagnosis (
+    contact TEXT NOT NULL,
+    tool    TEXT NOT NULL,
+    PRIMARY KEY (contact, tool)
+);
+ALTER TABLE contacts ADD COLUMN locked_at TEXT;
+ALTER TABLE task_calls ADD COLUMN params TEXT;
+ALTER TABLE task_calls ADD COLUMN sha256 TEXT;
+CREATE TABLE IF NOT EXISTS task_events (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact TEXT NOT NULL,
+    agent   TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    detail  TEXT NOT NULL DEFAULT '',
+    at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_events_agent ON task_events (agent, contact, at);
+CREATE TABLE IF NOT EXISTS operator_calls (
+    id         TEXT PRIMARY KEY,
+    contact    TEXT NOT NULL,
+    agent      TEXT NOT NULL,
+    from_agent TEXT NOT NULL,
+    op         TEXT NOT NULL,
+    params     TEXT NOT NULL,
+    sent_at    TEXT NOT NULL
+);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

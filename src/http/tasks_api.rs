@@ -17,12 +17,14 @@ use super::{
 };
 use crate::{
     daemon::{
-        Shared,
+        Shared, calls,
         messages::contact_handle,
         tasks::{self, OperatorError},
     },
+    store::TimelineEntry,
     tasks::{
-        TASKS_AGENT,
+        DIAGNOSE_AGENT, TASKS_AGENT,
+        call::CallAnswer,
         proposal::state,
         toolbox::{DiffLine, Tool},
     },
@@ -55,6 +57,12 @@ pub struct ToolboxView {
     /// The contact, as an agent writes it.
     pub contact: String,
     pub may_propose: bool,
+    /// The read tools the contact may run at any time.
+    #[serde(default)]
+    pub diagnosis: Vec<String>,
+    /// "Lock everything from Ben" is on.
+    #[serde(default)]
+    pub locked: bool,
     pub tools: Vec<ToolView>,
 }
 
@@ -103,7 +111,15 @@ pub async fn get_toolbox(State(shared): State<Arc<Shared>>, Query(q): Query<Tool
         let toolbox = shared.store.toolbox(&contact.device_id)?;
         let Some(name) = q.tool.as_deref() else {
             let tools = toolbox.iter().map(|t| view(&t.tool, &t.approved_at)).collect();
-            return Ok(Json(ToolboxView { contact: handle, may_propose: contact.may_propose, tools }).into_response());
+            let diagnosis = shared.store.diagnosis(&contact.device_id)?;
+            let view = ToolboxView {
+                contact: handle,
+                may_propose: contact.may_propose,
+                diagnosis,
+                locked: contact.locked,
+                tools,
+            };
+            return Ok(Json(view).into_response());
         };
         let approved = toolbox.into_iter().find(|t| t.tool.name == name).map(|t| t.tool);
         // A tool only proposed so far has its versions too: the newest proposal names them.
@@ -166,6 +182,7 @@ fn operator_error(e: &OperatorError) -> Response {
         OperatorError::Send(_) => None,
         OperatorError::Proposal(_) => Some(crate::tasks::proposal::code::BAD_PROPOSAL),
         OperatorError::Program(_) => Some(crate::tasks::proposal::code::BAD_PROGRAM),
+        OperatorError::Call(_) => None,
     };
     error_with_code(StatusCode::BAD_REQUEST, &e.to_string(), code)
 }
@@ -218,4 +235,131 @@ pub async fn tools(State(shared): State<Arc<Shared>>, Json(b): Json<ToolsBody>) 
         Ok(None) => error_with_code(StatusCode::GATEWAY_TIMEOUT, &text::no_toolbox_answer(&contact), Some("no_answer")),
         Err(e) => internal(e),
     }
+}
+
+/// How long `POST /tasks/call` waits for the answer unless the caller says otherwise, and the
+/// longest it may wait.
+pub const CALL_WAIT: Duration = Duration::from_secs(60);
+pub const MAX_CALL_WAIT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallBody {
+    pub from: String,
+    /// `<contact>/<name>`: a task, or `diagnose`.
+    pub to: String,
+    pub op: String,
+    #[serde(default)]
+    pub params: serde_json::Map<String, serde_json::Value>,
+    /// The call's deadline in minutes, 1 to 1440. Default 15.
+    #[serde(default)]
+    pub deadline_minutes: Option<i64>,
+    /// How long to wait for the answer, in seconds, at most 600. Default 60.
+    #[serde(default)]
+    pub wait: Option<u64>,
+}
+
+/// A call and its answer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallResult {
+    /// The request ID: the answer replies to it.
+    pub id: String,
+    pub to: String,
+    pub answer: CallAnswer,
+}
+
+/// `POST /tasks/call`: sends a call and waits for its answer.
+pub async fn call(State(shared): State<Arc<Shared>>, Json(b): Json<CallBody>) -> Response {
+    let wait = b.wait.map_or(CALL_WAIT, Duration::from_secs).min(MAX_CALL_WAIT);
+    let sent = match calls::send_call(&shared, &b.from, &b.to, &b.op, &b.params, b.deadline_minutes) {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return operator_error(&e),
+        Err(e) => return internal(e),
+    };
+    match calls::wait_call(&shared, &sent, wait).await {
+        Ok(calls::CallOutcome::Answered(answer)) => {
+            Json(CallResult { id: sent.id, to: sent.to, answer }).into_response()
+        }
+        Ok(calls::CallOutcome::NotDelivered { state, error }) => error_with_code(
+            StatusCode::CONFLICT,
+            &text::call_not_delivered(&sent.to, &state, error.as_deref()),
+            Some(error.as_deref().unwrap_or(&state)),
+        ),
+        Ok(calls::CallOutcome::Waiting) => error_with_code(
+            StatusCode::GATEWAY_TIMEOUT,
+            &text::no_call_answer(&sent.to, &b.from, &sent.id),
+            Some("no_answer"),
+        ),
+        Err(e) => internal(e),
+    }
+}
+
+/// One line of a timeline as the person reads it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineLine {
+    #[serde(flatten)]
+    pub entry: TimelineEntry,
+    /// The contact as the person calls it.
+    pub who: String,
+    pub sentence: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimelineView {
+    pub agent: String,
+    pub timeline: Vec<TimelineLine>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TimelineQuery {
+    pub contact: Option<String>,
+}
+
+/// `GET /tasks/{agent}`: the timeline of an agent Klopf runs. Before T4 only `diagnose`.
+pub async fn get_task(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(agent): axum::extract::Path<String>,
+    Query(q): Query<TimelineQuery>,
+) -> Response {
+    if agent != DIAGNOSE_AGENT {
+        return error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK);
+    }
+    let contact = match q.contact.as_deref().map(|c| lookup(&shared, c)).transpose() {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    match timeline(&shared, &agent, contact.as_ref().map(|c| c.device_id.as_str())) {
+        Ok(timeline) => Json(TimelineView { agent, timeline }).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+/// The timeline of `agent` in sentences.
+pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::Result<Vec<TimelineLine>> {
+    let contacts = shared.store.contacts()?;
+    let mut tools: std::collections::HashMap<String, Vec<Tool>> = Default::default();
+    let mut out = vec![];
+    for entry in shared.store.timeline(agent, contact)? {
+        let who = contacts
+            .iter()
+            .find(|c| c.device_id == entry.contact)
+            .map(|c| c.display_name())
+            .unwrap_or_else(|| contact_handle(&contacts, &entry.contact));
+        let sentence = if entry.kind == "call" {
+            if !tools.contains_key(&entry.contact) {
+                let box_ = shared.store.toolbox(&entry.contact)?.into_iter().map(|t| t.tool).collect();
+                tools.insert(entry.contact.clone(), box_);
+            }
+            let tool = tools[&entry.contact].iter().find(|t| t.name == entry.op);
+            let values: std::collections::BTreeMap<String, String> =
+                entry.params.as_deref().and_then(|p| serde_json::from_str(p).ok()).unwrap_or_default();
+            let answer = entry.answer.as_deref().and_then(CallAnswer::of);
+            text::timeline_call(&who, tool, &entry.op, &values, answer.as_ref())
+        } else {
+            text::timeline_event(&who, &entry.kind, &entry.op)
+        };
+        out.push(TimelineLine { entry, who, sentence });
+    }
+    Ok(out)
 }

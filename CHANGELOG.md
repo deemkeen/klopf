@@ -13,7 +13,19 @@ the newest comes first. A release takes its text from its section here.
   as "new program, 84 lines" or "changed program, 6 lines changed", [Show], and hints such
   as `rm` or `curl`; `klopf allow`/`deny` decide it, and it expires after 7 days. The
   Tasks page and `klopf toolbox <contact> [<tool>] [--version <sha256>]` show the toolbox.
-  Nothing runs yet. The names `tasks` and `diagnose` are reserved.
+  The names `tasks` and `diagnose` are reserved.
+- Tasks, part two: the diagnosis. On a contact's page or with
+  `klopf contact diagnose <contact> <tool>…`, you let a contact run some approved read
+  tools at any time through your agent `diagnose`. Each call is checked against the
+  tool's types and runs without a shell, in its own folder, with four environment
+  variables, its time limit and the limit per hour; a repeated request is answered from
+  the record and not run twice. Every call is on the Tasks page and in
+  `klopf task show diagnose`. "Lock everything from Ben" (Home, the contact page,
+  `klopf task lock --contact <c>`) ends a running program and refuses calls and proposals
+  with `locked` until you unlock.
+- For the one who calls: `klopf task call --from <agent> <contact>/diagnose <op>
+  [param=value …]` and over MCP `klopf_task_call`; the API adds `POST /tasks/call`,
+  `GET /tasks/diagnose`, and `diagnose` and `locked` on contacts.
 - For the one who proposes: `klopf task propose --from <agent> <contact> <file>` and
   `klopf task tools --from <agent> <contact>`, and over MCP `klopf_task_propose` and
   `klopf_task_tools`. The API adds `GET /toolbox`, `POST /tasks/propose`,

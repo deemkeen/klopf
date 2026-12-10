@@ -133,6 +133,13 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     // turn a delivered message into a refused one for the sender. A list is not stored.
     match shared.store.seen_outcome(&device, &req.id) {
         Ok(Some(outcome)) if outcome == "done" => {
+            if req.action == MESSAGE_SEND
+                && req.to != crate::tasks::TASKS_AGENT
+                && super::tasks::is_klopf_agent(shared, &req.to).unwrap_or(false)
+                && let Err(e) = super::calls::receive_again(shared, &device, &req)
+            {
+                return internal(e);
+            }
             tracing::info!(peer = %remote.fmt_short(), "message received again, already stored");
             return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
         }

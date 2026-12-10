@@ -291,6 +291,7 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
             "klopf_request",
             "klopf_shares",
             "klopf_status",
+            "klopf_task_call",
             "klopf_task_propose",
             "klopf_task_tools"
         ]

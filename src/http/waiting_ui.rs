@@ -96,7 +96,14 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
             heading = esc(&w.heading()),
             when = esc(&ago(&w.approval.created_at)),
             buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
-                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
+                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[])
+                + &button_form(
+                    &format!("/contacts/{}/lock", w.proposal.contact),
+                    token,
+                    &text::lock_label(&name_of(&w.proposal.contact)),
+                    "danger",
+                    &[("page", "home")]
+                ),
         ));
     }
     for h in held_items(shared)? {
@@ -407,6 +414,66 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
     ))
 }
 
+/// The diagnosis of a contact and "Lock everything from Ben", on the contact page.
+pub(super) fn diagnosis_section(shared: &Shared, c: &Contact, saved: bool) -> anyhow::Result<String> {
+    if c.state != ContactState::Accepted {
+        return Ok(String::new());
+    }
+    let reads: Vec<_> = shared
+        .store
+        .toolbox(&c.device_id)?
+        .into_iter()
+        .filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read)
+        .collect();
+    if reads.is_empty() && !c.may_propose && !c.locked {
+        return Ok(String::new());
+    }
+    let token = shared.token();
+    let name = c.display_name();
+    let chosen = shared.store.diagnosis(&c.device_id)?;
+    let boxes = if reads.is_empty() {
+        format!(r#"<p class="hint">{}</p>"#, esc(&text::no_reads(&name)))
+    } else {
+        let rows: String = reads
+            .iter()
+            .map(|t| {
+                format!(
+                    r#"<li><label><input type="checkbox" name="tool-{tool}"{checked}> {sign} {label} <code>{tool}</code></label></li>"#,
+                    tool = esc(&t.tool.name),
+                    checked = if chosen.contains(&t.tool.name) { " checked" } else { "" },
+                    sign = t.tool.kind.sign(),
+                    label = esc(&t.tool.sentence(&Default::default())),
+                )
+            })
+            .collect();
+        let saved = if saved { format!(r#" <span class="saved">{}</span>"#, esc(text::SAVED)) } else { String::new() };
+        super::html::form(
+            &format!("/contacts/{}/diagnose", c.device_id),
+            token,
+            &format!(
+                r#"<p>{}</p><ul class="plain">{rows}</ul><button>{}</button>{saved}"#,
+                esc(&text::diagnosis_question(&name)),
+                esc(text::SAVE)
+            ),
+        )
+    };
+    let lock = if c.locked {
+        format!(
+            r#"<p class="locked">{}</p>{}"#,
+            esc(&text::locked_sentence(&name, true)),
+            button_form(&format!("/contacts/{}/unlock", c.device_id), token, &text::unlock_label(&name), "", &[])
+        )
+    } else {
+        button_form(&format!("/contacts/{}/lock", c.device_id), token, &text::lock_label(&name), "danger", &[])
+    };
+    Ok(format!(
+        r#"<section class="card" id="diagnosis"><h2>{}</h2>{boxes}<div class="actions">{lock}</div><p class="hint"><a href="/tasks#diagnosis-{id}">{}</a></p></section>"#,
+        esc(text::DIAGNOSIS),
+        esc(text::SEE_TIMELINE),
+        id = esc(&c.device_id),
+    ))
+}
+
 /// "Verify with a PIN", "Enter a PIN", a typed PIN, and the two hold switches.
 pub(super) async fn contact_pin_action(
     shared: &Arc<Shared>,
@@ -442,6 +509,22 @@ pub(super) async fn contact_pin_action(
             let on = f.contains_key("visible");
             let saved = crate::daemon::tasks::set_may_propose(shared, c, on)?.is_ok();
             contact_page(shared, id, if saved { ContactView::hold_saved(HoldSaved::Tasks) } else { Default::default() })
+        }
+        "diagnose" if c.state == ContactState::Accepted => {
+            let tools: Vec<String> = f.keys().filter_map(|k| k.strip_prefix("tool-")).map(str::to_owned).collect();
+            let saved = crate::daemon::diagnosis::set(shared, c, &tools)?.is_ok();
+            contact_page(shared, id, if saved { ContactView::diagnosis_saved() } else { Default::default() })
+        }
+        "lock" | "unlock" => {
+            crate::daemon::diagnosis::set_locked(shared, c, action == "lock")?;
+            if f.get("page").map(String::as_str) == Some("home") {
+                let name = c.display_name();
+                return Ok(Some(super::ui::home_with_notice(
+                    shared,
+                    (text::locked_sentence(&name, action == "lock"), true),
+                )));
+            }
+            contact_page(shared, id, Default::default())
         }
         "hold-incoming" if c.state == ContactState::Accepted => {
             shared.store.set_hold_incoming(id, f.contains_key("visible"))?;

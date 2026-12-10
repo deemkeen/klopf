@@ -103,6 +103,10 @@ fn allowed(shared: &Shared, contact: &Contact) -> Result<Result<(), Refusal>> {
     if !contact.verified {
         return Ok(Err(Refusal::new(code::NOT_VERIFIED, "Check a PIN with this contact first.")));
     }
+    if contact.locked {
+        let me = shared.store.setting(crate::store::keys::NAME)?.unwrap_or_else(|| "This contact".into());
+        return Ok(Err(Refusal::new(code::LOCKED, format!("{me} has locked everything from you."))));
+    }
     Ok(Ok(()))
 }
 
@@ -331,6 +335,7 @@ pub fn decide(shared: &Shared, approval: i64, allow: bool) -> Result<bool> {
         return Ok(false);
     }
     tracing::info!(seq = p.seq, approval, allow, "proposal decided");
+    super::diagnosis::refresh(shared, &p.contact)?;
     let s = if allow { state::APPROVED } else { state::DECLINED };
     answer_proposal(shared, &p, &Answer::state(s))?;
     shared.bump();
@@ -380,6 +385,9 @@ pub enum OperatorError {
     /// `source` names a file this agent does not share with the contact's `tasks`.
     #[error("{0}")]
     Program(String),
+    /// A call that cannot be sent as given.
+    #[error("{0}")]
+    Call(String),
 }
 
 /// What a proposal was sent as.
@@ -455,11 +463,11 @@ fn shared_file(shared: &Shared, from: &str, contact: &Contact, source: &str) -> 
     Ok(Ok(bytes))
 }
 
-fn handle(contact: &Contact) -> String {
+pub(crate) fn handle(contact: &Contact) -> String {
     super::messages::contact_handle(std::slice::from_ref(contact), &contact.device_id)
 }
 
-fn resolve_contact(shared: &Shared, contact: &str) -> Result<Result<Contact, OperatorError>> {
+pub(crate) fn resolve_contact(shared: &Shared, contact: &str) -> Result<Result<Contact, OperatorError>> {
     Ok(match shared.store.find_contact(contact.trim())? {
         Lookup::Found(c) if c.state == ContactState::Accepted => Ok(*c),
         Lookup::Found(_) => Err(OperatorError::Send("You are not linked with this contact.".into())),
@@ -487,11 +495,17 @@ pub fn ask_tools(shared: &Shared, from: &str, contact: &str) -> Result<Result<Se
 
 /// Waits up to `limit` for the answer to a request sent with [`send`].
 pub async fn wait_answer(shared: &Shared, sent: &Sent, limit: Duration) -> Result<Option<Answer>> {
+    Ok(wait_reply(shared, &sent.contact, &sent.id, limit).await?.and_then(|text| Answer::of(&text)))
+}
+
+/// Waits up to `limit` for the first reply of a contact to our message `id`, and returns its
+/// text.
+pub async fn wait_reply(shared: &Shared, contact: &str, id: &str, limit: Duration) -> Result<Option<String>> {
     let mut changes = shared.inbox_seq.subscribe();
     let end = tokio::time::Instant::now() + limit;
     loop {
-        if let Some(m) = shared.store.answer_to(&sent.contact, &sent.id)? {
-            return Ok(Answer::of(&m.text));
+        if let Some(m) = shared.store.answer_to(contact, id)? {
+            return Ok(Some(m.text));
         }
         if tokio::time::timeout_at(end, changes.changed()).await.is_err() {
             return Ok(None);

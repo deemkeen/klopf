@@ -139,6 +139,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/toolbox", get(tasks_api::get_toolbox))
         .route("/tasks/propose", post(tasks_api::propose))
         .route("/tasks/tools", post(tasks_api::tools))
+        .route("/tasks/call", post(tasks_api::call))
+        .route("/tasks/{agent}", get(tasks_api::get_task))
         .route("/approvals", get(receipts::list_approvals))
         .route("/approvals/{seq}/allow", post(receipts::allow))
         .route("/approvals/{seq}/decline", post(receipts::decline))

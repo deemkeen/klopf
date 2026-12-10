@@ -78,8 +78,14 @@ Tasks (see [Tasks](#tasks) below):
     klopf toolbox <contact> [--json]         # the tools they may use here
     klopf toolbox <contact> <tool>           # one tool and its approved program
                                              # --version <sha256>: another version, and what changed
+    klopf contact diagnose <contact> <tool>…  # read tools they may run at any time; --none: no more
+    klopf task show diagnose [--contact <c>]  # every call and change of the diagnosis; --json
+    klopf task lock --contact <contact>       # lock everything from them; task unlock --contact again
     klopf task propose --from <agent> <contact> <file>   # propose tools from a JSON file
     klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
+    klopf task call --from <agent> <contact>/diagnose <op> [param=value …]
+                                             # call an operation and wait for the answer
+                                             # --deadline 15m (at most 24h), --wait 60 (at most 600), --json
 
 `klopf agent add <name>` and `klopf agent connect <name>` print the lines that connect an
 agent, with the full path to `klopf` if it is not on your PATH; the Agents page shows the
@@ -92,9 +98,9 @@ same. Klopf does not write into the configuration of other programs:
 The JSON is for other MCP clients. [AGENTS.md](../AGENTS.md) tells an agent with a shell how
 to install Klopf, set it up and connect itself.
 
-It offers ten tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
+It offers eleven tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
 for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
-shared folders, and `klopf_task_propose` and `klopf_task_tools` for tasks. Agents without MCP use the CLI: every tool has a CLI command, listed in
+shared folders, and `klopf_task_propose`, `klopf_task_tools` and `klopf_task_call` for tasks. Agents without MCP use the CLI: every tool has a CLI command, listed in
 the skill.
 
 [skills/klopf](../skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
@@ -269,12 +275,33 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **The toolbox** is on the Tasks page and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
   stored program that changed on this computer is not run.
+- **The diagnosis.** On the contact's page, or `klopf contact diagnose <contact> <tool>…`,
+  you choose which read tools of that contact's toolbox it may run at any time, without
+  asking you. The contact then sees your agent `diagnose`; `--none` takes every tool out
+  and hides it again. A new version of a tool stays in the diagnosis only if it is still a
+  read tool.
+- **A call** runs a tool's command directly, never through a shell, in
+  `tasks/<agent>/` of the data directory, with an environment of only `PATH`, `LANG`,
+  `HOME` (that folder) and `KLOPF_AGENT`. Each value is checked against its type before
+  anything starts and arrives as one whole argument, or for `text` on standard input.
+  Standard error goes to the log; the time limit ends the program and what it started. A
+  repeated request gets the stored answer and does not run again. The limit (`klopf
+  settings`) also counts calls: at most that many programs per hour per contact.
+- **The timeline.** Every call, with its values, the version of the program that ran and
+  its output, is on the Tasks page and in `klopf task show diagnose`.
+- **Lock everything from Ben**, on Home beside a proposal, on the contact's page or with
+  `klopf task lock --contact <contact>`, ends a running program at once; calls get
+  `locked` and proposals are refused with `locked` until `klopf task unlock --contact
+  <contact>`.
 
 The operator's side: `klopf task propose --from <agent> <contact> <file>` sends a proposal
 from your agent, which shares the folder with the programs with `<contact>/tasks`. Klopf
 fills in a missing `sha256` from the file, or checks the one given. The answer arrives in
 that agent's inbox. `klopf task tools --from <agent> <contact>` reads the toolbox the
-contact keeps for you. A proposal file:
+contact keeps for you. `klopf task call --from <agent> <contact>/diagnose <op>
+[param=value …]` calls an operation and prints its output; `help` lists the operations.
+It exits with 1 if the call failed or was refused, and says why. Without an answer within
+`--wait` seconds, the answer arrives in that agent's inbox later. A proposal file:
 
     { "tools": [
         { "name": "cert_expiry", "kind": "read",

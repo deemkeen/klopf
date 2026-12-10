@@ -273,6 +273,23 @@ Decided in T2:
 - `task_calls` holds every request with its answer; `interrupted` is written at the next
   start of the daemon and sent then.
 
+Decided in T3:
+
+- A timeline line names the contact and then the tool's label with its values, as written:
+  "🔍 Ben: Read when the certificate of shop.example expires. Done." Labels are imperative,
+  and Klopf does not turn them into the past tense.
+- `diagnose` is visible to exactly the contacts with at least one tool in it. A call from
+  any other contact is refused like any hidden agent (`not_found`); the operator's
+  `klopf task call` says so at once instead of waiting.
+- `klopf task call` waits up to `--wait` seconds (default 60, at most 600); without an
+  answer the answer arrives later in the inbox of `--from`, as a reply. Answers to calls
+  are ordinary messages, like answers to proposals.
+- In T3, `klopf task show` and `GET /api/tasks/{agent}` know only `diagnose`; `--contact`
+  narrows it to one contact. `klopf task lock` and `unlock` take only `--contact`; the
+  lock of one task comes in T4.
+- The contact lock is a column `locked_at` on contacts; locking ends a running call of
+  that contact with `locked`.
+
 ## The limit
 
 One number for every limit on how often something may start or run, instead of Stage 3's

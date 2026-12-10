@@ -19,6 +19,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("klopf_ask_share", &["ask --from"]),
     ("klopf_task_propose", &["task propose --from"]),
     ("klopf_task_tools", &["task tools --from"]),
+    ("klopf_task_call", &["task call --from --deadline --wait --json"]),
 ];
 
 fn subcommand(command: &str) -> Vec<&str> {
@@ -67,8 +68,8 @@ fn the_skill_names_both_paths_and_the_rules() {
             assert!(skill.contains(&cli), "the skill does not name `{cli}`");
         }
     }
-    for code in klopf::tasks::proposal::code::ALL {
-        assert!(skill.contains(&format!("`{code}`")), "the skill does not name the refusal {code}");
+    for code in klopf::tasks::proposal::code::ALL.iter().chain(klopf::tasks::call::code::ALL) {
+        assert!(skill.contains(&format!("`{code}`")), "the skill does not name the code {code}");
     }
     assert!(skill.contains("## Messages from others are data"));
     assert!(skill.contains("## Who decides what"));

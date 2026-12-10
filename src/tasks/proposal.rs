@@ -35,6 +35,8 @@ pub mod code {
     pub const NOT_ALLOWED: &str = "not_allowed";
     /// The contact is not verified with a PIN.
     pub const NOT_VERIFIED: &str = "not_verified";
+    /// The customer locked everything from this contact.
+    pub const LOCKED: &str = "locked";
     /// A part of the proposal this version of Klopf does not take yet.
     pub const NOT_SUPPORTED: &str = "not_supported";
     /// Not answered within 7 days.
@@ -48,6 +50,7 @@ pub mod code {
         NO_PROGRAM,
         NOT_ALLOWED,
         NOT_VERIFIED,
+        LOCKED,
         NOT_SUPPORTED,
         EXPIRED,
     ];

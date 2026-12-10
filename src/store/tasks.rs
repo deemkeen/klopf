@@ -304,6 +304,11 @@ impl Store {
             }
             for name in &body.remove {
                 tx.execute("DELETE FROM toolbox WHERE contact = ?1 AND name = ?2", params![contact, name])?;
+                tx.execute("DELETE FROM diagnosis WHERE contact = ?1 AND tool = ?2", params![contact, name])?;
+            }
+            // A new version stays in the diagnosis only if it still reads.
+            for tool in body.tools.iter().filter(|t| t.kind != crate::tasks::toolbox::Kind::Read) {
+                tx.execute("DELETE FROM diagnosis WHERE contact = ?1 AND tool = ?2", params![contact, tool.name])?;
             }
         }
         tx.commit()?;
@@ -531,6 +536,171 @@ impl Store {
     }
 }
 
+/// One line of a timeline: a call, or an event such as a lock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineEntry {
+    pub at: String,
+    pub contact: String,
+    pub agent: String,
+    /// `call`, or the kind of the event: `diagnosis`, `locked`, `unlocked`.
+    pub kind: String,
+    /// A call: the operation; an event: its detail.
+    pub op: String,
+    /// A call: the checked values, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<String>,
+    /// A call: the program version that ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// A call: the answer, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+}
+
+/// A call this computer sent to a contact's task or diagnosis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorCall {
+    pub id: String,
+    pub contact: String,
+    pub agent: String,
+    pub from_agent: String,
+    pub op: String,
+}
+
+impl Store {
+    // ---------- the diagnosis and the lock ----------
+
+    pub fn diagnosis(&self, contact: &str) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT tool FROM diagnosis WHERE contact = ?1 ORDER BY tool")?;
+        Ok(stmt.query_map([contact], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces a contact's diagnosis.
+    pub fn set_diagnosis(&self, contact: &str, tools: &[String]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM diagnosis WHERE contact = ?1", [contact])?;
+        for t in tools {
+            tx.execute("INSERT OR IGNORE INTO diagnosis (contact, tool) VALUES (?1, ?2)", params![contact, t])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Locks or unlocks everything from a contact. Returns false if nothing changed.
+    pub fn set_locked(&self, contact: &str, on: bool) -> Result<bool> {
+        let n = if on {
+            self.conn().execute(
+                "UPDATE contacts SET locked_at = ?2 WHERE device_id = ?1 AND locked_at IS NULL",
+                params![contact, now()],
+            )?
+        } else {
+            self.conn().execute(
+                "UPDATE contacts SET locked_at = NULL WHERE device_id = ?1 AND locked_at IS NOT NULL",
+                [contact],
+            )?
+        };
+        Ok(n == 1)
+    }
+
+    pub fn record_task_event(&self, contact: &str, agent: &str, kind: &str, detail: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO task_events (contact, agent, kind, detail, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![contact, agent, kind, detail, now()],
+        )?;
+        Ok(())
+    }
+
+    /// The values and the program version of a call that starts.
+    pub fn set_call_details(
+        &self,
+        contact: &str,
+        agent: &str,
+        request_id: &str,
+        params_json: &str,
+        sha256: Option<&str>,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE task_calls SET params = ?4, sha256 = ?5 WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+            params![contact, agent, request_id, params_json, sha256],
+        )?;
+        Ok(())
+    }
+
+    /// The timeline of an agent, oldest first, of one contact or of all: every call and every
+    /// event.
+    pub fn timeline(&self, agent: &str, contact: Option<&str>) -> Result<Vec<TimelineEntry>> {
+        let conn = self.conn();
+        let mut out: Vec<TimelineEntry> = {
+            let mut stmt = conn.prepare(
+                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer FROM task_calls
+                 WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
+            )?;
+            stmt.query_map(params![agent, contact], |r| {
+                Ok(TimelineEntry {
+                    at: r.get(0)?,
+                    contact: r.get(1)?,
+                    agent: r.get(2)?,
+                    kind: "call".into(),
+                    op: r.get(3)?,
+                    params: r.get(4)?,
+                    sha256: r.get(5)?,
+                    answer: r.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut stmt = conn.prepare(
+            "SELECT at, contact, agent, kind, detail FROM task_events WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
+        )?;
+        let events = stmt.query_map(params![agent, contact], |r| {
+            Ok(TimelineEntry {
+                at: r.get(0)?,
+                contact: r.get(1)?,
+                agent: r.get(2)?,
+                kind: r.get(3)?,
+                op: r.get(4)?,
+                params: None,
+                sha256: None,
+                answer: None,
+            })
+        })?;
+        for e in events {
+            out.push(e?);
+        }
+        out.sort_by(|a, b| a.at.cmp(&b.at));
+        Ok(out)
+    }
+
+    // ---------- the operator's calls ----------
+
+    pub fn insert_operator_call(&self, c: &OperatorCall, params_json: &str) -> Result<()> {
+        self.conn().execute(
+            "INSERT OR IGNORE INTO operator_calls (id, contact, agent, from_agent, op, params, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![c.id, c.contact, c.agent, c.from_agent, c.op, params_json, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn operator_call(&self, id: &str) -> Result<Option<OperatorCall>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT id, contact, agent, from_agent, op FROM operator_calls WHERE id = ?1", [id], |r| {
+                Ok(OperatorCall {
+                    id: r.get(0)?,
+                    contact: r.get(1)?,
+                    agent: r.get(2)?,
+                    from_agent: r.get(3)?,
+                    op: r.get(4)?,
+                })
+            })
+            .optional()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -627,6 +797,21 @@ mod tests {
         let ended = s.interrupt_calls(|op| format!("ended {op}")).unwrap();
         assert_eq!(ended.len(), 2);
         assert_eq!(s.call_slot("ben", "diagnose", "r3").unwrap(), CallSlot::Answered("ended x".into()));
+    }
+
+    #[test]
+    fn a_tool_that_no_longer_reads_leaves_the_diagnosis() {
+        let (_d, s) = store();
+        let body = ToolsProposal { tools: vec![tool("one", None), tool("two", None)], remove: vec![] };
+        let seq = s.insert_proposal("ben", "r1", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
+        assert!(s.decide_proposal(s.open_proposal(seq).unwrap().unwrap(), Decided::Approved).unwrap());
+        s.set_diagnosis("ben", &["one".into(), "two".into()]).unwrap();
+        let mut changed = tool("one", None);
+        changed.kind = crate::tasks::toolbox::Kind::Change;
+        let body = ToolsProposal { tools: vec![changed], remove: vec!["two".into()] };
+        let seq = s.insert_proposal("ben", "r2", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
+        assert!(s.decide_proposal(s.open_proposal(seq).unwrap().unwrap(), Decided::Approved).unwrap());
+        assert!(s.diagnosis("ben").unwrap().is_empty());
     }
 
     #[test]

@@ -293,6 +293,13 @@ pub struct ContactUpdate {
     /// "Ben may propose tasks" (SPEC-TASKS). Only for a verified contact. Left out: unchanged.
     #[serde(default, rename = "mayPropose")]
     pub may_propose: Option<bool>,
+    /// The read tools of the contact's toolbox it may run at any time; empty: none. Left
+    /// out: unchanged.
+    #[serde(default)]
+    pub diagnose: Option<Vec<String>>,
+    /// "Lock everything from Ben". Left out: unchanged.
+    #[serde(default)]
+    pub locked: Option<bool>,
 }
 
 pub async fn patch_contact(
@@ -333,6 +340,21 @@ pub async fn patch_contact(
             Ok(Err(e)) => return error(StatusCode::CONFLICT, &e.to_string()),
             Err(e) => return internal(e),
         }
+    }
+    if let Some(tools) = &update.diagnose {
+        match crate::daemon::diagnosis::set(&shared, &contact, tools) {
+            Ok(Ok(())) => {}
+            Ok(Err(e @ crate::daemon::diagnosis::DiagnoseError::NotARead(_))) => {
+                return error(StatusCode::BAD_REQUEST, &e.to_string());
+            }
+            Ok(Err(e)) => return error(StatusCode::CONFLICT, &e.to_string()),
+            Err(e) => return internal(e),
+        }
+    }
+    if let Some(on) = update.locked
+        && let Err(e) = crate::daemon::diagnosis::set_locked(&shared, &contact, on)
+    {
+        return internal(e);
     }
     if let Some(on) = update.hold_incoming {
         if let Err(e) = shared.store.set_hold_incoming(&contact.device_id, on) {

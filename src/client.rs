@@ -256,6 +256,40 @@ impl Client {
         self.post("/tasks/tools", &serde_json::json!({ "from": from, "contact": contact })).await
     }
 
+    /// Sends a call to `<contact>/<name>` and waits for its answer.
+    pub async fn call(
+        &self,
+        from: &str,
+        to: &str,
+        op: &str,
+        params: &serde_json::Map<String, serde_json::Value>,
+        deadline_minutes: Option<i64>,
+        wait: Option<u64>,
+    ) -> Result<crate::http::tasks_api::CallResult, ClientError> {
+        let body = serde_json::json!({
+            "from": from, "to": to, "op": op, "params": params,
+            "deadlineMinutes": deadline_minutes, "wait": wait,
+        });
+        self.post("/tasks/call", &body).await
+    }
+
+    pub async fn task(
+        &self,
+        agent: &str,
+        contact: Option<&str>,
+    ) -> Result<crate::http::tasks_api::TimelineView, ClientError> {
+        let query = contact.map(|c| format!("?contact={}", percent_encode(c))).unwrap_or_default();
+        self.get(&format!("/tasks/{}{query}", percent_encode(agent))).await
+    }
+
+    pub async fn set_diagnosis(&self, contact: &str, tools: &[String]) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "diagnose": tools })).await
+    }
+
+    pub async fn set_locked(&self, contact: &str, on: bool) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "locked": on })).await
+    }
+
     pub async fn set_may_propose(&self, contact: &str, on: bool) -> Result<Contact, ClientError> {
         self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "mayPropose": on })).await
     }

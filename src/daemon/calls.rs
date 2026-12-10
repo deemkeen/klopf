@@ -53,9 +53,17 @@ pub fn work_dir(shared: &Shared, agent: &str) -> PathBuf {
     shared.data_dir.join("tasks").join(agent)
 }
 
+/// What an agent offers a contact: its operations, or a refusal of every call, such as
+/// `locked`.
+#[derive(Debug, Clone)]
+pub enum Offer {
+    Ops(Vec<Op>),
+    Refused(&'static str),
+}
+
 /// Answers a call: the stored answer for a known request, a refusal, or the answer of a
 /// run. `None` if its program runs now: the answer follows from that run.
-pub async fn call(shared: &Shared, r: &Request<'_>, ops: &[Op]) -> Result<Option<CallAnswer>> {
+pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Option<CallAnswer>> {
     match shared.store.call_slot(r.contact, r.agent, r.request_id)? {
         CallSlot::Answered(a) => {
             return Ok(Some(CallAnswer::of(&a).unwrap_or_else(|| CallAnswer::refused(code::FAILED))));
@@ -84,6 +92,10 @@ pub async fn call(shared: &Shared, r: &Request<'_>, ops: &[Op]) -> Result<Option
     if r.deadline <= Utc::now() {
         return refuse(&parsed.op, CallAnswer::of_op(&parsed.op, code::EXPIRED));
     }
+    let ops = match offer {
+        Offer::Ops(ops) => ops.as_slice(),
+        Offer::Refused(code) => return refuse(&parsed.op, CallAnswer::of_op(&parsed.op, code)),
+    };
     if parsed.op == HELP {
         return refuse(HELP, call::help(ops));
     }
@@ -114,8 +126,10 @@ pub async fn call(shared: &Shared, r: &Request<'_>, ops: &[Op]) -> Result<Option
         Some(false) => return refuse(&name, CallAnswer::of_op(&name, code::RATE_LIMITED)),
         Some(true) => {}
     }
+    let params_json = serde_json::to_string(&values)?;
+    shared.store.set_call_details(r.contact, r.agent, r.request_id, &params_json, op.tool.sha256.as_deref())?;
     tracing::info!(agent = r.agent, op = %name, "call runs");
-    let answer = run(shared, r.agent, op, &values, program).await;
+    let answer = run(shared, r.contact, r.agent, op, &values, program).await;
     tracing::info!(agent = r.agent, op = %name, ok = answer.ok, error = answer.error.as_deref().unwrap_or("-"), "call answered");
     shared.store.finish_call(r.contact, r.agent, r.request_id, &answer.text())?;
     Ok(Some(answer))
@@ -124,6 +138,7 @@ pub async fn call(shared: &Shared, r: &Request<'_>, ops: &[Op]) -> Result<Option
 /// Runs one checked operation and makes its answer.
 async fn run(
     shared: &Shared,
+    contact: &str,
     agent: &str,
     op: &Op,
     values: &BTreeMap<String, String>,
@@ -174,6 +189,17 @@ async fn run(
     let stderr = child.stderr.take().map(|err| tokio::spawn(read_capped(err, MAX_STDERR)));
     let limit = Duration::from_secs(op.tool.timeout() as u64);
     let endpoint = shared.endpoint.clone();
+    let mut locks = shared.lock_seq.subscribe();
+    let locked = async {
+        loop {
+            if locks.changed().await.is_err() {
+                return std::future::pending::<()>().await;
+            }
+            if shared.store.contact(contact).ok().flatten().is_some_and(|c| c.locked) {
+                return;
+            }
+        }
+    };
     let ended = tokio::select! {
         r = tokio::time::timeout(limit, child.wait()) => match r {
             Ok(Ok(status)) => Ok(status.code()),
@@ -189,6 +215,10 @@ async fn run(
         _ = endpoint.closed() => {
             super::runner::end(&mut child).await;
             Err(code::INTERRUPTED)
+        }
+        () = locked => {
+            super::runner::end(&mut child).await;
+            Err(code::LOCKED)
         }
     };
     let collect = |h: Option<tokio::task::JoinHandle<(Vec<u8>, bool)>>| async move {
@@ -262,10 +292,27 @@ pub fn startup(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// The operations an agent Klopf runs offers to a contact: the diagnosis (T3) and tasks
-/// (T4). `None`: this agent takes no calls from this contact.
-pub fn operations(_shared: &Shared, _contact: &str, _agent: &str) -> Result<Option<Vec<Op>>> {
-    Ok(None)
+/// What an agent Klopf runs offers to a contact: the diagnosis, later tasks. `None`: this
+/// agent takes no calls from this contact.
+pub fn operations(shared: &Shared, contact: &str, agent: &str) -> Result<Option<Offer>> {
+    if agent != crate::tasks::DIAGNOSE_AGENT {
+        return Ok(None);
+    }
+    if shared.store.contact(contact)?.is_some_and(|c| c.locked) {
+        return Ok(Some(Offer::Refused(code::LOCKED)));
+    }
+    Ok(Some(Offer::Ops(super::diagnosis::operations(shared, contact)?)))
+}
+
+/// A call request that arrives again: its stored answer goes out once more, for an answer
+/// that was lost on the way.
+pub fn receive_again(shared: &Shared, contact: &str, req: &crate::proto::msg::Request) -> Result<()> {
+    if let CallSlot::Answered(a) = shared.store.call_slot(contact, &req.to, &req.id)?
+        && let Some(answer) = CallAnswer::of(&a)
+    {
+        reply(shared, contact, &req.to, &req.from, &req.id, &answer)?;
+    }
+    Ok(())
 }
 
 /// A message to an agent Klopf runs, other than `tasks`: a call. It runs in the background
@@ -276,10 +323,10 @@ pub fn receive(shared: &Shared, contact: &str, req: &crate::proto::msg::Request,
         (contact.to_owned(), req.to.clone(), req.id.clone(), req.from.clone(), text.to_owned());
     tokio::spawn(async move {
         let outcome = async {
-            let Some(ops) = operations(&me, &contact, &agent)? else { return Ok(()) };
+            let Some(offer) = operations(&me, &contact, &agent)? else { return Ok(()) };
             let r =
                 Request { contact: &contact, agent: &agent, request_id: &id, from_agent: &from, deadline, text: &text };
-            if let Some(a) = call(&me, &r, &ops).await? {
+            if let Some(a) = call(&me, &r, &offer).await? {
                 reply(&me, &contact, &agent, &from, &id, &a)?;
             }
             anyhow::Ok(())
@@ -302,5 +349,107 @@ pub async fn call_now(
     deadline: DateTime<Utc>,
 ) -> Result<Option<CallAnswer>> {
     let r = Request { contact, agent, request_id, from_agent: "dev", deadline, text };
-    call(shared, &r, ops).await
+    call(shared, &r, &Offer::Ops(ops.to_vec())).await
+}
+
+// ---------- the operator's side ----------
+
+/// What a call was sent as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSent {
+    /// The request ID: the answer replies to it.
+    pub id: String,
+    /// The contact's device ID.
+    pub contact: String,
+    /// `<contact>/<name>`, as the person calls the contact.
+    pub to: String,
+}
+
+/// Sends the call `{"op": op, ...params}` from `from` to `<contact>/<name>`: a task, or the
+/// diagnosis `diagnose`. The contact's Klopf checks it; the answer arrives as a reply.
+pub fn send_call(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    op: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    deadline_minutes: Option<i64>,
+) -> Result<Result<CallSent, super::tasks::OperatorError>> {
+    use super::tasks::OperatorError;
+    let Some((contact, name)) = to.trim().rsplit_once('/') else {
+        return Ok(Err(OperatorError::Call(format!("{to}: give <contact>/<name>, such as ben/diagnose."))));
+    };
+    if !crate::tasks::toolbox::valid_name(op) {
+        return Ok(Err(OperatorError::Call(format!("{op} is no operation name."))));
+    }
+    if params.contains_key("op") {
+        return Ok(Err(OperatorError::Call("A parameter cannot be called op.".into())));
+    }
+    let deadline = match deadline_minutes {
+        None => DEFAULT_DEADLINE,
+        Some(m) => match super::messages::deadline_of_minutes(m) {
+            Some(d) => d,
+            None => return Ok(Err(OperatorError::Call(crate::http::text::BAD_DEADLINE.into()))),
+        },
+    };
+    let target = match super::tasks::resolve_contact(shared, contact)? {
+        Ok(c) => c,
+        Err(e) => return Ok(Err(e)),
+    };
+    let mut body = serde_json::Map::new();
+    body.insert("op".into(), op.into());
+    body.extend(params.clone());
+    let text = serde_json::Value::Object(body).to_string();
+    let address = format!("{}/{name}", target.device_id);
+    let m = match super::messages::send(shared, from, &address, &text, None, Some(deadline))? {
+        Ok(m) => m,
+        Err(e) => return Ok(Err(OperatorError::Send(e.to_string()))),
+    };
+    let record = crate::store::OperatorCall {
+        id: m.id.clone(),
+        contact: target.device_id.clone(),
+        agent: name.to_owned(),
+        from_agent: from.to_owned(),
+        op: op.to_owned(),
+    };
+    shared.store.insert_operator_call(&record, &serde_json::Value::Object(params.clone()).to_string())?;
+    tracing::info!(to = name, op, "call sent");
+    let to = format!("{}/{name}", super::tasks::handle(&target));
+    Ok(Ok(CallSent { id: m.id, contact: target.device_id, to }))
+}
+
+/// What came of a call sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallOutcome {
+    Answered(CallAnswer),
+    /// The contact's Klopf took no call: the message was rejected (with its error code) or
+    /// expired on the way.
+    NotDelivered {
+        state: String,
+        error: Option<String>,
+    },
+    /// No answer yet; it arrives in the inbox later.
+    Waiting,
+}
+
+/// Waits up to `limit` for the answer to a call, and stops early if the message cannot
+/// arrive. A reply that is no call answer is ignored.
+pub async fn wait_call(shared: &Shared, sent: &CallSent, limit: Duration) -> Result<CallOutcome> {
+    let end = tokio::time::Instant::now() + limit;
+    loop {
+        let step = end.saturating_duration_since(tokio::time::Instant::now()).min(Duration::from_millis(500));
+        if let Some(a) =
+            super::tasks::wait_reply(shared, &sent.contact, &sent.id, step).await?.and_then(|t| CallAnswer::of(&t))
+        {
+            return Ok(CallOutcome::Answered(a));
+        }
+        if let Some(m) = shared.store.outgoing(&sent.id)?
+            && (m.state == "rejected" || m.state == "expired")
+        {
+            return Ok(CallOutcome::NotDelivered { state: m.state, error: m.error });
+        }
+        if tokio::time::Instant::now() >= end {
+            return Ok(CallOutcome::Waiting);
+        }
+    }
 }
