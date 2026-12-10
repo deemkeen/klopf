@@ -6,6 +6,7 @@
 //! and its parameters, proposals, hashes and the comparison of program versions. The
 //! customer's side lives in `daemon::tasks`, the store in `store::tasks`.
 
+pub mod call;
 pub mod proposal;
 pub mod toolbox;
 

@@ -4,6 +4,7 @@ pub mod acks;
 pub mod agents;
 pub mod approvals;
 pub mod asks;
+pub mod calls;
 pub mod documents;
 pub mod fetches;
 pub mod files;
@@ -100,6 +101,8 @@ pub struct Shared {
     fetching: fetches::Running,
     /// One fetch per contact at a time, so that each sees the quota the others took.
     fetch_locks: linking::KnockLocks,
+    /// One call at a time per agent (SPEC-TASKS).
+    pub(crate) call_locks: linking::KnockLocks,
     ack_wakeup: tokio::sync::Notify,
     ask_wakeup: tokio::sync::Notify,
     /// Wakes the worker for proposals (SPEC-TASKS).
@@ -340,6 +343,7 @@ impl Daemon {
             fetch_changed: tokio::sync::watch::Sender::new(0),
             fetching: Default::default(),
             fetch_locks: Default::default(),
+            call_locks: Default::default(),
             ack_wakeup: Default::default(),
             ask_wakeup: Default::default(),
             tasks_wakeup: Default::default(),
@@ -366,6 +370,9 @@ impl Daemon {
         notices::spawn_notifier(shared.clone());
         if let Err(e) = runner::startup(&shared) {
             tracing::error!("runner at startup: {e:#}");
+        }
+        if let Err(e) = calls::startup(&shared) {
+            tracing::error!("calls at startup: {e:#}");
         }
         let http = crate::http::serve(listeners, shared.clone());
         if let Err(e) = running::announce(&shared) {

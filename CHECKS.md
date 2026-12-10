@@ -3622,3 +3622,29 @@ the answer is `not_allowed`, naming Anna. `tests/two_paths.rs` has the two new M
 and checks that the skill names every refusal code. Found on the way: the first refusal
 sentence named the proposer instead of the customer. `cargo fmt`, `cargo clippy
 --all-targets -D warnings` and `cargo test` pass.
+
+## T2 of SPEC-TASKS: calls
+
+On 10 December 2026, on branch `tasks`. `src/tasks/call.rs` reads a call, checks it
+against an operation (an approved tool with the task's fixed values) and makes every
+answer of the spec's table; unit tests cover each refusal, defaults, fixed values and
+`help`. `src/daemon/calls.rs` runs a checked operation: the program directly, never a
+shell, in `tasks/<agent>/` (0700), with `env_clear` and only `PATH`, `LANG`, `HOME` and
+`KLOPF_AGENT`, in its own process group, standard output cut at `max_output`, standard
+error into the log, and the time limit ending the group through `/bin/kill` as the Stage 3
+runner does. Schema version 12 adds `task_calls`. Messages to an agent Klopf runs, other
+than `tasks`, now go to the call path; no such agent offers operations before T3, so the
+glue is in place but first reached there. Decisions the spec left open are under "Decided
+in T2" in SPEC-TASKS.
+
+`tests/calls.rs`, with programs that record what they get (`printf` prints each argument
+on a line, `env`, `pwd`, `cat`): an IPv6 address, a network, a date, a word and a fixed
+int arrive as whole arguments in canonical form; `; rm -rf /`, host bits, `$(reboot)`,
+`-rf`, a space and backticks are refused with `bad_param` before anything starts; the
+environment is exactly the four variables; the folder is the task's; text arrives whole on
+standard input and the output is cut with `truncated`. A repeated request ID gets the
+stored answer and the counting program ran once; a stored program that changed answers
+`tool_changed`; the third program in an hour at a limit of 3 answers `rate_limited`; a
+program that hangs ends at its time limit of 1 second together with the `sleep` it
+started; a call left running answers `interrupted` after a restart. `cargo fmt`, `cargo
+clippy --all-targets -D warnings` and `cargo test` pass.

@@ -37,7 +37,7 @@ pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
-pub use tasks::{Decided, ProposalRow, ProposalState, ToolRow, ToolVersion};
+pub use tasks::{CallRow, CallSlot, Decided, ProposalRow, ProposalState, ToolRow, ToolVersion};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -444,9 +444,29 @@ ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'read' CHECK (kind I
 ALTER TABLE approvals ADD COLUMN proposal INTEGER;
 "#;
 
+/// Version 12: calls of operations (SPEC-TASKS, "A call and its answer"). One row per
+/// request, so that a repeated request gets the stored answer and the program never runs
+/// twice. `started_at` is set when the program starts: those count toward the limit.
+const SCHEMA_V12: &str = r#"
+CREATE TABLE IF NOT EXISTS task_calls (
+    contact     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    op          TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('running', 'done')),
+    answer      TEXT,
+    created_at  TEXT NOT NULL,
+    started_at  TEXT,
+    finished_at TEXT,
+    PRIMARY KEY (contact, agent, request_id)
+);
+CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11,
+    SCHEMA_V11, SCHEMA_V12,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

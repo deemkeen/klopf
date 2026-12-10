@@ -378,7 +378,7 @@ const KILL_PROGRAMS: [&str; 2] = ["/bin/kill", "/usr/bin/kill"];
 /// `kill -KILL -- -<pid>` reaches the programs it started too; `Child::kill` alone would end
 /// only the command itself. Through the system's `kill` program, so Klopf needs no library
 /// for signals.
-async fn end(child: &mut tokio::process::Child) {
+pub(crate) async fn end(child: &mut tokio::process::Child) {
     #[cfg(unix)]
     if let Some(pid) = child.id()
         && let Some(kill) = KILL_PROGRAMS.iter().find(|p| std::path::Path::new(p).is_file())

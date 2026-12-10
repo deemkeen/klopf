@@ -393,6 +393,144 @@ impl Store {
     }
 }
 
+/// What is known about a call request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallSlot {
+    New,
+    /// Its program runs now; the answer follows.
+    Running,
+    Answered(String),
+}
+
+/// A call whose program was running when the daemon stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRow {
+    pub contact: String,
+    pub agent: String,
+    pub request_id: String,
+    pub from_agent: String,
+    pub op: String,
+    pub answer: Option<String>,
+}
+
+impl Store {
+    pub fn call_slot(&self, contact: &str, agent: &str, request_id: &str) -> Result<CallSlot> {
+        let row: Option<(String, Option<String>)> = self
+            .conn()
+            .query_row(
+                "SELECT state, answer FROM task_calls WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+                params![contact, agent, request_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            None => CallSlot::New,
+            Some((_, Some(answer))) => CallSlot::Answered(answer),
+            Some(_) => CallSlot::Running,
+        })
+    }
+
+    /// Stores a call that was answered without running. Returns false if the request is
+    /// known already.
+    pub fn answer_call(
+        &self,
+        contact: &str,
+        agent: &str,
+        request_id: &str,
+        from_agent: &str,
+        op: &str,
+        answer: &str,
+    ) -> Result<bool> {
+        let now = now();
+        let n = self.conn().execute(
+            "INSERT INTO task_calls (contact, agent, request_id, from_agent, op, state, answer, created_at, finished_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'done', ?6, ?7, ?7) ON CONFLICT DO NOTHING",
+            params![contact, agent, request_id, from_agent, op, answer, now],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Records that a call's program starts, if the request is new and fewer than `limit`
+    /// programs of this agent for this contact started in the last hour. `Ok(None)`: the
+    /// request is known. `Ok(Some(false))`: the limit is reached; nothing is stored.
+    pub fn start_call(
+        &self,
+        contact: &str,
+        agent: &str,
+        request_id: &str,
+        from_agent: &str,
+        op: &str,
+        limit: u32,
+    ) -> Result<Option<bool>> {
+        let now = now();
+        let hour_ago =
+            (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let known: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM task_calls WHERE contact = ?1 AND agent = ?2 AND request_id = ?3)",
+            params![contact, agent, request_id],
+            |r| r.get(0),
+        )?;
+        if known {
+            return Ok(None);
+        }
+        let started: i64 = tx.query_row(
+            "SELECT count(*) FROM task_calls WHERE agent = ?1 AND contact = ?2 AND started_at > ?3",
+            params![agent, contact, hour_ago],
+            |r| r.get(0),
+        )?;
+        if started >= i64::from(limit) {
+            return Ok(Some(false));
+        }
+        tx.execute(
+            "INSERT INTO task_calls (contact, agent, request_id, from_agent, op, state, created_at, started_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6)",
+            params![contact, agent, request_id, from_agent, op, now],
+        )?;
+        tx.commit()?;
+        Ok(Some(true))
+    }
+
+    pub fn finish_call(&self, contact: &str, agent: &str, request_id: &str, answer: &str) -> Result<()> {
+        self.conn().execute(
+            "UPDATE task_calls SET state = 'done', answer = ?4, finished_at = ?5
+             WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+            params![contact, agent, request_id, answer, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Ends the calls whose program was running when the daemon stopped with `answer`, and
+    /// returns them.
+    pub fn interrupt_calls(&self, answer_of: impl Fn(&str) -> String) -> Result<Vec<CallRow>> {
+        let rows: Vec<CallRow> = {
+            let conn = self.conn();
+            let mut stmt = conn
+                .prepare("SELECT contact, agent, request_id, from_agent, op FROM task_calls WHERE state = 'running'")?;
+            stmt.query_map([], |r| {
+                Ok(CallRow {
+                    contact: r.get(0)?,
+                    agent: r.get(1)?,
+                    request_id: r.get(2)?,
+                    from_agent: r.get(3)?,
+                    op: r.get(4)?,
+                    answer: None,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for mut row in rows {
+            let answer = answer_of(&row.op);
+            self.finish_call(&row.contact, &row.agent, &row.request_id, &answer)?;
+            row.answer = Some(answer);
+            out.push(row);
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -466,6 +604,29 @@ mod tests {
         assert_eq!(expired[0].state, ProposalState::Expired);
         assert!(!s.decide_proposal(approval, Decided::Approved).unwrap());
         assert!(s.toolbox("ben").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_call_is_stored_once_and_counts_toward_the_limit() {
+        let (_d, s) = store();
+        assert_eq!(s.call_slot("ben", "diagnose", "r1").unwrap(), CallSlot::New);
+        assert_eq!(s.start_call("ben", "diagnose", "r1", "dev", "x", 2).unwrap(), Some(true));
+        assert_eq!(s.call_slot("ben", "diagnose", "r1").unwrap(), CallSlot::Running);
+        assert_eq!(s.start_call("ben", "diagnose", "r1", "dev", "x", 2).unwrap(), None, "known");
+        s.finish_call("ben", "diagnose", "r1", "{}").unwrap();
+        assert_eq!(s.call_slot("ben", "diagnose", "r1").unwrap(), CallSlot::Answered("{}".into()));
+        assert!(s.answer_call("ben", "diagnose", "r2", "dev", "x", "{\"ok\":false}").unwrap());
+        assert!(!s.answer_call("ben", "diagnose", "r2", "dev", "x", "other").unwrap());
+        assert_eq!(s.start_call("ben", "diagnose", "r3", "dev", "x", 2).unwrap(), Some(true));
+        assert_eq!(
+            s.start_call("ben", "diagnose", "r4", "dev", "x", 2).unwrap(),
+            Some(false),
+            "a refusal does not count"
+        );
+        assert_eq!(s.start_call("anna", "diagnose", "r4", "dev", "x", 2).unwrap(), Some(true), "per contact");
+        let ended = s.interrupt_calls(|op| format!("ended {op}")).unwrap();
+        assert_eq!(ended.len(), 2);
+        assert_eq!(s.call_slot("ben", "diagnose", "r3").unwrap(), CallSlot::Answered("ended x".into()));
     }
 
     #[test]

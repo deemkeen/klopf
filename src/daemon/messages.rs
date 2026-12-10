@@ -187,6 +187,15 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     // Messages to an agent Klopf runs itself are Klopf's to read, and an answer to our
     // `task.tools` waits for whoever asked, outside the inbox.
     match super::tasks::is_klopf_agent(shared, &req.to) {
+        Ok(true) if req.to != crate::tasks::TASKS_AGENT => {
+            // A call: its run may take a while, so it goes on in the background, and the
+            // answer follows as a reply.
+            if let Err(e) = shared.store.mark_seen(&device, &req.id) {
+                return internal(e);
+            }
+            super::calls::receive(shared, &device, &req, &args.text, deadline);
+            return Reply::Frame(Msg::Result(ResultMsg::done(&req.id)));
+        }
         Ok(true) => {
             return match super::tasks::receive(shared, remote, &req, &args.text) {
                 Ok(()) => Reply::Frame(Msg::Result(ResultMsg::done(&req.id))),

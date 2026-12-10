@@ -259,6 +259,20 @@ Each request gets one answer, as a reply:
   stays in the customer's log. A time limit ends the program and its children. The
   environment holds only `PATH=/usr/bin:/bin`, `LANG=C.UTF-8`, `HOME` and `KLOPF_AGENT`.
 
+Decided in T2:
+
+- `HOME` is the task's own folder, not the customer's home.
+- A call is the text of a message to the task's agent or `diagnose`; the answer is a reply
+  to it. `help` answers `{"ok": true, "op": "help", "ops": [...]}`, each with `op`, `kind`,
+  `label` (fixed values put in, ‹name› for open ones) and `params` (`type`, `expected`,
+  `default`). A missing open parameter without a `default` is `bad_param` too.
+- A program that cannot be started answers `failed` without `exit`. `expected` of
+  `bad_param` is the sentence of the type, such as "an integer from 1 to 90".
+- The limit counts programs started in the last hour per agent and contact; refusals do
+  not count. A call that waits for the one before it keeps its deadline.
+- `task_calls` holds every request with its answer; `interrupted` is written at the next
+  start of the daemon and sent then.
+
 ## The limit
 
 One number for every limit on how often something may start or run, instead of Stage 3's
