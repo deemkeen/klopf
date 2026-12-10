@@ -50,7 +50,10 @@ pub mod code {
     pub const ENDED: &str = "ended";
     /// Not answered within 7 days.
     pub const EXPIRED: &str = "expired";
+    /// The toolbox does not fit into one answer of 16,384 bytes.
+    pub const TOO_LARGE: &str = "too_large";
     pub const ALL: &[&str] = &[
+        TOO_LARGE,
         NOT_JSON,
         UNKNOWN_KIND,
         BAD_PROPOSAL,
@@ -133,6 +136,10 @@ pub struct OpSpec {
     pub tool: String,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub fix: std::collections::BTreeMap<String, Value>,
+    /// Set by the customer's Klopf when the proposal arrives, whatever the proposer sent: the
+    /// parameters a call may set. A new version of the tool adds no open parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Vec<String>>,
 }
 
 const PROPOSE_FIELDS: &[&str] = &["kind", "tools", "remove", "name", "purpose", "days", "ops"];

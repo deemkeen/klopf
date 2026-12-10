@@ -3738,3 +3738,41 @@ input exits with 1 and the sentence that it needs a terminal, without creating `
 `cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (512 tests in 30
 suites) pass. Not tried by hand in a real terminal or over SSH; the test drives the same
 code with lines instead of a keyboard.
+
+## T5 of SPEC-TASKS: acceptance with two people, and the audit
+
+On 10 December 2026, on branch `tasks`. The acceptance test ran with two real daemons on
+this Mac, Ben (port 7560) and Anna (port 7561), each with its own data folder and HOME,
+driven through the CLI; `tests/task_flow.rs` runs steps 3 to 10 the same way on every
+`cargo test`. A live check sent a 30,000-byte output: it arrived as 16,328 bytes with
+`truncated: true`.
+
+Then eighteen read-only audits, each by an agent that had not written the code, compared
+every surface of 0.4.0 with each other and with the spec. Their findings, all fixed before
+the next round: rounds 3 to 18 found 7, 14, 10, 10, 4, 15, 6, 13, 7, 7, 3, 5, 5, 3, 9 and
+10. Those that mattered most: a new program version could widen an approved task (round
+8); a waiting call could run with a fixed value the person had not seen (round 10); an
+answer over 16,384 bytes never arrived (round 7); `l` locked nothing at watch's output
+prompt (round 15); a program ended while it ran was reported as not run (round 16); a call
+queued behind a running one started after a lock or end (round 17); an allowed call queued
+behind another showed "Waits for your OK." and was lost if Klopf stopped (round 18).
+
+The spec asks for audits until one finds nothing. After round 18, the user decided that
+was enough: its medium finding is fixed, and its nine low findings stay open for after
+0.4.0:
+- the program's SHA-256 is checked before the per-agent wait, not after it;
+- `diagnose` does not check that the contact is still linked, and blocking or removing a
+  contact does not end a running diagnosis read;
+- a call to an ordinary agent arrives as a plain message, and the caller is told an answer
+  will come;
+- `interrupted` after a crash carries an empty `output`;
+- the skill's table lacks rejection codes such as `unknown_contact`;
+- the `klopf_task_end` description does not say it holds only once the reply says `done`;
+- the skill's section 1 names fewer MCP tools than `klopf mcp` registers;
+- the reference says `klopf agent list --json` prints one JSON line, not one per agent;
+- http-api.md: a bodiless POST with the helper needs `-d '{}'`, `POST /tasks/call`'s `to`
+  and `seq` are not spelled out, malformed requests get plain text, the 30-day default of
+  `expires` is not named, and `DELETE /agents/{name}` answers 404 for Klopf's own agents.
+
+C1 to C10 hold, by the last audits. `cargo fmt`, `cargo clippy --all-targets -D warnings`
+and `cargo test` (525 tests in 30 suites) pass.

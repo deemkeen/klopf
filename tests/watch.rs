@@ -144,7 +144,13 @@ async fn steps_3_4_and_8_decided_in_watch() {
     screen.asks("[y] approve").await;
     let shown = screen.text();
     assert!(shown.contains("Ben would like for 3 days:"), "{shown}");
-    assert!(shown.contains("  ✏️ Renew the certificate of shop.example · new program, 2 lines"), "{shown}");
+    assert!(shown.contains("  ✏️ Renew the certificate of shop.example\n"), "{shown}");
+    assert!(shown.contains("  ✏️ Renew the certificate of ‹domain› · new program, 2 lines"), "{shown}");
+    assert!(shown.contains("      runs: /bin/sh {program} {domain}"), "{shown}");
+    assert!(
+        shown.contains("      domain: letters, digits and ._:-, not starting with - or ., up to 253 characters"),
+        "{shown}"
+    );
     assert!(shown.contains("Klopf does not check what Ben's programs do."), "{shown}");
     assert!(shown.contains("Ben's words: “PROJ-123: certificate of shop.example expires in 4 days.”"), "{shown}");
     assert!(shown.contains("[s] show program") && shown.contains("[l] lock everything from Ben"), "{shown}");
@@ -164,7 +170,7 @@ async fn steps_3_4_and_8_decided_in_watch() {
 
     // 4. cert_renew waits in watch until Anna runs it; she sees the output.
     let renew = call(&ben, "cert_renew").await;
-    screen.shows("Ben wants to: ✏️ Renew the certificate of shop.example").await;
+    screen.shows("✏️ Ben wants to: Renew the certificate of shop.example").await;
     screen.asks("[y] run").await;
     keys.send("y".into()).await.unwrap();
     screen.shows("Ran, exit 0.").await;
@@ -173,13 +179,16 @@ async fn steps_3_4_and_8_decided_in_watch() {
     screen.shows("renewed shop.example").await;
     assert_eq!(reply(&ben, &anna, &renew).await["output"], "renewed shop.example\n");
 
-    // 8. Another call waits; Anna locks everything from Ben at its prompt.
+    // 8. Another call runs; at the output prompt Anna locks everything from Ben: `l` locks
+    // at any prompt.
     let reload = call(&ben, "web_reload").await;
-    screen.shows("Ben wants to: ✏️ Reload the web server").await;
+    screen.shows("✏️ Ben wants to: Reload the web server").await;
     screen.asks("[y] run").await;
+    keys.send("y".into()).await.unwrap();
+    assert_eq!(reply(&ben, &anna, &reload).await["output"], "reloaded\n");
+    screen.asks("[l] lock everything from them").await;
     keys.send("l".into()).await.unwrap();
     screen.shows("Everything from Ben is locked: no call runs").await;
-    assert_eq!(reply(&ben, &anna, &reload).await["error"], "locked");
     assert!(client_locked(&anna, &ben_id));
     let body = json!({ "from": "dev", "to": "Anna/ben-proj-123", "op": "cert_renew", "wait": 20 });
     let (_, r) = api(&ben, Method::POST, "/tasks/call", Some(body)).await;

@@ -26,17 +26,24 @@ pub(super) async fn tasks(State(shared): State<Arc<Shared>>) -> Response {
 
 fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
     let mut cards = String::new();
-    for c in shared.store.contacts()? {
-        let tools = shared.store.toolbox(&c.device_id)?;
-        let timeline = super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, Some(&c.device_id))?;
-        if tools.is_empty()
-            && !c.may_propose
-            && timeline.is_empty()
-            && shared.store.tasks(Some(&c.device_id))?.is_empty()
-        {
+    // Every contact, and a removed one whose tasks or diagnosis calls stay until removed.
+    let mut whose: Vec<(String, String, bool)> =
+        shared.store.contacts()?.iter().map(|c| (c.device_id.clone(), c.display_name(), c.may_propose)).collect();
+    let mut gone: Vec<String> = shared.store.tasks(None)?.into_iter().map(|t| t.contact).collect();
+    gone.extend(
+        super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, None)?.into_iter().map(|l| l.entry.contact),
+    );
+    for id in gone {
+        if !whose.iter().any(|(d, ..)| *d == id) {
+            whose.push((id.clone(), text::removed_contact(&id[..8.min(id.len())]), false));
+        }
+    }
+    for (device_id, name, may_propose) in whose {
+        let tools = shared.store.toolbox(&device_id)?;
+        let timeline = super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, Some(&device_id))?;
+        if tools.is_empty() && !may_propose && timeline.is_empty() && shared.store.tasks(Some(&device_id))?.is_empty() {
             continue;
         }
-        let name = c.display_name();
         let rows: String = tools
             .iter()
             .map(|t| {
@@ -48,7 +55,7 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
                     .unwrap_or_default();
                 format!(
                     r#"<li class="row" id="tool-{id}-{name}"><div class="grow">{sign} {label}<br><span class="muted small"><code>{tool}</code> · <code>{run}</code>{program} · {approved}</span></div></li>"#,
-                    id = esc(&c.device_id[..8.min(c.device_id.len())]),
+                    id = esc(&device_id[..8.min(device_id.len())]),
                     name = esc(&t.tool.name),
                     sign = t.tool.kind.sign(),
                     label = esc(&t.tool.sentence(&Default::default())),
@@ -63,25 +70,25 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
         } else {
             format!(r#"<ul class="rows">{rows}</ul>"#)
         };
-        let diagnosis = shared.store.diagnosis(&c.device_id)?;
+        let diagnosis = shared.store.diagnosis(&device_id)?;
         let runs = if timeline.is_empty() && diagnosis.is_empty() {
             String::new()
         } else {
             let lines = timeline_list(&timeline);
             format!(
                 r#"<div id="diagnosis-{id}"><h3>{title}</h3><p class="hint">{now}</p>{lines}</div>"#,
-                id = esc(&c.device_id),
+                id = esc(&device_id),
                 title = esc(&text::diagnosis_title(&name)),
                 now = esc(&text::diagnosis_set(&name, &diagnosis)),
             )
         };
         let mut tasks = String::new();
-        for t in shared.store.tasks(Some(&c.device_id))? {
+        for t in shared.store.tasks(Some(&device_id))? {
             tasks.push_str(&task_card(shared, &t)?);
         }
         cards.push_str(&format!(
             r#"<section class="card"><h2><a href="/contacts/{id}">{title}</a></h2>{list}{tasks}{runs}</section>"#,
-            id = esc(&c.device_id),
+            id = esc(&device_id),
             title = esc(&text::toolbox_title(&name)),
         ));
     }

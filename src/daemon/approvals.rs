@@ -75,12 +75,22 @@ impl Changes {
 }
 
 /// Why a decision could not be made as given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecideError {
-    #[error("Choose how its changes run: right away (--changes now) or ask me each time (--changes ask).")]
+    #[error("Choose how its changes run: right away (now) or ask me each time (ask).")]
     ChangesNeeded,
-    #[error("--changes is only for approving a proposal of a task.")]
+    #[error("How changes run is only chosen when approving a proposal of a task.")]
     ChangesNotHere,
+    /// One of the person's own agents has the name the task's agent needs. The proposal
+    /// keeps waiting.
+    #[error(
+        "You have an agent named {0}. Rename or delete it first: the task needs the name. The proposal keeps waiting."
+    )]
+    NameTaken(String),
+    /// Something changed since the proposal arrived (another approval, an amendment): it no
+    /// longer fits the rules and can only be declined.
+    #[error("{0} The proposal no longer fits; it can only be declined.")]
+    NoLongerFits(String),
 }
 
 impl Decided {
@@ -121,12 +131,32 @@ pub fn decide_with(
     let Some(a) = shared.store.waiting_approvals()?.into_iter().find(|a| a.seq == seq) else {
         return Ok(Ok(None));
     };
-    let new_task = a.kind == "proposal"
-        && shared.store.proposal_of_approval(seq)?.is_some_and(|p| p.body.task.is_some() && !p.is_amendment());
-    match (new_task && allow, changes) {
+    let new_task = if a.kind == "proposal" {
+        shared
+            .store
+            .proposal_of_approval(seq)?
+            .filter(|p| !p.is_amendment())
+            .and_then(|p| p.body.task)
+            .map(|t| t.agent.unwrap_or(t.name))
+    } else {
+        None
+    };
+    match (new_task.is_some() && allow, changes) {
         (true, None) => return Ok(Err(DecideError::ChangesNeeded)),
         (false, Some(_)) => return Ok(Err(DecideError::ChangesNotHere)),
         _ => {}
+    }
+    if let Some(agent) = new_task.filter(|_| allow)
+        && shared.store.agent(&agent)?.is_some()
+    {
+        return Ok(Err(DecideError::NameTaken(agent)));
+    }
+    if allow
+        && a.kind == "proposal"
+        && let Some(p) = shared.store.proposal_of_approval(seq)?
+        && let Some(why) = super::task_agents::no_longer_fits(shared, &p)?
+    {
+        return Ok(Err(DecideError::NoLongerFits(why)));
     }
     let done = match a.kind.as_str() {
         "proposal" => super::tasks::decide(shared, seq, allow, changes != Some(Changes::Now))?,

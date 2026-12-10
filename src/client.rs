@@ -24,6 +24,10 @@ pub enum ClientError {
     NoAnswer(u16),
     #[error("{0}")]
     Api(String),
+    /// A refusal of a task route, with its code (`bad_proposal`, `no_answer`, …) and, for a
+    /// call or proposal already sent, the message ID.
+    #[error("{code}: {message}")]
+    Coded { code: String, message: String, id: Option<String> },
     #[error("{0:#}")]
     Other(#[from] anyhow::Error),
 }
@@ -133,7 +137,21 @@ impl Client {
         self.send(req).await
     }
 
+    /// As [`Client::post`], for the task routes: a refusal keeps its code.
+    async fn post_coded<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ClientError> {
+        let req = self.http.post(format!("{}{path}", self.base)).json(body);
+        self.send_with(req, true).await
+    }
+
     async fn send<T: DeserializeOwned>(&self, req: reqwest::RequestBuilder) -> Result<T, ClientError> {
+        self.send_with(req, false).await
+    }
+
+    async fn send_with<T: DeserializeOwned>(
+        &self,
+        req: reqwest::RequestBuilder,
+        coded: bool,
+    ) -> Result<T, ClientError> {
         let resp = req.bearer_auth(&self.token).send().await.map_err(|e| {
             if e.is_connect() {
                 ClientError::NotRunning
@@ -149,6 +167,9 @@ impl Client {
         }
         let status = resp.status();
         match resp.json::<api::ApiError>().await {
+            Ok(api::ApiError { error, code: Some(code), id }) if coded => {
+                Err(ClientError::Coded { code, message: error, id })
+            }
             Ok(e) => Err(ClientError::Api(e.error)),
             Err(_) => Err(ClientError::Api(format!("the daemon answered {status}"))),
         }
@@ -244,8 +265,11 @@ impl Client {
         contact: &str,
         proposal: &serde_json::Value,
     ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
-        self.post("/tasks/propose", &serde_json::json!({ "from": from, "contact": contact, "proposal": proposal }))
-            .await
+        self.post_coded(
+            "/tasks/propose",
+            &serde_json::json!({ "from": from, "contact": contact, "proposal": proposal }),
+        )
+        .await
     }
 
     pub async fn remote_toolbox(
@@ -253,7 +277,7 @@ impl Client {
         from: &str,
         contact: &str,
     ) -> Result<crate::http::tasks_api::RemoteToolbox, ClientError> {
-        self.post("/tasks/tools", &serde_json::json!({ "from": from, "contact": contact })).await
+        self.post_coded("/tasks/tools", &serde_json::json!({ "from": from, "contact": contact })).await
     }
 
     /// Sends a call to `<contact>/<name>` and waits for its answer.
@@ -270,7 +294,7 @@ impl Client {
             "from": from, "to": to, "op": op, "params": params,
             "deadlineMinutes": deadline_minutes, "wait": wait,
         });
-        self.post("/tasks/call", &body).await
+        self.post_coded("/tasks/call", &body).await
     }
 
     pub async fn task(
@@ -308,11 +332,11 @@ impl Client {
         to: &str,
         amendment: &serde_json::Value,
     ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
-        self.post("/tasks/amend", &serde_json::json!({ "from": from, "to": to, "amendment": amendment })).await
+        self.post_coded("/tasks/amend", &serde_json::json!({ "from": from, "to": to, "amendment": amendment })).await
     }
 
     pub async fn end_task(&self, from: &str, to: &str) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
-        self.post("/tasks/end", &serde_json::json!({ "from": from, "to": to })).await
+        self.post_coded("/tasks/end", &serde_json::json!({ "from": from, "to": to })).await
     }
 
     pub async fn set_diagnosis(&self, contact: &str, tools: &[String]) -> Result<Contact, ClientError> {

@@ -84,12 +84,18 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
                     line.push_str(&format!(" · uses: {}", words.join(", ")));
                 }
             }
+            if let Some(u) = &t.used_by {
+                line.push_str(&format!(" · {}", esc(u)));
+            }
             if !t.run.is_empty() {
                 line.push_str(&format!(
                     r#"<br><span class="muted small">{} <code>{}</code></span>"#,
                     esc(text::RUNS),
                     esc(&t.run.join(" "))
                 ));
+            }
+            for p in &t.params {
+                line.push_str(&format!(r#"<br><span class="muted small">{}</span>"#, esc(p)));
             }
             lines.push_str(&format!("<li>{line}</li>"));
         }
@@ -510,8 +516,23 @@ pub(super) fn diagnosis_section(shared: &Shared, c: &Contact, saved: bool) -> an
     } else {
         button_form(&format!("/contacts/{}/lock", c.device_id), token, &text::lock_label(&name), "danger", &[])
     };
+    let days = if c.may_propose {
+        super::html::form(
+            &format!("/contacts/{}/max-days", c.device_id),
+            token,
+            &format!(
+                r#"<p><label>{} <input type="number" name="days" min="1" max="{max}" value="{now}" required></label> <button class="secondary">{}</button></p>"#,
+                esc(&text::max_days_label(&name)),
+                esc(text::SAVE),
+                max = crate::tasks::proposal::MAX_DAYS,
+                now = c.max_days,
+            ),
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
-        r#"<section class="card" id="diagnosis"><h2>{}</h2>{boxes}<div class="actions">{lock}</div><p class="hint"><a href="/tasks#diagnosis-{id}">{}</a></p></section>"#,
+        r#"<section class="card" id="diagnosis"><h2>{}</h2>{boxes}{days}<div class="actions">{lock}</div><p class="hint"><a href="/tasks#diagnosis-{id}">{}</a></p></section>"#,
         esc(text::DIAGNOSIS),
         esc(text::SEE_TIMELINE),
         id = esc(&c.device_id),
@@ -551,13 +572,27 @@ pub(super) async fn contact_pin_action(
         }
         "tasks" if c.state == ContactState::Accepted => {
             let on = f.contains_key("visible");
-            let saved = crate::daemon::tasks::set_may_propose(shared, c, on)?.is_ok();
-            contact_page(shared, id, if saved { ContactView::hold_saved(HoldSaved::Tasks) } else { Default::default() })
+            match crate::daemon::tasks::set_may_propose(shared, c, on)? {
+                Ok(_) => contact_page(shared, id, ContactView::hold_saved(HoldSaved::Tasks)),
+                Err(e) => contact_page(shared, id, ContactView::refused(e.to_string())),
+            }
         }
         "diagnose" if c.state == ContactState::Accepted => {
             let tools: Vec<String> = f.keys().filter_map(|k| k.strip_prefix("tool-")).map(str::to_owned).collect();
-            let saved = crate::daemon::diagnosis::set(shared, c, &tools)?.is_ok();
-            contact_page(shared, id, if saved { ContactView::diagnosis_saved() } else { Default::default() })
+            match crate::daemon::diagnosis::set(shared, c, &tools)? {
+                Ok(_) => contact_page(shared, id, ContactView::diagnosis_saved()),
+                Err(e) => contact_page(shared, id, ContactView::refused(e.to_string())),
+            }
+        }
+        "max-days" if c.state == ContactState::Accepted => {
+            match f.get("days").and_then(|d| d.trim().parse::<u32>().ok()) {
+                Some(days) if (1..=crate::tasks::proposal::MAX_DAYS).contains(&days) => {
+                    shared.store.set_max_days(id, days)?;
+                    shared.bump();
+                    contact_page(shared, id, Default::default())
+                }
+                _ => contact_page(shared, id, ContactView::refused(text::BAD_MAX_DAYS.into())),
+            }
         }
         "lock" | "unlock" => {
             crate::daemon::diagnosis::set_locked(shared, c, action == "lock")?;

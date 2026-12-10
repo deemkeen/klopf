@@ -44,6 +44,9 @@ pub mod code {
 pub struct Op {
     pub tool: Tool,
     pub fixed: BTreeMap<String, String>,
+    /// The tool left the toolbox, or a value the task fixed no longer fits its approved
+    /// version: the op takes no call (`tool_changed`) until the task is amended.
+    pub changed: bool,
 }
 
 impl Op {
@@ -107,6 +110,13 @@ pub struct CallAnswer {
 }
 
 impl CallAnswer {
+    /// The program started and was ended before it finished: by its time limit, the stop of
+    /// the daemon, or a lock or end while it ran. Such an answer carries the output so far
+    /// (empty after a crash); one refused before it started carries none.
+    pub fn ended_while_running(&self) -> bool {
+        !self.ok && self.output.is_some() && self.error.as_deref() != Some(code::FAILED)
+    }
+
     pub fn refused(error: &str) -> CallAnswer {
         CallAnswer { ok: false, error: Some(error.into()), ..Default::default() }
     }
@@ -142,6 +152,36 @@ impl CallAnswer {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// The answer as it fits into one message of `limit` bytes: the output is cut (and
+    /// `truncated` set) and, for `help`, the last operations are left out (`truncated` too). The
+    /// customer's timeline keeps the output up to the tool's `max_output`.
+    pub fn fitted(&self, limit: usize) -> CallAnswer {
+        let mut a = self.clone();
+        if a.text().len() <= limit {
+            return a;
+        }
+        if let Some(out) = self.output.as_deref() {
+            a.truncated = Some(true);
+            // The longest prefix, on a character boundary, whose answer fits.
+            let boundary = |n: usize| (0..=n).rev().find(|&i| out.is_char_boundary(i)).unwrap_or(0);
+            let fits = |a: &mut CallAnswer, n: usize| {
+                a.output = Some(out[..boundary(n)].to_owned());
+                a.text().len() <= limit
+            };
+            let (mut lo, mut hi) = (0usize, out.len());
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if fits(&mut a, mid) { lo = mid } else { hi = mid - 1 }
+            }
+            a.output = Some(out[..boundary(lo)].to_owned());
+        }
+        while a.text().len() > limit && a.ops.as_ref().is_some_and(|o| !o.is_empty()) {
+            a.ops.as_mut().map(Vec::pop);
+            a.truncated = Some(true);
+        }
+        a
+    }
+
     pub fn of(text: &str) -> Option<CallAnswer> {
         serde_json::from_str(text).ok()
     }
@@ -172,6 +212,9 @@ pub fn check<'a>(ops: &'a [Op], call: &Call) -> Result<(&'a Op, BTreeMap<String,
     let Some(op) = ops.iter().find(|o| o.name() == call.op) else {
         return Err(Box::new(CallAnswer::of_op(&call.op, code::UNKNOWN_OP)));
     };
+    if op.changed {
+        return Err(Box::new(CallAnswer::of_op(&call.op, code::TOOL_CHANGED)));
+    }
     let name = op.name();
     let mut values = op.fixed.clone();
     for (key, value) in &call.args {
@@ -203,6 +246,7 @@ pub fn check<'a>(ops: &'a [Op], call: &Call) -> Result<(&'a Op, BTreeMap<String,
 pub fn help(ops: &[Op]) -> CallAnswer {
     let ops = ops
         .iter()
+        .filter(|o| !o.changed)
         .map(|o| OpHelp {
             op: o.name().to_owned(),
             kind: o.tool.kind.as_str().to_owned(),
@@ -230,6 +274,39 @@ pub fn stdin_of<'a>(tool: &Tool, values: &'a BTreeMap<String, String>) -> Option
 }
 
 #[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_ended_part_way_says_it_started() {
+        let refused = CallAnswer::of_op("x", code::LOCKED);
+        assert!(!refused.ended_while_running());
+        let killed = CallAnswer { output: Some(String::new()), ..refused.clone() };
+        assert!(killed.ended_while_running());
+        assert!(!CallAnswer::of_op("x", code::INTERRUPTED).ended_while_running(), "allowed, never started");
+        assert_eq!(crate::http::text::watch_ran(&killed), "Started, then ended: locked.");
+        assert_eq!(crate::http::text::watch_ran(&refused), "Not run: locked.");
+    }
+
+    #[test]
+    fn a_long_output_is_cut_to_fit_one_message() {
+        let out = "é".repeat(20_000) + "\n\u{1}";
+        let a = CallAnswer {
+            ok: true,
+            op: Some("x".into()),
+            output: Some(out),
+            truncated: Some(false),
+            ..Default::default()
+        };
+        let f = a.fitted(16_384);
+        assert!(f.text().len() <= 16_384 && f.text().len() > 16_000, "{}", f.text().len());
+        assert_eq!(f.truncated, Some(true));
+        let short = CallAnswer { output: Some("ok".into()), ..a.clone() };
+        assert_eq!(short.fitted(16_384), short);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 
@@ -243,7 +320,7 @@ mod tests {
                         "days": { "type": "int", "min": 1, "max": 90, "default": 30 } } }))
         .unwrap();
         tool.check().unwrap();
-        Op { tool, fixed: fixed.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect() }
+        Op { tool, fixed: fixed.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(), changed: false }
     }
 
     fn call(text: Value) -> Result<BTreeMap<String, String>, Box<CallAnswer>> {

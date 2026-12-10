@@ -34,6 +34,8 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf continue <message-id>                     # a conversation past the limit may start it again
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
+                                                    # show, hide and set refuse tasks, diagnose and
+                                                    # task agents: Klopf runs them itself
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
                                                          # --deadline 30m: stop trying after 30 minutes
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
@@ -77,23 +79,23 @@ Shared folders:
 
 Tasks (see [Tasks](#tasks) below):
 
-    klopf contact tasks <contact> on         # they may propose tools; off again. Only after a PIN check
+    klopf contact tasks <contact> on         # they may propose tools and tasks; off again. Only after a PIN check
     klopf toolbox <contact> [--json]         # the tools they may use here
     klopf toolbox <contact> <tool>           # one tool and its approved program
                                              # --version <sha256>: another version, and what changed
     klopf contact max-days <contact> <n>      # the longest task they may propose, 1 to 365; default 7
     klopf contact diagnose <contact> <tool>…  # read tools they may run at any time; --none: no more
     klopf tasks [--json]                      # the tasks here, newest first
-    klopf task show <agent> [--contact <c>]   # a task, or diagnose, with every call and change; --json
+    klopf task show <agent> [--contact <c>]   # a task, or diagnose (of one contact with --contact), with every call and change; --json
     klopf task lock <agent>                   # pause a task; task unlock <agent> again
     klopf task lock --contact <contact>       # lock everything from them; task unlock --contact again
     klopf task end <agent>                    # end a task here, for good
     klopf task export <agent> [--out <file>]  # the task, every program version and the timeline, as JSON
     klopf task propose --from <agent> <contact> <file>   # propose tools or a task from a JSON file
-    klopf task amend --from <agent> <contact>/<task> <file>   # new operations and more days
-    klopf task end --from <agent> <contact>/<task>       # end a task you proposed
+    klopf task amend --from <agent> <contact>/<task name> <file>   # new operations and more days
+    klopf task end --from <agent> <contact>/<task name>  # end a task you proposed
     klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
-    klopf task call --from <agent> <contact>/diagnose <op> [param=value …]
+    klopf task call --from <agent> <contact>/<agent> <op> [param=value …]   # a task's agent, or diagnose
                                              # call an operation and wait for the answer
                                              # --deadline 15m (at most 24h), --wait 60 (at most 600), --json
 
@@ -108,10 +110,11 @@ same. Klopf does not write into the configuration of other programs:
 The JSON is for other MCP clients. [AGENTS.md](../AGENTS.md) tells an agent with a shell how
 to install Klopf, set it up and connect itself.
 
-It offers eleven tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
-for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
-shared folders, and `klopf_task_propose`, `klopf_task_tools` and `klopf_task_call` for tasks. Agents without MCP use the CLI: every tool has a CLI command, listed in
-the skill.
+It offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
+`klopf_inbox` for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and
+`klopf_ask_share` for shared folders, and `klopf_task_propose`, `klopf_task_tools`,
+`klopf_task_call`, `klopf_task_amend` and `klopf_task_end` for tasks. Agents without MCP
+use the CLI: every tool has a CLI command, listed in the skill.
 
 [skills/klopf](../skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
 MCP tools, the CLI, linking, visibility, shared folders and the errors. For Claude Code, copy the folder
@@ -161,8 +164,10 @@ after a restart.
 for its user: on `klopf setup --json`, `klopf service install --json`,
 `klopf status --json`, `klopf version --json`, `klopf settings --json`,
 `klopf invite --json`, `klopf link --json`, `klopf contacts --json`,
-`klopf agent list --json` and `klopf receipt show --json`. `klopf link --json` asks for no
-PIN; check it with `klopf verify`.
+and `klopf agent list --json`; and to read tasks, `klopf tasks --json`,
+`klopf task show --json`, `klopf toolbox --json` and `klopf task call --json`. `klopf link
+--json` asks for no PIN; check it with `klopf verify`. `klopf receipt show --json` is
+different: it saves the receipt as a JSON file in the current folder and says where.
 
 ## When a message arrives
 
@@ -224,12 +229,13 @@ through `klopf_inbox`.
 
 A contact's page has the switch "Show me messages from Ben before my agents get them."
 With it on, Ben's messages wait on Home with their full text until you click "Pass on" or
-"Discard". Ben is not told.
+"Discard". Ben is not told. Proposals and calls to `tasks`, `diagnose` and task agents are
+not held: Klopf reads them itself, and the toolbox and the task's approvals decide them.
 
 ## Files
 
 Files are fetched, never pushed. A fetched file lands in the folder `Klopf` in your home
-directory, under one folder per contact, with at most 500 MB per contact. Both can be
+directory, under one folder per contact, with at most 500 MiB per contact. Both can be
 changed with `PUT /api/settings` (`inboxDir`, `inboxQuotaMb`). Before a file is kept, Klopf checks its name, size, checksum and
 type, and marks it as coming from outside. It never opens or runs it.
 
@@ -281,7 +287,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
   proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
   without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
-  `refused` or `expired`.
+  `refused` or `expired`; an end is answered with `done`.
 - **The toolbox** is on the Tasks page and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
   stored program that changed on this computer is not run.
@@ -296,7 +302,8 @@ toolbox: the tools that contact may use here, each one approved by you.
   anything starts and arrives as one whole argument, or for `text` on standard input.
   Standard error goes to the log; the time limit ends the program and what it started. A
   repeated request gets the stored answer and does not run again. The limit (`klopf
-  settings`) also counts calls: at most that many programs per hour per contact.
+  settings`) also counts calls: at most that many programs per hour for each task, and for
+  the diagnosis per contact; past it calls get `rate_limited`.
 - **The timeline.** Every call, with its values, the version of the program that ran and
   its output, and every decision, is on the Tasks page and in `klopf task show <agent>`.
 - **A task** is a proposal that also names a few operations, each a tool with some values
@@ -314,10 +321,15 @@ toolbox: the tools that contact may use here, each one approved by you.
   if it likes; you see what is new, changed or removed, and until you approve it the old
   operations hold. It is void if the task ends first.
 - **Lock, end, remove.** On the Tasks page, or `klopf task lock <agent>` and `klopf task
-  unlock <agent>`: a pause, which changes nothing approved. `klopf task end <agent>`, the
+  unlock <agent>`: a pause, which changes nothing approved; a running program of it ends. `klopf task end <agent>`, the
   proposer's end or the days running out end a task for good: its calls get `ended`. The
   timeline says who ended it. An ended task stays until you remove it on the Tasks page.
-  A contact that is removed or blocked ends all its tasks.
+  A contact that is removed or blocked ends all its tasks; they and its diagnosis calls
+  stay on the Tasks page under "a removed contact (…)". A contact no longer verified
+  locks its tasks until a new PIN check.
+- **A program ended while it ran**, by its time limit, the daemon stopping, a lock or an
+  end, answers with what it wrote so far; `watch` and the timeline say "Started, then
+  ended: <code>.", since a change may be half done.
 - **In a console.** On a server without a screen, `klopf watch [--contact <contact>]`,
   usually through SSH, shows the same proposals, amendments and waiting calls as Home, one
   at a time, oldest first. `y` approves or runs, `n` declines or refuses, then for a task
@@ -325,7 +337,8 @@ toolbox: the tools that contact may use here, each one approved by you.
   lines, `o` an output, through `$PAGER`; `l` locks everything from that contact at any
   prompt. Enter alone decides nothing. It refuses to start when its input is not a
   terminal, and Ctrl-C leaves everything waiting. What Home or `klopf allow` decides
-  meanwhile shows as "Already decided elsewhere."
+  meanwhile, or an item whose deadline passed, shows as "Already decided elsewhere, or its
+  deadline passed."
 - **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.
@@ -341,9 +354,15 @@ that agent's inbox. `klopf task tools --from <agent> <contact>` reads the toolbo
 contact keeps for you. `klopf task call --from <agent> <contact>/<task agent> <op>
 [param=value …]`, such as `anna/ben-proj-123` or `anna/diagnose`, calls an operation and
 prints its output; `help` lists the operations. A value the task fixed cannot be sent.
-`klopf task amend` and `klopf task end --from` change or end a task you proposed.
-It exits with 1 if the call failed or was refused, and says why. Without an answer within
-`--wait` seconds, the answer arrives in that agent's inbox later. A proposal file:
+`klopf task amend` and `klopf task end --from` change or end a task you proposed; they
+take `<contact>/<task name>` as you proposed it, such as `anna/proj-123`. With "Ask me
+before anything is sent" on for the contact, a proposal, an amendment, an end or a call is
+held until you release it in `klopf held`, and Klopf says so.
+`klopf task call` exits with 1 if the call failed or was refused, and says why (with
+`--json`, a refusal before any answer prints `code`, `error` and `id` too). Without an answer within
+`--wait` seconds, or when the call is held, it exits with 2 and prints the request ID (with
+`--json`: `code`, `error` and `id`); the answer arrives in that agent's inbox later, so do
+not call again. A proposal file:
 
     { "tools": [
         { "name": "cert_expiry", "kind": "read",

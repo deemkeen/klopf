@@ -322,6 +322,10 @@ pub async fn patch_contact(
         Ok(c) => c,
         Err(resp) => return resp,
     };
+    // A value that cannot be right is refused before anything changes.
+    if update.max_days.is_some_and(|d| !(1..=crate::tasks::proposal::MAX_DAYS).contains(&d)) {
+        return error(StatusCode::BAD_REQUEST, text::BAD_MAX_DAYS);
+    }
     if let Some(types) = &update.types {
         let mut groups = vec![];
         for t in types {
@@ -536,7 +540,10 @@ pub async fn list_runs(State(shared): State<Arc<Shared>>, Query(q): Query<RunsQu
 fn on_message_error(e: OnMessageError) -> Response {
     let status = match e {
         OnMessageError::NoSuchAgent | OnMessageError::NoSuchContact => StatusCode::NOT_FOUND,
-        OnMessageError::Ambiguous | OnMessageError::NotLinked | OnMessageError::NotVerified => StatusCode::CONFLICT,
+        OnMessageError::Ambiguous
+        | OnMessageError::NotLinked
+        | OnMessageError::NotVerified
+        | OnMessageError::KlopfAgent => StatusCode::CONFLICT,
         OnMessageError::BadCommand | OnMessageError::BadCwd | OnMessageError::BadMinutes => StatusCode::BAD_REQUEST,
     };
     error_with_code(status, &e.to_string(), e.code())
@@ -565,6 +572,12 @@ pub async fn put_visibility(
     match shared.store.agent(&name) {
         Ok(Some(_)) => {}
         Ok(None) => return error(StatusCode::NOT_FOUND, text::NO_SUCH_AGENT),
+        Err(e) => return internal(e),
+    }
+    // tasks, diagnose and the task agents: Klopf sets who sees them from the contact's switches.
+    match shared.store.is_klopf_agent(&name) {
+        Ok(true) => return error(StatusCode::CONFLICT, &text::klopf_agent_visibility(&name)),
+        Ok(false) => {}
         Err(e) => return internal(e),
     }
     let mut ids = Vec::with_capacity(v.contacts.len());
@@ -1032,6 +1045,9 @@ pub struct ApiError {
     /// A local error code of SPEC-STAGE2, where one applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// The message the error is about, where one was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// `POST /conversations/{id}/continue`: the conversation of a message may start the command
@@ -1056,11 +1072,11 @@ pub async fn continue_conversation(State(shared): State<Arc<Shared>>, Path(id): 
 }
 
 pub fn error(status: StatusCode, message: &str) -> Response {
-    (status, Json(ApiError { error: message.into(), code: None })).into_response()
+    (status, Json(ApiError { error: message.into(), code: None, id: None })).into_response()
 }
 
 pub fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
-    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
+    (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned), id: None })).into_response()
 }
 
 pub(super) fn internal(e: anyhow::Error) -> Response {

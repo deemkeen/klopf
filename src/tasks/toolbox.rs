@@ -20,7 +20,8 @@ pub const DEFAULT_MAX_OUTPUT: i64 = 16_384;
 pub const MAX_OUTPUT: i64 = 262_144;
 pub const DEFAULT_WORD_LEN: i64 = 64;
 pub const MAX_WORD_LEN: i64 = 1_024;
-pub const MAX_TEXT_LEN: i64 = 65_536;
+/// A `text` value travels inside one message of 16,384 bytes, with the call around it.
+pub const MAX_TEXT_LEN: i64 = 12_288;
 pub const MAX_ENUM_VALUES: usize = 64;
 pub const MAX_ENUM_VALUE_LEN: usize = 256;
 /// The longest delivered program, in bytes.
@@ -370,7 +371,7 @@ impl ParamType {
                 Err(format!("max_len must be 1 to {MAX_WORD_LEN}."))
             }
             ParamType::Text { max_len } if !(1..=MAX_TEXT_LEN).contains(max_len) => {
-                Err("max_len must be 1 to 65,536.".into())
+                Err(format!("max_len must be 1 to {MAX_TEXT_LEN}."))
             }
             _ => Ok(()),
         }

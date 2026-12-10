@@ -130,6 +130,22 @@ impl Store {
             .optional()?)
     }
 
+    /// A task of the contact by its name, or else by its agent: the proposer may name it
+    /// either way when it amends or ends it.
+    pub fn task_by_name_or_agent(&self, contact: &str, name: &str) -> Result<Option<TaskRow>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {TASK_COLUMNS} FROM tasks WHERE contact = ?1 AND (name = ?2 OR agent = ?2)
+                     ORDER BY name = ?2 DESC LIMIT 1"
+                ),
+                params![contact, name],
+                task_row,
+            )
+            .optional()?)
+    }
+
     /// The tasks, newest first, of one contact or of all.
     pub fn tasks(&self, contact: Option<&str>) -> Result<Vec<TaskRow>> {
         let conn = self.conn();
@@ -211,7 +227,7 @@ impl Store {
         sha256: Option<&str>,
         deadline: &str,
     ) -> Result<Option<i64>> {
-        let now = now();
+        let now = super::now_precise();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let n = tx.execute(
@@ -283,7 +299,7 @@ impl Store {
         contact: Option<&str>,
         answer_of: impl Fn(&str) -> String,
     ) -> Result<Vec<WaitingCall>> {
-        let now = now();
+        let now = super::now_precise();
         let calls: Vec<WaitingCall> = {
             let conn = self.conn();
             let mut stmt = conn.prepare(&format!(
@@ -352,5 +368,21 @@ mod tests {
         let ended = s.end_waiting_calls(Some("ben-p"), None, |_| "locked".into()).unwrap();
         assert_eq!(ended.len(), 1);
         assert_eq!(s.call_slot("ben", "ben-p", "r1").unwrap(), CallSlot::Answered("locked".into()));
+    }
+
+    #[test]
+    fn an_allowed_call_that_waited_for_another_is_answered_after_a_stop() {
+        let (_d, s) = store();
+        let seq =
+            s.wait_call("ben", "ben-p", "r1", "dev", "renew", "{}", None, "2999-01-01T00:00:00Z").unwrap().unwrap();
+        s.wait_call("ben", "ben-p", "r2", "dev", "renew", "{}", None, "2999-01-01T00:00:00Z").unwrap();
+        assert!(s.decide_call(seq, true).unwrap());
+        let timeline = s.timeline("ben-p", None).unwrap();
+        let allowed: Vec<_> = timeline.iter().map(|e| (e.request.as_deref().unwrap(), e.allowed)).collect();
+        assert_eq!(allowed, [("r1", true), ("r2", false)], "only the allowed one shows as allowed");
+        let ended = s.interrupt_calls(|_, started| format!("interrupted {started}")).unwrap();
+        assert_eq!(ended.iter().map(|(c, st)| (c.request_id.as_str(), *st)).collect::<Vec<_>>(), [("r1", false)]);
+        assert_eq!(s.call_slot("ben", "ben-p", "r1").unwrap(), CallSlot::Answered("interrupted false".into()));
+        assert_eq!(s.waiting_calls(None).unwrap().len(), 1, "the one not yet decided still waits");
     }
 }

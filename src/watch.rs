@@ -78,36 +78,7 @@ async fn proposal(
     out: Out<'_>,
 ) -> Result<bool, ClientError> {
     let changed = |t: &&crate::daemon::tasks::ProposedTool| t.program.as_ref().is_some_and(|p| p.state != "same");
-    let tool_line = |t: &crate::daemon::tasks::ProposedTool, sentence: &str| {
-        let mut line = sentence.to_owned();
-        if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
-            line = format!("{line} · {}", p.summary);
-            if !p.uses.is_empty() {
-                line = format!("{line} · {}", text::uses_words(&p.uses));
-            }
-        }
-        line
-    };
-    let mut lines = vec![item.text.clone()];
-    for o in &item.ops {
-        let line = match item.tools.iter().find(|t| t.name == o.tool) {
-            Some(t) => tool_line(t, &o.sentence),
-            None => o.sentence.clone(),
-        };
-        lines.push(format!("  {line}"));
-    }
-    for t in
-        item.tools.iter().filter(|t| item.ops.is_empty() || (changed(t) && !item.ops.iter().any(|o| o.tool == t.name)))
-    {
-        lines.push(format!("  {}", tool_line(t, &t.sentence)));
-    }
-    if let Some(note) = &item.note {
-        lines.push(note.clone());
-    }
-    if let Some(p) = &item.purpose {
-        lines.push(text::their_words(&item.who, p));
-    }
-    say(out, &lines.join("\n"))?;
+    say(out, &proposal_lines(item).join("\n"))?;
 
     let programs: Vec<_> = item.tools.iter().filter(changed).collect();
     let diffs: Vec<_> = programs.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state == "changed")).collect();
@@ -186,8 +157,47 @@ async fn proposal(
     }
 }
 
+/// A proposal or amendment as Home shows it: the heading, each operation (with its tool's
+/// program, if new or changed), the other tools, the responsibility and the proposer's words.
+pub fn proposal_lines(item: &ApprovalView) -> Vec<String> {
+    let mut lines = vec![item.text.clone()];
+    for o in &item.ops {
+        lines.push(format!("  {}", o.sentence));
+    }
+    // Every tool, as Home lists it: its program, who uses it, how it runs, its parameters.
+    for t in &item.tools {
+        let mut line = t.sentence.clone();
+        if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
+            line = format!("{line} · {}", p.summary);
+            if !p.uses.is_empty() {
+                line = format!("{line} · {}", text::uses_words(&p.uses));
+            }
+        }
+        if let Some(u) = &t.used_by {
+            line = format!("{line} · {u}");
+        }
+        lines.push(format!("  {line}"));
+        if !t.run.is_empty() {
+            lines.push(format!("      {} {}", text::RUNS, t.run.join(" ")));
+        }
+        for p in &t.params {
+            lines.push(format!("      {p}"));
+        }
+    }
+    if let Some(note) = &item.note {
+        lines.push(note.clone());
+    }
+    if let Some(p) = &item.purpose {
+        lines.push(text::their_words(&item.who, p));
+    }
+    lines
+}
+
 /// "Approved: ben-proj-123, until Fri 10:05." for a task, else "Approved."
 async fn approved(w: &Watch<'_>, item: &ApprovalView) -> String {
+    if item.task.is_some() && !item.needs_changes {
+        return text::AMENDMENT_APPROVED.to_owned();
+    }
     let Some(agent) = item.task.as_deref().filter(|_| item.needs_changes) else {
         return text::APPROVED.to_owned();
     };
@@ -210,7 +220,7 @@ async fn call(
     let sentence = item.ops.first().map(|o| o.sentence.as_str()).unwrap_or_default();
     let mut lines = vec![text::watch_call(&item.who, sentence)];
     for (k, v) in &item.values {
-        lines.push(format!("  {k}: {v}"));
+        lines.push(format!("  {k}: {}", terminal_safe(v)));
     }
     say(out, &lines.join("\n"))?;
     let lock = text::watch_lock(&item.who);
@@ -239,6 +249,8 @@ async fn call(
                         page(w, out, &output)?;
                         Ok(true)
                     }
+                    // `l` locks at any prompt.
+                    Some(l) if l.trim() == "l" => lock_contact(w, item, out).await,
                     Some(_) => Ok(true),
                 };
             }
@@ -290,6 +302,9 @@ async fn lock_contact(w: &Watch<'_>, item: &ApprovalView, out: Out<'_>) -> Resul
 fn elsewhere(e: ClientError) -> Result<String, ClientError> {
     match e {
         ClientError::Api(m) if m == text::NO_SUCH_APPROVAL => Ok(text::WATCH_DECIDED_ELSEWHERE.to_owned()),
+        // The person's own agent has the task's name: say so; the proposal keeps waiting.
+        ClientError::Api(m) if m.starts_with(text::NAME_TAKEN_START) => Ok(m),
+        ClientError::Api(m) if m.ends_with(text::NO_LONGER_FITS_END) => Ok(m),
         e => Err(e),
     }
 }
@@ -317,7 +332,20 @@ async fn ask_line(input: &mut Receiver<String>, out: Out<'_>, prompt: &str) -> R
 }
 
 fn say(out: Out<'_>, line: &str) -> Result<(), ClientError> {
-    writeln!(out, "{line}").map_err(io)
+    writeln!(out, "{}", safe_lines(line)).map_err(io)
+}
+
+/// A text from another person, made harmless for a terminal: control characters (escape
+/// sequences, line breaks) are shown as `\u{..}`, tabs stay.
+pub fn terminal_safe(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() && c != '\t' { c.escape_default().to_string() } else { c.to_string() })
+        .collect()
+}
+
+/// As [`terminal_safe`], but line breaks stay: for a program or an output, shown whole.
+pub fn safe_lines(s: &str) -> String {
+    s.split('\n').map(terminal_safe).collect::<Vec<_>>().join("\n")
 }
 
 fn io(e: std::io::Error) -> ClientError {
@@ -333,16 +361,25 @@ fn page(w: &Watch<'_>, out: Out<'_>, body: &str) -> Result<(), ClientError> {
             let child = std::process::Command::new(program).args(words).stdin(std::process::Stdio::piped()).spawn();
             if let Ok(mut child) = child {
                 if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(body.as_bytes());
+                    let _ = stdin.write_all(safe_lines(body).as_bytes());
                 }
                 let _ = child.wait();
                 return Ok(());
             }
         }
     }
-    write!(out, "{body}").map_err(io)?;
+    write!(out, "{}", safe_lines(body)).map_err(io)?;
     if !body.ends_with('\n') {
         writeln!(out).map_err(io)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod safe_tests {
+    #[test]
+    fn escape_sequences_cannot_reach_the_terminal() {
+        assert_eq!(super::terminal_safe("a\u{1b}[2Jb\nc\td"), "a\\u{1b}[2Jb\\nc\td");
+        assert_eq!(super::safe_lines("x\u{1b}\ny"), "x\\u{1b}\ny");
+    }
 }

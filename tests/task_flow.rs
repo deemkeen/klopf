@@ -403,6 +403,16 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     let (status, _) =
         api(&w.anna, Method::PATCH, &format!("/contacts/{}", w.ben.id()), Some(json!({ "maxDays": 0 }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // The contact page sets it too.
+    let ben_id = w.ben.id().to_string();
+    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
+    assert!(html.contains("The longest task Ben may propose, in days:") && html.contains(r#"value="2""#), "{html}");
+    let token = api_token(&w.anna);
+    let (status, _) =
+        post_form(&w.anna, &format!("/contacts/{ben_id}/max-days"), &[("token", &token), ("days", "3")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(anna.store.contact(&ben_id).unwrap().unwrap().max_days, 3);
+    api(&w.anna, Method::PATCH, &format!("/contacts/{ben_id}"), Some(json!({ "maxDays": 2 }))).await;
 
     let mut t = task("proj-9");
     t["tools"] = json!([cert_expiry(), web_reload()]);
@@ -429,6 +439,8 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     assert!(p["needsChanges"].is_null(), "an amendment keeps the choice");
     let changes: Vec<&str> = p["ops"].as_array().unwrap().iter().map(|o| o["change"].as_str().unwrap()).collect();
     assert_eq!(changes, ["new", "remove"], "{p}");
+    let first = p["ops"][0]["sentence"].as_str().unwrap();
+    assert!(first.starts_with("New: "), "an added operation says so: {first}");
     // Until approval the old operations hold.
     let (_, r) = call(&w, "Anna/ben-proj-9", "web_reload", json!({}), 20).await;
     assert_eq!(r["answer"]["error"], "unknown_op", "{r}");
@@ -442,4 +454,268 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     assert_eq!(day(&after.ends_at) - day(&before.ends_at), chrono::Duration::days(1), "one day more");
     let (_, t) = api(&w.anna, Method::GET, "/tasks/ben-proj-9", None).await;
     assert!(t.to_string().contains("You approved Ben's change of the task: web_reload."), "{t}");
+
+    // A changed tool names the task that uses it.
+    let mut reload = web_reload();
+    reload["label"] = json!("Reload the web server gently");
+    let id = proposed(&w, json!({ "tools": [reload] })).await;
+    let p = waiting(&w.anna, "proposal").await;
+    assert_eq!(p["tools"][0]["usedBy"], "Used by the task proj-9.", "{p}");
+    let (status, _) = api(&w.anna, Method::POST, &format!("/approvals/{}/decline", p["seq"]), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer(&w, &id).await.state, "declined");
+
+    // End takes the task's agent as well as its name.
+    let (status, sent) =
+        api(&w.ben, Method::POST, "/tasks/end", Some(json!({ "from": "dev", "to": "Anna/ben-proj-9" }))).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(answer(&w, sent["id"].as_str().unwrap()).await.state, "done");
+    assert_eq!(anna.store.task("ben-proj-9").unwrap().unwrap().state, klopf::store::TaskState::Ended);
+}
+
+#[tokio::test]
+async fn a_held_proposal_and_a_held_call_say_so() {
+    let w = world().await;
+    // A tool that breaks a rule is refused here, with its own code.
+    let mut bad = web_reload();
+    bad["kind"] = json!("sometimes");
+    let (status, body) = propose(&w, json!({ "tools": [bad] })).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_tool")), "{body}");
+
+    let anna_id = w.anna.id().to_string();
+    let (status, body) =
+        api(&w.ben, Method::PATCH, &format!("/contacts/{anna_id}"), Some(json!({ "holdOutgoing": true }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, sent) = propose(&w, json!({ "tools": [cert_expiry()] })).await;
+    assert_eq!((status, sent["held"].as_bool()), (StatusCode::OK, Some(true)), "{sent}");
+    assert!(sent["message"].as_str().unwrap().contains("klopf held"), "{sent}");
+
+    let (status, r) = call(&w, "Anna/diagnose", "cert_expiry", json!({ "domain": "shop.example" }), 5).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::CONFLICT, Some("held")), "{r}");
+    assert!(r["id"].is_string() && r["error"].as_str().unwrap().contains("klopf held"), "{r}");
+}
+
+#[tokio::test]
+async fn an_own_agent_with_the_task_name_is_named_and_the_proposal_waits() {
+    let w = world().await;
+    let mut t = task("proj-7");
+    t["tools"] = json!([cert_expiry(), cert_renew(), web_reload()]);
+    proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    klopf::daemon::agents::add(w.anna.shared(), "ben-proj-7", "Mine").unwrap().unwrap();
+    let (status, body) = allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "now" })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("You have an agent named ben-proj-7."), "{body}");
+    assert_eq!(waiting(&w.anna, "proposal").await["seq"], p["seq"], "the proposal keeps waiting");
+}
+
+#[tokio::test]
+async fn before_any_switch_the_answer_is_not_allowed() {
+    let (ben, anna, _lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Server");
+    link_by_invite(&ben, &anna).await;
+    klopf::daemon::agents::add(ben.shared(), "dev", "Dispatcher").unwrap().unwrap();
+    ben.shared().store.set_visible("dev", &anna.id().to_string(), true).unwrap();
+    assert!(anna.shared().store.agent("tasks").unwrap().is_none(), "no contact had the switch on yet");
+    let (status, body) =
+        api(&ben, Method::POST, "/tasks/tools", Some(json!({ "from": "dev", "contact": "Anna" }))).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::CONFLICT, Some("not_allowed")), "{body}");
+}
+
+#[tokio::test]
+async fn a_new_version_that_no_longer_takes_a_fixed_value_does_not_widen_the_task() {
+    let w = world().await;
+    let mut t = task("proj-5");
+    t["tools"] = json!([cert_expiry()]);
+    t["ops"] = json!([{ "tool": "cert_expiry", "fix": { "domain": "shop.example" } }]);
+    t["days"] = json!(1);
+    let id = proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "now" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let (_, r) = call(&w, "Anna/ben-proj-5", "cert_expiry", json!({}), 20).await;
+    assert_eq!(r["answer"]["ok"], true, "{r}");
+
+    // Ben's new version takes only api.example; Anna approves it for the toolbox.
+    let mut narrow = cert_expiry();
+    narrow["label"] = json!("Read the expiry of {domain}");
+    narrow["params"] = json!({ "domain": { "type": "enum", "values": ["api.example"] } });
+    let id = proposed(&w, json!({ "tools": [narrow] })).await;
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) = allow(&w, p["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(answer(&w, &id).await.state, "approved");
+
+    // The fixed shop.example no longer fits: the op takes no call, api.example included.
+    for params in [json!({ "domain": "api.example" }), json!({})] {
+        let (_, r) = call(&w, "Anna/ben-proj-5", "cert_expiry", params, 20).await;
+        assert_eq!(r["answer"]["error"], "tool_changed", "{r}");
+    }
+    let (_, r) = call(&w, "Anna/ben-proj-5", "help", json!({}), 20).await;
+    assert_eq!(r["answer"]["ops"], json!([]), "help lists no changed op: {r}");
+    let (_, v) = api(&w.anna, Method::GET, "/tasks/ben-proj-5", None).await;
+    assert!(v.to_string().contains("cert_expiry: the tool changed since this task was approved"), "{v}");
+    // The call that ran keeps the sentence of the version that ran.
+    assert!(v.to_string().contains("Read when the certificate of shop.example expires"), "{v}");
+}
+
+#[tokio::test]
+async fn an_agent_the_contact_cannot_see_sends_nothing() {
+    let w = world().await;
+    klopf::daemon::agents::add(w.ben.shared(), "ops", "Hidden").unwrap().unwrap();
+    let (status, r) =
+        api(&w.ben, Method::POST, "/tasks/tools", Some(json!({ "from": "ops", "contact": "Anna" }))).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_sent")), "{r}");
+    assert!(r["error"].as_str().unwrap().contains("ops is hidden from Anna"), "{r}");
+    let body = json!({ "from": "ops", "to": "Anna/diagnose", "op": "cert_expiry", "params": {} });
+    let (status, r) = api(&w.ben, Method::POST, "/tasks/call", Some(body)).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("not_sent")), "{r}");
+    let body = json!({ "from": "dev", "to": "Anna/Bad_Name", "op": "cert_expiry", "params": {} });
+    let (status, r) = api(&w.ben, Method::POST, "/tasks/call", Some(body)).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_call")), "{r}");
+}
+
+#[tokio::test]
+async fn approving_checks_again_and_a_new_parameter_does_not_open_a_task() {
+    let w = world().await;
+    // The toolbox gets web_reload and cert_expiry.
+    let id = proposed(&w, json!({ "tools": [web_reload(), cert_expiry()] })).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    // A removal arrives while no task uses web_reload; then a task that uses it is approved.
+    let removal = proposed(&w, json!({ "remove": ["web_reload"] })).await;
+    let first = waiting(&w.anna, "proposal").await;
+    let mut t = task("proj-6");
+    t["tools"] = json!([]);
+    t["ops"] = json!([{ "tool": "web_reload" }, { "tool": "cert_expiry", "fix": { "domain": "shop.example" } }]);
+    t["days"] = json!(1);
+    let id = proposed(&w, t).await;
+    let task_seq = loop {
+        let a = approvals(&w.anna).await;
+        if let Some(p) = a.iter().find(|p| p["seq"] != first["seq"] && p["kind"] == "proposal") {
+            break p["seq"].as_i64().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    allow(&w, task_seq, json!({ "changes": "now" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let (status, r) = allow(&w, first["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("used by the task proj-6"), "{r}");
+    api(&w.anna, Method::POST, &format!("/approvals/{}/decline", first["seq"]), Some(json!({}))).await;
+    assert_eq!(answer(&w, &removal).await.state, "declined");
+
+    // A new version of cert_expiry with another parameter: the op is changed.
+    let mut more = cert_expiry();
+    more["params"]["port"] = json!({ "type": "int", "min": 1, "max": 65535, "default": "443" });
+    let id = proposed(&w, json!({ "tools": [more] })).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let (_, r) = call(&w, "Anna/ben-proj-6", "cert_expiry", json!({ "port": "22" }), 20).await;
+    assert_eq!(r["answer"]["error"], "tool_changed", "{r}");
+    let (_, r) = call(&w, "Anna/ben-proj-6", "web_reload", json!({}), 20).await;
+    assert_eq!(r["answer"]["ok"], true, "the other op still runs: {r}");
+
+    // tasks takes no calls; Klopf's own agents keep their visibility.
+    let (status, r) = call(&w, "Anna/tasks", "x", json!({}), 5).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::BAD_REQUEST, Some("bad_call")), "{r}");
+    let (status, _) =
+        api(&w.anna, Method::PUT, "/agents/ben-proj-6/visibility", Some(json!({ "contacts": ["*"] }))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_waiting_call_runs_only_with_what_the_person_saw_and_a_held_answer_reaches_no_agent() {
+    let w = world().await;
+    let mut t = task("proj-7");
+    t["ops"] = json!([{ "tool": "cert_renew", "fix": { "domain": "shop.example" } }]);
+    t["days"] = json!(1);
+    let id = proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "ask" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let (status, r) = call(&w, "Anna/ben-proj-7", "cert_renew", json!({}), 2).await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "it waits for Anna: {r}");
+    let call_id = r["id"].as_str().unwrap().to_owned();
+    let waits = waiting(&w.anna, "call").await;
+    // While it waits, an amendment fixes another domain.
+    let amend = json!({ "from": "dev", "to": "Anna/proj-7",
+                        "amendment": { "ops": [{ "tool": "cert_renew", "fix": { "domain": "other.example" } }] } });
+    let (status, sent) = api(&w.ben, Method::POST, "/tasks/amend", Some(amend)).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(answer(&w, sent["id"].as_str().unwrap()).await.state, "approved");
+    allow(&w, waits["seq"].as_i64().unwrap(), json!({})).await;
+    assert_eq!(reply_to(&w, &call_id).await["error"], "tool_changed");
+    assert_eq!(renewed(&w), "", "nothing ran");
+
+    // Ben holds what comes from Anna: the answer of a call reaches no agent.
+    let anna_id = w.anna.id().to_string();
+    let (status, _) =
+        api(&w.ben, Method::PATCH, &format!("/contacts/{anna_id}"), Some(json!({ "holdIncoming": true }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, r) = call(&w, "Anna/ben-proj-7", "help", json!({}), 20).await;
+    assert_eq!((status, r["code"].as_str()), (StatusCode::CONFLICT, Some("held")), "{r}");
+}
+
+#[tokio::test]
+async fn a_removed_contacts_tasks_stay_on_the_tasks_page() {
+    let w = world().await;
+    let mut t = task("proj-8");
+    t["tools"] = json!([web_reload()]);
+    t["ops"] = json!([{ "tool": "web_reload" }]);
+    t["days"] = json!(1);
+    let id = proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "now" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let (status, _) = api(&w.anna, Method::DELETE, &format!("/contacts/{}", w.ben.id()), None).await;
+    assert!(status.is_success(), "{status}");
+    let (_, html) = page(&w.anna, "/tasks").await;
+    let short = &w.ben.id().to_string()[..8];
+    assert!(html.contains("proj-8") && html.contains(&format!("a removed contact ({short})")), "{html}");
+    let (_, v) = api(&w.anna, Method::GET, "/tasks/ben-proj-8", None).await;
+    assert!(v["task"]["who"].as_str().unwrap().starts_with("a removed contact"), "{v}");
+}
+
+#[tokio::test]
+async fn a_call_waiting_behind_a_running_one_obeys_a_lock_made_meanwhile() {
+    let w = world().await;
+    std::fs::write(w.tools.join("slow.sh"), "#!/bin/sh\necho started\n/bin/sleep 5\necho done\n").unwrap();
+    let slow = json!({ "name": "slow", "kind": "change", "label": "Work slowly",
+                       "source": "tools/slow.sh", "run": ["/bin/sh", "{program}"] });
+    let t = json!({ "tools": [slow, web_reload()], "name": "proj-8", "purpose": "PROJ-8: two calls.", "days": 1,
+                    "ops": [{ "tool": "slow" }, { "tool": "web_reload" }] });
+    let id = proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "now" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+
+    // The first call runs; the second waits for it.
+    let (status, r) = call(&w, "Anna/ben-proj-8", "slow", json!({}), 1).await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{r}");
+    let first = r["id"].as_str().unwrap().to_owned();
+    let (status, r) = call(&w, "Anna/ben-proj-8", "web_reload", json!({}), 1).await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{r}");
+    let second = r["id"].as_str().unwrap().to_owned();
+
+    // Anna locks the task: the running program ends with what it wrote; the next does not start.
+    let (status, _) = api(&w.anna, Method::POST, "/tasks/ben-proj-8/lock", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let a = reply_to(&w, &first).await;
+    assert_eq!((a["error"].as_str(), a["output"].as_str()), (Some("locked"), Some("started\n")), "{a}");
+    let b = reply_to(&w, &second).await;
+    assert_eq!(b["error"], "locked", "{b}");
+    assert!(b.get("output").is_none_or(Value::is_null), "it never started: {b}");
+
+    // The timeline says the first started and the second did not run.
+    let (_, view) = api(&w.anna, Method::GET, "/tasks/ben-proj-8", None).await;
+    let lines = view.to_string();
+    assert!(lines.contains("Started, then ended: locked."), "{lines}");
+    assert!(lines.contains("Refused: locked."), "{lines}");
 }

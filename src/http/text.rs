@@ -24,9 +24,15 @@ pub fn no_toolbox_answer(contact: &str) -> String {
 }
 pub const NO_SUCH_TOOL: &str = "This contact has no such tool here.";
 pub const NO_SUCH_TASK: &str = "No such task here.";
+pub fn max_days_label(who: &str) -> String {
+    format!("The longest task {who} may propose, in days:")
+}
 pub const BAD_MAX_DAYS: &str = "The maximum is a number of days from 1 to 365.";
 pub fn max_days_set(who: &str, days: u32) -> String {
     format!("{who} may propose tasks of at most {days} days.")
+}
+pub fn show_program_hint(contact: &str, tool: &str, sha256: &str) -> String {
+    format!("Show: klopf toolbox {contact} {tool} --version {sha256}")
 }
 pub const NO_TASKS: &str = "No tasks here.";
 pub const CHANGES_HINT: &str = "Approve with --changes now (run right away) or --changes ask (ask me each time).";
@@ -36,17 +42,76 @@ pub fn exported(path: &str) -> String {
 }
 pub const TASK_ENDED: &str = "The task has ended; it cannot be locked or unlocked.";
 pub const END_TASK_FIRST: &str = "Only an ended task can be removed. End it first.";
+/// A request to a contact's `tasks` that could not arrive.
+pub fn request_not_delivered(state: &str, code: &str) -> String {
+    if state == "expired" {
+        "The request expired before the contact's computer took it.".into()
+    } else {
+        format!("The contact's computer did not take the request: {code}.")
+    }
+}
+/// An operation of a task whose tool left the toolbox or no longer takes a value the task fixed.
+pub fn op_changed(tool: &str) -> String {
+    format!("⚠️ {tool}: the tool changed since this task was approved; it takes no call until the task is amended.")
+}
+pub fn caller_hidden(agent: &str, who: &str, handle: &str) -> String {
+    format!(
+        "{agent} is hidden from {who}, so their answer could not reach it. Nothing was sent. \
+         Your user shows it with `klopf agent show {agent} --to {handle}`."
+    )
+}
+pub const TOOLBOX_TOO_LARGE: &str = "The toolbox is larger than one answer, 16,384 bytes. The person sees it on the Tasks page; propose removing tools you no longer need.";
+pub const CALL_TOO_LONG: &str = "The call is longer than one message, 16,384 bytes. Send shorter values.";
+pub const PROPOSAL_TOO_LONG: &str =
+    "The proposal is longer than one message, 16,384 bytes. Propose fewer tools, or fewer operations, at a time.";
+pub fn proposal_held(to: &str, from: &str) -> String {
+    format!(
+        "Held for your user's OK before it goes to {to}: `klopf held` lists it. Once it is sent, the answer arrives in the inbox of {from}."
+    )
+}
+pub fn call_held(to: &str, from: &str, id: &str) -> String {
+    format!(
+        "The call to {to} is held for your user's OK before it is sent: `klopf held` lists it. Once it is sent, the answer arrives in the inbox of {from} as a reply to {id}."
+    )
+}
+pub fn klopf_agent_visibility(agent: &str) -> String {
+    format!(
+        "Klopf runs {agent} and sets who sees it: tasks from \"may propose tasks\", diagnose from a \
+         contact's diagnosis, a task agent from its task. Change those on the contact page."
+    )
+}
+/// How the refusal of an approval that no longer fits ends, as `watch` recognizes it.
+pub const NO_LONGER_FITS_END: &str = "The proposal no longer fits; it can only be declined.";
+/// A contact that was removed, by the start of its device ID.
+pub fn removed_contact(short_id: &str) -> String {
+    format!("a removed contact ({short_id})")
+}
+pub fn tool_only_proposed(tool: &str, sha: &str) -> String {
+    format!("{tool} waits for approval and has no approved program yet. Give --version {sha} to see the proposed one.")
+}
+pub const KLOPF_AGENT_ON_MESSAGE: &str =
+    "Klopf answers the messages of tasks, diagnose and task agents itself; no command or notice runs for them.";
+pub const CALL_TO_TASKS: &str = "tasks takes proposals, not calls. Call a task by its agent, such as anna/ben-proj-123, or the diagnosis, such as anna/diagnose.";
+pub fn call_answer_held(to: &str, from: &str, id: &str) -> String {
+    format!(
+        "The answer of {to} arrived and is held for your user: `klopf held` lists it. Once they pass it on, it arrives in the inbox of {from} as a reply to {id}."
+    )
+}
 pub fn end_sent(task: &str, from: &str) -> String {
     format!("The end of {task} is on its way. The answer arrives in the inbox of {from}.")
 }
-pub fn task_sentence(who: &str, name: &str, state: &str, ends: &str) -> String {
+pub fn task_sentence(who: &str, name: &str, state: &str, ends: &str, contact_locked: bool, unverified: bool) -> String {
     match state {
-        "locked" => format!("{name} from {who}: locked by you."),
         "ended" => format!("{name} from {who}: ended."),
+        _ if contact_locked => format!("{name} from {who}: locked by you, with everything from {who}."),
+        "locked" => format!("{name} from {who}: locked by you."),
+        _ if unverified => {
+            format!("{name} from {who}: locked, {who} is no longer verified; a new PIN check unlocks it.")
+        }
         _ => format!("{name} from {who}: runs until {ends}."),
     }
 }
-pub const CALL_RUNS: &str = "It runs now; the answer goes back by itself.";
+pub const CALL_RUNS: &str = "It runs if the task still allows it; the answer, or why it did not run, goes back by itself and is in the timeline.";
 pub fn call_not_delivered(to: &str, state: &str, error: Option<&str>) -> String {
     match (state, error) {
         ("rejected", Some("not_found")) => {
@@ -57,7 +122,9 @@ pub fn call_not_delivered(to: &str, state: &str, error: Option<&str>) -> String 
     }
 }
 pub const EMPTY_TIMELINE: &str = "Nothing happened yet.";
-pub const OUTPUT_CUT: &str = "The output was longer than the tool allows; the rest was cut.";
+pub const VERSION_RAN: &str = "program version";
+pub const OUTPUT_CUT: &str = "The answer was cut: to the tool's max_output, or to fit one message of 16,384 bytes \
+     (for help: some operations are missing).";
 pub fn param_form(p: &str) -> String {
     format!("{p}: write each value as param=value.")
 }
@@ -119,10 +186,12 @@ pub fn call_refused(a: &crate::tasks::call::CallAnswer) -> String {
         ),
         code::NOT_JSON => "not_json: the call is not one JSON object.".into(),
         code::UNKNOWN_OP => format!("unknown_op: there is no {op} here. help lists the operations."),
-        code::LOCKED => "locked: the person locked everything from you.".into(),
+        code::LOCKED => {
+            "locked: the person locked this task or everything from you, or your PIN check with them is gone.".into()
+        }
         code::ENDED => "ended: the task has ended.".into(),
         code::TOOL_CHANGED => {
-            "tool_changed: the stored program changed; it runs again once the person approves it.".into()
+            "tool_changed: the program or the tool changed on their side since it was approved; for a task, propose an amendment.".into()
         }
         code::EXPIRED => "expired: the deadline passed before it ran.".into(),
         code::RATE_LIMITED => "rate_limited: the limit of calls per hour is reached.".into(),
@@ -135,8 +204,19 @@ pub fn call_refused(a: &crate::tasks::call::CallAnswer) -> String {
 pub fn no_call_answer(to: &str, from: &str, id: &str) -> String {
     format!(
         "{to} did not answer yet. The answer arrives in the inbox of {from} as a reply to {id}; \
-         the call ran once at most."
+         the call ran once at most. If it cannot be delivered before its deadline, none comes: \
+         `klopf request {id}` then says expired, and nothing ran."
     )
+}
+
+/// Whether a call in a timeline waits, and for what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallWait {
+    No,
+    /// For the person's OK.
+    ForYou,
+    /// Allowed: for the call of the same task before it.
+    Allowed,
 }
 
 /// A call in a timeline: who, the label with its values, the version, and what came of it.
@@ -146,14 +226,15 @@ pub fn timeline_call(
     op: &str,
     values: &std::collections::BTreeMap<String, String>,
     answer: Option<&crate::tasks::call::CallAnswer>,
-    waits: bool,
+    waits: CallWait,
 ) -> String {
     let what = match tool {
         Some(t) => format!("{} {who}: {}", t.kind.sign(), t.sentence(values)),
         None => format!("{who}: {op}"),
     };
     let outcome = match answer {
-        None if waits => "Waits for your OK.".to_owned(),
+        None if waits == CallWait::ForYou => "Waits for your OK.".to_owned(),
+        None if waits == CallWait::Allowed => "Allowed; runs after the call before it.".to_owned(),
         None => "Runs now.".to_owned(),
         Some(a) if a.ok => match a.truncated {
             Some(true) => "Done; the output was cut.".to_owned(),
@@ -163,6 +244,7 @@ pub fn timeline_call(
             (Some("failed"), Some(code)) => format!("Failed with exit code {code}."),
             (Some("failed"), None) => "Failed: the program could not be started.".to_owned(),
             (Some("refused_by_customer"), _) => "You refused it.".to_owned(),
+            (Some(e), _) if a.ended_while_running() => format!("Started, then ended: {e}."),
             (Some(e), _) => format!("Refused: {e}."),
             (None, _) => "Failed.".to_owned(),
         },
@@ -185,6 +267,9 @@ pub fn timeline_event(who: &str, agent: &str, kind: &str, detail: &str) -> Strin
         "approved" => "You approved it; its changes ask you each time.".into(),
         "amended" => format!("You approved {who}'s change of the task: {}.", detail.replace(' ', ", ")),
         "amendment_declined" => format!("You declined {who}'s change of the task."),
+        "tools_approved" => format!("You approved {who}'s tools as proposed: {}.", detail.replace(' ', ", ")),
+        "contact_locked" => format!("You locked everything from {who}."),
+        "contact_unlocked" => format!("You unlocked {who}."),
         "ended" => match detail {
             "you" => "Ended by you.".into(),
             "proposer" => format!("{who} ended the task."),
@@ -560,7 +645,7 @@ pub fn files_are_in(name: &str) -> String {
     format!("Files from {name} are in")
 }
 pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
-    format!("{used_mb} MB of {quota_mb} MB used.")
+    format!("{used_mb} MiB of {quota_mb} MiB used.")
 }
 /// "tax fetched invoice-114.pdf from ben/books, receipts".
 pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
@@ -871,7 +956,14 @@ pub fn approval_sentence(name: &str, agent: &str, path: &str, label: &str) -> St
 pub const NO_SUCH_APPROVAL: &str = "There is no waiting approval with that number.";
 pub const ALLOWED_ONCE: &str = "Allowed once.";
 pub const APPROVAL_DECLINED: &str = "Declined.";
-pub const APPROVED: &str = "Approved. The tools are in the toolbox.";
+pub const APPROVED: &str = "Approved. The toolbox changed as proposed.";
+/// How the refusal of an approval starts when an own agent has the task's name.
+pub const NAME_TAKEN_START: &str = "You have an agent named ";
+pub const AMENDMENT_APPROVED: &str = "Approved. The task changes as proposed.";
+/// `klopf allow` without `--changes` for a task, and with it for anything else.
+pub const CLI_CHANGES_NEEDED: &str =
+    "Choose how its changes run: right away (--changes now) or ask me each time (--changes ask).";
+pub const CLI_CHANGES_NOT_HERE: &str = "--changes is only for approving a proposal of a task.";
 pub fn proposal_heading(from: &str) -> String {
     format!("{from} would like these tools:")
 }
@@ -885,6 +977,26 @@ pub fn amendment_heading(from: &str, task: &str, more_days: Option<u32>) -> Stri
         Some(d) => format!("{from} would like to change the task {task}, and {d} days more:"),
         None => format!("{from} would like to change the task {task}:"),
     }
+}
+/// Who uses a tool whose new version waits for approval.
+pub fn used_by(diagnosis: bool, tasks: &[&str]) -> Option<String> {
+    let tasks = match tasks {
+        [] => None,
+        [one] => Some(format!("the task {one}")),
+        many => Some(format!("the tasks {}", many.join(", "))),
+    };
+    match (diagnosis, tasks) {
+        (false, None) => None,
+        (true, None) => Some("Used by the diagnosis.".into()),
+        (false, Some(t)) => Some(format!("Used by {t}.")),
+        (true, Some(t)) => Some(format!("Used by the diagnosis and {t}.")),
+    }
+}
+pub fn new_op(sentence: &str) -> String {
+    format!("New: {sentence}")
+}
+pub fn changed_op(sentence: &str) -> String {
+    format!("Changed: {sentence}")
 }
 pub fn remove_op(sentence: &str) -> String {
     format!("No longer: {sentence}")
@@ -909,16 +1021,20 @@ pub const WATCH_SHOW_CHANGES: &str = "[d] show changes";
 pub const WATCH_CHANGES: &str = "Changes: [r] run right away  [e] ask me each time";
 pub const WATCH_RUN: &str = "[y] run";
 pub const WATCH_REFUSE: &str = "[n] refuse";
-pub const WATCH_SHOW_OUTPUT: &str = "[o] show output, Enter goes on";
-pub const WATCH_DECIDED_ELSEWHERE: &str = "Already decided elsewhere.";
+pub const WATCH_SHOW_OUTPUT: &str = "[o] show output, [l] lock everything from them, Enter goes on";
+pub const WATCH_DECIDED_ELSEWHERE: &str = "Already decided elsewhere, or its deadline passed.";
 pub const WATCH_NEEDS_TERMINAL: &str =
     "klopf watch needs a person at a terminal: its input is not one. Nothing was decided.";
 pub const CALL_REFUSED: &str = "Refused. The answer goes back by itself.";
 pub fn watch_lock(who: &str) -> String {
     format!("[l] lock everything from {who}")
 }
+/// "✏️ Ben wants to: Renew the certificate of shop.example": the sign comes first.
 pub fn watch_call(who: &str, sentence: &str) -> String {
-    format!("{who} wants to: {sentence}")
+    match sentence.split_once(' ') {
+        Some((sign, rest)) if !sign.chars().any(char::is_alphanumeric) => format!("{sign} {who} wants to: {rest}"),
+        _ => format!("{who} wants to: {sentence}"),
+    }
 }
 pub fn watch_approved(agent: &str, until: &str) -> String {
     format!("Approved: {agent}, until {until}.")
@@ -933,6 +1049,7 @@ pub fn watch_ran(a: &crate::tasks::call::CallAnswer) -> String {
     match (a.ok, a.error.as_deref(), a.exit) {
         (true, _, _) => "Ran, exit 0.".into(),
         (false, Some("failed"), Some(exit)) => format!("Ran, exit {exit}."),
+        (false, Some(code), _) if a.ended_while_running() => format!("Started, then ended: {code}."),
         (false, Some(code), _) => format!("Not run: {code}."),
         (false, None, _) => "Not run.".into(),
     }
@@ -961,6 +1078,15 @@ pub fn uses_words(words: &[String]) -> String {
     format!("uses: {}", words.join(", "))
 }
 pub const RUNS: &str = "runs:";
+/// One parameter of a tool, as the approval shows it, in the words of `help`: "domain:
+/// letters, digits and ._:-, …".
+pub fn param_line(name: &str, p: &crate::tasks::toolbox::Param, stdin: bool) -> String {
+    // The same words as `help` and `bad_param` give the caller.
+    let what = p.ty.expected();
+    let input = if stdin { ", on standard input" } else { "" };
+    let default = p.default.as_ref().map(|d| format!(", default {d}")).unwrap_or_default();
+    format!("{name}: {what}{input}{default}")
+}
 pub const SHOW: &str = "Show";
 pub const APPROVE: &str = "Approve";
 pub const NO_APPROVALS: &str = "Nothing waits for your OK.";
@@ -1069,7 +1195,7 @@ pub fn ask_title(name: &str) -> String {
 }
 pub const NOTE: &str = "Note";
 pub const ASK: &str = "Ask";
-pub const ASK_SENT: &str = "Asked. The other person decides.";
+pub const ASK_SENT: &str = "The ask is on its way. The other person decides.";
 /// `klopf ask`: the ask is queued, not yet delivered.
 pub const ASK_ON_ITS_WAY: &str =
     "The ask is on its way. The other person decides; `klopf request <id>` shows its state.";
@@ -1107,9 +1233,9 @@ pub const PASSED_ON: &str = "Passed on.";
 /// Not in the spec: `klopf contact hold-incoming`.
 pub fn may_propose(name: &str, on: bool) -> String {
     if on {
-        format!("{name} may now propose tools. Each proposal waits for you on Home and in `klopf approvals`.")
+        format!("{name} may now propose tools and tasks. Each proposal waits for you on Home and in `klopf approvals`.")
     } else {
-        format!("{name} can no longer propose tools. The toolbox stays as it is.")
+        format!("{name} can no longer propose tools or tasks. The toolbox and the tasks stay as they are.")
     }
 }
 pub const MAY_PROPOSE_TITLE: &str = "Tasks";
@@ -1173,11 +1299,15 @@ pub fn notice_messages(agent: &str, count: u32) -> String {
 pub fn notice_ask(from: &str) -> String {
     format!("{from} asks for a folder.")
 }
-pub fn notice_proposal(from: &str) -> String {
-    format!("{from} proposes tools.")
+pub fn notice_proposal(from: &str, task: Option<&str>, amends: bool) -> String {
+    match (task, amends) {
+        (Some(t), true) => format!("{from} wants to change the task {t}."),
+        (Some(t), false) => format!("{from} proposes the task {t}."),
+        (None, _) => format!("{from} proposes tools."),
+    }
 }
 pub fn notice_call(from: &str) -> String {
-    format!("{from} would like to run a change. It waits for your OK.")
+    format!("{from} would like to run a change or delete. It waits for your OK.")
 }
 pub const NOTICE_KNOCK: &str = "Someone is knocking.";
 pub const NOTICE_READ_WAITS: &str = "A read waits for your OK.";
@@ -1276,8 +1406,8 @@ pub fn limit_line(limit: u32) -> String {
     format!("Limit      {limit} starts or calls an hour, and messages per conversation")
 }
 pub const LIMIT_TITLE: &str = "Limit";
-pub const LIMIT_LABEL: &str = "Starts of a command in an hour, and messages of a conversation that can start it";
-pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it.";
+pub const LIMIT_LABEL: &str = "Starts of a command in an hour, messages of a conversation that can start it, and calls of each task, and of a contact's diagnosis, in an hour";
+pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it, a conversation starts nothing until you continue it, and calls get rate_limited until the hour is over.";
 
 /// Seconds as "42 seconds" or "3 minutes".
 pub fn duration_words(secs: i64) -> String {

@@ -107,7 +107,7 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
             Ok(())
         }
         Ok(Incoming::End(name)) => {
-            let Some(task) = shared.store.task_by_name(&device, &name)? else {
+            let Some(task) = shared.store.task_by_name_or_agent(&device, &name)? else {
                 let r = Refusal::new(code::BAD_PROPOSAL, format!("There is no task {name}."));
                 return answer(&Answer::refused(&r), ANSWER_DEADLINE);
             };
@@ -147,7 +147,13 @@ fn queue_answer(
     a: &Answer,
     deadline: chrono::Duration,
 ) -> Result<()> {
-    shared.store.queue_message(&new_id(), device, TASKS_AGENT, to, &a.text(), Some(reply_to), &after(deadline))?;
+    let mut text = a.text();
+    if text.len() > super::messages::MAX_TEXT {
+        // Only a large toolbox gets here: one message carries at most MAX_TEXT bytes.
+        let r = Refusal::new(code::TOO_LARGE, crate::http::text::TOOLBOX_TOO_LARGE);
+        text = Answer::refused(&r).text();
+    }
+    shared.store.queue_message(&new_id(), device, TASKS_AGENT, to, &text, Some(reply_to), &after(deadline))?;
     shared.bump();
     shared.wake_outbox();
     Ok(())
@@ -196,7 +202,9 @@ async fn round(shared: &Arc<Shared>) -> Result<()> {
                     tracing::info!(seq = p.seq, approval, "proposal waits");
                     shared.bump();
                     let from = name_of(shared, &p.contact)?;
-                    super::notices::notify(shared, super::notices::Cause::ProposalWaits { from });
+                    let task = p.body.task.as_ref().map(|t| t.name.clone());
+                    let amends = p.is_amendment();
+                    super::notices::notify(shared, super::notices::Cause::ProposalWaits { from, task, amends });
                 }
             }
             Prepared::Refused(r) => {
@@ -392,6 +400,25 @@ pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool) 
             (false, false) => {}
         }
     }
+    // A new version of a tool a running task uses goes into that task's timeline.
+    if allow && !p.body.tools.is_empty() {
+        let own = p.body.task.as_ref().map(|t| t.name.as_str());
+        for task in shared.store.tasks(Some(&p.contact))? {
+            if task.state == crate::store::TaskState::Ended || Some(task.name.as_str()) == own {
+                continue;
+            }
+            let used: Vec<&str> = p
+                .body
+                .tools
+                .iter()
+                .map(|t| t.name.as_str())
+                .filter(|n| task.ops.iter().any(|o| o.tool == *n))
+                .collect();
+            if !used.is_empty() {
+                shared.store.record_task_event(&p.contact, &task.agent, "tools_approved", &used.join(" "))?;
+            }
+        }
+    }
     super::diagnosis::refresh(shared, &p.contact)?;
     let s = if allow { state::APPROVED } else { state::DECLINED };
     let mut a = Answer::state(s);
@@ -451,6 +478,10 @@ pub enum OperatorError {
     /// A call that cannot be sent as given.
     #[error("{0}")]
     Call(String),
+    /// A proposal or amendment that breaks a rule, with the code the contact's Klopf would
+    /// answer: `bad_proposal`, `bad_tool`, `not_json`, …
+    #[error("{1}")]
+    Refused(&'static str, String),
 }
 
 /// What a proposal was sent as.
@@ -458,6 +489,8 @@ pub enum OperatorError {
 pub struct Sent {
     pub id: String,
     pub contact: String,
+    /// Held for the person's OK before it goes out.
+    pub held: bool,
 }
 
 /// Checks a proposal here, fills in a missing `sha256` from the shared file (or checks the
@@ -465,7 +498,7 @@ pub struct Sent {
 pub fn propose(shared: &Shared, from: &str, contact: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
     let mut v: serde_json::Value = match serde_json::from_str(text) {
         Ok(v @ serde_json::Value::Object(_)) => v,
-        _ => return Ok(Err(OperatorError::Proposal("The proposal must be one JSON object.".into()))),
+        _ => return Ok(Err(OperatorError::Refused(code::NOT_JSON, "The proposal must be one JSON object.".into()))),
     };
     v["kind"] = proposal::PROPOSE.into();
     let target = match resolve_contact(shared, contact)? {
@@ -497,7 +530,7 @@ pub fn propose(shared: &Shared, from: &str, contact: &str, text: &str) -> Result
     match proposal::parse(&v.to_string()) {
         Ok(Incoming::Propose(p)) => send(shared, from, &target, &proposal::propose_text(&p)),
         Ok(_) => unreachable!("the kind is set above"),
-        Err(r) => Ok(Err(OperatorError::Proposal(r.reason))),
+        Err(r) => Ok(Err(OperatorError::Refused(r.code, r.reason))),
     }
 }
 
@@ -534,15 +567,34 @@ pub(crate) fn resolve_contact(shared: &Shared, contact: &str) -> Result<Result<C
     Ok(match shared.store.find_contact(contact.trim())? {
         Lookup::Found(c) if c.state == ContactState::Accepted => Ok(*c),
         Lookup::Found(_) => Err(OperatorError::Send("You are not linked with this contact.".into())),
-        Lookup::NotFound => Err(OperatorError::Send(format!("No contact {contact}."))),
-        Lookup::Ambiguous => Err(OperatorError::Send(format!("Several contacts are called {contact}."))),
+        Lookup::NotFound => Err(OperatorError::Send(crate::http::text::NO_SUCH_CONTACT.into())),
+        Lookup::Ambiguous => Err(OperatorError::Send(crate::http::text::AMBIGUOUS_CONTACT.into())),
+    })
+}
+
+/// `not_sent` if the answer could not reach `from`: an own agent the contact cannot see
+/// takes no message from them, answers included.
+pub(crate) fn hidden_from(shared: &Shared, from: &str, contact: &Contact) -> Result<Option<OperatorError>> {
+    Ok(match shared.store.agent(from)? {
+        Some(a) if !a.visible_to_contact(&contact.device_id) => {
+            let contacts = shared.store.contacts()?;
+            let handle = super::messages::contact_handle(&contacts, &contact.device_id);
+            Some(OperatorError::Send(crate::http::text::caller_hidden(from, &contact.display_name(), &handle)))
+        }
+        _ => None,
     })
 }
 
 fn send(shared: &Shared, from: &str, contact: &Contact, text: &str) -> Result<Result<Sent, OperatorError>> {
+    if let Some(e) = hidden_from(shared, from, contact)? {
+        return Ok(Err(e));
+    }
     let to = format!("{}/{TASKS_AGENT}", contact.device_id);
     match super::messages::send(shared, from, &to, text, None, None)? {
-        Ok(m) => Ok(Ok(Sent { id: m.id, contact: contact.device_id.clone() })),
+        Ok(m) => Ok(Ok(Sent { held: m.state == "held", id: m.id, contact: contact.device_id.clone() })),
+        Err(super::messages::SendError::TooLong) => {
+            Ok(Err(OperatorError::Refused(code::BAD_PROPOSAL, crate::http::text::PROPOSAL_TOO_LONG.into())))
+        }
         Err(e) => Ok(Err(OperatorError::Send(e.to_string()))),
     }
 }
@@ -550,11 +602,11 @@ fn send(shared: &Shared, from: &str, contact: &Contact, text: &str) -> Result<Re
 /// Sends an amendment of the task `<contact>/<name>`: `{"ops": [...], "days": n}`.
 pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
     let Some((contact, name)) = to.trim().rsplit_once('/') else {
-        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task>."))));
+        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task name>, such as anna/proj-123."))));
     };
     let mut v: serde_json::Value = match serde_json::from_str(text) {
         Ok(v @ serde_json::Value::Object(_)) => v,
-        _ => return Ok(Err(OperatorError::Proposal("The amendment must be one JSON object.".into()))),
+        _ => return Ok(Err(OperatorError::Refused(code::NOT_JSON, "The amendment must be one JSON object.".into()))),
     };
     v["kind"] = proposal::AMEND.into();
     v["name"] = name.into();
@@ -565,14 +617,14 @@ pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result
     match proposal::parse(&v.to_string()) {
         Ok(Incoming::Amend(p)) => send(shared, from, &target, &proposal::amend_text(&p)),
         Ok(_) => unreachable!("the kind is set above"),
-        Err(r) => Ok(Err(OperatorError::Proposal(r.reason))),
+        Err(r) => Ok(Err(OperatorError::Refused(r.code, r.reason))),
     }
 }
 
 /// Ends the task `<contact>/<name>` that `from` proposed.
 pub fn end_task(shared: &Shared, from: &str, to: &str) -> Result<Result<Sent, OperatorError>> {
     let Some((contact, name)) = to.trim().rsplit_once('/').filter(|(_, n)| proposal::valid_task_name(n)) else {
-        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task>."))));
+        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task name>, such as anna/proj-123."))));
     };
     let target = match resolve_contact(shared, contact)? {
         Ok(c) => c,
@@ -587,12 +639,37 @@ pub fn ask_tools(shared: &Shared, from: &str, contact: &str) -> Result<Result<Se
         Ok(c) => c,
         Err(e) => return Ok(Err(e)),
     };
-    send(shared, from, &target, &serde_json::json!({ "kind": proposal::TOOLS }).to_string())
+    if let Some(e) = hidden_from(shared, from, &target)? {
+        return Ok(Err(e));
+    }
+    let to = format!("{}/{TASKS_AGENT}", target.device_id);
+    let text = serde_json::json!({ "kind": proposal::TOOLS }).to_string();
+    match super::messages::send_unheld(shared, from, &to, &text)? {
+        Ok(m) => Ok(Ok(Sent { held: false, id: m.id, contact: target.device_id.clone() })),
+        Err(e) => Ok(Err(OperatorError::Send(e.to_string()))),
+    }
 }
 
 /// Waits up to `limit` for the answer to a request sent with [`send`].
+/// Stops early, with a refusal, if the request cannot arrive: rejected or expired on the way.
 pub async fn wait_answer(shared: &Shared, sent: &Sent, limit: Duration) -> Result<Option<Answer>> {
-    Ok(wait_reply(shared, &sent.contact, &sent.id, limit).await?.and_then(|text| Answer::of(&text)))
+    let end = tokio::time::Instant::now() + limit;
+    loop {
+        let step = end.saturating_duration_since(tokio::time::Instant::now()).min(Duration::from_millis(500));
+        if let Some(a) = wait_reply(shared, &sent.contact, &sent.id, step).await?.and_then(|t| Answer::of(&t)) {
+            return Ok(Some(a));
+        }
+        if let Some(m) = shared.store.outgoing(&sent.id)?
+            && (m.state == "rejected" || m.state == "expired")
+        {
+            let code = m.error.clone().unwrap_or_else(|| m.state.clone());
+            let reason = crate::http::text::request_not_delivered(&m.state, &code);
+            return Ok(Some(Answer { error: Some(code), reason: Some(reason), ..Answer::state(state::REFUSED) }));
+        }
+        if tokio::time::Instant::now() >= end {
+            return Ok(None);
+        }
+    }
 }
 
 /// Waits up to `limit` for the first reply of a contact to our message `id`, and returns its
@@ -674,6 +751,12 @@ pub struct ProposedTool {
     pub change: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<ProgramView>,
+    /// For a changed tool: "Used by the diagnosis and the task proj-123."
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_by: Option<String>,
+    /// One line per parameter: its name, type and allowed values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
 }
 
 /// One operation of a proposed task or amendment.
@@ -785,7 +868,12 @@ pub fn describe_ops(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedOp>>
                 Some(b) if b == spec => "same",
                 Some(_) => "changed",
             };
-            ProposedOp { tool: spec.tool.clone(), sentence: sentence(spec), change: change.into() }
+            let line = match change {
+                "new" if p.is_amendment() => crate::http::text::new_op(&sentence(spec)),
+                "changed" => crate::http::text::changed_op(&sentence(spec)),
+                _ => sentence(spec),
+            };
+            ProposedOp { tool: spec.tool.clone(), sentence: line, change: change.into() }
         })
         .collect();
     for gone in before.iter().filter(|b| !task.ops.iter().any(|o| o.tool == b.tool)) {
@@ -802,6 +890,18 @@ pub fn describe_ops(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedOp>>
 pub fn describe(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedTool>> {
     use crate::http::text;
     let toolbox = shared.store.toolbox(&p.contact)?;
+    let diagnosis = shared.store.diagnosis(&p.contact)?;
+    let running: Vec<_> = shared
+        .store
+        .tasks(Some(&p.contact))?
+        .into_iter()
+        .filter(|t| t.state != crate::store::TaskState::Ended)
+        .collect();
+    let used_by = |name: &str| {
+        let tasks: Vec<&str> =
+            running.iter().filter(|t| t.ops.iter().any(|o| o.tool == name)).map(|t| t.name.as_str()).collect();
+        text::used_by(diagnosis.iter().any(|d| d == name), &tasks)
+    };
     let mut out = Vec::new();
     for tool in &p.body.tools {
         let before = toolbox.iter().find(|t| t.tool.name == tool.name).map(|t| &t.tool);
@@ -843,6 +943,12 @@ pub fn describe(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedTool>> {
             kind: tool.kind.as_str().into(),
             sentence: format!("{} {}", tool.kind.sign(), tool.sentence(&Default::default())),
             run: tool.run.clone(),
+            params: tool
+                .params
+                .iter()
+                .map(|(n, p)| text::param_line(n, p, tool.stdin.as_deref() == Some(n.as_str())))
+                .collect(),
+            used_by: if change == "changed" { used_by(&tool.name) } else { None },
             change: change.into(),
             program,
         });
@@ -857,6 +963,15 @@ pub fn describe(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedTool>> {
             run: before.map(|t| t.run.clone()).unwrap_or_default(),
             change: "remove".into(),
             program: None,
+            used_by: None,
+            params: before
+                .map(|t| {
+                    t.params
+                        .iter()
+                        .map(|(n, p)| text::param_line(n, p, t.stdin.as_deref() == Some(n.as_str())))
+                        .collect()
+                })
+                .unwrap_or_default(),
         });
     }
     Ok(out)

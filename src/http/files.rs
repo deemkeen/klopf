@@ -32,7 +32,7 @@ use crate::{
 const LIST_WAIT: Duration = Duration::from_secs(30);
 
 fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) -> Response {
-    let body = super::api::ApiError { error: message.into(), code: code.map(str::to_owned) };
+    let body = super::api::ApiError { error: message.into(), code: code.map(str::to_owned), id: None };
     (status, Json(body)).into_response()
 }
 

@@ -63,9 +63,10 @@ pub fn check(shared: &Shared, contact: &Contact, body: &mut ToolsProposal, amend
         return bad(why);
     }
     if amend {
-        let Some(existing) = shared.store.task_by_name(&contact.device_id, &task.name)? else {
+        let Some(existing) = shared.store.task_by_name_or_agent(&contact.device_id, &task.name)? else {
             return bad(format!("There is no task {} to amend.", task.name));
         };
+        task.name.clone_from(&existing.name);
         if existing.state == TaskState::Ended {
             return Ok(Err(Refusal::new(code::ENDED, format!("The task {} has ended.", task.name))));
         }
@@ -99,6 +100,41 @@ pub fn check(shared: &Shared, contact: &Contact, body: &mut ToolsProposal, amend
 }
 
 /// Whether a proposal of a task with this name waits already.
+/// Checked again when the person approves: what arrived may no longer fit since. A tool to
+/// remove that a task now uses, an amendment's days past the maximum, an operation whose
+/// tool left the toolbox.
+pub fn no_longer_fits(shared: &Shared, p: &crate::store::ProposalRow) -> Result<Option<String>> {
+    let Some(contact) = shared.store.contact(&p.contact)? else { return Ok(None) };
+    let own = p.body.task.as_ref().map(|t| t.name.as_str());
+    for t in shared.store.tasks(Some(&contact.device_id))? {
+        if t.state == TaskState::Ended || (Some(t.name.as_str()) == own && !p.is_amendment()) {
+            continue;
+        }
+        if let Some(r) = p.body.remove.iter().find(|r| t.ops.iter().any(|o| &&o.tool == r)) {
+            return Ok(Some(format!("The tool {r} is used by the task {}.", t.name)));
+        }
+    }
+    let Some(task) = p.body.task.as_ref() else { return Ok(None) };
+    let tools = tools_after(shared, &contact.device_id, &p.body)?;
+    if let Err(why) = check_ops(&mut task.clone(), &tools) {
+        return Ok(Some(why));
+    }
+    // The person may have lowered the maximum since the proposal arrived.
+    if !p.is_amendment() && task.days.unwrap_or(0) > contact.max_days {
+        return Ok(Some(format!("A task lasts at most {} days here.", contact.max_days)));
+    }
+    if p.is_amendment()
+        && let Some(more) = task.days
+        && let Some(existing) = shared.store.task_by_name(&contact.device_id, &task.name)?
+    {
+        let end = parse(&existing.ends_at) + chrono::Duration::days(i64::from(more));
+        if (end - parse(&existing.created_at)).num_days() > i64::from(contact.max_days) {
+            return Ok(Some(format!("A task lasts at most {} days here.", contact.max_days)));
+        }
+    }
+    Ok(None)
+}
+
 fn name_waits(shared: &Shared, contact: &Contact, name: &str) -> Result<bool> {
     Ok(shared.store.proposals(Some(&contact.device_id))?.iter().any(|p| {
         !p.is_amendment()
@@ -119,6 +155,7 @@ fn check_ops(task: &mut TaskPart, tools: &[Tool]) -> Result<(), String> {
             let canonical = param.ty.accept(value).map_err(|e| format!("{}: {key} takes {e}.", op.tool))?;
             *value = canonical.into();
         }
+        op.open = Some(tool.params.keys().filter(|k| !op.fix.contains_key(*k)).cloned().collect());
     }
     Ok(())
 }
@@ -128,23 +165,58 @@ fn parse(at: &str) -> chrono::DateTime<chrono::Utc> {
 }
 
 /// The operations of a task: each op's tool as approved now, with its fixed values. An op
-/// whose tool left the toolbox is left out.
+/// whose tool left the toolbox, one of whose fixed values no longer fits the tool's approved
+/// version, or whose tool has a parameter the task did not know, stays in the list marked
+/// `changed`: a task never widens by itself.
 pub fn ops_of(shared: &Shared, task: &TaskRow) -> Result<Vec<Op>> {
     let toolbox = shared.store.toolbox(&task.contact)?;
     let mut out = vec![];
     for spec in &task.ops {
-        let Some(row) = toolbox.iter().find(|t| t.tool.name == spec.tool) else { continue };
-        let fixed: BTreeMap<String, String> = spec
-            .fix
-            .iter()
-            .filter_map(|(k, v)| {
-                let p = row.tool.params.get(k)?;
-                Some((k.clone(), p.ty.accept(v).ok()?))
-            })
-            .collect();
-        out.push(Op { tool: row.tool.clone(), fixed });
+        let Some(row) = toolbox.iter().find(|t| t.tool.name == spec.tool) else {
+            let fixed = spec.fix.iter().map(|(k, v)| (k.clone(), plain(v))).collect();
+            out.push(Op { tool: gone_tool(&spec.tool), fixed, changed: true });
+            continue;
+        };
+        let mut fixed = BTreeMap::new();
+        // A parameter the approved task neither fixed nor left open: a new version added it.
+        let mut changed = spec
+            .open
+            .as_ref()
+            .is_some_and(|open| row.tool.params.keys().any(|k| !spec.fix.contains_key(k) && !open.contains(k)));
+        for (k, v) in &spec.fix {
+            match row.tool.params.get(k).map(|p| p.ty.accept(v)) {
+                Some(Ok(canonical)) => {
+                    fixed.insert(k.clone(), canonical);
+                }
+                _ => {
+                    changed = true;
+                    fixed.insert(k.clone(), plain(v));
+                }
+            }
+        }
+        out.push(Op { tool: row.tool.clone(), fixed, changed });
     }
     Ok(out)
+}
+
+fn plain(v: &serde_json::Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+}
+
+/// A stand-in for a tool that left the toolbox: only its name is known.
+fn gone_tool(name: &str) -> crate::tasks::toolbox::Tool {
+    crate::tasks::toolbox::Tool {
+        name: name.to_owned(),
+        kind: crate::tasks::toolbox::Kind::Read,
+        label: name.to_owned(),
+        run: vec![],
+        source: None,
+        sha256: None,
+        params: Default::default(),
+        stdin: None,
+        timeout: None,
+        max_output: None,
+    }
 }
 
 /// Why a task takes no call now: `ended` or `locked`. Ends a task whose days ran out.
@@ -239,9 +311,11 @@ pub fn sweep(shared: &Shared) -> Result<()> {
         let gone = shared.store.contact(&t.contact)?.is_none_or(|c| c.state != crate::store::ContactState::Accepted);
         if gone {
             end(shared, &t.agent, "contact")?;
-            shared.store.set_may_propose(&t.contact, false)?;
-            shared.store.set_diagnosis(&t.contact, &[])?;
         }
+    }
+    // Also for a contact that had no task.
+    if shared.store.clear_gone_contacts()? > 0 {
+        shared.bump();
     }
     refuse_waiting(shared, None, None, call_code::EXPIRED)
 }

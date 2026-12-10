@@ -392,9 +392,9 @@ async fn approval_action(
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
     let changes = f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c));
-    let page = crate::daemon::approvals::decide_with(&shared, seq, allow, changes).and_then(|done| {
+    let page = super::receipts::decide_one(&shared, seq, allow, changes).and_then(|done| {
         let notice = match done {
-            Ok(Some(d)) => (d.sentence().to_owned(), true),
+            Ok(Some(d)) => (d.sentence(), true),
             Ok(None) => (text::NO_SUCH_APPROVAL.to_owned(), false),
             Err(e) => (e.to_string(), false),
         };
@@ -808,6 +808,11 @@ impl ContactView {
 
     pub(super) fn hold_saved(which: waiting_ui::HoldSaved) -> Self {
         ContactView { hold_saved: Some(which), ..Default::default() }
+    }
+
+    /// The contact page with a refusal at the top, such as of "Ben may propose tasks".
+    pub(super) fn refused(message: String) -> Self {
+        ContactView { renamed: Some((message, false)), ..Default::default() }
     }
 
     /// The contact page with an answer in "Folders you share".
@@ -1385,7 +1390,7 @@ async fn agent_visibility(State(shared): State<Arc<Shared>>, Path(name): Path<St
 
 /// Returns false, and changes nothing, for an unknown agent or a contact that is not linked.
 fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: bool) -> anyhow::Result<bool> {
-    if shared.store.agent(agent)?.is_none() {
+    if shared.store.agent(agent)?.is_none() || shared.store.is_klopf_agent(agent)? {
         return Ok(false);
     }
     if contact == ALL {

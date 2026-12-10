@@ -60,7 +60,7 @@ pub enum Invalid {
     LabelTooLong,
     #[error("Give the folder for received files as a full path.")]
     InboxNotAbsolute,
-    #[error("Give the space per contact as a number of MB, at least 1.")]
+    #[error("Give the space per contact as a number of MiB, at least 1.")]
     QuotaInvalid,
     #[error("Give the limit as a number from 1 to 1,000.")]
     LimitInvalid,

@@ -131,7 +131,7 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             task: None,
             values: Default::default(),
             contact_id: w.approval.contact.clone(),
-            who: String::new(),
+            who: w.name.clone(),
             request: None,
             note: None,
             text: w.sentence(),
@@ -162,6 +162,63 @@ pub async fn list_approvals(State(shared): State<Arc<Shared>>) -> Response {
 pub struct Decision {
     pub seq: i64,
     pub state: String,
+    /// `read`, `proposal`, `amendment` or `call`.
+    #[serde(default)]
+    pub kind: String,
+    /// An approved task: its agent and when it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, rename = "endsAt", skip_serializing_if = "Option::is_none")]
+    pub ends_at: Option<String>,
+}
+
+impl Decision {
+    /// What the person is told: the same on Home, in `klopf allow`/`deny` and in `watch`.
+    pub fn sentence(&self) -> String {
+        match (self.state.as_str(), self.kind.as_str(), &self.agent, &self.ends_at) {
+            ("approved", "amendment", _, _) => text::AMENDMENT_APPROVED.into(),
+            ("approved", _, Some(agent), Some(ends)) => text::watch_approved(agent, &text::weekday_time(ends)),
+            ("approved", _, _, _) => text::APPROVED.into(),
+            ("ran", _, _, _) => text::CALL_RUNS.into(),
+            ("declined", "call", _, _) => text::CALL_REFUSED.into(),
+            ("declined", _, _, _) => text::APPROVAL_DECLINED.into(),
+            _ => text::ALLOWED_ONCE.into(),
+        }
+    }
+}
+
+/// Decides one approval and says what came of it, for the API and for Home.
+pub(crate) fn decide_one(
+    shared: &Shared,
+    seq: i64,
+    allow: bool,
+    changes: Option<approvals::Changes>,
+) -> anyhow::Result<Result<Option<Decision>, approvals::DecideError>> {
+    // The task a proposal starts, to name it in the answer, and what is decided.
+    let proposal = shared.store.proposal_of_approval(seq)?;
+    let kind = match (&proposal, shared.store.approval(seq)?) {
+        (Some(p), _) if p.is_amendment() => "amendment".to_owned(),
+        (_, Some(a)) => a.kind.as_str().to_owned(),
+        (_, None) => String::new(),
+    };
+    let task = proposal.filter(|p| !p.is_amendment()).and_then(|p| p.body.task.map(|t| (p.contact, t.name)));
+    Ok(match approvals::decide_with(shared, seq, allow, changes)? {
+        Ok(Some(d)) => {
+            let started = match (&task, d) {
+                (Some((contact, name)), approvals::Decided::Approved) => shared.store.task_by_name(contact, name)?,
+                _ => None,
+            };
+            Ok(Some(Decision {
+                seq,
+                state: d.as_str().into(),
+                kind,
+                agent: started.as_ref().map(|t| t.agent.clone()),
+                ends_at: started.map(|t| t.ends_at),
+            }))
+        }
+        Ok(None) => Ok(None),
+        Err(e) => Err(e),
+    })
 }
 
 async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -> Response {
@@ -170,9 +227,12 @@ async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -
         Some(Ok(c)) => Some(c),
         Some(Err(())) => return error(StatusCode::BAD_REQUEST, text::BAD_CHANGES),
     };
-    match approvals::decide_with(shared, seq, allow, changes) {
-        Ok(Ok(Some(d))) => Json(Decision { seq, state: d.as_str().into() }).into_response(),
+    match decide_one(shared, seq, allow, changes) {
+        Ok(Ok(Some(d))) => Json(d).into_response(),
         Ok(Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+        Ok(Err(e @ (approvals::DecideError::NameTaken(_) | approvals::DecideError::NoLongerFits(_)))) => {
+            error(StatusCode::CONFLICT, &e.to_string())
+        }
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e) => internal(e),
     }

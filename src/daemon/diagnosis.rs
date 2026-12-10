@@ -72,6 +72,12 @@ pub fn set_locked(shared: &Shared, contact: &Contact, on: bool) -> Result<bool> 
     }
     let kind = if on { "locked" } else { "unlocked" };
     shared.store.record_task_event(&contact.device_id, DIAGNOSE_AGENT, kind, "")?;
+    let contact_kind = if on { "contact_locked" } else { "contact_unlocked" };
+    for t in shared.store.tasks(Some(&contact.device_id))? {
+        if t.state != crate::store::TaskState::Ended {
+            shared.store.record_task_event(&contact.device_id, &t.agent, contact_kind, "")?;
+        }
+    }
     tracing::info!(contact = %crate::http::html::short(&contact.device_id), on, "everything from a contact locked");
     shared.bump();
     Ok(true)
@@ -85,6 +91,6 @@ pub fn operations(shared: &Shared, device_id: &str) -> Result<Vec<Op>> {
         .toolbox(device_id)?
         .into_iter()
         .filter(|t| t.tool.kind == Kind::Read && chosen.contains(&t.tool.name))
-        .map(|t| Op { tool: t.tool, fixed: Default::default() })
+        .map(|t| Op { tool: t.tool, fixed: Default::default(), changed: false })
         .collect())
 }

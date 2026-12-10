@@ -198,7 +198,7 @@ pub enum AddError {
     BadName,
     #[error("You already have an agent with that name.")]
     Taken,
-    #[error("Klopf uses the names tasks and diagnose itself. Choose another name.")]
+    #[error("Klopf uses this name itself (tasks, diagnose or a task's agent). Choose another name.")]
     Reserved,
 }
 
@@ -208,7 +208,7 @@ pub fn add(shared: &Shared, name: &str, description: &str) -> anyhow::Result<Res
     if !valid_agent_name(name) {
         return Ok(Err(AddError::BadName));
     }
-    if crate::tasks::RESERVED_AGENTS.contains(&name) {
+    if crate::tasks::RESERVED_AGENTS.contains(&name) || shared.store.is_klopf_agent(name)? {
         return Ok(Err(AddError::Reserved));
     }
     if !shared.store.add_agent(name, &clean_description(description))? {
@@ -367,6 +367,9 @@ pub enum OnMessageError {
     NotLinked,
     #[error("{}", text::TRIGGER_NOT_VERIFIED)]
     NotVerified,
+    /// `tasks`, `diagnose` or a task agent: Klopf answers its messages itself.
+    #[error("{}", text::KLOPF_AGENT_ON_MESSAGE)]
+    KlopfAgent,
 }
 
 impl OnMessageError {
@@ -505,6 +508,9 @@ pub fn set_on_message(
     by: ChangedBy,
 ) -> anyhow::Result<Result<Agent, OnMessageError>> {
     let Some(agent) = shared.store.agent(name)? else { return Ok(Err(OnMessageError::NoSuchAgent)) };
+    if shared.store.is_klopf_agent(name)? {
+        return Ok(Err(OnMessageError::KlopfAgent));
+    }
     let block = match checked(shared, &agent.on_message, update)? {
         Ok(b) => b,
         Err(e) => return Ok(Err(e)),

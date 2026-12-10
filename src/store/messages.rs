@@ -468,19 +468,30 @@ impl Store {
         Ok(Stored::New(seq))
     }
 
-    /// The first message a contact sent in answer to our message `id`.
+    /// The first message a contact sent in answer to our message `id`, unless it is held for
+    /// the person ("Show me messages from … first"): then no agent gets it yet.
     pub fn answer_to(&self, contact: &str, id: &str) -> Result<Option<Message>> {
         Ok(self
             .conn()
             .query_row(
                 &format!(
                     "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND contact = ?1 AND reply_to = ?2
-                     ORDER BY seq LIMIT 1"
+                     AND state != 'held_in' ORDER BY seq LIMIT 1"
                 ),
                 params![contact, id],
                 from_row,
             )
             .optional()?)
+    }
+
+    /// Whether an answer to our message `id` arrived and is held for the person.
+    pub fn answer_held(&self, contact: &str, id: &str) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE direction = 'in' AND contact = ?1 AND reply_to = ?2
+             AND state = 'held_in')",
+            params![contact, id],
+            |r| r.get(0),
+        )?)
     }
 
     /// Records a request as handled. Returns false if it was handled before.

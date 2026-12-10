@@ -75,6 +75,15 @@ pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Opt
     }
     let refuse = |op: &str, a: CallAnswer| -> Result<Option<CallAnswer>> {
         if shared.store.answer_call(r.contact, r.agent, r.request_id, r.from_agent, op, &a.text())? {
+            // The timeline names it with the tool and fixed values of then.
+            let ops = match offer {
+                Offer::Ops(ops) | Offer::Ask(ops) => ops.as_slice(),
+                Offer::Refused(_) => &[],
+            };
+            if let Some(o) = ops.iter().find(|o| o.name() == op) {
+                let fixed = serde_json::to_string(&o.fixed)?;
+                shared.store.set_call_tool(r.contact, r.agent, r.request_id, &fixed, &o.tool)?;
+            }
             tracing::info!(
                 agent = r.agent,
                 op,
@@ -159,7 +168,11 @@ async fn execute(
             shared.store.finish_call(r.contact, r.agent, r.request_id, &a.text())?;
             return Ok(Some(a));
         }
-        Ok(shared.store.answer_call(r.contact, r.agent, r.request_id, r.from_agent, &name, &a.text())?.then_some(a))
+        if !shared.store.answer_call(r.contact, r.agent, r.request_id, r.from_agent, &name, &a.text())? {
+            return Ok(None);
+        }
+        shared.store.set_call_tool(r.contact, r.agent, r.request_id, &serde_json::to_string(values)?, &op.tool)?;
+        Ok(Some(a))
     };
     // One call at a time per agent; the deadline counts until it starts.
     let lock = shared.call_locks.get(r.agent);
@@ -167,13 +180,26 @@ async fn execute(
     if r.deadline <= Utc::now() {
         return refuse(CallAnswer::of_op(&name, code::EXPIRED));
     }
+    // The wait for the call before it may have been long: what the person decided meanwhile
+    // (a lock, an end, a smaller diagnosis, a new version) holds for this one too.
+    match operations(shared, r.contact, r.agent)? {
+        Some(Offer::Refused(code)) => return refuse(CallAnswer::of_op(&name, code)),
+        Some(Offer::Ops(now) | Offer::Ask(now)) => match now.iter().find(|o| o.name() == name) {
+            None => return refuse(CallAnswer::of_op(&name, code::UNKNOWN_OP)),
+            Some(o) if o.changed || o.tool != op.tool || o.fixed != op.fixed => {
+                return refuse(CallAnswer::of_op(&name, code::TOOL_CHANGED));
+            }
+            Some(_) => {}
+        },
+        None => {}
+    }
     match shared.store.start_call(r.contact, r.agent, r.request_id, r.from_agent, &name, shared.store.limit()?)? {
         None => return Ok(None),
         Some(false) => return refuse(CallAnswer::of_op(&name, code::RATE_LIMITED)),
         Some(true) => {}
     }
     let params_json = serde_json::to_string(values)?;
-    shared.store.set_call_details(r.contact, r.agent, r.request_id, &params_json, op.tool.sha256.as_deref())?;
+    shared.store.set_call_details(r.contact, r.agent, r.request_id, &params_json, &op.tool)?;
     tracing::info!(agent = r.agent, op = %name, "call runs");
     let answer = run(shared, r.contact, r.agent, op, values, program).await;
     tracing::info!(agent = r.agent, op = %name, ok = answer.ok, error = answer.error.as_deref().unwrap_or("-"), "call answered");
@@ -251,7 +277,8 @@ async fn run(
     };
     let ended = tokio::select! {
         r = tokio::time::timeout(limit, child.wait()) => match r {
-            Ok(Ok(status)) => Ok(status.code()),
+            // Killed by a signal: 128 + the signal, as a shell says it. It ran.
+            Ok(Ok(status)) => Ok(status.code().or_else(|| signal_of(&status).map(|s| 128 + s))),
             Ok(Err(e)) => {
                 tracing::warn!(agent, op = name, "waiting for the program: {e}");
                 Ok(None)
@@ -289,8 +316,23 @@ async fn run(
     }
     match ended {
         Ok(exit) => CallAnswer::ran(name, exit, String::from_utf8_lossy(&out).into_owned(), truncated),
-        Err(e) => CallAnswer::of_op(name, e),
+        // It started: what it wrote so far goes along, and says that it ran.
+        Err(e) => CallAnswer {
+            output: Some(String::from_utf8_lossy(&out).into_owned()),
+            truncated: Some(truncated),
+            ..CallAnswer::of_op(name, e)
+        },
     }
+}
+
+#[cfg(unix)]
+fn signal_of(status: &std::process::ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(status)
+}
+
+#[cfg(not(unix))]
+fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
+    None
 }
 
 /// Reads all of a pipe and keeps the first `max` bytes. Returns them and whether there was
@@ -325,7 +367,9 @@ fn make_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// Queues the answer to a call as a reply from `agent`.
 pub fn reply(shared: &Shared, contact: &str, agent: &str, to: &str, reply_to: &str, a: &CallAnswer) -> Result<()> {
     let deadline = (Utc::now() + chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    shared.store.queue_message(&new_id(), contact, agent, to, &a.text(), Some(reply_to), &deadline)?;
+    // One message carries at most MAX_TEXT bytes; the timeline here keeps the whole output.
+    let text = a.fitted(super::messages::MAX_TEXT).text();
+    shared.store.queue_message(&new_id(), contact, agent, to, &text, Some(reply_to), &deadline)?;
     shared.bump();
     shared.wake_outbox();
     Ok(())
@@ -334,10 +378,14 @@ pub fn reply(shared: &Shared, contact: &str, agent: &str, to: &str, reply_to: &s
 /// At the start of the daemon: a call whose program was running when it stopped is answered
 /// `interrupted`. It does not run again by itself.
 pub fn startup(shared: &Shared) -> Result<()> {
-    for c in shared.store.interrupt_calls(|op| CallAnswer::of_op(op, code::INTERRUPTED).text())? {
-        tracing::info!(agent = %c.agent, op = %c.op, "call interrupted by the stop of the daemon");
-        let answer = CallAnswer::of_op(&c.op, code::INTERRUPTED);
-        reply(shared, &c.contact, &c.agent, &c.from_agent, &c.request_id, &answer)?;
+    // A program that was running started: its answer says so, though its output is lost.
+    let interrupted = |op: &str, started: bool| CallAnswer {
+        output: started.then(String::new),
+        ..CallAnswer::of_op(op, code::INTERRUPTED)
+    };
+    for (c, started) in shared.store.interrupt_calls(|op, started| interrupted(op, started).text())? {
+        tracing::info!(agent = %c.agent, op = %c.op, started, "call interrupted by the stop of the daemon");
+        reply(shared, &c.contact, &c.agent, &c.from_agent, &c.request_id, &interrupted(&c.op, started))?;
     }
     Ok(())
 }
@@ -353,7 +401,8 @@ pub fn operations(shared: &Shared, contact: &str, agent: &str) -> Result<Option<
         let ops = super::task_agents::ops_of(shared, &task)?;
         return Ok(Some(if task.ask_each_time { Offer::Ask(ops) } else { Offer::Ops(ops) }));
     }
-    if shared.store.contact(contact)?.is_some_and(|c| c.locked) {
+    // As for tasks: a contact no longer verified is locked until it is verified again.
+    if shared.store.contact(contact)?.is_none_or(|c| c.locked || !c.verified) {
         return Ok(Some(Offer::Refused(code::LOCKED)));
     }
     Ok(Some(Offer::Ops(super::diagnosis::operations(shared, contact)?)))
@@ -405,6 +454,22 @@ async fn run_allowed(shared: &Shared, w: &crate::store::WaitingCall) -> Result<(
         return finish(CallAnswer::of_op(&w.op, code::UNKNOWN_OP));
     };
     let values: BTreeMap<String, String> = serde_json::from_str(&w.params)?;
+    // The person allowed what they were shown: a value the task now fixes otherwise (an
+    // amendment approved while the call waited) does not run.
+    if op.changed || values.iter().any(|(k, v)| op.fixed.get(k).is_some_and(|f| f != v)) {
+        return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED));
+    }
+    // Checked again against the version approved now: a new version may take other values.
+    let open = values
+        .iter()
+        .filter(|(k, _)| !op.fixed.contains_key(*k))
+        .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+        .collect();
+    let again = call::Call { op: w.op.clone(), args: open };
+    let values = match call::check(std::slice::from_ref(op), &again) {
+        Ok((_, v)) => v,
+        Err(_) => return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED)),
+    };
     let program = match &op.tool.sha256 {
         Some(sha) => match super::tasks::program_path(shared, &w.contact, sha)? {
             Ok(p) => Some(p),
@@ -488,6 +553,8 @@ pub struct CallSent {
     pub contact: String,
     /// `<contact>/<name>`, as the person calls the contact.
     pub to: String,
+    /// Held for the person's OK before it goes out.
+    pub held: bool,
 }
 
 /// Sends the call `{"op": op, ...params}` from `from` to `<contact>/<name>`: a task, or the
@@ -501,9 +568,18 @@ pub fn send_call(
     deadline_minutes: Option<i64>,
 ) -> Result<Result<CallSent, super::tasks::OperatorError>> {
     use super::tasks::OperatorError;
-    let Some((contact, name)) = to.trim().rsplit_once('/') else {
-        return Ok(Err(OperatorError::Call(format!("{to}: give <contact>/<name>, such as ben/diagnose."))));
+    let address_error = || {
+        Ok(Err(OperatorError::Call(format!(
+            "{to}: give <contact>/<agent>, such as anna/ben-proj-123 or anna/diagnose."
+        ))))
     };
+    let Some((contact, name)) = to.trim().rsplit_once('/') else { return address_error() };
+    if contact.trim().is_empty() || !crate::store::valid_agent_name(name) {
+        return address_error();
+    }
+    if name == crate::tasks::TASKS_AGENT {
+        return Ok(Err(OperatorError::Call(crate::http::text::CALL_TO_TASKS.into())));
+    }
     if !crate::tasks::toolbox::valid_name(op) {
         return Ok(Err(OperatorError::Call(format!("{op} is no operation name."))));
     }
@@ -514,13 +590,16 @@ pub fn send_call(
         None => DEFAULT_DEADLINE,
         Some(m) => match super::messages::deadline_of_minutes(m) {
             Some(d) => d,
-            None => return Ok(Err(OperatorError::Call(crate::http::text::BAD_DEADLINE.into()))),
+            None => return Ok(Err(OperatorError::Call(crate::http::text::BAD_DEADLINE_MINUTES.into()))),
         },
     };
     let target = match super::tasks::resolve_contact(shared, contact)? {
         Ok(c) => c,
         Err(e) => return Ok(Err(e)),
     };
+    if let Some(e) = super::tasks::hidden_from(shared, from, &target)? {
+        return Ok(Err(e));
+    }
     let mut body = serde_json::Map::new();
     body.insert("op".into(), op.into());
     body.extend(params.clone());
@@ -528,6 +607,9 @@ pub fn send_call(
     let address = format!("{}/{name}", target.device_id);
     let m = match super::messages::send(shared, from, &address, &text, None, Some(deadline))? {
         Ok(m) => m,
+        Err(super::messages::SendError::TooLong) => {
+            return Ok(Err(OperatorError::Call(crate::http::text::CALL_TOO_LONG.into())));
+        }
         Err(e) => return Ok(Err(OperatorError::Send(e.to_string()))),
     };
     let record = crate::store::OperatorCall {
@@ -540,7 +622,7 @@ pub fn send_call(
     shared.store.insert_operator_call(&record, &serde_json::Value::Object(params.clone()).to_string())?;
     tracing::info!(to = name, op, "call sent");
     let to = format!("{}/{name}", super::tasks::handle(&target));
-    Ok(Ok(CallSent { id: m.id, contact: target.device_id, to }))
+    Ok(Ok(CallSent { held: m.state == "held", id: m.id, contact: target.device_id, to }))
 }
 
 /// What came of a call sent.
@@ -555,6 +637,8 @@ pub enum CallOutcome {
     },
     /// No answer yet; it arrives in the inbox later.
     Waiting,
+    /// The answer arrived and is held for the person until they pass it on.
+    AnswerHeld,
 }
 
 /// Waits up to `limit` for the answer to a call, and stops early if the message cannot
@@ -572,6 +656,9 @@ pub async fn wait_call(shared: &Shared, sent: &CallSent, limit: Duration) -> Res
             && (m.state == "rejected" || m.state == "expired")
         {
             return Ok(CallOutcome::NotDelivered { state: m.state, error: m.error });
+        }
+        if shared.store.answer_held(&sent.contact, &sent.id)? {
+            return Ok(CallOutcome::AnswerHeld);
         }
         if tokio::time::Instant::now() >= end {
             return Ok(CallOutcome::Waiting);

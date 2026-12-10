@@ -170,10 +170,17 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         return Reply::Frame(Msg::Error(e));
     }
     // 6. A hidden agent and a missing one get the same answer. The agent `tasks` answers
-    // everyone with a proposal, so a contact learns why it may not propose (SPEC-TASKS).
+    // everyone with a proposal, so a contact learns why it may not propose (SPEC-TASKS),
+    // also before any contact had the switch on and the agent exists.
     let to_tasks = req.action == MESSAGE_SEND && req.to == crate::tasks::TASKS_AGENT;
+    let tasks_here = to_tasks
+        && match shared.store.agent(&req.to) {
+            Ok(None) => true,
+            Ok(Some(_)) => shared.store.is_klopf_agent(&req.to).unwrap_or(false),
+            Err(e) => return internal(e),
+        };
     match shared.store.agent(&req.to) {
-        Ok(Some(_)) if to_tasks && shared.store.is_klopf_agent(&req.to).unwrap_or(false) => {}
+        _ if tasks_here => {}
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
         Ok(_) => return err(ErrorCode::NotFound),
         Err(e) => return internal(e),
@@ -193,7 +200,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     }
     // Messages to an agent Klopf runs itself are Klopf's to read, and an answer to our
     // `task.tools` waits for whoever asked, outside the inbox.
-    match super::tasks::is_klopf_agent(shared, &req.to) {
+    match super::tasks::is_klopf_agent(shared, &req.to).map(|k| k || tasks_here) {
         Ok(true) if req.to != crate::tasks::TASKS_AGENT => {
             // A call: its run may take a while, so it goes on in the background, and the
             // answer follows as a reply.
@@ -325,6 +332,26 @@ pub fn send_with_ref(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, true)
+}
+
+/// As [`send`], for a request that carries nothing of the person's, such as reading a
+/// contact's toolbox: like a folder list, it goes out with the hold switch on.
+pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
+    send_message(shared, from, to, text, None, None, None, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_message(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
+    deadline: Option<Duration>,
+    may_hold: bool,
+) -> Result<Result<Message, SendError>> {
     if shared.store.agent(from)?.is_none() {
         return Ok(Err(SendError::NoSuchAgent));
     }
@@ -376,7 +403,7 @@ pub fn send_with_ref(
     // With the hold switch on, the message waits for the person, and only an agent visible to
     // the contact may send to it.
     let held = match super::asks::held_for(shared, &contact, from)? {
-        Ok(h) => h,
+        Ok(h) => h && may_hold,
         Err(_) => return Ok(Err(SendError::AgentHidden)),
     };
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));

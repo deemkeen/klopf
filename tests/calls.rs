@@ -27,7 +27,7 @@ const AGENT: &str = "ben-proj-1";
 fn op(tool: Value, fixed: &[(&str, &str)]) -> Op {
     let tool = Tool::from_value(&tool).unwrap();
     tool.check().unwrap();
-    Op { tool, fixed: fixed.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect() }
+    Op { tool, fixed: fixed.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(), changed: false }
 }
 
 /// The operations: printf prints each argument on a line, env the environment, cat its

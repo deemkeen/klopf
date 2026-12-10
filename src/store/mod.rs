@@ -12,6 +12,12 @@ mod messages;
 mod pins;
 mod runs;
 mod task_rows;
+
+/// The time now to the millisecond, for the timeline of a task, where several things can
+/// happen in one second.
+pub(crate) fn now_precise() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
 mod tasks;
 
 use std::{path::Path, sync::Mutex};
@@ -582,9 +588,15 @@ ALTER TABLE task_calls_v14 RENAME TO task_calls;
 CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
 "#;
 
+/// Version 15: `task_calls.tool`, the tool as approved when the call ran, so that the
+/// timeline names what ran even after a new version or a removal.
+const SCHEMA_V15: &str = r#"
+ALTER TABLE task_calls ADD COLUMN tool TEXT;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

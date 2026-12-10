@@ -132,6 +132,12 @@ pub async fn get_toolbox(State(shared): State<Arc<Shared>>, Query(q): Query<Tool
         if approved.is_none() && proposed.is_empty() && q.version.is_none() {
             return Ok(error(StatusCode::NOT_FOUND, text::NO_SUCH_TOOL));
         }
+        if approved.is_none()
+            && q.version.is_none()
+            && let Some(first) = proposed.first()
+        {
+            return Ok(error(StatusCode::NOT_FOUND, &text::tool_only_proposed(name, first)));
+        }
         let sha = q.version.clone().or_else(|| approved.as_ref().and_then(|t| t.sha256.clone()));
         let (program, diff) = match &sha {
             Some(s) => match tasks::program_and_diff(&shared, &contact.device_id, name, s)? {
@@ -175,14 +181,24 @@ pub struct ProposeAnswer {
     pub id: String,
     pub to: String,
     pub message: String,
+    /// "Ask me before anything is sent" holds it until the person releases it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
+
+/// Nothing was sent: no such contact or agent here, not linked, or the agent may not send.
+pub const NOT_SENT: &str = "not_sent";
+/// A call that cannot be sent as given: the address, the operation's name, a parameter or
+/// the deadline.
+pub const BAD_CALL: &str = "bad_call";
 
 fn operator_error(e: &OperatorError) -> Response {
     let code = match e {
-        OperatorError::Send(_) => None,
+        OperatorError::Send(_) => Some(NOT_SENT),
         OperatorError::Proposal(_) => Some(crate::tasks::proposal::code::BAD_PROPOSAL),
         OperatorError::Program(_) => Some(crate::tasks::proposal::code::BAD_PROGRAM),
-        OperatorError::Call(_) => None,
+        OperatorError::Call(_) => Some(BAD_CALL),
+        OperatorError::Refused(code, _) => Some(*code),
     };
     error_with_code(StatusCode::BAD_REQUEST, &e.to_string(), code)
 }
@@ -192,8 +208,8 @@ pub async fn propose(State(shared): State<Arc<Shared>>, Json(b): Json<ProposeBod
     match tasks::propose(&shared, &b.from, &b.contact, &b.proposal.to_string()) {
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
-            let message = text::proposal_sent(&to, &b.from);
-            Json(ProposeAnswer { id: sent.id, to, message }).into_response()
+            let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::proposal_sent(&to, &b.from) };
+            Json(ProposeAnswer { id: sent.id, to, message, held: sent.held }).into_response()
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),
@@ -276,6 +292,15 @@ pub async fn call(State(shared): State<Arc<Shared>>, Json(b): Json<CallBody>) ->
         Ok(Err(e)) => return operator_error(&e),
         Err(e) => return internal(e),
     };
+    if sent.held {
+        let body = serde_json::json!({
+            "error": text::call_held(&sent.to, &b.from, &sent.id),
+            "code": "held",
+            "id": sent.id,
+            "to": sent.to,
+        });
+        return (StatusCode::CONFLICT, Json(body)).into_response();
+    }
     match calls::wait_call(&shared, &sent, wait).await {
         Ok(calls::CallOutcome::Answered(answer)) => {
             Json(CallResult { id: sent.id, to: sent.to, answer }).into_response()
@@ -285,6 +310,16 @@ pub async fn call(State(shared): State<Arc<Shared>>, Json(b): Json<CallBody>) ->
             &text::call_not_delivered(&sent.to, &state, error.as_deref()),
             Some(error.as_deref().unwrap_or(&state)),
         ),
+        Ok(calls::CallOutcome::AnswerHeld) => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": text::call_answer_held(&sent.to, &b.from, &sent.id),
+                "code": "held",
+                "id": sent.id,
+                "to": sent.to,
+            })),
+        )
+            .into_response(),
         Ok(calls::CallOutcome::Waiting) => (
             StatusCode::GATEWAY_TIMEOUT,
             Json(serde_json::json!({
@@ -343,20 +378,42 @@ pub struct TaskView {
     pub ops: Vec<String>,
     /// The sentence the Tasks page shows.
     pub sentence: String,
+    /// Everything from its contact is locked: no call of it runs, whatever its `state`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contact_locked: bool,
 }
 
 pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<TaskView> {
     let contacts = shared.store.contacts()?;
-    let who = contacts.iter().find(|c| c.device_id == t.contact).map(|c| c.display_name()).unwrap_or_default();
+    let who = contacts
+        .iter()
+        .find(|c| c.device_id == t.contact)
+        .map(|c| c.display_name())
+        .unwrap_or_else(|| text::removed_contact(&t.contact[..8.min(t.contact.len())]));
+    let contact = contacts.iter().find(|c| c.device_id == t.contact);
+    // No longer verified locks a task like "Lock everything" (task_agents::refusal).
+    let unverified = contact.is_some_and(|c| !c.verified);
+    let contact_locked = contact.is_some_and(|c| c.locked) || unverified;
     let ops = crate::daemon::task_agents::ops_of(shared, t)?
         .iter()
-        .map(|o| format!("{} {}", o.tool.kind.sign(), o.tool.sentence(&o.fixed)))
+        .map(|o| match o.changed {
+            true => text::op_changed(o.name()),
+            false => format!("{} {}", o.tool.kind.sign(), o.tool.sentence(&o.fixed)),
+        })
         .collect();
     Ok(TaskView {
         agent: t.agent.clone(),
         name: t.name.clone(),
         contact: contact_handle(&contacts, &t.contact),
-        sentence: text::task_sentence(&who, &t.name, t.state.as_str(), &super::ui::date(&t.ends_at)),
+        sentence: text::task_sentence(
+            &who,
+            &t.name,
+            t.state.as_str(),
+            &super::ui::date(&t.ends_at),
+            contact.is_some_and(|c| c.locked),
+            unverified,
+        ),
+        contact_locked,
         who,
         purpose: t.purpose.clone(),
         state: t.state.as_str().into(),
@@ -426,6 +483,7 @@ pub async fn delete_task(
             shared.bump();
             StatusCode::NO_CONTENT.into_response()
         }
+        Ok(false) if matches!(shared.store.task(&agent), Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK),
         Ok(false) => error(StatusCode::CONFLICT, text::END_TASK_FIRST),
         Err(e) => internal(e),
     }
@@ -460,7 +518,8 @@ pub async fn amend(State(shared): State<Arc<Shared>>, Json(b): Json<AmendBody>) 
     match tasks::amend(&shared, &b.from, &b.to, &b.amendment.to_string()) {
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
-            Json(ProposeAnswer { id: sent.id, message: text::proposal_sent(&to, &b.from), to }).into_response()
+            let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::proposal_sent(&to, &b.from) };
+            Json(ProposeAnswer { id: sent.id, message, to, held: sent.held }).into_response()
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),
@@ -478,7 +537,8 @@ pub async fn end(State(shared): State<Arc<Shared>>, Json(b): Json<EndBody>) -> R
     match tasks::end_task(&shared, &b.from, &b.to) {
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
-            Json(ProposeAnswer { id: sent.id, message: text::end_sent(&b.to, &b.from), to }).into_response()
+            let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::end_sent(&b.to, &b.from) };
+            Json(ProposeAnswer { id: sent.id, message, to, held: sent.held }).into_response()
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),
@@ -521,6 +581,15 @@ pub async fn get_task(
 pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::Result<Vec<TimelineLine>> {
     let contacts = shared.store.contacts()?;
     let mut tools: std::collections::HashMap<String, Vec<Tool>> = Default::default();
+    // A task's fixed values, for calls refused before their values were recorded.
+    let fixed: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+        match shared.store.task(agent)? {
+            Some(t) => crate::daemon::task_agents::ops_of(shared, &t)?
+                .into_iter()
+                .map(|o| (o.tool.name.clone(), o.fixed))
+                .collect(),
+            None => Default::default(),
+        };
     let mut out = vec![];
     for entry in shared.store.timeline(agent, contact)? {
         let who = contacts
@@ -533,11 +602,24 @@ pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::
                 let box_ = shared.store.toolbox(&entry.contact)?.into_iter().map(|t| t.tool).collect();
                 tools.insert(entry.contact.clone(), box_);
             }
-            let tool = tools[&entry.contact].iter().find(|t| t.name == entry.op);
-            let values: std::collections::BTreeMap<String, String> =
+            // The tool as it ran; a call that did not run, as approved now.
+            let ran: Option<Tool> = entry.tool.as_deref().and_then(|t| serde_json::from_str(t).ok());
+            let tool = ran.as_ref().or_else(|| tools[&entry.contact].iter().find(|t| t.name == entry.op));
+            let mut values: std::collections::BTreeMap<String, String> =
                 entry.params.as_deref().and_then(|p| serde_json::from_str(p).ok()).unwrap_or_default();
+            // A call recorded without its values (a task locked or ended then): the task's
+            // fixed values, so that the sentence names what it was about.
+            if entry.params.is_none() {
+                for (k, v) in fixed.get(&entry.op).into_iter().flatten() {
+                    values.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
             let answer = entry.answer.as_deref().and_then(CallAnswer::of);
-            let waits = entry.state.as_deref() == Some("waiting");
+            let waits = match entry.state.as_deref() {
+                Some("waiting") if entry.allowed => text::CallWait::Allowed,
+                Some("waiting") => text::CallWait::ForYou,
+                _ => text::CallWait::No,
+            };
             text::timeline_call(&who, tool, &entry.op, &values, answer.as_ref(), waits)
         } else {
             text::timeline_event(&who, agent, &entry.kind, &entry.op)

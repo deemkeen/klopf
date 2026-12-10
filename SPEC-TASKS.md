@@ -110,7 +110,7 @@ program that is already there, or brings one (see "Delivered programs").
 | `enum` | One of `values`: strings of `[A-Za-z0-9._:/-]`, none starting with `-` |
 | `ip`, `cidr`, `date` | A valid address, network or `YYYY-MM-DD`, passed on in canonical form |
 | `word` | `[A-Za-z0-9._:-]`, not starting with `-` or `.`, up to `max_len` (default 64) |
-| `text` | Any UTF-8 up to `max_len` (required, at most 65,536). Only as standard input: `"stdin": "<param>"` on the tool. Never in an argument |
+| `text` | Any UTF-8 up to `max_len` (required, at most 12,288, so that a call fits one message). Only as standard input: `"stdin": "<param>"` on the tool. Never in an argument |
 
 The approval page lists every tool with its sign, its label, its program and its
 parameters.
@@ -330,8 +330,92 @@ Decided in T4b:
   offers `o` if there is output; Enter goes on.
 - `s`, `d` and `o` go through `$PAGER` (default `less`) when standard output is a
   terminal, else they print. The daily summary is not printed, since it is deferred.
-- An item decided elsewhere while `watch` asks answers "Already decided elsewhere." For
+- An item decided elsewhere while `watch` asks answers "Already decided elsewhere, or its
+  deadline passed." (Decided in T5: an expired item gives the same answer.) For
   `--contact`, `GET /api/contacts/{id}` resolves a name like every other command.
+
+Decided in T5 (from the acceptance run and the two audits):
+
+- Addresses on the operator's side: amend and end name a task `<contact>/<task name>`, as
+  proposed; the contact's Klopf also takes the task's agent there. A call names the
+  task's agent, `<contact>/<agent>` such as `anna/ben-proj-123`, or `<contact>/diagnose`.
+- A refusal of a task route reaches MCP and the CLI as `<code>: <sentence>`. A proposal,
+  amendment, end or call held by "Ask me before anything is sent" says so (`held`); a
+  call answers 409 `held` at once. Reading a toolbox is never held, like a folder list.
+- `klopf task call` exits with 2 when the call has no answer yet or is held, so that a
+  script does not send it again under a new request ID.
+- The task timeline also records `tools_approved`, `contact_locked` and
+  `contact_unlocked`; its times are kept to the millisecond so that what happened in one
+  second keeps its order. A refused call shows the values the task fixed.
+- `klopf approvals` shows a proposal as Home does, with `klopf toolbox <contact> <tool>
+  --version <sha256>` to read each new program; `klopf allow` names the task it started
+  and when it ends. An amendment marks its operations "New:" and "Changed:". A changed
+  tool says "Used by the diagnosis and the task …".
+- The contact page has the maximum days. The limit counts the calls of each task, and of
+  a contact's diagnosis, in an hour.
+- What the operator's own Klopf refuses before sending has a code too: `not_sent` (no such
+  contact or agent, not linked) and, for a call, `bad_call` (address, operation name,
+  parameter or deadline).
+- Approving a task whose agent name one of the person's own agents has taken is refused
+  with that reason (409 over the API); the proposal keeps waiting.
+- Every refusal the operator's own Klopf makes keeps its code: `bad_tool`, `not_json` and
+  the others of a proposal, and `bad_call` also for what the CLI checks itself. Home,
+  `klopf allow`/`deny` and `watch` say the same after a decision. A call's answer also
+  arrives in the inbox as a reply to its `id`. An end, an amendment and a toolbox read are
+  refused with `locked` or `not_allowed` like a proposal.
+- Home, `watch` and `klopf approvals` list every tool of a proposal, removals included,
+  with its program, how it runs and one line per parameter (its type and allowed values).
+- A message to `tasks` is answered (`not_allowed`) even before any contact had the switch
+  on. A usage error of the CLI exits with 1, so that 2 only means "sent, no answer yet".
+  A non-object proposal is `not_json` here as there. Removed or blocked contacts lose
+  their diagnosis and switch in the minute sweep, with or without a task.
+- Home locks everything from a contact beside a proposal; unlocking is on the contact
+  page. A task whose contact is locked says so on the Tasks page and in `klopf tasks`
+  (`contactLocked` over the API). A tool's parameters are described in the words `help`
+  and `bad_param` use.
+- One message carries at most 16,384 bytes. A call's answer is cut to fit, with
+  `truncated` true; the customer's timeline keeps the output up to `max_output`. A `text`
+  value is at most 12,288 bytes. A call or proposal longer than one message is refused
+  before sending (`bad_call`, `bad_proposal`); a toolbox too large for one answer is
+  refused with `too_large`. Reading a toolbox notices a rejected request at once. After
+  `no_answer`, an answer that cannot come shows as `expired` in `klopf request <id>`.
+- A task never widens by itself: an op whose tool left the toolbox, or one of whose fixed
+  values the tool's approved version no longer takes, stays in the task marked changed
+  (the Tasks page says so), is not in `help`, and answers `tool_changed` until the task is
+  amended. A call that waited for the person is checked again against the version
+  approved when it runs. A `help` answer cut to one message has `truncated` true.
+- Nothing is sent from an own agent the contact cannot see: their answer could not reach
+  it (`not_sent`). An address of a call with no contact or no valid agent name is
+  `bad_call`.
+- `watch`, `klopf approvals`, `klopf task show`, `klopf toolbox` (programs and changes) and
+  the output of `klopf task call` print what came from the other person with control
+  characters escaped. The timeline names each call with the tool as it ran. `klopf task show` prints each call's program version
+  and output under it.
+- Approving checks a proposal again: a tool to remove that a task now uses, days past
+  the maximum as it is then, or an operation whose tool left the toolbox can only
+  be declined (409 with the reason). A task remembers which parameters it left open; a new
+  version of a tool with another parameter makes that op changed too. A waiting call
+  whose value the task now fixes otherwise answers `tool_changed`.
+- An answer held by "Show me messages from … first" reaches no agent: a call says `held`.
+- A program ended while it ran (`timeout`, `interrupted`, or `locked`/`ended` during the
+  run) answers with the output so far; `watch` says "Started, then ended: <code>." and the
+  timeline the same, not "Not run" or "Refused". A task of a contact no longer verified
+  says it is locked until a new PIN check.
+- A call the person allowed that waits for the call before it says "Allowed; runs after
+  the call before it." in the timeline. If Klopf stops meanwhile, it answers
+  `interrupted` at the next start, without `output`, since it never started.
+- A removed contact's tasks and diagnosis calls stay on the Tasks page, under "a removed
+  contact (<device ID start>)": its tasks until the person removes them (they ended with
+  the contact), its diagnosis calls as the record of what ran. `klopf agent show`, `hide`
+  and `set` refuse Klopf's own agents. After Run, Home and
+  `klopf allow` say the call runs if the task still allows it; the timeline and the
+  answer say whether it did. `klopf task call --json` prints every refusal on standard
+  output too.
+  Calls to `<contact>/tasks` are `bad_call`. Klopf's own agents (`tasks`, `diagnose`, task
+  agents) cannot be shown or hidden by hand (409). The diagnosis of a contact no longer
+  verified answers `locked`, like its tasks.
+- The notice says what waits: "Ben proposes tools.", "Ben proposes the task proj-123." or
+  "Ben wants to change the task proj-123." In `watch` a call line starts with its sign.
 
 ## The limit
 
@@ -343,7 +427,7 @@ as they are. It is a setting of the computer: **"Limit", default 60, from 1 to 1
 | --- | --- | --- |
 | An agent's command (Stage 3) | Starts in the last hour | The command pauses and the person gets a notice, as today. "Resume" starts it again |
 | A conversation (Stage 3) | Messages that may start a command | Further messages start nothing. "Continue" allows as many again |
-| A task | Calls in the last hour | Calls get `rate_limited` |
+| A task, and a contact's diagnosis | Calls in the last hour | Calls get `rate_limited` |
 | The diagnosis | Calls of one contact in the last hour | Calls get `rate_limited` |
 
 - **Set** on the Agents page, next to the commands it brakes, and with
@@ -359,9 +443,9 @@ as they are. It is a setting of the computer: **"Limit", default 60, from 1 to 1
 
 Per task and for the diagnosis, on the customer's side, in sentences:
 
-> Wed 10:02 Ben proposed the task proj-123. · 10:05 You approved it.
-> Wed 10:14 🔍 Ben read when the certificate of shop.example expires. [output]
-> Wed 10:20 ✏️ Ben renewed the certificate of shop.example. [output]
+> Wed 10:02 Ben proposed the task. · 10:05 You approved it; its changes run right away.
+> Wed 10:14 🔍 Ben: Read when the certificate of shop.example expires. Done. [output]
+> Wed 10:20 ✏️ Ben: Renew the certificate of shop.example. Done. [output]
 > Wed 10:21 Ben ended the task.
 
 **Notices.** Right away only for what waits for the customer: a proposal, an amendment,
@@ -371,7 +455,7 @@ proj-123, and ended it." It opens the timeline. Values of
 parameters are shown to the customer, but not sent anywhere else. Each call names the
 version of the program that ran.
 
-**Export.** `klopf task export <name>` (and a button on the task) writes one JSON file:
+**Export.** `klopf task export <agent>` (and a button on the task) writes one JSON file:
 the task, every tool version with its program text, who delivered and who approved what
 and when, and the timeline with the outputs. It is the customer's evidence.
 
@@ -436,7 +520,8 @@ appears. The rules:
   `klopf deny <n>`, as reads are today. There are no separate approve commands.
 - **Operator side:** every MCP tool has a CLI command with the same options, and the
   skill names both, as in Stage 2's "Two paths". Not every CLI command needs a tool.
-- **Addresses:** `<contact>/<name>` is a task at a contact, seen from the operator's side;
+- **Addresses:** `<contact>/<task name>` is a task at a contact, seen from the operator's
+  side, for amend and end; a call goes to `<contact>/<agent>`, the task's agent there.
   `<agent>` is a task here, on the customer's side. A verb that means the same on both
   sides has the same name: `show`, `export`, `end`. Lock and unlock exist only here.
 
@@ -450,7 +535,7 @@ appears. The rules:
 | Show a program, a change, an output | [Show] | `s`, `d`, `o` | `klopf toolbox <contact> <tool> [--version <sha256>]`, `klopf task show <agent>` | `GET /api/toolbox`, `GET /api/tasks/{agent}` |
 | List tasks, read a timeline | Tasks page | – | `klopf tasks`, `klopf task show <agent>` | `GET /api/tasks`, `GET /api/tasks/{agent}` |
 | Lock or unlock a task | Tasks page | – | `klopf task lock <agent>`, `klopf task unlock <agent>` | `POST /api/tasks/{agent}/lock`, `…/unlock` |
-| Lock or unlock everything from a contact | Home, contact page | `l` (lock) | `klopf task lock --contact <c>`, `klopf task unlock --contact <c>` | `PATCH /api/contacts/{id}` |
+| Lock or unlock everything from a contact | Home (lock), contact page (both) | `l` (lock) | `klopf task lock --contact <c>`, `klopf task unlock --contact <c>` | `PATCH /api/contacts/{id}` |
 | End a task | Tasks page | – | `klopf task end <agent>` | `POST /api/tasks/{agent}/end` |
 | Export | Tasks page | – | `klopf task export <agent> [--out <file>]` | `GET /api/tasks/{agent}/export` |
 | See the toolbox | Tasks page | – | `klopf toolbox <contact>` | `GET /api/toolbox?contact=` |
@@ -467,9 +552,9 @@ pages and in the CLI, which work in the same SSH session.
 | --- | --- | --- |
 | Read the toolbox a contact keeps for me | `klopf task tools <contact>` | `klopf_task_tools` |
 | Propose tools, a task, or both | `klopf task propose <contact> <file>` | `klopf_task_propose` |
-| Amend a task | `klopf task amend <contact>/<name> <file>` | `klopf_task_amend` |
-| End a task | `klopf task end <contact>/<name>` | `klopf_task_end` |
-| Call an operation, wait for the answer | `klopf task call <contact>/<name> <op> [param=value …]`; the diagnosis is `<contact>/diagnose` | `klopf_task_call` |
+| Amend a task | `klopf task amend <contact>/<task name> <file>` | `klopf_task_amend` |
+| End a task | `klopf task end <contact>/<task name>` | `klopf_task_end` |
+| Call an operation, wait for the answer | `klopf task call <contact>/<agent> <op> [param=value …]`; the diagnosis is `<contact>/diagnose` | `klopf_task_call` |
 | My tasks at contacts and their states | `klopf tasks --sent` | `klopf_tasks` |
 | My record of a task | `klopf task show <contact>/<name>`, `klopf task export <contact>/<name>` | – |
 
@@ -582,7 +667,7 @@ where a test can.
 | C5 | `klopf ask` prints "Asked." while the ask is only queued | It says the ask is on its way and how to see its state (`klopf request <id>`); the skill says so |
 | C6 | MCP descriptions drift from the code: `klopf_list` leaves out `ask`, `klopf_status`'s parameter names only klopf_request, `expired` is missing from states, a fetch's status over MCP has no `kind` | Descriptions match the code; a fetch's status has `kind` on every path |
 | C7 | The skill says no MCP tool reads the user's decisions; `klopf_shares` shows the user's own shares and paths | The skill says what `klopf_shares` shows, and that no tool changes it |
-| C8 | "Continue" for a conversation exists only on a web page | `klopf continue <message-id>` and `POST /api/conversations/{seq}/continue`, in the reference, http-api.md and the skill. With the limit, it allows as many again |
+| C8 | "Continue" for a conversation exists only on a web page | `klopf continue <message-id>` and `POST /api/conversations/{id}/continue`, in the reference, http-api.md and the skill. With the limit, it allows as many again |
 | C9 | `extend --agent`, `unshare --agent`, `agent runs --limit`, `service install --json`, `share --agent` and `agent add`'s on-message options are missing from the reference; the list of `--json` commands is incomplete | Covered by the reference test of "Every surface" |
 | C10 | Smaller drift: `extend` revives an ended share without saying so; `ref_share` errors and "no such file" missing from the error table; the MCP deadline error names CLI forms; "Every CLI command exits with 1" has exceptions; at most 100 inbox items per call unsaid; "10 MiB" and "10 MB" mixed; AGENTS.md says `klopf status` names the data directory; the agent-name rule missing from `agent add --help`; `GET /status` without `version` and `GET /runs` without `limit` in http-api.md; "What stays with your user" shorter in AGENTS.md than in the skill | Each fixed where it drifts; the two lists of what stays with the user are the same list |
 

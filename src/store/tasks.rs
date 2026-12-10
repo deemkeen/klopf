@@ -546,7 +546,7 @@ impl Store {
         op: &str,
         answer: &str,
     ) -> Result<bool> {
-        let now = now();
+        let now = super::now_precise();
         let n = self.conn().execute(
             "INSERT INTO task_calls (contact, agent, request_id, from_agent, op, state, answer, created_at, finished_at)
              VALUES (?1, ?2, ?3, ?4, ?5, 'done', ?6, ?7, ?7) ON CONFLICT DO NOTHING",
@@ -567,9 +567,9 @@ impl Store {
         op: &str,
         limit: u32,
     ) -> Result<Option<bool>> {
-        let now = now();
+        let now = super::now_precise();
         let hour_ago =
-            (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         // A call that waited for the person starts once it is allowed.
@@ -614,36 +614,43 @@ impl Store {
         self.conn().execute(
             "UPDATE task_calls SET state = 'done', answer = ?4, finished_at = ?5
              WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
-            params![contact, agent, request_id, answer, now()],
+            params![contact, agent, request_id, answer, super::now_precise()],
         )?;
         Ok(())
     }
 
-    /// Ends the calls whose program was running when the daemon stopped with `answer`, and
-    /// returns them.
-    pub fn interrupt_calls(&self, answer_of: impl Fn(&str) -> String) -> Result<Vec<CallRow>> {
-        let rows: Vec<CallRow> = {
+    /// Ends with `answer` the calls the stop of the daemon cut off: those whose program was
+    /// running (`started` true), and those the person allowed that waited for the call before
+    /// them. Returns them, with whether each started.
+    pub fn interrupt_calls(&self, answer_of: impl Fn(&str, bool) -> String) -> Result<Vec<(CallRow, bool)>> {
+        let rows: Vec<(CallRow, bool)> = {
             let conn = self.conn();
-            let mut stmt = conn
-                .prepare("SELECT contact, agent, request_id, from_agent, op FROM task_calls WHERE state = 'running'")?;
+            let mut stmt = conn.prepare(
+                "SELECT contact, agent, request_id, from_agent, op, state = 'running' FROM task_calls
+                 WHERE state = 'running'
+                    OR (state = 'waiting' AND approval IN (SELECT seq FROM approvals WHERE state = 'allowed'))",
+            )?;
             stmt.query_map([], |r| {
-                Ok(CallRow {
-                    contact: r.get(0)?,
-                    agent: r.get(1)?,
-                    request_id: r.get(2)?,
-                    from_agent: r.get(3)?,
-                    op: r.get(4)?,
-                    answer: None,
-                })
+                Ok((
+                    CallRow {
+                        contact: r.get(0)?,
+                        agent: r.get(1)?,
+                        request_id: r.get(2)?,
+                        from_agent: r.get(3)?,
+                        op: r.get(4)?,
+                        answer: None,
+                    },
+                    r.get(5)?,
+                ))
             })?
             .collect::<rusqlite::Result<_>>()?
         };
         let mut out = Vec::with_capacity(rows.len());
-        for mut row in rows {
-            let answer = answer_of(&row.op);
+        for (mut row, started) in rows {
+            let answer = answer_of(&row.op, started);
             self.finish_call(&row.contact, &row.agent, &row.request_id, &answer)?;
             row.answer = Some(answer);
-            out.push(row);
+            out.push((row, started));
         }
         Ok(out)
     }
@@ -663,7 +670,7 @@ pub struct TimelineEntry {
     /// A call: the checked values, as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<String>,
-    /// A call: the program version that ran.
+    /// A call: the program version that ran, or that runs if a waiting call is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     /// A call: the answer, as JSON.
@@ -675,6 +682,12 @@ pub struct TimelineEntry {
     /// A call: its request ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    /// A call that ran: the tool as approved then, as JSON. Only for the sentence.
+    #[serde(skip)]
+    pub tool: Option<String>,
+    /// A waiting call the person allowed: it waits for the call before it.
+    #[serde(skip)]
+    pub allowed: bool,
 }
 
 /// A call this computer sent to a contact's task or diagnosis.
@@ -694,6 +707,17 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT tool FROM diagnosis WHERE contact = ?1 ORDER BY tool")?;
         Ok(stmt.query_map([contact], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Clears the diagnosis and "may propose tasks" of contacts that are gone or no longer
+    /// linked, with or without tasks. Returns how many contacts it cleared.
+    pub fn clear_gone_contacts(&self) -> Result<usize> {
+        let conn = self.conn();
+        let gone = "contact NOT IN (SELECT device_id FROM contacts WHERE state = 'accepted')";
+        let a = conn.execute(&format!("DELETE FROM diagnosis WHERE {gone}"), [])?;
+        let b =
+            conn.execute("UPDATE contacts SET may_propose = 0 WHERE may_propose = 1 AND state != 'accepted'", [])?;
+        Ok(a + b)
     }
 
     /// Replaces a contact's diagnosis.
@@ -727,7 +751,7 @@ impl Store {
     pub fn record_task_event(&self, contact: &str, agent: &str, kind: &str, detail: &str) -> Result<()> {
         self.conn().execute(
             "INSERT INTO task_events (contact, agent, kind, detail, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![contact, agent, kind, detail, now()],
+            params![contact, agent, kind, detail, super::now_precise()],
         )?;
         Ok(())
     }
@@ -739,11 +763,28 @@ impl Store {
         agent: &str,
         request_id: &str,
         params_json: &str,
-        sha256: Option<&str>,
+        tool: &Tool,
     ) -> Result<()> {
         self.conn().execute(
-            "UPDATE task_calls SET params = ?4, sha256 = ?5 WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
-            params![contact, agent, request_id, params_json, sha256],
+            "UPDATE task_calls SET params = ?4, sha256 = ?5, tool = ?6 WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+            params![contact, agent, request_id, params_json, tool.sha256, serde_json::to_string(tool)?],
+        )?;
+        Ok(())
+    }
+
+    /// For a call answered without a run: the tool and the values as they were then, for the
+    /// timeline. No program version: nothing ran.
+    pub fn set_call_tool(
+        &self,
+        contact: &str,
+        agent: &str,
+        request_id: &str,
+        params_json: &str,
+        tool: &Tool,
+    ) -> Result<()> {
+        self.conn().execute(
+            "UPDATE task_calls SET params = ?4, tool = ?5 WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+            params![contact, agent, request_id, params_json, serde_json::to_string(tool)?],
         )?;
         Ok(())
     }
@@ -754,7 +795,11 @@ impl Store {
         let conn = self.conn();
         let mut out: Vec<TimelineEntry> = {
             let mut stmt = conn.prepare(
-                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer, state, request_id FROM task_calls
+                // A call that ended without starting ran no program version.
+                "SELECT coalesce(started_at, created_at), contact, agent, op, params,
+                        CASE WHEN state = 'done' AND started_at IS NULL THEN NULL ELSE sha256 END,
+                        answer, state, request_id, tool,
+                        approval IN (SELECT seq FROM approvals WHERE state = 'allowed') FROM task_calls
                  WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
             )?;
             stmt.query_map(params![agent, contact], |r| {
@@ -769,6 +814,8 @@ impl Store {
                     answer: r.get(6)?,
                     state: r.get(7)?,
                     request: r.get(8)?,
+                    tool: r.get(9)?,
+                    allowed: r.get::<_, Option<bool>>(10)?.unwrap_or(false),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -788,12 +835,17 @@ impl Store {
                 answer: None,
                 state: None,
                 request: None,
+                tool: None,
+                allowed: false,
             })
         })?;
         for e in events {
             out.push(e?);
         }
-        out.sort_by(|a, b| a.at.cmp(&b.at));
+        // By time; written to the millisecond, so that what happened in one second keeps its
+        // order. A tie keeps calls before events.
+        let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).map(|t| t.timestamp_millis()).unwrap_or(0);
+        out.sort_by_key(|e| at(&e.at));
         Ok(out)
     }
 
@@ -918,8 +970,9 @@ mod tests {
             "a refusal does not count"
         );
         assert_eq!(s.start_call("anna", "diagnose", "r4", "dev", "x", 2).unwrap(), Some(true), "per contact");
-        let ended = s.interrupt_calls(|op| format!("ended {op}")).unwrap();
+        let ended = s.interrupt_calls(|op, _| format!("ended {op}")).unwrap();
         assert_eq!(ended.len(), 2);
+        assert!(ended.iter().all(|(_, started)| *started));
         assert_eq!(s.call_slot("ben", "diagnose", "r3").unwrap(), CallSlot::Answered("ended x".into()));
     }
 
