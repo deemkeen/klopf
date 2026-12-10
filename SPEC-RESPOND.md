@@ -68,7 +68,7 @@ Decisions:
   `agent set` and is recorded and announced like a change of a command. Whoever can
   write the file cannot change what runs.
 - **JSON for rules and requests.** `serde_json` is already a dependency; TOML would be a
-  new one (see "Verify first"). An LLM on the other side writes JSON reliably.
+  new one. An LLM on the other side writes JSON reliably.
 - **Errors go to the sender.** Unlike a command, whose errors stay local, respond answers:
   a sender who got the format wrong needs to know why. What the program wrote to standard
   error stays local.
@@ -241,8 +241,8 @@ logs were changed.", and the person gets the same sentence as a notice.
 
 ## Verify first
 
-- [ ] JSON or TOML for rules files. TOML is friendlier to write by hand but needs the
-      `toml` crate, a new dependency.
+- [x] JSON or TOML for rules files: JSON, decided by the author on Dec 10, 2026. No new
+      dependency.
 - [ ] Whether `help` should also go into the agent's description, so `klopf_contacts`
       shows the operations before the first request.
 - [ ] Whether an operation may be limited to some of the senders under "Started by"
