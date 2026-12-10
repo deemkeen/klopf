@@ -443,7 +443,9 @@ fn no_mcp_tool_touches_the_settings_of_the_person() {
             "klopf_request",
             "klopf_shares",
             "klopf_status",
+            "klopf_task_amend",
             "klopf_task_call",
+            "klopf_task_end",
             "klopf_task_propose",
             "klopf_task_tools"
         ]

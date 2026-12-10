@@ -24,6 +24,29 @@ pub fn no_toolbox_answer(contact: &str) -> String {
 }
 pub const NO_SUCH_TOOL: &str = "This contact has no such tool here.";
 pub const NO_SUCH_TASK: &str = "No such task here.";
+pub const BAD_MAX_DAYS: &str = "The maximum is a number of days from 1 to 365.";
+pub fn max_days_set(who: &str, days: u32) -> String {
+    format!("{who} may propose tasks of at most {days} days.")
+}
+pub const NO_TASKS: &str = "No tasks here.";
+pub const CHANGES_HINT: &str = "Approve with --changes now (run right away) or --changes ask (ask me each time).";
+pub const END_NEEDS_FROM: &str = "A task at a contact needs --from: the agent of yours that proposed it.";
+pub fn exported(path: &str) -> String {
+    format!("Written to {path}.")
+}
+pub const TASK_ENDED: &str = "The task has ended; it cannot be locked or unlocked.";
+pub const END_TASK_FIRST: &str = "Only an ended task can be removed. End it first.";
+pub fn end_sent(task: &str, from: &str) -> String {
+    format!("The end of {task} is on its way. The answer arrives in the inbox of {from}.")
+}
+pub fn task_sentence(who: &str, name: &str, state: &str, ends: &str) -> String {
+    match state {
+        "locked" => format!("{name} from {who}: locked by you."),
+        "ended" => format!("{name} from {who}: ended."),
+        _ => format!("{name} from {who}: runs until {ends}."),
+    }
+}
+pub const CALL_RUNS: &str = "It runs now; the answer goes back by itself.";
 pub fn call_not_delivered(to: &str, state: &str, error: Option<&str>) -> String {
     match (state, error) {
         ("rejected", Some("not_found")) => {
@@ -55,6 +78,15 @@ pub fn no_reads(who: &str) -> String {
         "{who} has no read tool in your toolbox yet. Once you approve one, you can let {who} run it at any time here."
     )
 }
+pub fn lock_task_label(task: &str) -> String {
+    format!("Lock {task}")
+}
+pub fn unlock_task_label(task: &str) -> String {
+    format!("Unlock {task}")
+}
+pub const END_TASK: &str = "End task";
+pub const REMOVE_TASK: &str = "Remove";
+pub const EXPORT_TASK: &str = "Export";
 pub fn lock_label(who: &str) -> String {
     format!("Lock everything from {who}")
 }
@@ -114,12 +146,14 @@ pub fn timeline_call(
     op: &str,
     values: &std::collections::BTreeMap<String, String>,
     answer: Option<&crate::tasks::call::CallAnswer>,
+    waits: bool,
 ) -> String {
     let what = match tool {
         Some(t) => format!("{} {who}: {}", t.kind.sign(), t.sentence(values)),
         None => format!("{who}: {op}"),
     };
     let outcome = match answer {
+        None if waits => "Waits for your OK.".to_owned(),
         None => "Runs now.".to_owned(),
         Some(a) if a.ok => match a.truncated {
             Some(true) => "Done; the output was cut.".to_owned(),
@@ -128,6 +162,7 @@ pub fn timeline_call(
         Some(a) => match (a.error.as_deref(), a.exit) {
             (Some("failed"), Some(code)) => format!("Failed with exit code {code}."),
             (Some("failed"), None) => "Failed: the program could not be started.".to_owned(),
+            (Some("refused_by_customer"), _) => "You refused it.".to_owned(),
             (Some(e), _) => format!("Refused: {e}."),
             (None, _) => "Failed.".to_owned(),
         },
@@ -135,13 +170,27 @@ pub fn timeline_call(
     format!("{what}. {outcome}")
 }
 
-/// Another line of a timeline.
-pub fn timeline_event(who: &str, kind: &str, detail: &str) -> String {
+/// Another line of a timeline: of the diagnosis (`agent` diagnose) or of a task.
+pub fn timeline_event(who: &str, agent: &str, kind: &str, detail: &str) -> String {
+    let task = agent != crate::tasks::DIAGNOSE_AGENT;
     match kind {
         "diagnosis" if detail.is_empty() => format!("You took every tool out of {who}'s diagnosis."),
         "diagnosis" => format!("You let {who} run at any time: {}.", detail.replace(' ', ", ")),
+        "locked" if task => "You locked the task.".into(),
+        "unlocked" if task => "You unlocked the task.".into(),
         "locked" => format!("You locked everything from {who}."),
         "unlocked" => format!("You unlocked {who}."),
+        "proposed" => format!("{who} proposed the task."),
+        "approved" if detail == "now" => "You approved it; its changes run right away.".into(),
+        "approved" => "You approved it; its changes ask you each time.".into(),
+        "amended" => format!("You approved {who}'s change of the task: {}.", detail.replace(' ', ", ")),
+        "amendment_declined" => format!("You declined {who}'s change of the task."),
+        "ended" => match detail {
+            "you" => "Ended by you.".into(),
+            "proposer" => format!("{who} ended the task."),
+            "days" => "The task's days ran out; it ended.".into(),
+            _ => format!("The task ended: {who} is no longer a contact."),
+        },
         other => format!("{who}: {other} {detail}"),
     }
 }
@@ -826,6 +875,32 @@ pub const APPROVED: &str = "Approved. The tools are in the toolbox.";
 pub fn proposal_heading(from: &str) -> String {
     format!("{from} would like these tools:")
 }
+pub fn task_heading(from: &str, days: u32) -> String {
+    let days = if days == 1 { "1 day".to_owned() } else { format!("{days} days") };
+    format!("{from} would like for {days}:")
+}
+pub fn amendment_heading(from: &str, task: &str, more_days: Option<u32>) -> String {
+    match more_days {
+        Some(1) => format!("{from} would like to change the task {task}, and 1 day more:"),
+        Some(d) => format!("{from} would like to change the task {task}, and {d} days more:"),
+        None => format!("{from} would like to change the task {task}:"),
+    }
+}
+pub fn remove_op(sentence: &str) -> String {
+    format!("No longer: {sentence}")
+}
+pub fn their_words(from: &str, purpose: &str) -> String {
+    format!("{from}'s words: \u{201c}{purpose}\u{201d}")
+}
+pub fn call_heading(from: &str, task: &str) -> String {
+    format!("{from} would like to run, in the task {task}:")
+}
+pub const CHANGES: &str = "Changes:";
+pub const BAD_CHANGES: &str = "changes is now or ask.";
+pub const CHANGES_NOW: &str = "run right away";
+pub const CHANGES_ASK: &str = "ask me each time";
+pub const RUN: &str = "Run";
+pub const REFUSE: &str = "Refuse";
 pub fn programs_responsibility(from: &str) -> String {
     format!("Klopf does not check what {from}'s programs do. {from} is responsible for them.")
 }
@@ -1059,6 +1134,9 @@ pub fn notice_ask(from: &str) -> String {
 }
 pub fn notice_proposal(from: &str) -> String {
     format!("{from} proposes tools.")
+}
+pub fn notice_call(from: &str) -> String {
+    format!("{from} would like to run a change. It waits for your OK.")
 }
 pub const NOTICE_KNOCK: &str = "Someone is knocking.";
 pub const NOTICE_READ_WAITS: &str = "A read waits for your OK.";

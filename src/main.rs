@@ -316,10 +316,23 @@ enum Command {
     },
     /// List the reads and proposals that wait for your OK.
     Approvals,
-    /// Allow one waiting read once, or approve a proposal. The number comes from `klopf approvals`.
-    Allow { n: i64 },
-    /// Decline one waiting read or proposal. The number comes from `klopf approvals`.
+    /// Allow one waiting read once, approve a proposal, or run a waiting call. The number
+    /// comes from `klopf approvals`.
+    Allow {
+        n: i64,
+        /// For a proposal of a task, required: its changes run right away (now) or each
+        /// waits for your OK (ask).
+        #[arg(long, value_parser = ["now", "ask"])]
+        changes: Option<String>,
+    },
+    /// Decline one waiting read, proposal or call. The number comes from `klopf approvals`.
     Deny { n: i64 },
+    /// List the tasks here, newest first.
+    Tasks {
+        /// Print one JSON line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the tools a contact may use here; with a tool, its program.
     Toolbox {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -418,9 +431,37 @@ enum TaskCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Read the timeline of the diagnosis here: every call and every change, oldest first.
+    /// Amend a task you proposed: a JSON file with the whole new "ops" and, if you like, "days"
+    /// more. The answer arrives in the inbox of --from.
+    Amend {
+        #[arg(long)]
+        from: String,
+        /// <contact>/<task>.
+        to: String,
+        /// The amendment, a JSON file.
+        file: PathBuf,
+    },
+    /// End a task: here, <agent> as `klopf tasks` lists it; at a contact, --from and
+    /// <contact>/<task>.
+    End {
+        /// Your agent that proposed the task, for a task at a contact.
+        #[arg(long)]
+        from: Option<String>,
+        /// <agent> here, or <contact>/<task>.
+        task: String,
+    },
+    /// Write the evidence of a task as one JSON file: the task, every program version with who
+    /// delivered and approved it, and the timeline with the outputs.
+    Export {
+        /// The task's agent, as `klopf tasks` lists it.
+        agent: String,
+        /// The file to write. Default: <agent>.json in the current folder.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Read a task here, or the diagnosis, with its timeline: every call and every change.
     Show {
-        /// diagnose.
+        /// The task's agent, or diagnose.
         agent: String,
         /// Only this contact: nickname, name, or the first 8 or more characters of the device ID.
         #[arg(long)]
@@ -429,17 +470,23 @@ enum TaskCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Lock everything from a contact: no call runs, no proposal is taken.
+    /// Lock a task, or with --contact everything from a contact: no call runs; a running
+    /// program ends.
     Lock {
+        /// The task's agent.
+        #[arg(required_unless_present = "contact", conflicts_with = "contact")]
+        agent: Option<String>,
         /// Nickname, name, or the first 8 or more characters of the device ID.
         #[arg(long)]
-        contact: String,
+        contact: Option<String>,
     },
-    /// Unlock a contact you locked.
+    /// Unlock a task, or with --contact a contact you locked.
     Unlock {
+        #[arg(required_unless_present = "contact", conflicts_with = "contact")]
+        agent: Option<String>,
         /// Nickname, name, or the first 8 or more characters of the device ID.
         #[arg(long)]
-        contact: String,
+        contact: Option<String>,
     },
 }
 
@@ -464,6 +511,13 @@ enum ContactCommand {
         /// No tool: the contact no longer sees diagnose.
         #[arg(long)]
         none: bool,
+    },
+    /// The longest task a contact may propose: 1 to 365 days. New contacts: 7.
+    MaxDays {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = clap::value_parser!(u32).range(1..=365))]
+        days: u32,
     },
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
@@ -772,6 +826,11 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::diagnosis_set(&c.display_name(), &tools));
             Ok(())
         }
+        Command::Contact { command: ContactCommand::MaxDays { contact, days } } => {
+            let c = client()?.set_max_days(&contact, days).await?;
+            println!("{}", text::max_days_set(&c.display_name(), c.max_days));
+            Ok(())
+        }
         Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {
             let on = state == "on";
             let c = client()?.set_hold_incoming(&contact, on).await?;
@@ -900,15 +959,46 @@ async fn run(cli: Cli) -> Result<()> {
                     }
                     println!("     {line}");
                 }
+                for o in &a.ops {
+                    println!("     {}", o.sentence);
+                }
+                for (k, v) in &a.values {
+                    println!("     {k}: {v}");
+                }
+                if let Some(p) = &a.purpose {
+                    println!("   {}", text::their_words(&a.contact, p));
+                }
                 if let Some(note) = &a.note {
                     println!("   {note}");
+                }
+                if a.needs_changes {
+                    println!("   {}", text::CHANGES_HINT);
                 }
             }
             Ok(())
         }
-        Command::Allow { n } => {
-            let d = client()?.decide_approval(n, true).await?;
-            println!("{}", if d.state == "approved" { text::APPROVED } else { text::ALLOWED_ONCE });
+        Command::Allow { n, changes } => {
+            let d = client()?.decide_approval_with(n, true, changes.as_deref()).await?;
+            let sentence = match d.state.as_str() {
+                "approved" => text::APPROVED,
+                "ran" => text::CALL_RUNS,
+                _ => text::ALLOWED_ONCE,
+            };
+            println!("{sentence}");
+            Ok(())
+        }
+        Command::Tasks { json } => {
+            let list = client()?.tasks().await?;
+            if json {
+                println!("{}", serde_json::to_string(&list)?);
+            } else if list.is_empty() {
+                println!("{}", text::NO_TASKS);
+            }
+            if !json {
+                for t in list {
+                    println!("{}  {}", t.agent, t.sentence);
+                }
+            }
             Ok(())
         }
         Command::Deny { n } => {
@@ -1004,14 +1094,55 @@ async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Task { command: TaskCommand::Lock { contact } } => {
-            let c = client()?.set_locked(&contact, true).await?;
-            println!("{}", text::locked_sentence(&c.display_name(), true));
+        Command::Task { command: cmd @ (TaskCommand::Lock { .. } | TaskCommand::Unlock { .. }) } => {
+            let (on, agent, contact) = match cmd {
+                TaskCommand::Lock { agent, contact } => (true, agent, contact),
+                TaskCommand::Unlock { agent, contact } => (false, agent, contact),
+                _ => unreachable!("matched above"),
+            };
+            match (agent, contact) {
+                (_, Some(contact)) => {
+                    let c = client()?.set_locked(&contact, on).await?;
+                    println!("{}", text::locked_sentence(&c.display_name(), on));
+                }
+                (Some(agent), None) => {
+                    let t = client()?.task_action(&agent, if on { "lock" } else { "unlock" }).await?;
+                    println!("{}", t.sentence);
+                }
+                (None, None) => unreachable!("clap requires one"),
+            }
             Ok(())
         }
-        Command::Task { command: TaskCommand::Unlock { contact } } => {
-            let c = client()?.set_locked(&contact, false).await?;
-            println!("{}", text::locked_sentence(&c.display_name(), false));
+        Command::Task { command: TaskCommand::Amend { from, to, file } } => {
+            let body = std::fs::read_to_string(&file)
+                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
+            let amendment: serde_json::Value = serde_json::from_str(&body)
+                .map_err(|e| ClientError::Api(format!("{} is not JSON: {e}", file.display())))?;
+            let a = client()?.amend(&from, &to, &amendment).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::End { from: Some(from), task } } => {
+            let a = client()?.end_task(&from, &task).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::End { from: None, task } } => {
+            if task.contains('/') {
+                return Err(ClientError::Api(text::END_NEEDS_FROM.into()).into());
+            }
+            let t = client()?.task_action(&task, "end").await?;
+            println!("{}", t.sentence);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Export { agent, out } } => {
+            let export = client()?.export_task(&agent).await?;
+            let out = out.unwrap_or_else(|| PathBuf::from(format!("{agent}.json")));
+            std::fs::write(&out, serde_json::to_string_pretty(&export)?)
+                .map_err(|e| ClientError::Api(format!("Cannot write {}: {e}", out.display())))?;
+            println!("{}", text::exported(&out.display().to_string()));
             Ok(())
         }
         Command::Receipts { contact } => {

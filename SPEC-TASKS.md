@@ -290,6 +290,34 @@ Decided in T3:
 - The contact lock is a column `locked_at` on contacts; locking ends a running call of
   that contact with `locked`.
 
+Decided in T4:
+
+- A task proposal carries its fields at the top level of `task.propose`, beside `tools`
+  and `remove`. An amendment (`task.amend`) has `name`, `ops` and optionally `days` more;
+  an end (`task.end`) has `name` and is answered with `state` `done`. The approved answer
+  names the task's `agent` and `endsAt`.
+- The agent is refused (`bad_proposal`) if `<contact>-<name>` is longer than 32 characters
+  or taken; a name taken by one of the person's own agents after the proposal arrived
+  leaves the proposal waiting.
+- `--changes now|ask` (API: `{"changes": ...}`) is required to approve a proposal that
+  holds a task and refused for anything else; an amendment keeps the task's choice. On
+  Home "ask me each time" is preselected.
+- A waiting call is a row of `task_calls` in state `waiting` with an approval of kind
+  `call`. It shows on Home and in `klopf approvals`; `klopf allow`/`deny` run or refuse it.
+  On Run it is checked again against what the task offers then (a new version runs if
+  approved since). Read calls never wait. The operator's `klopf task call` then answers
+  `no_answer` with the `id`; the answer comes as a reply.
+- Lock, end and the contact lock refuse waiting calls with `locked` or `ended`. A task
+  whose contact is removed or blocked ends with `ended_by` `contact`; its diagnosis and
+  "may propose tasks" are turned off.
+- `ended_by` is `you`, `proposer`, `days` or `contact`. Proposed, declined and expired
+  tasks stay only in `proposals`; `tasks` holds approved ones.
+- The export is one JSON file: the task, its proposals and amendments, every program
+  version of its tools with who delivered it and when it was approved, and the timeline.
+- Deferred: the operator's own record (`klopf tasks --sent`, a `klopf_tasks` tool,
+  `klopf task show|export <contact>/<name>` on the operator's side) and the daily 18:00
+  summary notice.
+
 ## The limit
 
 One number for every limit on how often something may start or run, instead of Stage 3's

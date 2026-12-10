@@ -102,8 +102,8 @@ All of these are **your user's**.
 | `PATCH /grants/{id}` with `expires` or `exceptions` | Changes a given share. A new `expires` on an ended one makes it active again |
 | `DELETE /grants/{id}` | Ends a given share now |
 | `GET /folders?path=<absolute path>&files=1` | Sub-folders of a local folder, and with `files=1` its files. Names only. Without `path` it starts at the home directory |
-| `GET /approvals` | Reads and proposals that wait for your user's OK. Each has `kind`: `read`, or `proposal` with `tools` (one line each: `sentence`, `run`, `change`, `program` with `summary` and `uses`) and `note` |
-| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch; an approved proposal puts its tools into the contact's toolbox. Returns `state`: `allowed`, `approved` or `declined` |
+| `GET /approvals` | Reads, proposals and calls that wait for your user's OK. Each has `kind`: `read`; `proposal` with `tools` (one line each: `sentence`, `run`, `change`, `program` with `summary` and `uses`), `note`, and for a task or amendment `ops` (`sentence`, `change`: `new`, `changed`, `same`, `remove`), `purpose` and `needsChanges`; or `call` with `task`, `ops` and `values` |
+| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch; an approved proposal puts its tools into the contact's toolbox and starts its task; an allowed call runs. A proposal of a task needs the body `{"changes": "now"}` or `{"changes": "ask"}` (400 without it, and for anything else). Returns `state`: `allowed`, `approved`, `ran` or `declined`. **Your user's** |
 
 ```json
 { "agent": "books", "contact": "b81d04e7", "toAgent": "tax",
@@ -132,10 +132,16 @@ All of these are **your user's**.
 | --- | --- |
 | `GET /toolbox?contact=<id>` | The tools a contact may use here: `contact`, `mayPropose`, `diagnosis` (the tools it may run at any time), `locked`, `tools` (each `tool`, `sentence`, `approvedAt`) |
 | `GET /toolbox?contact=<id>&tool=<name>&version=<sha256>` | One tool: the approved `tool`, the `program` of the approved version or of `version`, its `diff` to the approved one, and `versions` |
-| `POST /tasks/propose` with `{"from": "dev", "contact": "anna", "proposal": {"tools": [...], "remove": [...]}}` | Proposes tools to a contact, like `klopf task propose`. Returns `id`, `to` and `message`; 400 with `code` `bad_proposal` or `bad_program` |
+| `POST /tasks/propose` with `{"from": "dev", "contact": "anna", "proposal": {"tools": [...], "remove": [...]}}` | Proposes tools, a task (`name`, `purpose`, `days`, `ops`) or both to a contact, like `klopf task propose`. Returns `id`, `to` and `message`; 400 with `code` `bad_proposal` or `bad_program`. The approved answer names the task's `agent` and `endsAt` |
+| `POST /tasks/amend` with `{"from": "dev", "to": "anna/proj-123", "amendment": {"ops": [...], "days": 1}}` | Amends a task you proposed, like `klopf task amend`. Returns `id`, `to` and `message` |
+| `POST /tasks/end` with `{"from": "dev", "to": "anna/proj-123"}` | Ends a task you proposed, like `klopf task end --from`. The answer has `state` `done` |
 | `POST /tasks/tools` with `{"from": "dev", "contact": "anna"}` | The toolbox a contact keeps for you, like `klopf task tools`: `contact` and `tools`. Waits up to 30 seconds; 504 with `code` `no_answer`, 409 with the refusal's `code` |
-| `POST /tasks/call` with `{"from": "dev", "to": "anna/diagnose", "op": "cert_expiry", "params": {"domain": "shop.example"}}` | Calls an operation and waits for the answer, like `klopf task call`. Optional `deadlineMinutes` (1 to 1440, default 15) and `wait` (seconds, default 60, at most 600). Returns `id`, `to` and `answer`: `ok`, `op`, `output`, `truncated`, or `error` with `exit`, `param` and `expected` as they apply. 409 if their Klopf took no call (`code` `not_found`: no diagnosis or task for you); 504 with `code` `no_answer`: the answer arrives in the inbox later |
-| `GET /tasks/diagnose?contact=<id>` | The timeline of the diagnosis here, oldest first: `timeline`, each with `at`, `contact`, `who`, `kind` (`call`, `diagnosis`, `locked`, `unlocked`), `op`, `params`, `sha256`, `answer` and `sentence`. **Your user's** |
+| `POST /tasks/call` with `{"from": "dev", "to": "anna/diagnose", "op": "cert_expiry", "params": {"domain": "shop.example"}}` | Calls an operation and waits for the answer, like `klopf task call`. Optional `deadlineMinutes` (1 to 1440, default 15) and `wait` (seconds, default 60, at most 600). Returns `id`, `to` and `answer`: `ok`, `op`, `output`, `truncated`, or `error` with `exit`, `param` and `expected` as they apply. 409 if their Klopf took no call (`code` `not_found`: no diagnosis or task for you); 504 with `code` `no_answer`, `id` and `to`: the answer arrives in the inbox later, for example when the call waits for the person |
+| `GET /tasks` | The tasks here, newest first: `agent`, `name`, `contact`, `who`, `purpose`, `state` (`active`, `locked`, `ended`), `askEachTime`, `createdAt`, `endsAt`, `endedAt`, `endedBy` (`you`, `proposer`, `days`, `contact`), `ops` and `sentence`. **Your user's** |
+| `GET /tasks/{agent}?contact=<id>` | A task (`task`, as above) and its timeline, or for `diagnose` the timeline of the diagnosis, oldest first: `timeline`, each with `at`, `contact`, `who`, `kind` (`call`, `diagnosis`, `locked`, `unlocked`, `proposed`, `approved`, `amended`, `amendment_declined`, `ended`), `op`, `params`, `sha256`, `answer`, `state` (of a call: `waiting`, `running`, `done`) and `sentence`. **Your user's** |
+| `POST /tasks/{agent}/lock`, `/unlock`, `/end` | Locks, unlocks or ends a task here; returns the task. 409 to lock or unlock an ended one. **Your user's** |
+| `GET /tasks/{agent}/export` | The evidence of a task: `task`, `contact`, `proposals`, `versions` (each `tool`, `sha256`, `program`, `deliveredBy`, `deliveredAt`, `approvedAt`), `timeline` and `exportedAt`. **Your user's** |
+| `DELETE /tasks/{agent}` | Removes an ended task and its timeline; 409 if it has not ended. **Your user's** |
 
 ## Receipts and events
 
@@ -149,11 +155,11 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming`, `mayPropose` and `locked` |
+| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming`, `mayPropose`, `locked` and `maxDays` |
 | `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
 | `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming`, `mayPropose` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), "Ben may propose tasks" (only for a verified contact; 400 otherwise), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
-| `PATCH /contacts/{id}` with `diagnose` or `locked` | The read tools of the contact's toolbox it may run at any time (a list of names; `[]` for none; 400 for a tool that is not a read tool), and "Lock everything from Ben" (`true` or `false`). **Your user's** |
+| `PATCH /contacts/{id}` with `diagnose`, `locked` or `maxDays` | The read tools of the contact's toolbox it may run at any time (a list of names; `[]` for none; 400 for a tool that is not a read tool), "Lock everything from Ben" (`true` or `false`), and the longest task it may propose (1 to 365 days, default 7). **Your user's** |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |
 | `POST /contacts/{id}/accept`, `/decline`, `/block` | Same as the CLI. **Your user's** |
 | `POST /contacts/{id}/pin` | A PIN for this contact, valid for 10 minutes: `pin` and `expiresAt`. **Your user's**; never print or send the PIN |

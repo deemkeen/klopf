@@ -49,6 +49,20 @@ pub struct ApprovalView {
     /// A proposal with programs: who is responsible for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// A task, an amendment or a call: its operations, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<crate::daemon::tasks::ProposedOp>,
+    /// The proposer's words about the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// Approving needs `changes`: `now` or `ask`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_changes: bool,
+    /// A call: the task, and the values it brings beyond the fixed ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub values: std::collections::BTreeMap<String, String>,
 }
 
 fn read_kind() -> String {
@@ -61,6 +75,10 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         kind: "proposal".into(),
         text: w.heading(),
         note: w.responsibility(),
+        purpose: w.purpose(),
+        needs_changes: w.asks_changes(),
+        task: w.proposal.body.task.as_ref().and_then(|t| t.agent.clone()),
+        values: Default::default(),
         contact: w.handle,
         agent: w.proposal.from_agent,
         share: String::new(),
@@ -68,12 +86,36 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         deadline: w.approval.deadline,
         created_at: w.approval.created_at,
         tools: w.tools,
+        ops: w.ops,
+    });
+    let calls = crate::daemon::task_agents::waiting_call_views(shared)?.into_iter().map(|c| ApprovalView {
+        seq: c.call.approval,
+        kind: "call".into(),
+        text: text::call_heading(&c.name, &c.task_name),
+        note: None,
+        purpose: None,
+        needs_changes: false,
+        task: Some(c.call.agent.clone()),
+        values: c.values,
+        contact: c.handle,
+        agent: c.call.from_agent,
+        share: String::new(),
+        path: String::new(),
+        deadline: c.call.deadline,
+        created_at: c.call.created_at,
+        tools: vec![],
+        ops: vec![c.op],
     });
     let mut all: Vec<ApprovalView> = approvals::waiting(shared)?
         .into_iter()
         .map(|w| ApprovalView {
             kind: read_kind(),
             tools: Vec::new(),
+            ops: Vec::new(),
+            purpose: None,
+            needs_changes: false,
+            task: None,
+            values: Default::default(),
             note: None,
             text: w.sentence(),
             seq: w.approval.seq,
@@ -85,6 +127,7 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             created_at: w.approval.created_at,
         })
         .chain(proposals)
+        .chain(calls)
         .collect();
     all.sort_by_key(|a| a.seq);
     Ok(all)
@@ -104,22 +147,36 @@ pub struct Decision {
     pub state: String,
 }
 
-async fn decide(shared: &Shared, seq: i64, allow: bool) -> Response {
-    match approvals::decide(shared, seq, allow) {
-        Ok(Some(d)) => Json(Decision { seq, state: d.as_str().into() }).into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -> Response {
+    let changes = match changes.map(|c| approvals::Changes::parse(c).ok_or(())) {
+        None => None,
+        Some(Ok(c)) => Some(c),
+        Some(Err(())) => return error(StatusCode::BAD_REQUEST, text::BAD_CHANGES),
+    };
+    match approvals::decide_with(shared, seq, allow, changes) {
+        Ok(Ok(Some(d))) => Json(Decision { seq, state: d.as_str().into() }).into_response(),
+        Ok(Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+        Ok(Err(e)) => error(StatusCode::BAD_REQUEST, &e.to_string()),
         Err(e) => internal(e),
     }
 }
 
-/// `POST /approvals/{seq}/allow`: Allow once.
-pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    decide(&shared, seq, true).await
+/// The body of an allow: `changes` for a proposal of a task.
+#[derive(Debug, Default, Deserialize)]
+pub struct AllowBody {
+    #[serde(default)]
+    pub changes: Option<String>,
+}
+
+/// `POST /approvals/{seq}/allow`: Allow once, approve, or run.
+pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>, body: Option<Json<AllowBody>>) -> Response {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    decide(&shared, seq, true, body.changes.as_deref()).await
 }
 
 /// `POST /approvals/{seq}/decline`.
 pub async fn decline(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    decide(&shared, seq, false).await
+    decide(&shared, seq, false, None).await
 }
 
 // ---------- receipts ----------

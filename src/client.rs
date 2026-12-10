@@ -282,6 +282,39 @@ impl Client {
         self.get(&format!("/tasks/{}{query}", percent_encode(agent))).await
     }
 
+    pub async fn set_max_days(&self, contact: &str, days: u32) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "maxDays": days })).await
+    }
+
+    pub async fn tasks(&self) -> Result<Vec<crate::http::tasks_api::TaskView>, ClientError> {
+        self.get("/tasks").await
+    }
+
+    pub async fn task_action(
+        &self,
+        agent: &str,
+        action: &str,
+    ) -> Result<crate::http::tasks_api::TaskView, ClientError> {
+        self.post(&format!("/tasks/{}/{action}", percent_encode(agent)), &serde_json::json!({})).await
+    }
+
+    pub async fn export_task(&self, agent: &str) -> Result<serde_json::Value, ClientError> {
+        self.get(&format!("/tasks/{}/export", percent_encode(agent))).await
+    }
+
+    pub async fn amend(
+        &self,
+        from: &str,
+        to: &str,
+        amendment: &serde_json::Value,
+    ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
+        self.post("/tasks/amend", &serde_json::json!({ "from": from, "to": to, "amendment": amendment })).await
+    }
+
+    pub async fn end_task(&self, from: &str, to: &str) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
+        self.post("/tasks/end", &serde_json::json!({ "from": from, "to": to })).await
+    }
+
     pub async fn set_diagnosis(&self, contact: &str, tools: &[String]) -> Result<Contact, ClientError> {
         self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "diagnose": tools })).await
     }
@@ -417,8 +450,22 @@ impl Client {
 
     /// Allow once, or decline.
     pub async fn decide_approval(&self, seq: i64, allow: bool) -> Result<crate::http::receipts::Decision, ClientError> {
+        self.decide_approval_with(seq, allow, None).await
+    }
+
+    /// As [`Client::decide_approval`], with `changes` (`now` or `ask`) for a proposal of a task.
+    pub async fn decide_approval_with(
+        &self,
+        seq: i64,
+        allow: bool,
+        changes: Option<&str>,
+    ) -> Result<crate::http::receipts::Decision, ClientError> {
         let what = if allow { "allow" } else { "decline" };
-        self.post(&format!("/approvals/{seq}/{what}"), &serde_json::json!({})).await
+        let body = match changes {
+            Some(c) => serde_json::json!({ "changes": c }),
+            None => serde_json::json!({}),
+        };
+        self.post(&format!("/approvals/{seq}/{what}"), &body).await
     }
 
     /// Receipts, of one contact or of all, newest first.

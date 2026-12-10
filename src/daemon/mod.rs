@@ -23,6 +23,7 @@ pub mod running;
 pub mod scanner;
 pub mod serve;
 pub mod settings;
+pub mod task_agents;
 pub mod tasks;
 pub mod typecheck;
 

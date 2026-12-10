@@ -285,11 +285,16 @@ pub async fn call(State(shared): State<Arc<Shared>>, Json(b): Json<CallBody>) ->
             &text::call_not_delivered(&sent.to, &state, error.as_deref()),
             Some(error.as_deref().unwrap_or(&state)),
         ),
-        Ok(calls::CallOutcome::Waiting) => error_with_code(
+        Ok(calls::CallOutcome::Waiting) => (
             StatusCode::GATEWAY_TIMEOUT,
-            &text::no_call_answer(&sent.to, &b.from, &sent.id),
-            Some("no_answer"),
-        ),
+            Json(serde_json::json!({
+                "error": text::no_call_answer(&sent.to, &b.from, &sent.id),
+                "code": "no_answer",
+                "id": sent.id,
+                "to": sent.to,
+            })),
+        )
+            .into_response(),
         Err(e) => internal(e),
     }
 }
@@ -308,7 +313,176 @@ pub struct TimelineLine {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimelineView {
     pub agent: String,
+    /// A task: what it is; the diagnosis has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskView>,
     pub timeline: Vec<TimelineLine>,
+}
+
+/// A task as the person reads it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    pub agent: String,
+    pub name: String,
+    /// The contact as an agent writes it, and its name.
+    pub contact: String,
+    pub who: String,
+    pub purpose: String,
+    /// `active`, `locked` or `ended`.
+    pub state: String,
+    pub ask_each_time: bool,
+    pub created_at: String,
+    pub ends_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+    /// `you`, `proposer`, `days` or `contact`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
+    /// Its operations, one sentence each.
+    pub ops: Vec<String>,
+    /// The sentence the Tasks page shows.
+    pub sentence: String,
+}
+
+pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<TaskView> {
+    let contacts = shared.store.contacts()?;
+    let who = contacts.iter().find(|c| c.device_id == t.contact).map(|c| c.display_name()).unwrap_or_default();
+    let ops = crate::daemon::task_agents::ops_of(shared, t)?
+        .iter()
+        .map(|o| format!("{} {}", o.tool.kind.sign(), o.tool.sentence(&o.fixed)))
+        .collect();
+    Ok(TaskView {
+        agent: t.agent.clone(),
+        name: t.name.clone(),
+        contact: contact_handle(&contacts, &t.contact),
+        sentence: text::task_sentence(&who, &t.name, t.state.as_str(), &super::ui::date(&t.ends_at)),
+        who,
+        purpose: t.purpose.clone(),
+        state: t.state.as_str().into(),
+        ask_each_time: t.ask_each_time,
+        created_at: t.created_at.clone(),
+        ends_at: t.ends_at.clone(),
+        ended_at: t.ended_at.clone(),
+        ended_by: t.ended_by.clone(),
+        ops,
+    })
+}
+
+/// `GET /tasks`: every task here, newest first.
+pub async fn list_tasks(State(shared): State<Arc<Shared>>) -> Response {
+    let result = (|| -> anyhow::Result<Vec<TaskView>> {
+        shared.store.tasks(None)?.iter().map(|t| task_view(&shared, t)).collect()
+    })();
+    match result {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+fn find_task(shared: &Shared, agent: &str) -> Result<crate::store::TaskRow, Response> {
+    match shared.store.task(agent) {
+        Ok(Some(t)) => Ok(t),
+        Ok(None) => Err(error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK)),
+        Err(e) => Err(internal(e)),
+    }
+}
+
+/// `POST /tasks/{agent}/{action}`: `lock`, `unlock` or `end`.
+pub async fn task_action(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path((agent, action)): axum::extract::Path<(String, String)>,
+) -> Response {
+    let task = match find_task(&shared, &agent) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let done = match action.as_str() {
+        "lock" | "unlock" if task.state == crate::store::TaskState::Ended => {
+            return error(StatusCode::CONFLICT, text::TASK_ENDED);
+        }
+        "lock" => crate::daemon::task_agents::set_locked(&shared, &agent, true),
+        "unlock" => crate::daemon::task_agents::set_locked(&shared, &agent, false),
+        "end" => crate::daemon::task_agents::end(&shared, &agent, "you"),
+        _ => return error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK),
+    };
+    if let Err(e) = done {
+        return internal(e);
+    }
+    match shared.store.task(&agent).map(|t| t.map(|t| task_view(&shared, &t))) {
+        Ok(Some(Ok(v))) => Json(v).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK),
+        Ok(Some(Err(e))) | Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /tasks/{agent}`: removes an ended task and its timeline.
+pub async fn delete_task(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(agent): axum::extract::Path<String>,
+) -> Response {
+    match shared.store.delete_task(&agent) {
+        Ok(true) => {
+            shared.bump();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => error(StatusCode::CONFLICT, text::END_TASK_FIRST),
+        Err(e) => internal(e),
+    }
+}
+
+/// `GET /tasks/{agent}/export`: the customer's evidence of one task.
+pub async fn export_task(
+    State(shared): State<Arc<Shared>>,
+    axum::extract::Path(agent): axum::extract::Path<String>,
+) -> Response {
+    let task = match find_task(&shared, &agent) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    match crate::daemon::task_agents::export(&shared, &task) {
+        Ok(x) => Json(x).into_response(),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AmendBody {
+    pub from: String,
+    /// `<contact>/<name>`.
+    pub to: String,
+    /// `ops`, and optionally `days` more.
+    pub amendment: serde_json::Value,
+}
+
+/// `POST /tasks/amend`: sends an amendment of a task we proposed.
+pub async fn amend(State(shared): State<Arc<Shared>>, Json(b): Json<AmendBody>) -> Response {
+    match tasks::amend(&shared, &b.from, &b.to, &b.amendment.to_string()) {
+        Ok(Ok(sent)) => {
+            let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
+            Json(ProposeAnswer { id: sent.id, message: text::proposal_sent(&to, &b.from), to }).into_response()
+        }
+        Ok(Err(e)) => operator_error(&e),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EndBody {
+    pub from: String,
+    pub to: String,
+}
+
+/// `POST /tasks/end`: ends a task we proposed.
+pub async fn end(State(shared): State<Arc<Shared>>, Json(b): Json<EndBody>) -> Response {
+    match tasks::end_task(&shared, &b.from, &b.to) {
+        Ok(Ok(sent)) => {
+            let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
+            Json(ProposeAnswer { id: sent.id, message: text::end_sent(&b.to, &b.from), to }).into_response()
+        }
+        Ok(Err(e)) => operator_error(&e),
+        Err(e) => internal(e),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -316,21 +490,29 @@ pub struct TimelineQuery {
     pub contact: Option<String>,
 }
 
-/// `GET /tasks/{agent}`: the timeline of an agent Klopf runs. Before T4 only `diagnose`.
+/// `GET /tasks/{agent}`: a task and its timeline, or the timeline of the diagnosis.
 pub async fn get_task(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(agent): axum::extract::Path<String>,
     Query(q): Query<TimelineQuery>,
 ) -> Response {
     if agent != DIAGNOSE_AGENT {
-        return error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK);
+        let task = match find_task(&shared, &agent) {
+            Ok(t) => t,
+            Err(r) => return r,
+        };
+        let view = task_view(&shared, &task);
+        return match (view, timeline(&shared, &agent, Some(&task.contact))) {
+            (Ok(v), Ok(timeline)) => Json(TimelineView { agent, task: Some(v), timeline }).into_response(),
+            (Err(e), _) | (_, Err(e)) => internal(e),
+        };
     }
     let contact = match q.contact.as_deref().map(|c| lookup(&shared, c)).transpose() {
         Ok(c) => c,
         Err(resp) => return resp,
     };
     match timeline(&shared, &agent, contact.as_ref().map(|c| c.device_id.as_str())) {
-        Ok(timeline) => Json(TimelineView { agent, timeline }).into_response(),
+        Ok(timeline) => Json(TimelineView { agent, task: None, timeline }).into_response(),
         Err(e) => internal(e),
     }
 }
@@ -355,9 +537,10 @@ pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::
             let values: std::collections::BTreeMap<String, String> =
                 entry.params.as_deref().and_then(|p| serde_json::from_str(p).ok()).unwrap_or_default();
             let answer = entry.answer.as_deref().and_then(CallAnswer::of);
-            text::timeline_call(&who, tool, &entry.op, &values, answer.as_ref())
+            let waits = entry.state.as_deref() == Some("waiting");
+            text::timeline_call(&who, tool, &entry.op, &values, answer.as_ref(), waits)
         } else {
-            text::timeline_event(&who, &entry.kind, &entry.op)
+            text::timeline_event(&who, agent, &entry.kind, &entry.op)
         };
         out.push(TimelineLine { entry, who, sentence });
     }

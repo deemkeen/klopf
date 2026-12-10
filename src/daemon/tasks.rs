@@ -27,7 +27,7 @@ use crate::{
     proto::msg::{Request, new_id},
     store::{Contact, ContactState, Decided, GrantDirection, GrantState, Lookup, ProposalRow, Stored},
     tasks::{
-        DIAGNOSE_AGENT, TASKS_AGENT,
+        TASKS_AGENT,
         proposal::{self, Answer, Incoming, Refusal, code, state},
         toolbox::{self, MAX_PROGRAM, Tool},
     },
@@ -50,7 +50,7 @@ fn after(d: chrono::Duration) -> String {
 
 /// Whether messages to `agent` are Klopf's to read, not an inbox's.
 pub fn is_klopf_agent(shared: &Shared, agent: &str) -> Result<bool> {
-    Ok((agent == TASKS_AGENT || agent == DIAGNOSE_AGENT) && shared.store.is_klopf_agent(agent)?)
+    shared.store.is_klopf_agent(agent)
 }
 
 // ---------- the customer's side: a request arrives ----------
@@ -77,10 +77,14 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
             let tools = shared.store.toolbox(&device)?.into_iter().map(|t| t.tool).collect();
             answer(&Answer { tools: Some(tools), ..Answer::state(state::DONE) }, TOOLS_DEADLINE)
         }
-        Ok(Incoming::Propose(p)) => {
+        Ok(Incoming::Propose(mut p)) => {
             let toolbox = shared.store.toolbox(&device)?;
             if let Some(r) = p.remove.iter().find(|r| !toolbox.iter().any(|t| &t.tool.name == *r)) {
                 let r = Refusal::new(code::BAD_PROPOSAL, format!("The toolbox has no tool {r} to remove."));
+                return answer(&Answer::refused(&r), ANSWER_DEADLINE);
+            }
+            if let Err(r) = super::task_agents::check(shared, &contact, &mut p, false)? {
+                tracing::info!(peer = %remote.fmt_short(), code = r.code, "proposal refused");
                 return answer(&Answer::refused(&r), ANSWER_DEADLINE);
             }
             let expires = after(chrono::Duration::days(PROPOSAL_DAYS));
@@ -90,7 +94,32 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
             }
             Ok(())
         }
+        Ok(Incoming::Amend(mut p)) => {
+            if let Err(r) = super::task_agents::check(shared, &contact, &mut p, true)? {
+                tracing::info!(peer = %remote.fmt_short(), code = r.code, "amendment refused");
+                return answer(&Answer::refused(&r), ANSWER_DEADLINE);
+            }
+            let expires = after(chrono::Duration::days(PROPOSAL_DAYS));
+            if let Some(seq) = shared.store.insert_amendment(&device, &req.id, &req.from, &p, &expires)? {
+                tracing::info!(peer = %remote.fmt_short(), seq, "amendment received");
+                shared.tasks_wakeup.notify_one();
+            }
+            Ok(())
+        }
+        Ok(Incoming::End(name)) => {
+            let Some(task) = shared.store.task_by_name(&device, &name)? else {
+                let r = Refusal::new(code::BAD_PROPOSAL, format!("There is no task {name}."));
+                return answer(&Answer::refused(&r), ANSWER_DEADLINE);
+            };
+            super::task_agents::end(shared, &task.agent, "proposer")?;
+            answer(&Answer::state(state::DONE), ANSWER_DEADLINE)
+        }
     }
+}
+
+/// Tells the proposer that its proposal or amendment was refused.
+pub(crate) fn answer_refused(shared: &Shared, p: &ProposalRow, r: &Refusal) -> Result<()> {
+    answer_proposal(shared, p, &Answer::refused(r))
 }
 
 /// Only a verified contact with "may propose tasks" on can propose.
@@ -148,6 +177,7 @@ pub fn spawn_worker(shared: Arc<Shared>) {
 }
 
 async fn round(shared: &Arc<Shared>) -> Result<()> {
+    super::task_agents::sweep(shared)?;
     for p in shared.store.expire_proposals()? {
         tracing::info!(seq = p.seq, "proposal expired");
         let r = Refusal::new(code::EXPIRED, "Not answered within 7 days.");
@@ -326,18 +356,51 @@ async fn fetch_program(
     Ok(Ok(()))
 }
 
+fn op_names(t: &proposal::TaskPart) -> String {
+    t.ops.iter().map(|o| o.tool.as_str()).collect::<Vec<_>>().join(" ")
+}
+
 /// Approves or declines a waiting proposal and tells the proposer. Returns false if it does
 /// not wait (anymore).
-pub fn decide(shared: &Shared, approval: i64, allow: bool) -> Result<bool> {
+pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool) -> Result<bool> {
     let Some(p) = shared.store.proposal_of_approval(approval)? else { return Ok(false) };
     let decided = if allow { Decided::Approved } else { Decided::Declined };
-    if !shared.store.decide_proposal(approval, decided)? {
+    // A new task's agent first: a name taken since the proposal arrived declines nothing
+    // but waits for the person to free it.
+    let new_task = p.body.task.as_ref().filter(|_| allow && !p.is_amendment());
+    if let Some(t) = new_task {
+        let agent = t.agent.as_deref().unwrap_or(&t.name);
+        if !super::task_agents::make_agent(shared, &p.contact, agent, &t.purpose)? {
+            tracing::warn!(agent, "an own agent has the name of the task");
+            return Ok(false);
+        }
+    }
+    if !shared.store.decide_proposal_asking(approval, decided, ask_each_time)? {
         return Ok(false);
     }
     tracing::info!(seq = p.seq, approval, allow, "proposal decided");
+    if let Some(t) = &p.body.task {
+        let agent = t.agent.clone().unwrap_or_else(|| t.name.clone());
+        let store = &shared.store;
+        match (allow, p.is_amendment()) {
+            (true, false) => {
+                store.record_task_event_at(&p.contact, &agent, "proposed", &p.from_agent, &p.created_at)?;
+                store.record_task_event(&p.contact, &agent, "approved", if ask_each_time { "ask" } else { "now" })?;
+            }
+            (true, true) => store.record_task_event(&p.contact, &agent, "amended", &op_names(t))?,
+            (false, true) => store.record_task_event(&p.contact, &agent, "amendment_declined", "")?,
+            (false, false) => {}
+        }
+    }
     super::diagnosis::refresh(shared, &p.contact)?;
     let s = if allow { state::APPROVED } else { state::DECLINED };
-    answer_proposal(shared, &p, &Answer::state(s))?;
+    let mut a = Answer::state(s);
+    if allow && let Some(t) = &p.body.task {
+        let task = shared.store.task_by_name(&p.contact, &t.name)?;
+        a.agent = task.as_ref().map(|t| t.agent.clone());
+        a.ends_at = task.map(|t| t.ends_at);
+    }
+    answer_proposal(shared, &p, &a)?;
     shared.bump();
     Ok(true)
 }
@@ -433,7 +496,7 @@ pub fn propose(shared: &Shared, from: &str, contact: &str, text: &str) -> Result
     }
     match proposal::parse(&v.to_string()) {
         Ok(Incoming::Propose(p)) => send(shared, from, &target, &proposal::propose_text(&p)),
-        Ok(Incoming::Tools) => unreachable!("the kind is set above"),
+        Ok(_) => unreachable!("the kind is set above"),
         Err(r) => Ok(Err(OperatorError::Proposal(r.reason))),
     }
 }
@@ -482,6 +545,40 @@ fn send(shared: &Shared, from: &str, contact: &Contact, text: &str) -> Result<Re
         Ok(m) => Ok(Ok(Sent { id: m.id, contact: contact.device_id.clone() })),
         Err(e) => Ok(Err(OperatorError::Send(e.to_string()))),
     }
+}
+
+/// Sends an amendment of the task `<contact>/<name>`: `{"ops": [...], "days": n}`.
+pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
+    let Some((contact, name)) = to.trim().rsplit_once('/') else {
+        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task>."))));
+    };
+    let mut v: serde_json::Value = match serde_json::from_str(text) {
+        Ok(v @ serde_json::Value::Object(_)) => v,
+        _ => return Ok(Err(OperatorError::Proposal("The amendment must be one JSON object.".into()))),
+    };
+    v["kind"] = proposal::AMEND.into();
+    v["name"] = name.into();
+    let target = match resolve_contact(shared, contact)? {
+        Ok(c) => c,
+        Err(e) => return Ok(Err(e)),
+    };
+    match proposal::parse(&v.to_string()) {
+        Ok(Incoming::Amend(p)) => send(shared, from, &target, &proposal::amend_text(&p)),
+        Ok(_) => unreachable!("the kind is set above"),
+        Err(r) => Ok(Err(OperatorError::Proposal(r.reason))),
+    }
+}
+
+/// Ends the task `<contact>/<name>` that `from` proposed.
+pub fn end_task(shared: &Shared, from: &str, to: &str) -> Result<Result<Sent, OperatorError>> {
+    let Some((contact, name)) = to.trim().rsplit_once('/').filter(|(_, n)| proposal::valid_task_name(n)) else {
+        return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task>."))));
+    };
+    let target = match resolve_contact(shared, contact)? {
+        Ok(c) => c,
+        Err(e) => return Ok(Err(e)),
+    };
+    send(shared, from, &target, &serde_json::json!({ "kind": proposal::END, "name": name }).to_string())
 }
 
 /// Asks a contact's Klopf for the toolbox it keeps for us.
@@ -579,6 +676,17 @@ pub struct ProposedTool {
     pub program: Option<ProgramView>,
 }
 
+/// One operation of a proposed task or amendment.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedOp {
+    pub tool: String,
+    /// The label with the fixed values put in and ‹name› for open ones, after its sign.
+    pub sentence: String,
+    /// An amendment: `new`, `changed`, `same` or `remove`; a proposal: `new`.
+    pub change: String,
+}
+
 /// A proposal that waits for the person.
 #[derive(Debug, Clone)]
 pub struct WaitingProposal {
@@ -589,11 +697,27 @@ pub struct WaitingProposal {
     /// The contact as an agent writes it.
     pub handle: String,
     pub tools: Vec<ProposedTool>,
+    pub ops: Vec<ProposedOp>,
 }
 
 impl WaitingProposal {
     pub fn heading(&self) -> String {
-        crate::http::text::proposal_heading(&self.name)
+        use crate::http::text;
+        match &self.proposal.body.task {
+            Some(t) if self.proposal.is_amendment() => text::amendment_heading(&self.name, &t.name, t.days),
+            Some(t) => text::task_heading(&self.name, t.days.unwrap_or(0)),
+            None => text::proposal_heading(&self.name),
+        }
+    }
+
+    /// The proposer's words about the task.
+    pub fn purpose(&self) -> Option<String> {
+        self.proposal.body.task.as_ref().map(|t| t.purpose.clone()).filter(|p| !p.is_empty())
+    }
+
+    /// Approving it needs the choice "run right away" or "ask me each time".
+    pub fn asks_changes(&self) -> bool {
+        self.proposal.body.task.is_some() && !self.proposal.is_amendment()
     }
 
     /// "Klopf does not check what Ben's programs do. …", if it brings a program.
@@ -612,12 +736,63 @@ pub fn waiting(shared: &Shared) -> Result<Vec<WaitingProposal>> {
     for a in shared.store.waiting_approvals()?.into_iter().filter(|a| a.kind == "proposal") {
         let Some(p) = shared.store.proposal_of_approval(a.seq)? else { continue };
         let tools = describe(shared, &p)?;
+        let ops = describe_ops(shared, &p)?;
         out.push(WaitingProposal {
+            ops,
             name: name_of(shared, &p.contact)?,
             handle: super::messages::contact_handle(&contacts, &p.contact),
             approval: a,
             proposal: p,
             tools,
+        });
+    }
+    Ok(out)
+}
+
+/// Each operation of a proposed task, or of an amendment against the task as it is.
+pub fn describe_ops(shared: &Shared, p: &ProposalRow) -> Result<Vec<ProposedOp>> {
+    let Some(task) = &p.body.task else { return Ok(vec![]) };
+    let mut tools: Vec<Tool> = shared.store.toolbox(&p.contact)?.into_iter().map(|t| t.tool).collect();
+    for t in &p.body.tools {
+        tools.retain(|x| x.name != t.name);
+        tools.push(t.clone());
+    }
+    let sentence = |spec: &proposal::OpSpec| -> String {
+        match tools.iter().find(|t| t.name == spec.tool) {
+            Some(t) => {
+                let values = spec
+                    .fix
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())))
+                    .collect();
+                format!("{} {}", t.kind.sign(), t.sentence(&values))
+            }
+            None => spec.tool.clone(),
+        }
+    };
+    let before = if p.is_amendment() {
+        shared.store.task_by_name(&p.contact, &task.name)?.map(|t| t.ops).unwrap_or_default()
+    } else {
+        vec![]
+    };
+    let mut out: Vec<ProposedOp> = task
+        .ops
+        .iter()
+        .map(|spec| {
+            let change = match before.iter().find(|b| b.tool == spec.tool) {
+                _ if !p.is_amendment() => "new",
+                None => "new",
+                Some(b) if b == spec => "same",
+                Some(_) => "changed",
+            };
+            ProposedOp { tool: spec.tool.clone(), sentence: sentence(spec), change: change.into() }
+        })
+        .collect();
+    for gone in before.iter().filter(|b| !task.ops.iter().any(|o| o.tool == b.tool)) {
+        out.push(ProposedOp {
+            tool: gone.tool.clone(),
+            sentence: crate::http::text::remove_op(&sentence(gone)),
+            change: "remove".into(),
         });
     }
     Ok(out)

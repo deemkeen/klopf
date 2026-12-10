@@ -56,10 +56,12 @@ pub struct Approval {
     pub deadline: String,
     pub created_at: String,
     pub decided_at: Option<String>,
-    /// `read`, or `proposal` for a proposal of tools or a task.
+    /// `read`, `proposal` for a proposal of tools or a task, or `call` for a call that waits.
     pub kind: String,
     /// The proposal it decides.
     pub proposal: Option<i64>,
+    /// A call: the task it is for.
+    pub task: Option<String>,
 }
 
 fn state_str<S: serde::Serializer>(s: &ApprovalState, ser: S) -> std::result::Result<S::Ok, S::Error> {
@@ -73,8 +75,7 @@ impl Approval {
     }
 }
 
-const COLUMNS: &str =
-    "seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at, kind, proposal";
+const COLUMNS: &str = "seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at, kind, proposal, task";
 
 fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
     Ok(Approval {
@@ -90,6 +91,7 @@ fn row(r: &Row<'_>) -> rusqlite::Result<Approval> {
         decided_at: r.get(9)?,
         kind: r.get(10)?,
         proposal: r.get(11)?,
+        task: r.get(12)?,
     })
 }
 
@@ -163,7 +165,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {} FROM approvals a WHERE a.state = 'waiting' AND a.deadline > ?1
-               AND (a.kind = 'proposal'
+               AND (a.kind IN ('proposal', 'call')
                     OR EXISTS (SELECT 1 FROM grants g WHERE g.direction = 'given' AND g.id = a.grant_id
                                AND g.contact = a.contact AND g.state = 'active'))
              ORDER BY a.seq",

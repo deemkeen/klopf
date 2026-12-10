@@ -54,9 +54,10 @@ Shared folders:
                                                        # --agent <name>: when two of your agents share a
                                                        # folder under this name
     klopf unshare <label> --with <contact>   # --agent <name>, as for extend
-    klopf approvals                          # reads and proposals that wait for your OK
-    klopf allow <n>                          # allow one waiting read once, or approve a proposal
-    klopf deny <n>                           # decline one waiting read or proposal
+    klopf approvals                          # reads, proposals and calls that wait for your OK
+    klopf allow <n>                          # allow one waiting read once, approve a proposal, run a call
+                                             # --changes now|ask: required to approve a task
+    klopf deny <n>                           # decline one waiting read, proposal or call
     klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
@@ -78,10 +79,17 @@ Tasks (see [Tasks](#tasks) below):
     klopf toolbox <contact> [--json]         # the tools they may use here
     klopf toolbox <contact> <tool>           # one tool and its approved program
                                              # --version <sha256>: another version, and what changed
+    klopf contact max-days <contact> <n>      # the longest task they may propose, 1 to 365; default 7
     klopf contact diagnose <contact> <tool>…  # read tools they may run at any time; --none: no more
-    klopf task show diagnose [--contact <c>]  # every call and change of the diagnosis; --json
+    klopf tasks [--json]                      # the tasks here, newest first
+    klopf task show <agent> [--contact <c>]   # a task, or diagnose, with every call and change; --json
+    klopf task lock <agent>                   # pause a task; task unlock <agent> again
     klopf task lock --contact <contact>       # lock everything from them; task unlock --contact again
-    klopf task propose --from <agent> <contact> <file>   # propose tools from a JSON file
+    klopf task end <agent>                    # end a task here, for good
+    klopf task export <agent> [--out <file>]  # the task, every program version and the timeline, as JSON
+    klopf task propose --from <agent> <contact> <file>   # propose tools or a task from a JSON file
+    klopf task amend --from <agent> <contact>/<task> <file>   # new operations and more days
+    klopf task end --from <agent> <contact>/<task>       # end a task you proposed
     klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
     klopf task call --from <agent> <contact>/diagnose <op> [param=value …]
                                              # call an operation and wait for the answer
@@ -288,18 +296,42 @@ toolbox: the tools that contact may use here, each one approved by you.
   repeated request gets the stored answer and does not run again. The limit (`klopf
   settings`) also counts calls: at most that many programs per hour per contact.
 - **The timeline.** Every call, with its values, the version of the program that ran and
-  its output, is on the Tasks page and in `klopf task show diagnose`.
+  its output, and every decision, is on the Tasks page and in `klopf task show <agent>`.
+- **A task** is a proposal that also names a few operations, each a tool with some values
+  fixed for good, for some days (at most the contact's maximum, 7 unless `klopf contact
+  max-days` says otherwise). Home shows "Ben would like for 3 days:", each operation as a
+  sentence, the proposer's words and "Changes: run right away / ask me each time";
+  `klopf allow <n> --changes now|ask` approves it. It creates the agent
+  `<contact>-<name>`, such as `ben-proj-123`, which only that contact sees.
+- **Ask me each time.** A `change` or `delete` call then waits on Home and in `klopf
+  approvals` with its sentence and values until you choose Run (`klopf allow <n>`) or
+  Refuse (`klopf deny <n>`); refused, it answers `refused_by_customer`. A waiting call is
+  refused by itself when its deadline passes or the task is locked or ends. Read calls
+  never wait.
+- **An amendment** from the proposer names the whole new list of operations and more days
+  if it likes; you see what is new, changed or removed, and until you approve it the old
+  operations hold. It is void if the task ends first.
+- **Lock, end, remove.** On the Tasks page, or `klopf task lock <agent>` and `klopf task
+  unlock <agent>`: a pause, which changes nothing approved. `klopf task end <agent>`, the
+  proposer's end or the days running out end a task for good: its calls get `ended`. The
+  timeline says who ended it. An ended task stays until you remove it on the Tasks page.
+  A contact that is removed or blocked ends all its tasks.
+- **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
+  the task, its proposals, every version of its programs with who delivered it and when
+  you approved it, and the timeline with the outputs.
 - **Lock everything from Ben**, on Home beside a proposal, on the contact's page or with
-  `klopf task lock --contact <contact>`, ends a running program at once; calls get
-  `locked` and proposals are refused with `locked` until `klopf task unlock --contact
-  <contact>`.
+  `klopf task lock --contact <contact>`, ends a running program at once; calls to its tasks
+  and to the diagnosis get `locked`, waiting calls are refused, and proposals are refused
+  with `locked` until `klopf task unlock --contact <contact>`.
 
 The operator's side: `klopf task propose --from <agent> <contact> <file>` sends a proposal
 from your agent, which shares the folder with the programs with `<contact>/tasks`. Klopf
 fills in a missing `sha256` from the file, or checks the one given. The answer arrives in
 that agent's inbox. `klopf task tools --from <agent> <contact>` reads the toolbox the
-contact keeps for you. `klopf task call --from <agent> <contact>/diagnose <op>
-[param=value …]` calls an operation and prints its output; `help` lists the operations.
+contact keeps for you. `klopf task call --from <agent> <contact>/<task agent> <op>
+[param=value …]`, such as `anna/ben-proj-123` or `anna/diagnose`, calls an operation and
+prints its output; `help` lists the operations. A value the task fixed cannot be sent.
+`klopf task amend` and `klopf task end --from` change or end a task you proposed.
 It exits with 1 if the call failed or was refused, and says why. Without an answer within
 `--wait` seconds, the answer arrives in that agent's inbox later. A proposal file:
 
@@ -309,6 +341,15 @@ It exits with 1 if the call failed or was refused, and says why. Without an answ
           "source": "tools/cert-expiry.sh", "run": ["/bin/sh", "{program}", "{domain}"],
           "params": { "domain": { "type": "enum", "values": ["shop.example"] } } } ],
       "remove": [] }
+
+A task adds, beside `tools` or alone:
+
+    { "name": "proj-123", "purpose": "PROJ-123: certificate of shop.example expires.",
+      "days": 3,
+      "ops": [ { "tool": "cert_expiry", "fix": { "domain": "shop.example" } },
+               { "tool": "web_reload" } ] }
+
+An amendment file has `ops`, the whole new list, and optionally `days` more.
 
 The rules for a tool and the parameter types are in the skill.
 

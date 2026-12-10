@@ -64,6 +64,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/tasks", get(super::tasks_ui::tasks))
+        .route("/tasks/{agent}/{action}", post(super::tasks_ui::task_action))
+        .route("/tasks/{agent}/export", get(super::tasks_ui::export))
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
         .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
@@ -389,10 +391,12 @@ async fn approval_action(
         "decline" => false,
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
-    let page = crate::daemon::approvals::decide(&shared, seq, allow).and_then(|done| {
+    let changes = f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c));
+    let page = crate::daemon::approvals::decide_with(&shared, seq, allow, changes).and_then(|done| {
         let notice = match done {
-            Some(d) => (d.sentence().to_owned(), true),
-            None => (text::NO_SUCH_APPROVAL.to_owned(), false),
+            Ok(Some(d)) => (d.sentence().to_owned(), true),
+            Ok(None) => (text::NO_SUCH_APPROVAL.to_owned(), false),
+            Err(e) => (e.to_string(), false),
         };
         home_page(&shared, HomeView { approval: Some(notice), ..Default::default() })
     });

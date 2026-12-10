@@ -300,6 +300,9 @@ pub struct ContactUpdate {
     /// "Lock everything from Ben". Left out: unchanged.
     #[serde(default)]
     pub locked: Option<bool>,
+    /// The longest task this contact may propose, 1 to 365 days. Left out: unchanged.
+    #[serde(default, rename = "maxDays")]
+    pub max_days: Option<u32>,
 }
 
 pub async fn patch_contact(
@@ -355,6 +358,15 @@ pub async fn patch_contact(
         && let Err(e) = crate::daemon::diagnosis::set_locked(&shared, &contact, on)
     {
         return internal(e);
+    }
+    if let Some(days) = update.max_days {
+        if !(1..=crate::tasks::proposal::MAX_DAYS).contains(&days) {
+            return error(StatusCode::BAD_REQUEST, text::BAD_MAX_DAYS);
+        }
+        if let Err(e) = shared.store.set_max_days(&contact.device_id, days) {
+            return internal(e);
+        }
+        shared.bump();
     }
     if let Some(on) = update.hold_incoming {
         if let Err(e) = shared.store.set_hold_incoming(&contact.device_id, on) {

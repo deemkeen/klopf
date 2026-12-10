@@ -3,7 +3,7 @@
 //! It is a thin client of the local API, like the CLI. It registers the agent on first start,
 //! hidden, and offers eleven tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
 //! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch`, `klopf_ask_share`, and for
-//! tasks (SPEC-TASKS) `klopf_task_propose`, `klopf_task_tools` and `klopf_task_call`. The inbox
+//! tasks (SPEC-TASKS) `klopf_task_propose`, `klopf_task_tools`, `klopf_task_call`, `klopf_task_amend` and `klopf_task_end`. The inbox
 //! cursor lives in the daemon's `settings`, per agent, so a restart of this server does not
 //! replay old messages. Stdout carries only the protocol; logs and
 //! errors go to stderr.
@@ -116,7 +116,22 @@ pub struct TaskProposeArgs {
     pub contact: String,
     /// The proposal: {"tools": [...], "remove": [...]}. A tool with `source` names a file in a
     /// folder you share with <contact>/tasks, such as "tools/cert-renew.sh"; Klopf fills in its sha256.
+    /// A task adds "name", "purpose", "days" and "ops": [{"tool": ..., "fix": {...}}].
     pub proposal: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TaskAmendArgs {
+    /// The task, as contact/name, for example "anna/certs".
+    pub to: String,
+    /// The amendment: {"ops": [...]} with the whole new list, and if you like "days": more days.
+    pub amendment: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TaskEndArgs {
+    /// The task, as contact/name, for example "anna/certs".
+    pub to: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -413,6 +428,33 @@ impl KlopfMcp {
         }
     }
 
+    #[tool(description = "Amend a task you proposed: the whole new list of `ops` and, if you like, `days` \
+        more. Returns the message `id`. The person approves or declines it; until then the task goes on as \
+        it was. The answer arrives later in klopf_inbox from <contact>/tasks with replyTo set to this id.")]
+    async fn klopf_task_amend(&self, Parameters(args): Parameters<TaskAmendArgs>) -> Result<CallToolResult, McpError> {
+        let client = match self.client().await {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e.to_string())),
+        };
+        match client.amend(&self.agent, &args.to, &args.amendment).await {
+            Ok(a) => Ok(json(&a)),
+            Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
+    #[tool(description = "End a task you proposed, as contact/name. Returns the message `id`. Its calls \
+        are refused with `ended` from then on; the answer arrives in klopf_inbox from <contact>/tasks.")]
+    async fn klopf_task_end(&self, Parameters(args): Parameters<TaskEndArgs>) -> Result<CallToolResult, McpError> {
+        let client = match self.client().await {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e.to_string())),
+        };
+        match client.end_task(&self.agent, &args.to).await {
+            Ok(a) => Ok(json(&a)),
+            Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
     #[tool(description = "Read the toolbox a contact keeps for you: the tools the person approved, as you \
         proposed them. Waits up to 30 seconds for the contact's Klopf. Returns `contact` and `tools`.")]
     async fn klopf_task_tools(&self, Parameters(args): Parameters<TaskToolsArgs>) -> Result<CallToolResult, McpError> {
@@ -590,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn eleven_tools() {
+    fn thirteen_tools() {
         let router = KlopfMcp::tool_router();
         let mut names: Vec<_> = router.list_all().into_iter().map(|t| t.name.to_string()).collect();
         names.sort();
@@ -605,7 +647,9 @@ mod tests {
                 "klopf_request",
                 "klopf_shares",
                 "klopf_status",
+                "klopf_task_amend",
                 "klopf_task_call",
+                "klopf_task_end",
                 "klopf_task_propose",
                 "klopf_task_tools"
             ]

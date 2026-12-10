@@ -71,6 +71,9 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
     for w in crate::daemon::tasks::waiting(shared)? {
         let seq = w.approval.seq;
         let mut lines = String::new();
+        for o in &w.ops {
+            lines.push_str(&format!(r#"<li class="op-{}">{}</li>"#, esc(&o.change), esc(&o.sentence)));
+        }
         for t in &w.tools {
             let mut line = esc(&t.sentence);
             if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
@@ -90,17 +93,58 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
             }
             lines.push_str(&format!("<li>{line}</li>"));
         }
-        let note = w.responsibility().map(|n| format!(r#"<p class="small">{}</p>"#, esc(&n))).unwrap_or_default();
+        let mut note = w.responsibility().map(|n| format!(r#"<p class="small">{}</p>"#, esc(&n))).unwrap_or_default();
+        if let Some(p) = w.purpose() {
+            note.push_str(&format!(r#"<p class="small"><em>{}</em></p>"#, esc(&text::their_words(&w.name, &p))));
+        }
+        let approve = if w.asks_changes() {
+            super::html::form(
+                &format!("/approvals/{seq}/allow"),
+                token,
+                &format!(
+                    r#"<fieldset class="changes"><legend>{legend}</legend><label><input type="radio" name="changes" value="now"> {now}</label> <label><input type="radio" name="changes" value="ask" checked> {ask}</label></fieldset><button>{approve}</button>"#,
+                    legend = esc(text::CHANGES),
+                    now = esc(text::CHANGES_NOW),
+                    ask = esc(text::CHANGES_ASK),
+                    approve = esc(text::APPROVE),
+                ),
+            )
+        } else {
+            button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
+        };
         rows.push_str(&format!(
             r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal">{lines}</ul>{note}<span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
             heading = esc(&w.heading()),
             when = esc(&ago(&w.approval.created_at)),
-            buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
+            buttons = approve
                 + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[])
                 + &button_form(
                     &format!("/contacts/{}/lock", w.proposal.contact),
                     token,
                     &text::lock_label(&name_of(&w.proposal.contact)),
+                    "danger",
+                    &[("page", "home")]
+                ),
+        ));
+    }
+    for c in crate::daemon::task_agents::waiting_call_views(shared)? {
+        let seq = c.call.approval;
+        let values: String = c
+            .values
+            .iter()
+            .map(|(k, v)| format!(r#"<li><code>{}</code>: <pre class="value">{}</pre></li>"#, esc(k), esc(v)))
+            .collect();
+        rows.push_str(&format!(
+            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal"><li>{sentence}</li>{values}</ul><span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
+            heading = esc(&text::call_heading(&c.name, &c.task_name)),
+            sentence = esc(&c.op.sentence),
+            when = esc(&ago(&c.call.created_at)),
+            buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::RUN, "", &[])
+                + &button_form(&format!("/approvals/{seq}/decline"), token, text::REFUSE, "secondary", &[])
+                + &button_form(
+                    &format!("/tasks/{}/lock", c.call.agent),
+                    token,
+                    &text::lock_task_label(&c.task_name),
                     "danger",
                     &[("page", "home")]
                 ),

@@ -58,6 +58,8 @@ pub fn work_dir(shared: &Shared, agent: &str) -> PathBuf {
 #[derive(Debug, Clone)]
 pub enum Offer {
     Ops(Vec<Op>),
+    /// A task under "ask me each time": a `change` or `delete` call waits for the person.
+    Ask(Vec<Op>),
     Refused(&'static str),
 }
 
@@ -92,8 +94,9 @@ pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Opt
     if r.deadline <= Utc::now() {
         return refuse(&parsed.op, CallAnswer::of_op(&parsed.op, code::EXPIRED));
     }
-    let ops = match offer {
-        Offer::Ops(ops) => ops.as_slice(),
+    let (ops, ask) = match offer {
+        Offer::Ops(ops) => (ops.as_slice(), false),
+        Offer::Ask(ops) => (ops.as_slice(), true),
         Offer::Refused(code) => return refuse(&parsed.op, CallAnswer::of_op(&parsed.op, code)),
     };
     if parsed.op == HELP {
@@ -115,21 +118,64 @@ pub async fn call(shared: &Shared, r: &Request<'_>, offer: &Offer) -> Result<Opt
         },
         None => None,
     };
+    let params_json = serde_json::to_string(&values)?;
+    if ask && op.tool.kind != crate::tasks::toolbox::Kind::Read {
+        let deadline = r.deadline.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let sha = op.tool.sha256.as_deref();
+        let waits = shared.store.wait_call(
+            r.contact,
+            r.agent,
+            r.request_id,
+            r.from_agent,
+            &name,
+            &params_json,
+            sha,
+            &deadline,
+        )?;
+        if let Some(approval) = waits {
+            tracing::info!(agent = r.agent, op = %name, approval, "call waits for the person");
+            shared.bump();
+            let from = shared.store.contact(r.contact)?.map(|c| c.display_name()).unwrap_or_default();
+            super::notices::notify(shared, super::notices::Cause::CallWaits { from });
+        }
+        return Ok(None);
+    }
+    execute(shared, r, op, &values, program, false).await
+}
+
+/// Starts a checked call: one at a time per agent, within its deadline and the limit. Runs
+/// it and stores the answer. `waited`: the call waited for the person, and its row exists.
+async fn execute(
+    shared: &Shared,
+    r: &Request<'_>,
+    op: &Op,
+    values: &BTreeMap<String, String>,
+    program: Option<PathBuf>,
+    waited: bool,
+) -> Result<Option<CallAnswer>> {
+    let name = op.name().to_owned();
+    let refuse = |a: CallAnswer| -> Result<Option<CallAnswer>> {
+        if waited {
+            shared.store.finish_call(r.contact, r.agent, r.request_id, &a.text())?;
+            return Ok(Some(a));
+        }
+        Ok(shared.store.answer_call(r.contact, r.agent, r.request_id, r.from_agent, &name, &a.text())?.then_some(a))
+    };
     // One call at a time per agent; the deadline counts until it starts.
     let lock = shared.call_locks.get(r.agent);
     let _one_at_a_time = lock.lock().await;
     if r.deadline <= Utc::now() {
-        return refuse(&name, CallAnswer::of_op(&name, code::EXPIRED));
+        return refuse(CallAnswer::of_op(&name, code::EXPIRED));
     }
     match shared.store.start_call(r.contact, r.agent, r.request_id, r.from_agent, &name, shared.store.limit()?)? {
         None => return Ok(None),
-        Some(false) => return refuse(&name, CallAnswer::of_op(&name, code::RATE_LIMITED)),
+        Some(false) => return refuse(CallAnswer::of_op(&name, code::RATE_LIMITED)),
         Some(true) => {}
     }
-    let params_json = serde_json::to_string(&values)?;
+    let params_json = serde_json::to_string(values)?;
     shared.store.set_call_details(r.contact, r.agent, r.request_id, &params_json, op.tool.sha256.as_deref())?;
     tracing::info!(agent = r.agent, op = %name, "call runs");
-    let answer = run(shared, r.contact, r.agent, op, &values, program).await;
+    let answer = run(shared, r.contact, r.agent, op, values, program).await;
     tracing::info!(agent = r.agent, op = %name, ok = answer.ok, error = answer.error.as_deref().unwrap_or("-"), "call answered");
     shared.store.finish_call(r.contact, r.agent, r.request_id, &answer.text())?;
     Ok(Some(answer))
@@ -195,7 +241,10 @@ async fn run(
             if locks.changed().await.is_err() {
                 return std::future::pending::<()>().await;
             }
-            if shared.store.contact(contact).ok().flatten().is_some_and(|c| c.locked) {
+            let contact_locked = shared.store.contact(contact).ok().flatten().is_some_and(|c| c.locked);
+            let task_stopped =
+                shared.store.task(agent).ok().flatten().is_some_and(|t| t.state != crate::store::TaskState::Active);
+            if contact_locked || task_stopped {
                 return;
             }
         }
@@ -218,7 +267,8 @@ async fn run(
         }
         () = locked => {
             super::runner::end(&mut child).await;
-            Err(code::LOCKED)
+            let ended = shared.store.task(agent).ok().flatten().is_some_and(|t| t.state == crate::store::TaskState::Ended);
+            Err(if ended { code::ENDED } else { code::LOCKED })
         }
     };
     let collect = |h: Option<tokio::task::JoinHandle<(Vec<u8>, bool)>>| async move {
@@ -296,12 +346,76 @@ pub fn startup(shared: &Shared) -> Result<()> {
 /// agent takes no calls from this contact.
 pub fn operations(shared: &Shared, contact: &str, agent: &str) -> Result<Option<Offer>> {
     if agent != crate::tasks::DIAGNOSE_AGENT {
-        return Ok(None);
+        let Some(task) = shared.store.task(agent)?.filter(|t| t.contact == contact) else { return Ok(None) };
+        if let Some(code) = super::task_agents::refusal(shared, &task)? {
+            return Ok(Some(Offer::Refused(code)));
+        }
+        let ops = super::task_agents::ops_of(shared, &task)?;
+        return Ok(Some(if task.ask_each_time { Offer::Ask(ops) } else { Offer::Ops(ops) }));
     }
     if shared.store.contact(contact)?.is_some_and(|c| c.locked) {
         return Ok(Some(Offer::Refused(code::LOCKED)));
     }
     Ok(Some(Offer::Ops(super::diagnosis::operations(shared, contact)?)))
+}
+
+/// The person decides a call that waits. Allowed, it runs in the background with what the
+/// task offers now, and the answer goes back as a reply; refused, it answers
+/// `refused_by_customer`. Returns false if it does not wait (anymore).
+pub fn decide(shared: &Shared, approval: i64, allow: bool) -> Result<bool> {
+    let Some(w) = shared.store.waiting_call(approval)? else { return Ok(false) };
+    if !shared.store.decide_call(approval, allow)? {
+        return Ok(false);
+    }
+    if !allow {
+        let a = CallAnswer::of_op(&w.op, code::REFUSED_BY_CUSTOMER);
+        shared.store.finish_call(&w.contact, &w.agent, &w.request_id, &a.text())?;
+        return reply(shared, &w.contact, &w.agent, &w.from_agent, &w.request_id, &a).map(|()| true);
+    }
+    let Some(me) = shared.me.upgrade() else { return Ok(true) };
+    tokio::spawn(async move {
+        if let Err(e) = run_allowed(&me, &w).await {
+            tracing::error!(agent = %w.agent, "a call allowed: {e:#}");
+        }
+    });
+    Ok(true)
+}
+
+async fn run_allowed(shared: &Shared, w: &crate::store::WaitingCall) -> Result<()> {
+    let deadline = chrono::DateTime::parse_from_rfc3339(&w.deadline)?.with_timezone(&Utc);
+    let r = Request {
+        contact: &w.contact,
+        agent: &w.agent,
+        request_id: &w.request_id,
+        from_agent: &w.from_agent,
+        deadline,
+        text: "",
+    };
+    let finish = |a: CallAnswer| -> Result<()> {
+        shared.store.finish_call(&w.contact, &w.agent, &w.request_id, &a.text())?;
+        reply(shared, &w.contact, &w.agent, &w.from_agent, &w.request_id, &a)
+    };
+    let ops = match operations(shared, &w.contact, &w.agent)? {
+        Some(Offer::Ops(ops) | Offer::Ask(ops)) => ops,
+        Some(Offer::Refused(code)) => return finish(CallAnswer::of_op(&w.op, code)),
+        None => return finish(CallAnswer::of_op(&w.op, code::ENDED)),
+    };
+    // The values were checked when the call arrived; the tool may have a new version since.
+    let Some(op) = ops.iter().find(|o| o.name() == w.op) else {
+        return finish(CallAnswer::of_op(&w.op, code::UNKNOWN_OP));
+    };
+    let values: BTreeMap<String, String> = serde_json::from_str(&w.params)?;
+    let program = match &op.tool.sha256 {
+        Some(sha) => match super::tasks::program_path(shared, &w.contact, sha)? {
+            Ok(p) => Some(p),
+            Err(_) => return finish(CallAnswer::of_op(&w.op, code::TOOL_CHANGED)),
+        },
+        None => None,
+    };
+    if let Some(a) = execute(shared, &r, op, &values, program, true).await? {
+        reply(shared, &w.contact, &w.agent, &w.from_agent, &w.request_id, &a)?;
+    }
+    Ok(())
 }
 
 /// A call request that arrives again: its stored answer goes out once more, for an answer
@@ -335,6 +449,17 @@ pub fn receive(shared: &Shared, contact: &str, req: &crate::proto::msg::Request,
             tracing::error!(agent = %agent, "a call: {e:#}");
         }
     });
+}
+
+/// For tests: sends a delivered call again with the same request ID, as a dispatcher does
+/// whose answer was lost. Returns false if no such message was sent.
+#[doc(hidden)]
+pub fn resend(shared: &Shared, id: &str) -> Result<bool> {
+    let again = shared.store.queue_again(id)?;
+    if again {
+        shared.outbox_wakeup.notify_one();
+    }
+    Ok(again)
 }
 
 /// For tests: the call of `ops` as if it arrived now from `from` at `agent`.

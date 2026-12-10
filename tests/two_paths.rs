@@ -20,6 +20,8 @@ const TABLE: &[(&str, &[&str])] = &[
     ("klopf_task_propose", &["task propose --from"]),
     ("klopf_task_tools", &["task tools --from"]),
     ("klopf_task_call", &["task call --from --deadline --wait --json"]),
+    ("klopf_task_amend", &["task amend --from"]),
+    ("klopf_task_end", &["task end --from"]),
 ];
 
 fn subcommand(command: &str) -> Vec<&str> {

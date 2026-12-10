@@ -50,9 +50,37 @@ pub fn waiting(shared: &Shared) -> Result<Vec<Waiting>> {
 pub enum Decided {
     /// A read, allowed once.
     Allowed,
-    /// A proposal: its tools are in the contact's toolbox.
+    /// A proposal: its tools are in the contact's toolbox, and its task runs.
     Approved,
+    /// A call that waited: it runs now.
+    Ran,
     Declined,
+}
+
+/// How the changes of a task run: right away, or each after the person's OK.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changes {
+    Now,
+    Ask,
+}
+
+impl Changes {
+    pub fn parse(s: &str) -> Option<Changes> {
+        match s {
+            "now" => Some(Changes::Now),
+            "ask" => Some(Changes::Ask),
+            _ => None,
+        }
+    }
+}
+
+/// Why a decision could not be made as given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DecideError {
+    #[error("Choose how its changes run: right away (--changes now) or ask me each time (--changes ask).")]
+    ChangesNeeded,
+    #[error("--changes is only for approving a proposal of a task.")]
+    ChangesNotHere,
 }
 
 impl Decided {
@@ -60,6 +88,7 @@ impl Decided {
         match self {
             Decided::Allowed => "allowed",
             Decided::Approved => "approved",
+            Decided::Ran => "ran",
             Decided::Declined => "declined",
         }
     }
@@ -69,6 +98,7 @@ impl Decided {
         match self {
             Decided::Allowed => text::ALLOWED_ONCE,
             Decided::Approved => text::APPROVED,
+            Decided::Ran => text::CALL_RUNS,
             Decided::Declined => text::APPROVAL_DECLINED,
         }
     }
@@ -77,25 +107,43 @@ impl Decided {
 /// Allows or declines one waiting approval: a read or a proposal. `None` if it does not
 /// wait (anymore).
 pub fn decide(shared: &Shared, seq: i64, allow: bool) -> Result<Option<Decided>> {
+    Ok(decide_with(shared, seq, allow, None)?.unwrap_or(None))
+}
+
+/// As [`decide`]. Approving a proposal of a task needs `changes`; nothing else takes it.
+pub fn decide_with(
+    shared: &Shared,
+    seq: i64,
+    allow: bool,
+    changes: Option<Changes>,
+) -> Result<Result<Option<Decided>, DecideError>> {
     // Only what the person can see waiting can be decided.
     let Some(a) = shared.store.waiting_approvals()?.into_iter().find(|a| a.seq == seq) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
-    let done = if a.kind == "proposal" {
-        super::tasks::decide(shared, seq, allow)?
-    } else {
-        shared.store.decide_approval(seq, allow)?
+    let new_task = a.kind == "proposal"
+        && shared.store.proposal_of_approval(seq)?.is_some_and(|p| p.body.task.is_some() && !p.is_amendment());
+    match (new_task && allow, changes) {
+        (true, None) => return Ok(Err(DecideError::ChangesNeeded)),
+        (false, Some(_)) => return Ok(Err(DecideError::ChangesNotHere)),
+        _ => {}
+    }
+    let done = match a.kind.as_str() {
+        "proposal" => super::tasks::decide(shared, seq, allow, changes != Some(Changes::Now))?,
+        "call" => super::calls::decide(shared, seq, allow)?,
+        _ => shared.store.decide_approval(seq, allow)?,
     };
     if !done {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     shared.bump();
     tracing::info!(seq, allow, kind = %a.kind, "approval decided");
-    Ok(Some(match (allow, a.kind.as_str()) {
+    Ok(Ok(Some(match (allow, a.kind.as_str()) {
         (false, _) => Decided::Declined,
         (true, "proposal") => Decided::Approved,
+        (true, "call") => Decided::Ran,
         (true, _) => Decided::Allowed,
-    }))
+    })))
 }
 
 /// Marks approvals whose deadline passed as expired. Runs with the minute sweep.

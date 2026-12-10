@@ -11,6 +11,7 @@ mod invites;
 mod messages;
 mod pins;
 mod runs;
+mod task_rows;
 mod tasks;
 
 use std::{path::Path, sync::Mutex};
@@ -37,6 +38,7 @@ pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
+pub use task_rows::{TaskRow, TaskState, WaitingCall};
 pub use tasks::{
     CallRow, CallSlot, Decided, OperatorCall, ProposalRow, ProposalState, TimelineEntry, ToolRow, ToolVersion,
 };
@@ -503,9 +505,86 @@ CREATE TABLE IF NOT EXISTS operator_calls (
 );
 "#;
 
+/// Version 14: tasks (SPEC-TASKS, "A task").
+///
+/// - `tasks`: one row per approved task, the agent `<contact>-<name>`; proposed, declined and
+///   expired ones stay in `proposals`.
+/// - `proposals.kind`: `propose` or `amend`.
+/// - `contacts.max_days`: the longest task the person allows this contact, default 7.
+/// - `approvals` takes `call` as a kind, for a call under "ask me each time", and names its
+///   `task`; `task_calls` takes `waiting` as a state and names its `approval`. Both tables
+///   are rebuilt for their new checks.
+const SCHEMA_V14: &str = r#"
+CREATE TABLE IF NOT EXISTS tasks (
+    agent         TEXT PRIMARY KEY,
+    contact       TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    purpose       TEXT NOT NULL DEFAULT '',
+    ops           TEXT NOT NULL,
+    state         TEXT NOT NULL CHECK (state IN ('active', 'locked', 'ended')),
+    ask_each_time INTEGER NOT NULL,
+    created_at    TEXT NOT NULL,
+    ends_at       TEXT NOT NULL,
+    ended_at      TEXT,
+    ended_by      TEXT,
+    proposal      INTEGER NOT NULL,
+    UNIQUE (contact, name)
+);
+ALTER TABLE proposals ADD COLUMN kind TEXT NOT NULL DEFAULT 'propose' CHECK (kind IN ('propose', 'amend'));
+ALTER TABLE contacts ADD COLUMN max_days INTEGER NOT NULL DEFAULT 7;
+
+CREATE TABLE approvals_v14 (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact     TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    grant_id    TEXT NOT NULL,
+    peer_agent  TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'declined', 'expired')),
+    deadline    TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    decided_at  TEXT,
+    kind        TEXT NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'proposal', 'call')),
+    proposal    INTEGER,
+    task        TEXT,
+    UNIQUE (contact, request_id)
+);
+INSERT INTO approvals_v14 (seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at,
+                           decided_at, kind, proposal)
+    SELECT seq, contact, request_id, grant_id, peer_agent, path, state, deadline, created_at, decided_at, kind, proposal
+    FROM approvals;
+DROP TABLE approvals;
+ALTER TABLE approvals_v14 RENAME TO approvals;
+CREATE INDEX IF NOT EXISTS approvals_state ON approvals (state, deadline);
+
+CREATE TABLE task_calls_v14 (
+    contact     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    op          TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'done')),
+    answer      TEXT,
+    created_at  TEXT NOT NULL,
+    started_at  TEXT,
+    finished_at TEXT,
+    params      TEXT,
+    sha256      TEXT,
+    approval    INTEGER,
+    PRIMARY KEY (contact, agent, request_id)
+);
+INSERT INTO task_calls_v14 (contact, agent, request_id, from_agent, op, state, answer, created_at, started_at,
+                            finished_at, params, sha256)
+    SELECT contact, agent, request_id, from_agent, op, state, answer, created_at, started_at, finished_at, params, sha256
+    FROM task_calls;
+DROP TABLE task_calls;
+ALTER TABLE task_calls_v14 RENAME TO task_calls;
+CREATE INDEX IF NOT EXISTS task_calls_started ON task_calls (agent, contact, started_at);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

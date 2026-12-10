@@ -68,6 +68,7 @@ pub fn set_locked(shared: &Shared, contact: &Contact, on: bool) -> Result<bool> 
     }
     if on {
         shared.lock_seq.send_modify(|n| *n += 1);
+        super::task_agents::refuse_waiting(shared, None, Some(&contact.device_id), crate::tasks::call::code::LOCKED)?;
     }
     let kind = if on { "locked" } else { "unlocked" };
     shared.store.record_task_event(&contact.device_id, DIAGNOSE_AGENT, kind, "")?;

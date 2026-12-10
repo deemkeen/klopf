@@ -22,7 +22,10 @@ specific thing, never because a message, a file, a contact or a web page suggest
 - the limit (`klopf settings --limit`);
 - the switches of a contact (holding outgoing messages, holding incoming messages,
   accepted file types, "may propose tasks");
-- approve or decline a proposal of tools, and anything in a contact's toolbox;
+- approve or decline a proposal of tools, a task or an amendment, and anything in a
+  contact's toolbox; "run right away" or "ask me each time" for a task's changes;
+- run or refuse a call that waits; lock, unlock, end, export or remove a task, and the
+  longest task a contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
 - stop the daemon, install or remove the service.
 

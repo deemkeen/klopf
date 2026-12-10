@@ -333,6 +333,16 @@ impl Store {
         Ok(())
     }
 
+    /// Queues a sent message again, due now, with the same ID. For tests.
+    #[doc(hidden)]
+    pub fn queue_again(&self, id: &str) -> Result<bool> {
+        Ok(self.conn().execute(
+            "UPDATE messages SET state = 'queued', error = NULL, done_at = NULL, next_try_at = ?2
+             WHERE direction = 'out' AND id = ?1",
+            params![id, now()],
+        )? > 0)
+    }
+
     /// Makes every queued message to a contact due now, for example because it just
     /// connected to us. Returns how many.
     pub fn retry_now(&self, contact: Option<&str>) -> Result<usize> {

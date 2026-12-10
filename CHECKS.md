@@ -3675,3 +3675,42 @@ refused with `locked`; after unlock the call works again, and the timeline shows
 Emptied, the diagnosis hides `diagnose` again. The docs tests cover the new commands and
 `klopf_task_call`, and the skill names every call code. `cargo fmt`, `cargo clippy
 --all-targets -D warnings` and `cargo test` pass.
+
+## T4 of SPEC-TASKS: tasks
+
+On 10 December 2026, on branch `tasks`. Schema version 14 adds `tasks`, the kind of a
+proposal (`propose` or `amend`), `contacts.max_days`, approvals of kind `call` with their
+task, and calls in state `waiting`. `src/daemon/task_agents.rs` checks a task against the
+toolbox (name, days within the maximum, each operation's tool and fixed values), creates
+its agent `<contact>-<name>` visible only to that contact, offers its operations to calls,
+locks, ends (waiting calls refused, waiting amendments void), sweeps tasks whose days ran
+out or whose contact is gone, and writes the export. A `change` or `delete` call to a task
+under "ask me each time" waits as an approval; Run checks it again against the task and
+runs it, Refuse answers `refused_by_customer`. The customer decides with
+`klopf allow <n> --changes now|ask`, on Home (the Changes choice, Run, Refuse, Lock) and on
+the Tasks page (each task with its operations, timeline, Lock or Unlock, End, Export,
+Remove), with `klopf tasks`, `klopf task show|lock|unlock|end|export <agent>` and
+`klopf contact max-days`, or the API under `/tasks/{agent}`. The operator amends and ends
+with `klopf task amend`, `klopf task end --from`, `klopf_task_amend`, `klopf_task_end`,
+`POST /tasks/amend` and `POST /tasks/end`.
+
+`tests/task_flow.rs`, steps 3 to 10 with two daemons: a proposal with a wrong SHA-256, one
+using a tool not in the toolbox and one over 7 days are refused and never shown. The task
+proj-123 shows as "Ben would like for 3 days:" with its three operations, new programs and
+Ben's words; approving without the Changes choice is refused, with "ask" it creates
+`ben-proj-123`, and the answer names it. A read runs at once; `cert_renew` waits on Home
+until Run and then runs with `shop.example`; a refused `web_reload` answers
+`refused_by_customer`; `domain=evil.example` is `bad_param` and does not wait. A new
+version of `cert-renew.sh` shows "changed program, 1 line changed"; a call before the
+approval runs the old one, after it the new one. A changed stored copy gives
+`tool_changed` and does not wait; approving the tool again restores the copy. Locking the
+task refuses a waiting call and the next call with `locked`; after unlock the same request
+ID sent again gets the stored answer and the program does not run again. An amendment
+shows its operations as same and removed; Ben ends the task, the amendment is void and
+calls get `ended`. The timeline holds every step, the export both versions with their
+approvals. A second task approved with "now" runs at once, is locked and ended on the
+Tasks page ("Ended by you.") and removed. A second test approves an amendment: the new
+operation runs only after approval, and the task has one day more; `maxDays` 2 refuses a
+proposal of 3 days. `cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test`
+(510 tests in 29 suites) pass. Not checked by eye in a browser: Home and the Tasks page;
+the tests read their HTML.

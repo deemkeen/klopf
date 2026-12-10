@@ -64,10 +64,18 @@ pub struct ProposalRow {
     pub decided_at: Option<String>,
     /// The approval that waits for it, once it waits.
     pub approval: Option<i64>,
+    /// `propose`, or `amend` for an amendment of a task.
+    pub kind: String,
+}
+
+impl ProposalRow {
+    pub fn is_amendment(&self) -> bool {
+        self.kind == "amend"
+    }
 }
 
 const PROPOSAL_COLUMNS: &str = "p.seq, p.contact, p.request_id, p.from_agent, p.body, p.state, p.error, p.reason, \
-    p.created_at, p.expires_at, p.decided_at, (SELECT a.seq FROM approvals a WHERE a.proposal = p.seq)";
+    p.created_at, p.expires_at, p.decided_at, (SELECT a.seq FROM approvals a WHERE a.proposal = p.seq), p.kind";
 
 fn proposal_row(r: &Row<'_>) -> rusqlite::Result<ProposalRow> {
     Ok(ProposalRow {
@@ -83,6 +91,7 @@ fn proposal_row(r: &Row<'_>) -> rusqlite::Result<ProposalRow> {
         expires_at: r.get(9)?,
         decided_at: r.get(10)?,
         approval: r.get(11)?,
+        kind: r.get(12)?,
     })
 }
 
@@ -183,13 +192,67 @@ impl Store {
         body: &ToolsProposal,
         expires_at: &str,
     ) -> Result<Option<i64>> {
+        self.insert_proposal_of_kind(contact, request_id, from_agent, body, expires_at, "propose")
+    }
+
+    /// As [`Store::insert_proposal`], for an amendment of a task.
+    pub fn insert_amendment(
+        &self,
+        contact: &str,
+        request_id: &str,
+        from_agent: &str,
+        body: &ToolsProposal,
+        expires_at: &str,
+    ) -> Result<Option<i64>> {
+        self.insert_proposal_of_kind(contact, request_id, from_agent, body, expires_at, "amend")
+    }
+
+    fn insert_proposal_of_kind(
+        &self,
+        contact: &str,
+        request_id: &str,
+        from_agent: &str,
+        body: &ToolsProposal,
+        expires_at: &str,
+        kind: &str,
+    ) -> Result<Option<i64>> {
         let conn = self.conn();
         let n = conn.execute(
-            "INSERT INTO proposals (contact, request_id, from_agent, body, state, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, 'fetching', ?5, ?6) ON CONFLICT (contact, request_id) DO NOTHING",
-            params![contact, request_id, from_agent, serde_json::to_string(body)?, now(), expires_at],
+            "INSERT INTO proposals (contact, request_id, from_agent, body, state, created_at, expires_at, kind)
+             VALUES (?1, ?2, ?3, ?4, 'fetching', ?5, ?6, ?7) ON CONFLICT (contact, request_id) DO NOTHING",
+            params![contact, request_id, from_agent, serde_json::to_string(body)?, now(), expires_at, kind],
         )?;
         Ok((n == 1).then(|| conn.last_insert_rowid()))
+    }
+
+    /// Voids the amendments of a task that still wait or are fetched: the task ended.
+    /// Returns them.
+    pub fn void_amendments(&self, contact: &str, name: &str) -> Result<Vec<ProposalRow>> {
+        let open: Vec<ProposalRow> = self
+            .proposals(Some(contact))?
+            .into_iter()
+            .filter(|p| {
+                p.is_amendment()
+                    && matches!(p.state, ProposalState::Waiting | ProposalState::Fetching)
+                    && p.body.task.as_ref().is_some_and(|t| t.name == name)
+            })
+            .collect();
+        let now = now();
+        for p in &open {
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            tx.execute(
+                "UPDATE proposals SET state = 'refused', error = 'ended', reason = 'The task ended.', decided_at = ?2
+                 WHERE seq = ?1",
+                params![p.seq, now],
+            )?;
+            tx.execute(
+                "UPDATE approvals SET state = 'expired', decided_at = ?2 WHERE proposal = ?1 AND state = 'waiting'",
+                params![p.seq, now],
+            )?;
+            tx.commit()?;
+        }
+        Ok(open)
     }
 
     pub fn proposal(&self, seq: i64) -> Result<Option<ProposalRow>> {
@@ -261,18 +324,25 @@ impl Store {
     /// count as approved by this approval, and the removed tools leave: one transaction.
     /// Returns false if it does not wait (anymore).
     pub fn decide_proposal(&self, approval: i64, decided: Decided) -> Result<bool> {
+        self.decide_proposal_asking(approval, decided, true)
+    }
+
+    /// As [`Store::decide_proposal`]. A proposal with a task makes the task, active, with
+    /// "ask me each time" as `ask_each_time` says; an amendment replaces the task's operations
+    /// and adds its days.
+    pub fn decide_proposal_asking(&self, approval: i64, decided: Decided, ask_each_time: bool) -> Result<bool> {
         let now = now();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let row: Option<(i64, String, String)> = tx
+        let row: Option<(i64, String, String, String)> = tx
             .query_row(
-                "SELECT p.seq, p.contact, p.body FROM proposals p JOIN approvals a ON a.proposal = p.seq
+                "SELECT p.seq, p.contact, p.body, p.kind FROM proposals p JOIN approvals a ON a.proposal = p.seq
                  WHERE a.seq = ?1 AND a.state = 'waiting' AND a.deadline > ?2 AND p.state = 'waiting'",
                 params![approval, now],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((seq, contact, body)) = row else { return Ok(false) };
+        let Some((seq, contact, body, kind)) = row else { return Ok(false) };
         let (approval_state, proposal_state) = match decided {
             Decided::Approved => ("allowed", "approved"),
             Decided::Declined => ("declined", "declined"),
@@ -309,6 +379,36 @@ impl Store {
             // A new version stays in the diagnosis only if it still reads.
             for tool in body.tools.iter().filter(|t| t.kind != crate::tasks::toolbox::Kind::Read) {
                 tx.execute("DELETE FROM diagnosis WHERE contact = ?1 AND tool = ?2", params![contact, tool.name])?;
+            }
+            if let Some(task) = &body.task {
+                let ops = serde_json::to_string(&task.ops)?;
+                let days = i64::from(task.days.unwrap_or(0));
+                if kind == "amend" {
+                    let ends: Option<String> = tx
+                        .query_row(
+                            "SELECT ends_at FROM tasks WHERE contact = ?1 AND name = ?2 AND state != 'ended'",
+                            params![contact, task.name],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if let Some(ends) = ends {
+                        let ends = chrono::DateTime::parse_from_rfc3339(&ends)?.with_timezone(&chrono::Utc)
+                            + chrono::Duration::days(days);
+                        tx.execute(
+                            "UPDATE tasks SET ops = ?3, ends_at = ?4 WHERE contact = ?1 AND name = ?2",
+                            params![contact, task.name, ops, ends.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)],
+                        )?;
+                    }
+                } else {
+                    let agent = task.agent.as_deref().unwrap_or(&task.name);
+                    let ends = (chrono::Utc::now() + chrono::Duration::days(days))
+                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+                    tx.execute(
+                        "INSERT INTO tasks (agent, contact, name, purpose, ops, state, ask_each_time, created_at, ends_at, proposal)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9)",
+                        params![agent, contact, task.name, task.purpose, ops, i64::from(ask_each_time), now, ends, seq],
+                    )?;
+                }
             }
         }
         tx.commit()?;
@@ -472,14 +572,20 @@ impl Store {
             (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let known: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM task_calls WHERE contact = ?1 AND agent = ?2 AND request_id = ?3)",
-            params![contact, agent, request_id],
-            |r| r.get(0),
-        )?;
-        if known {
-            return Ok(None);
-        }
+        // A call that waited for the person starts once it is allowed.
+        let known: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT c.state, a.state FROM task_calls c LEFT JOIN approvals a ON a.seq = c.approval
+                 WHERE c.contact = ?1 AND c.agent = ?2 AND c.request_id = ?3",
+                params![contact, agent, request_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let allowed = match known.as_ref().map(|(c, a)| (c.as_str(), a.as_deref())) {
+            None => false,
+            Some(("waiting", Some("allowed"))) => true,
+            Some(_) => return Ok(None),
+        };
         let started: i64 = tx.query_row(
             "SELECT count(*) FROM task_calls WHERE agent = ?1 AND contact = ?2 AND started_at > ?3",
             params![agent, contact, hour_ago],
@@ -488,11 +594,18 @@ impl Store {
         if started >= i64::from(limit) {
             return Ok(Some(false));
         }
-        tx.execute(
-            "INSERT INTO task_calls (contact, agent, request_id, from_agent, op, state, created_at, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6)",
-            params![contact, agent, request_id, from_agent, op, now],
-        )?;
+        if allowed {
+            tx.execute(
+                "UPDATE task_calls SET state = 'running', started_at = ?4 WHERE contact = ?1 AND agent = ?2 AND request_id = ?3",
+                params![contact, agent, request_id, now],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT INTO task_calls (contact, agent, request_id, from_agent, op, state, created_at, started_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?6)",
+                params![contact, agent, request_id, from_agent, op, now],
+            )?;
+        }
         tx.commit()?;
         Ok(Some(true))
     }
@@ -556,6 +669,9 @@ pub struct TimelineEntry {
     /// A call: the answer, as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// A call: `waiting`, `running` or `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 /// A call this computer sent to a contact's task or diagnosis.
@@ -635,7 +751,7 @@ impl Store {
         let conn = self.conn();
         let mut out: Vec<TimelineEntry> = {
             let mut stmt = conn.prepare(
-                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer FROM task_calls
+                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer, state FROM task_calls
                  WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
             )?;
             stmt.query_map(params![agent, contact], |r| {
@@ -648,6 +764,7 @@ impl Store {
                     params: r.get(4)?,
                     sha256: r.get(5)?,
                     answer: r.get(6)?,
+                    state: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -665,6 +782,7 @@ impl Store {
                 params: None,
                 sha256: None,
                 answer: None,
+                state: None,
             })
         })?;
         for e in events {
@@ -727,7 +845,8 @@ mod tests {
     fn a_proposal_waits_and_an_approval_fills_the_toolbox() {
         let (_d, s) = store();
         let sha = "a".repeat(64);
-        let body = ToolsProposal { tools: vec![tool("one", Some(&sha)), tool("two", None)], remove: vec![] };
+        let body =
+            ToolsProposal { tools: vec![tool("one", Some(&sha)), tool("two", None)], remove: vec![], task: None };
         let seq = s.insert_proposal("ben", "r1", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
         assert_eq!(s.insert_proposal("ben", "r1", "dev", &body, "2999-01-01T00:00:00Z").unwrap(), None, "once");
         s.store_tool_version("ben", &sha, "#!/bin/sh\n", "dev").unwrap();
@@ -747,7 +866,7 @@ mod tests {
         assert_eq!(s.proposal(seq).unwrap().unwrap().state, ProposalState::Approved);
 
         // Removing a tool.
-        let body = ToolsProposal { tools: vec![], remove: vec!["two".into()] };
+        let body = ToolsProposal { tools: vec![], remove: vec!["two".into()], task: None };
         let seq = s.insert_proposal("ben", "r2", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
         let approval = s.open_proposal(seq).unwrap().unwrap();
         assert!(s.decide_proposal(approval, Decided::Approved).unwrap());
@@ -757,7 +876,7 @@ mod tests {
     #[test]
     fn declined_refused_and_expired_proposals_change_nothing() {
         let (_d, s) = store();
-        let body = ToolsProposal { tools: vec![tool("one", None)], remove: vec![] };
+        let body = ToolsProposal { tools: vec![tool("one", None)], remove: vec![], task: None };
         let seq = s.insert_proposal("ben", "r1", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
         let approval = s.open_proposal(seq).unwrap().unwrap();
         assert!(s.decide_proposal(approval, Decided::Declined).unwrap());
@@ -802,13 +921,13 @@ mod tests {
     #[test]
     fn a_tool_that_no_longer_reads_leaves_the_diagnosis() {
         let (_d, s) = store();
-        let body = ToolsProposal { tools: vec![tool("one", None), tool("two", None)], remove: vec![] };
+        let body = ToolsProposal { tools: vec![tool("one", None), tool("two", None)], remove: vec![], task: None };
         let seq = s.insert_proposal("ben", "r1", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
         assert!(s.decide_proposal(s.open_proposal(seq).unwrap().unwrap(), Decided::Approved).unwrap());
         s.set_diagnosis("ben", &["one".into(), "two".into()]).unwrap();
         let mut changed = tool("one", None);
         changed.kind = crate::tasks::toolbox::Kind::Change;
-        let body = ToolsProposal { tools: vec![changed], remove: vec!["two".into()] };
+        let body = ToolsProposal { tools: vec![changed], remove: vec!["two".into()], task: None };
         let seq = s.insert_proposal("ben", "r2", "dev", &body, "2999-01-01T00:00:00Z").unwrap().unwrap();
         assert!(s.decide_proposal(s.open_proposal(seq).unwrap().unwrap(), Decided::Approved).unwrap());
         assert!(s.diagnosis("ben").unwrap().is_empty());

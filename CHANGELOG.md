@@ -23,13 +23,25 @@ the newest comes first. A release takes its text from its section here.
   `klopf task show diagnose`. "Lock everything from Ben" (Home, the contact page,
   `klopf task lock --contact <c>`) ends a running program and refuses calls and proposals
   with `locked` until you unlock.
+- Tasks, part three: tasks. A proposal may name a task: a few operations, each a tool with
+  values fixed for good, for some days (at most 7, or what `klopf contact max-days` sets).
+  Home shows "Ben would like for 3 days:", the operations and the proposer's words, and you
+  choose "run right away" or "ask me each time" (`klopf allow <n> --changes now|ask`).
+  Approved, it is an agent such as `ben-proj-123` that only Ben sees. Under "ask me each
+  time" a change waits on Home with Run and Refuse. The proposer may amend a task (new
+  operations, more days) and end it; you lock, unlock, end, export and remove it on the
+  Tasks page or with `klopf tasks`, `klopf task show|lock|unlock|end|export <agent>`. The
+  export holds every version of its programs with their approvals and the timeline. A
+  removed or blocked contact ends its tasks.
 - For the one who calls: `klopf task call --from <agent> <contact>/diagnose <op>
   [param=value …]` and over MCP `klopf_task_call`; the API adds `POST /tasks/call`,
   `GET /tasks/diagnose`, and `diagnose` and `locked` on contacts.
-- For the one who proposes: `klopf task propose --from <agent> <contact> <file>` and
-  `klopf task tools --from <agent> <contact>`, and over MCP `klopf_task_propose` and
-  `klopf_task_tools`. The API adds `GET /toolbox`, `POST /tasks/propose`,
-  `POST /tasks/tools` and `mayPropose` on contacts.
+- For the one who proposes: `klopf task propose --from <agent> <contact> <file>`,
+  `klopf task tools --from <agent> <contact>`, `klopf task amend` and
+  `klopf task end --from`, and over MCP `klopf_task_propose`, `klopf_task_tools`,
+  `klopf_task_amend` and `klopf_task_end`. The API adds `GET /toolbox`,
+  `POST /tasks/propose`, `POST /tasks/tools`, `POST /tasks/amend`, `POST /tasks/end`, the
+  task routes under `/tasks/{agent}`, and `mayPropose` and `maxDays` on contacts.
 - One limit for how often a command may start: 60 starts in an hour and 60 messages per
   conversation, instead of 20 each. Change it from 1 to 1,000 on the Agents page or with
   `klopf settings --limit <n>`; `klopf settings` prints it. A change shows in Activity and

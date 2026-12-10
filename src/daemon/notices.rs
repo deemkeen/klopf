@@ -46,6 +46,8 @@ pub enum Cause {
     LimitChanged { from: u32, to: u32 },
     /// A proposal of tools or a task waits. `from` is the contact's name.
     ProposalWaits { from: String },
+    /// A call under "ask me each time" waits. `from` is the contact's name.
+    CallWaits { from: String },
 }
 
 impl Cause {
@@ -72,6 +74,7 @@ impl Cause {
             Cause::HeldWaits => text::NOTICE_HELD_WAITS.into(),
             Cause::AskForFolder { from } => text::notice_ask(&contact_name(from)),
             Cause::ProposalWaits { from } => text::notice_proposal(&contact_name(from)),
+            Cause::CallWaits { from } => text::notice_call(&contact_name(from)),
             Cause::CommandPaused { agent, limit } => text::command_paused(agent, *limit),
             Cause::LimitChanged { from, to } => text::limit_changed(*from, *to),
             Cause::CommandChanged { agent } => text::command_changed(agent),
