@@ -36,7 +36,7 @@ The flow:
    the tracker.
 6. **Amendment.** If something is missing, the dispatcher proposes a change to the task.
    The customer sees only the change.
-7. **End.** The dispatcher closes the task, or it expires. The customer keeps the
+7. **End.** The dispatcher or the customer ends the task, or it expires. The customer keeps the
    timeline.
 
 At any time the customer can lock a task, or everything from that contact.
@@ -60,7 +60,8 @@ At any time the customer can lock a task, or everything from that contact.
   who approved it and when, and can be exported with the timeline.
 - The customer's timeline is written on the customer's computer and cannot be changed by
   the operator.
-- No MCP tool on the customer's side can approve, change or unlock anything.
+- The customer's side has no MCP tool for tasks: no agent there can approve, change,
+  unlock or end anything.
 
 ## The toolbox
 
@@ -148,8 +149,9 @@ the toolbox, and may only narrow them.
 
 ### Proposal
 
-A new message kind `task.propose`, sent by the dispatcher to the customer's Klopf. It may
-carry new or changed tools in `tools`, approved together with the task:
+A new message kind `task.propose`, sent by the dispatcher to the customer's Klopf. It
+holds new or changed tools in `tools`, a task, or both; both are approved in one step.
+`name`, `days` and `ops` are needed only for a task:
 
 ```json
 { "name": "proj-123",
@@ -173,7 +175,7 @@ carry new or changed tools in `tools`, approved together with the task:
   Otherwise the proposal is refused with that reason.
 - A proposal the customer does not answer within 7 days expires; the proposer gets
   `expired`.
-- Proposals, amendments and closes go to the customer's agent `tasks`. Klopf creates it,
+- Proposals, amendments and ends go to the customer's agent `tasks`. Klopf creates it,
   visible to that contact, when "may propose tasks" is turned on. The operator shares
   `tools` with it, and Klopf fetches delivered programs as `tasks`.
 
@@ -207,7 +209,7 @@ call is refused by itself when its deadline passes or the task is locked or ends
 | --- | --- | --- |
 | Approve, decline | Customer | The one decision on a waiting proposal or amendment. Final; a declined one must be proposed again |
 | Lock, unlock | Customer | A pause of an approved task, at any time and reversible. Changes nothing approved and does not extend the days |
-| End | Customer, the proposer, or the days running out | Final. The task answers only `closed` |
+| End | Customer, the proposer, or the days running out | Final. The task answers only `ended` |
 
 - **Amendment** (`task.amend`): the whole new list of operations and optionally more
   days, within the maximum. The customer sees what is added, removed or changed. Until
@@ -216,8 +218,8 @@ call is refused by itself when its deadline passes or the task is locked or ends
 - **Lock** (customer): one button on the task, one on the contact ("Lock everything from
   Ben"). The contact lock also locks the diagnosis and refuses new proposals with
   `locked`. A running program is ended. Calls get `locked`. Unlock is one button too.
-- **End:** `task.close` from the proposer, "End task" from the customer
-  (`klopf task end <name>`), or the days run out. The timeline says who ended it. The task
+- **End:** `task.end` from the proposer, "End task" from the customer, or the days run
+  out. The timeline says who ended it. The task
   and its timeline stay until the customer removes them.
 - **The contact changes:** unlinked or blocked, all its tasks end and its diagnosis and
   "may propose tasks" are off. No longer verified, all its tasks are locked until it is
@@ -236,7 +238,7 @@ Each request gets one answer, as a reply:
 | --- | --- |
 | Ran, exit 0 | `{"ok": true, "op": "...", "output": "...", "truncated": false}` |
 | Ran, other exit | `{"ok": false, "op": "...", "error": "failed", "exit": 2, "output": "..."}` |
-| Refused | `{"ok": false, "error": "not_json" \| "unknown_op" \| "bad_param" \| "refused_by_customer" \| "locked" \| "closed" \| "tool_changed" \| "expired" \| "rate_limited"}`, with `param` and `expected` for `bad_param` |
+| Refused | `{"ok": false, "error": "not_json" \| "unknown_op" \| "bad_param" \| "refused_by_customer" \| "locked" \| "ended" \| "tool_changed" \| "expired" \| "rate_limited"}`, with `param` and `expected` for `bad_param` |
 | Interrupted | `{"ok": false, "op": "...", "error": "interrupted"}` |
 | Too long | `{"ok": false, "op": "...", "error": "timeout"}` |
 
@@ -244,8 +246,8 @@ Each request gets one answer, as a reply:
   another (at most 24 hours). A call that arrives later, after the customer's computer was
   offline, does not run: `expired`. A change should not run hours after it was asked for.
 - **Never twice.** A call that is sent again with the same request ID gets the stored
-  answer; the program does not run a second time. `klopf task call` and the MCP tool
-  retry this way.
+  answer; the program does not run a second time. `klopf task call` and
+  `klopf_task_call` retry this way.
 - **Interrupted.** If the daemon stops during a run, the program is ended and the answer
   is `interrupted`. It is not run again by itself.
 - **The limit.** A task takes at most the limit (below) of calls an hour, the diagnosis
@@ -284,12 +286,12 @@ Per task and for the diagnosis, on the customer's side, in sentences:
 > Wed 10:02 Ben proposed the task proj-123. · 10:05 You approved it.
 > Wed 10:14 🔍 Ben read when the certificate of shop.example expires. [output]
 > Wed 10:20 ✏️ Ben renewed the certificate of shop.example. [output]
-> Wed 10:21 Ben closed the task.
+> Wed 10:21 Ben ended the task.
 
 **Notices.** Right away only for what waits for the customer: a proposal, an amendment,
 a call under "ask me each time". Everything else goes into one summary a day, at 18:00
 local time and only if something happened: "Today Ben ran 2 changes and 5 reads in
-proj-123, and closed it." It opens the timeline. Values of
+proj-123, and ended it." It opens the timeline. Values of
 parameters are shown to the customer, but not sent anywhere else. Each call names the
 version of the program that ran.
 
@@ -307,9 +309,9 @@ provider's side can read a program before it goes out.
 
 The programs often run on a server without a screen, where nobody opens Home. The same
 decisions can be made in a console on that computer, usually through SSH from the
-customer's own computer: `ssh shop-server klopf watch --contact Ben`. Home and `watch` are
-two ways to the same decisions; either can be used, and what one decides, the other shows
-as decided.
+customer's own computer: `ssh shop-server klopf watch --contact Ben`. Home, `watch` and
+`klopf allow`/`deny` are three ways to the same decisions; what one decides, the others
+show as decided.
 
 ```
 $ klopf watch --contact Ben
@@ -346,17 +348,84 @@ Ran, exit 0. [o] show output
 - **Through the local API.** `watch` uses the same calls as Home. It needs no new link,
   no new protocol and no network beyond the SSH session the customer opened.
 
-## Where it is set
+## Every surface
 
-| Side | What |
+Every function has the same name, the same sentences and the same error codes wherever it
+appears. The rules:
+
+- **Customer side:** every decision can be made on Home, in `watch` and in the CLI, on the
+  same list of waiting items. No MCP tool exists on the customer's side for tasks.
+- **What waits is an approval.** Proposals, amendments and waiting calls join the list of
+  `klopf approvals` beside the reads of Stage 2, and are decided with `klopf allow <n>` and
+  `klopf deny <n>`, as reads are today. There are no separate approve commands.
+- **Operator side:** every MCP tool has a CLI command with the same options, and the
+  skill names both, as in Stage 2's "Two paths". Not every CLI command needs a tool.
+- **Addresses:** `<contact>/<name>` is a task at a contact, seen from the operator's side;
+  `<agent>` is a task here, on the customer's side. A verb that means the same on both
+  sides has the same name: `show`, `export`, `end`. Lock and unlock exist only here.
+
+### Customer
+
+| Function | Home and pages | `watch` | CLI | HTTP API |
+| --- | --- | --- | --- | --- |
+| See what waits | Home | One at a time | `klopf approvals` | `GET /api/approvals` |
+| Approve or decline a proposal or amendment | Home | `y`, `n`, then `r`/`e` | `klopf allow <n> --changes now\|ask`, `klopf deny <n>`; `--changes` is required for a proposal and refused for anything else | `POST /api/approvals/{n}/allow`, `…/decline` |
+| Run or refuse a waiting call | Home | `y`, `n` | `klopf allow <n>`, `klopf deny <n>` | the same |
+| Show a program, a change, an output | [Show] | `s`, `d`, `o` | `klopf toolbox <contact> <tool> [--version <sha256>]`, `klopf task show <agent>` | `GET /api/toolbox`, `GET /api/tasks/{agent}` |
+| List tasks, read a timeline | Tasks page | – | `klopf tasks`, `klopf task show <agent>` | `GET /api/tasks`, `GET /api/tasks/{agent}` |
+| Lock or unlock a task | Tasks page | – | `klopf task lock <agent>`, `klopf task unlock <agent>` | `POST /api/tasks/{agent}/lock`, `…/unlock` |
+| Lock or unlock everything from a contact | Home, contact page | `l` (lock) | `klopf task lock --contact <c>`, `klopf task unlock --contact <c>` | `PATCH /api/contacts/{id}` |
+| End a task | Tasks page | – | `klopf task end <agent>` | `POST /api/tasks/{agent}/end` |
+| Export | Tasks page | – | `klopf task export <agent> [--out <file>]` | `GET /api/tasks/{agent}/export` |
+| See the toolbox | Tasks page | – | `klopf toolbox <contact>` | `GET /api/toolbox?contact=` |
+| May propose, diagnosis tools, maximum days | Contact page | – | `klopf contact tasks <c> on\|off`, `klopf contact diagnose <c> <tool>… \| --none`, `klopf contact max-days <c> <n>` | `PATCH /api/contacts/{id}` |
+| The limit | Settings page | – | `klopf settings [--limit <n>]` | `GET`, `PUT /api/settings` |
+| Daily summary | Notice | Printed | – | – |
+
+`watch` is for deciding and for the emergency lock. Unlock, end and export are on the
+pages and in the CLI, which work in the same SSH session.
+
+### Operator
+
+| Function | CLI | MCP |
+| --- | --- | --- |
+| Read the toolbox a contact keeps for me | `klopf task tools <contact>` | `klopf_task_tools` |
+| Propose tools, a task, or both | `klopf task propose <contact> <file>` | `klopf_task_propose` |
+| Amend a task | `klopf task amend <contact>/<name> <file>` | `klopf_task_amend` |
+| End a task | `klopf task end <contact>/<name>` | `klopf_task_end` |
+| Call an operation, wait for the answer | `klopf task call <contact>/<name> <op> [param=value …]`; the diagnosis is `<contact>/diagnose` | `klopf_task_call` |
+| My tasks at contacts and their states | `klopf tasks --sent` | `klopf_tasks` |
+| My record of a task | `klopf task show <contact>/<name>`, `klopf task export <contact>/<name>` | – |
+
+A proposal held by "Ask me before anything is sent" is in `klopf held` and on Home, as
+held messages are today.
+
+### Docs
+
+Each milestone updates, for what it adds:
+
+| Document | What it must hold |
 | --- | --- |
-| Customer, Home | Approve or decline proposals, run or refuse waiting calls, lock and unlock |
-| Customer, console | `klopf watch [--contact <contact>]`: the same decisions, one at a time |
-| Customer, contact page | "May propose tasks", the diagnosis tools, the maximum days |
-| Customer, Tasks page | Toolbox, tasks, timelines, export |
-| Operator, MCP | `klopf_toolbox` (read the customer's toolbox), `klopf_task_propose`, `klopf_task_amend`, `klopf_task_close`; calls go through `klopf_request` |
-| Operator, CLI | `klopf toolbox <contact>`, `klopf task propose <contact> <file>`, `klopf task amend <contact>/<name> <file>`, `klopf task close <contact>/<name>`, `klopf task call <contact>/<name> <op> [param=value …]` |
-| Customer, CLI | `klopf tasks`, `klopf task show|approve|decline|lock|unlock|end|export <name>`, `klopf task lock --contact <contact>`, `klopf toolbox [show <tool>]`; waiting calls in `klopf held` |
+| `docs/reference.md` | Every command and option above, with the same words as its `--help` |
+| `skills/klopf/SKILL.md` | The operator's side: every MCP tool with its CLI command, every answer and error code, every reason a proposal is refused, and what the dispatcher may do by itself |
+| `skills/klopf/references/http-api.md` | Every endpoint above |
+| `AGENTS.md` | What stays with the user |
+| `README.md` | One section: what tasks are for, with the customer's and the operator's first steps |
+| `CHANGELOG.md` | The changes, including the limit's new default |
+
+**What stays with the user** (AGENTS.md and the skill say the same): on the customer's
+side every decision in the table above, all of which no agent can make. On the operator's
+side the dispatcher may, once its user set it up for this, read toolboxes, propose,
+amend, end and call, and write programs into the folder `tools` that is already shared.
+Sharing a folder, a contact's switches, holding switches and the limit stay with the user.
+
+**Tests keep it so,** from T0 on:
+
+- `tests/two_paths.rs` gains the rows of the operator table; every MCP tool has a row and
+  the skill names each tool and command.
+- Every CLI command and option from `klopf --help`, recursively, appears in
+  `docs/reference.md`.
+- Every error code of the answer table and every refusal reason appears in the skill.
 
 ## Data model
 
@@ -397,7 +466,7 @@ on Anna's computer.
    new proposal is refused with `locked`.
 9. After unlock, the dispatcher sends a `cert_renew` call again with the same request ID:
    it gets the stored answer, and the program does not run a second time.
-10. Ben closes the task. Calls get `closed`; Anna's timeline shows every
+10. Ben ends the task. Calls get `ended`; Anna's timeline shows every
    step, and the export holds both versions of `cert-renew.sh` with their approvals. A
    second task that Anna ends herself shows "Ended by you" in its timeline.
 
@@ -405,7 +474,7 @@ on Anna's computer.
 
 | | What | Done when |
 | --- | --- | --- |
-| T0 | The limit: the setting, Stage 3's brakes and sentences read it | Default 60; the 61st start in an hour pauses a command; `klopf settings --limit 5` makes the 6th pause it, gives the notice and shows in Activity. Can ship before the rest |
+| T0 | The limit: the setting, Stage 3's brakes and sentences read it; the docs tests of "Every surface" | Default 60; the 61st start in an hour pauses a command; `klopf settings --limit 5` makes the 6th pause it, gives the notice and shows in Activity. Can ship before the rest |
 | T1 | Toolbox: rules, types, delivered programs, hashes, approval | Unit tests for every rule and type; a wrong hash and a changed program are refused |
 | T2 | Calls: checking, running without a shell, answers | A test program records argv, env and stdin: only checked values arrive |
 | T3 | Diagnosis | Steps 1, 2 and 8 of the acceptance test |
