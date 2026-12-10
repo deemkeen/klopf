@@ -1079,8 +1079,8 @@ pub fn uses_words(words: &[String]) -> String {
     format!("uses: {}", words.join(", "))
 }
 pub const RUNS: &str = "runs:";
-/// One parameter of a tool, as the approval shows it, in the words of `help`: "domain:
-/// letters, digits and ._:-, …".
+/// One parameter of a tool, as the approval shows it, in the words of `help`: "domain: a
+/// word of letters, digits, …".
 pub fn param_line(name: &str, p: &crate::tasks::toolbox::Param, stdin: bool) -> String {
     // The same words as `help` and `bad_param` give the caller.
     let what = p.ty.expected();

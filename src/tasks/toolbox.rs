@@ -420,8 +420,10 @@ impl ParamType {
             ParamType::Ip => "an IP address".into(),
             ParamType::Cidr => "a network such as 10.0.0.0/24, with the host bits 0".into(),
             ParamType::Date => "a date as YYYY-MM-DD".into(),
+            // Spelled out: "._:-," between two commas read as a typo.
             ParamType::Word { max_len } => format!(
-                "letters, digits and ._:-, not starting with - or ., up to {} characters",
+                "a word of letters, digits, dots, underscores, colons and dashes, not starting \
+                 with a dot or dash, up to {} characters",
                 max_len.unwrap_or(DEFAULT_WORD_LEN)
             ),
             ParamType::Text { max_len } => format!("text of up to {max_len} bytes"),

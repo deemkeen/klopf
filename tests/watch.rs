@@ -104,7 +104,8 @@ async fn steps_3_4_and_8_decided_in_watch() {
     let client = Client::new(anna.dir.path(), anna.http_port()).unwrap();
     let ben_contact = client.contact("Ben").await.unwrap();
     let screen = Screen::default();
-    let (keys, mut input) = mpsc::channel::<String>(16);
+    let (keys, input) = mpsc::channel::<String>(16);
+    let mut input = klopf::watch::Input::new(input);
     let watching = {
         let mut out = screen.clone();
         tokio::spawn(async move {
@@ -148,7 +149,9 @@ async fn steps_3_4_and_8_decided_in_watch() {
     assert!(shown.contains("  ✏️ Renew the certificate of ‹domain› · new program, 2 lines"), "{shown}");
     assert!(shown.contains("      runs: /bin/sh {program} {domain}"), "{shown}");
     assert!(
-        shown.contains("      domain: letters, digits and ._:-, not starting with - or ., up to 253 characters"),
+        shown.contains(
+            "      domain: a word of letters, digits, dots, underscores, colons and dashes, not starting with a dot or dash, up to 253 characters"
+        ),
         "{shown}"
     );
     assert!(shown.contains("Klopf does not check what Ben's programs do."), "{shown}");

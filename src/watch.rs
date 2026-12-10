@@ -38,8 +38,38 @@ enum Key {
 
 type Out<'o> = &'o mut (dyn Write + Send);
 
+/// The lines `watch` reads. From a terminal, a line is read only when a prompt asks for
+/// one: a reader that waited all the time would take keys meant for the pager, which reads
+/// the same terminal (the `q` that leaves `less` came back as `qy`, and `y` did nothing).
+pub struct Input {
+    lines: Receiver<String>,
+    demand: Option<std::sync::mpsc::Sender<()>>,
+}
+
+impl Input {
+    /// Lines fed as they come, as a test types them.
+    pub fn new(lines: Receiver<String>) -> Input {
+        Input { lines, demand: None }
+    }
+
+    /// Lines read one at a time: each prompt sends on `demand`, and the reader then reads
+    /// one line and sends it.
+    pub fn on_demand(lines: Receiver<String>, demand: std::sync::mpsc::Sender<()>) -> Input {
+        Input { lines, demand: Some(demand) }
+    }
+
+    async fn next(&mut self) -> Option<String> {
+        if let Some(d) = &self.demand
+            && d.send(()).is_err()
+        {
+            return None;
+        }
+        self.lines.recv().await
+    }
+}
+
 /// Watches until the input ends. Leaves everything undecided waiting.
-pub async fn run(w: &Watch<'_>, input: &mut Receiver<String>, out: Out<'_>) -> Result<(), ClientError> {
+pub async fn run(w: &Watch<'_>, input: &mut Input, out: Out<'_>) -> Result<(), ClientError> {
     let who = w.contact.as_ref().map(Contact::display_name);
     say(out, &text::watch_waiting(who.as_deref()))?;
     loop {
@@ -71,12 +101,7 @@ async fn waiting(w: &Watch<'_>) -> Result<Vec<ApprovalView>, ClientError> {
 }
 
 /// Shows a proposal or amendment and decides it. False when the input ended.
-async fn proposal(
-    w: &Watch<'_>,
-    item: &ApprovalView,
-    input: &mut Receiver<String>,
-    out: Out<'_>,
-) -> Result<bool, ClientError> {
+async fn proposal(w: &Watch<'_>, item: &ApprovalView, input: &mut Input, out: Out<'_>) -> Result<bool, ClientError> {
     let changed = |t: &&crate::daemon::tasks::ProposedTool| t.program.as_ref().is_some_and(|p| p.state != "same");
     say(out, &proposal_lines(item).join("\n"))?;
 
@@ -211,12 +236,7 @@ async fn approved(w: &Watch<'_>, item: &ApprovalView) -> String {
 }
 
 /// Shows a waiting call and runs or refuses it. False when the input ended.
-async fn call(
-    w: &Watch<'_>,
-    item: &ApprovalView,
-    input: &mut Receiver<String>,
-    out: Out<'_>,
-) -> Result<bool, ClientError> {
+async fn call(w: &Watch<'_>, item: &ApprovalView, input: &mut Input, out: Out<'_>) -> Result<bool, ClientError> {
     let sentence = item.ops.first().map(|o| o.sentence.as_str()).unwrap_or_default();
     let mut lines = vec![text::watch_call(&item.who, sentence)];
     for (k, v) in &item.values {
@@ -310,7 +330,7 @@ fn elsewhere(e: ClientError) -> Result<String, ClientError> {
 }
 
 /// Asks until one letter comes. Enter alone decides nothing and asks again.
-async fn ask(input: &mut Receiver<String>, out: Out<'_>, prompt: &str) -> Result<Key, ClientError> {
+async fn ask(input: &mut Input, out: Out<'_>, prompt: &str) -> Result<Key, ClientError> {
     loop {
         let Some(line) = ask_line(input, out, prompt).await? else { return Ok(Key::End) };
         let line = line.trim().to_lowercase();
@@ -321,10 +341,10 @@ async fn ask(input: &mut Receiver<String>, out: Out<'_>, prompt: &str) -> Result
     }
 }
 
-async fn ask_line(input: &mut Receiver<String>, out: Out<'_>, prompt: &str) -> Result<Option<String>, ClientError> {
+async fn ask_line(input: &mut Input, out: Out<'_>, prompt: &str) -> Result<Option<String>, ClientError> {
     write!(out, "{prompt}  > ").map_err(io)?;
     out.flush().map_err(io)?;
-    let line = input.recv().await;
+    let line = input.next().await;
     if line.is_none() {
         writeln!(out).map_err(io)?;
     }
@@ -373,6 +393,30 @@ fn page(w: &Watch<'_>, out: Out<'_>, body: &str) -> Result<(), ClientError> {
         writeln!(out).map_err(io)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::Input;
+
+    /// Nothing is read before a prompt wants a line, and one line per prompt.
+    #[tokio::test]
+    async fn a_line_is_read_only_when_a_prompt_wants_one() {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let (want, wanted) = std::sync::mpsc::channel::<()>();
+        let mut input = Input::on_demand(rx, want);
+        assert!(wanted.try_recv().is_err(), "no read before the first prompt");
+        let reader = tokio::task::spawn_blocking(move || {
+            for line in ["qy", "y"] {
+                wanted.recv().unwrap();
+                tx.blocking_send(line.to_owned()).unwrap();
+            }
+            wanted.try_recv().is_err()
+        });
+        assert_eq!(input.next().await.as_deref(), Some("qy"));
+        assert_eq!(input.next().await.as_deref(), Some("y"));
+        assert!(reader.await.unwrap(), "two prompts, two reads");
+    }
 }
 
 #[cfg(test)]

@@ -1028,15 +1028,24 @@ async fn run(cli: Cli) -> Result<()> {
                 Some(c) => Some(client.contact(&c).await?),
                 None => None,
             };
-            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            // A line is read only when a prompt wants one, so that the pager gets its keys.
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let (want, wanted) = std::sync::mpsc::channel::<()>();
             std::thread::spawn(move || {
-                for line in std::io::stdin().lines() {
-                    let Ok(line) = line else { break };
+                let mut stdin = std::io::stdin().lock();
+                while wanted.recv().is_ok() {
+                    let mut line = String::new();
+                    match std::io::BufRead::read_line(&mut stdin, &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    let line = line.trim_end_matches(['\n', '\r']).to_owned();
                     if tx.blocking_send(line).is_err() {
                         break;
                     }
                 }
             });
+            let mut input = klopf::watch::Input::on_demand(rx, want);
             let w = klopf::watch::Watch {
                 client: &client,
                 contact,
@@ -1044,7 +1053,7 @@ async fn run(cli: Cli) -> Result<()> {
                 every: std::time::Duration::from_secs(1),
             };
             let mut out = std::io::stdout();
-            klopf::watch::run(&w, &mut rx, &mut out).await?;
+            klopf::watch::run(&w, &mut input, &mut out).await?;
             Ok(())
         }
         Command::Tasks { json } => {

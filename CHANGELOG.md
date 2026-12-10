@@ -3,6 +3,14 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- `klopf watch` reads a line only when a prompt asks for one. Before, it read the
+  terminal all the time, also while the pager showed a program: the `q` that leaves `less`
+  was taken as input, and the next `y` did nothing.
+- An approval spells out a word parameter: "a word of letters, digits, dots, underscores,
+  colons and dashes, …" instead of "letters, digits and ._:-, …".
+
 ## 0.4.0 - 2026-12-10
 
 - Tasks, part one: the toolbox. A verified contact you let propose tasks (contact page or
