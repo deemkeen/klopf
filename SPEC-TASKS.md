@@ -8,7 +8,8 @@ watches everything that runs, and can lock it at any time. The operator's LLM ma
 the programs that run there and deliver them through a shared folder. Klopf does not
 check what a program does: the operator is responsible for its fitness by contract, and
 Klopf keeps the evidence of what ran. This spec builds on Stage 3 as it stands in the
-repository.
+repository. It ships as 0.4.0, together with the unified limit and the fixes of
+"Consistency of 0.3.0", once its acceptance test passes.
 
 ## The picture
 
@@ -470,17 +471,37 @@ on Anna's computer.
    step, and the export holds both versions of `cert-renew.sh` with their approvals. A
    second task that Anna ends herself shows "Ended by you" in its timeline.
 
+## Consistency of 0.3.0
+
+An audit of 0.3.0 on Dec 10, 2026 compared the CLI, the MCP tools, the skill, the
+reference, the README, AGENTS.md, the local HTTP API and the sentences in `text.rs`. Its
+findings are acceptance criteria of this spec: each holds in 0.4.0, and a test keeps it
+where a test can.
+
+| # | Found in 0.3.0 | Holds in 0.4.0 |
+| --- | --- | --- |
+| C1 | The skill says `agent set … --on-message --from ben` only adds Ben; the code replaces the whole list | The skill, the error table and the reference say that `--from` names the whole list, and show how to keep the others. The CLI help says the same |
+| C2 | Sharing a folder makes the agent visible to the contact; only the CLI's sentence says so | The skill, AGENTS.md and http-api.md say it, and http-api.md names `madeVisible` |
+| C3 | `POST /invites`, `POST /link` and `GET /runs` are not marked as the user's in http-api.md | Marked, as the skill and AGENTS.md treat them |
+| C4 | On a fresh computer every command says "Run `klopf daemon` first", the docs say `klopf setup` | The sentence says `klopf setup`, and the skill's error table has it |
+| C5 | `klopf ask` prints "Asked." while the ask is only queued | It says the ask is on its way and how to see its state (`klopf request <id>`); the skill says so |
+| C6 | MCP descriptions drift from the code: `klopf_list` leaves out `ask`, `klopf_status`'s parameter names only klopf_request, `expired` is missing from states, a fetch's status over MCP has no `kind` | Descriptions match the code; a fetch's status has `kind` on every path |
+| C7 | The skill says no MCP tool reads the user's decisions; `klopf_shares` shows the user's own shares and paths | The skill says what `klopf_shares` shows, and that no tool changes it |
+| C8 | "Continue" for a conversation exists only on a web page | `klopf continue <message-id>` and `POST /api/conversations/{seq}/continue`, in the reference, http-api.md and the skill. With the limit, it allows as many again |
+| C9 | `extend --agent`, `unshare --agent`, `agent runs --limit`, `service install --json`, `share --agent` and `agent add`'s on-message options are missing from the reference; the list of `--json` commands is incomplete | Covered by the reference test of "Every surface" |
+| C10 | Smaller drift: `extend` revives an ended share without saying so; `ref_share` errors and "no such file" missing from the error table; the MCP deadline error names CLI forms; "Every CLI command exits with 1" has exceptions; at most 100 inbox items per call unsaid; "10 MiB" and "10 MB" mixed; AGENTS.md says `klopf status` names the data directory; the agent-name rule missing from `agent add --help`; `GET /status` without `version` and `GET /runs` without `limit` in http-api.md; "What stays with your user" shorter in AGENTS.md than in the skill | Each fixed where it drifts; the two lists of what stays with the user are the same list |
+
 ## Milestones
 
 | | What | Done when |
 | --- | --- | --- |
-| T0 | The limit: the setting, Stage 3's brakes and sentences read it; the docs tests of "Every surface" | Default 60; the 61st start in an hour pauses a command; `klopf settings --limit 5` makes the 6th pause it, gives the notice and shows in Activity. Can ship before the rest |
+| T0 | The limit: the setting, Stage 3's brakes and sentences read it; the docs tests of "Every surface"; C1 to C10 | Default 60; the 61st start in an hour pauses a command; `klopf settings --limit 5` makes the 6th pause it, gives the notice and shows in Activity. The docs tests pass; each of C1 to C10 holds |
 | T1 | Toolbox: rules, types, delivered programs, hashes, approval | Unit tests for every rule and type; a wrong hash and a changed program are refused |
 | T2 | Calls: checking, running without a shell, answers | A test program records argv, env and stdin: only checked values arrive |
 | T3 | Diagnosis | Steps 1, 2 and 8 of the acceptance test |
 | T4 | Tasks: proposal, approval, ask each time, amendment, lock, end, export | Steps 3 to 10 |
 | T4b | `klopf watch` | Steps 3, 4 and 8 decided in `watch` instead of Home; `watch` with a pipe as input refuses to start |
-| T5 | Acceptance | The test passes with two people |
+| T5 | Acceptance and the final audit | The test passes with two people. Then an audit like the one of 0.3.0, read-only and by someone who did not write the code, compares every surface of 0.4.0. It finds no gap and no contradiction, or each finding is fixed and the audit repeated. Only then 0.4.0 |
 
 ## Known limits
 
