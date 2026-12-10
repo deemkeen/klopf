@@ -33,6 +33,11 @@ the newest comes first. A release takes its text from its section here.
   Tasks page or with `klopf tasks`, `klopf task show|lock|unlock|end|export <agent>`. The
   export holds every version of its programs with their approvals and the timeline. A
   removed or blocked contact ends its tasks.
+- `klopf watch [--contact <contact>]` makes the decisions of Home in a console, for a
+  server without a screen: proposals, amendments and waiting calls one at a time, `y` or
+  `n`, `r` or `e` for a task's changes, `s`, `d` and `o` to read a program, its changes or
+  an output, and `l` to lock everything from a contact. It needs a terminal; Enter alone
+  and Ctrl-C decide nothing. The API adds `GET /contacts/{id}`.
 - For the one who calls: `klopf task call --from <agent> <contact>/diagnose <op>
   [param=value …]` and over MCP `klopf_task_call`; the API adds `POST /tasks/call`,
   `GET /tasks/diagnose`, and `diagnose` and `locked` on contacts.

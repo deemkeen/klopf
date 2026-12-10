@@ -318,6 +318,21 @@ Decided in T4:
   `klopf task show|export <contact>/<name>` on the operator's side) and the daily 18:00
   summary notice.
 
+Decided in T4b:
+
+- `watch` shows proposals, amendments and waiting calls, not the reads of Stage 2; those
+  stay on Home and in `klopf approvals`. With nothing waiting it prints nothing more and
+  asks the daemon each second.
+- A prompt takes one letter and Enter; anything else asks again. `l` at any prompt locks
+  everything from that item's contact; a proposal then still waits and is shown again,
+  a waiting call is refused with `locked`. After Run, `watch` waits for the answer in the
+  task's timeline and prints "Ran, exit 0.", "Ran, exit N." or "Not run: <code>.", then
+  offers `o` if there is output; Enter goes on.
+- `s`, `d` and `o` go through `$PAGER` (default `less`) when standard output is a
+  terminal, else they print. The daily summary is not printed, since it is deferred.
+- An item decided elsewhere while `watch` asks answers "Already decided elsewhere." For
+  `--contact`, `GET /api/contacts/{id}` resolves a name like every other command.
+
 ## The limit
 
 One number for every limit on how often something may start or run, instead of Stage 3's

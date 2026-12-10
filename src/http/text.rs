@@ -896,6 +896,47 @@ pub fn call_heading(from: &str, task: &str) -> String {
     format!("{from} would like to run, in the task {task}:")
 }
 pub const CHANGES: &str = "Changes:";
+pub fn watch_waiting(who: Option<&str>) -> String {
+    match who {
+        Some(who) => format!("Waiting for {who}. Ctrl-C ends watching; it decides nothing."),
+        None => "Waiting for your contacts. Ctrl-C ends watching; it decides nothing.".into(),
+    }
+}
+pub const WATCH_APPROVE: &str = "[y] approve";
+pub const WATCH_DECLINE: &str = "[n] decline";
+pub const WATCH_SHOW_PROGRAM: &str = "[s] show program";
+pub const WATCH_SHOW_CHANGES: &str = "[d] show changes";
+pub const WATCH_CHANGES: &str = "Changes: [r] run right away  [e] ask me each time";
+pub const WATCH_RUN: &str = "[y] run";
+pub const WATCH_REFUSE: &str = "[n] refuse";
+pub const WATCH_SHOW_OUTPUT: &str = "[o] show output, Enter goes on";
+pub const WATCH_DECIDED_ELSEWHERE: &str = "Already decided elsewhere.";
+pub const WATCH_NEEDS_TERMINAL: &str =
+    "klopf watch needs a person at a terminal: its input is not one. Nothing was decided.";
+pub const CALL_REFUSED: &str = "Refused. The answer goes back by itself.";
+pub fn watch_lock(who: &str) -> String {
+    format!("[l] lock everything from {who}")
+}
+pub fn watch_call(who: &str, sentence: &str) -> String {
+    format!("{who} wants to: {sentence}")
+}
+pub fn watch_approved(agent: &str, until: &str) -> String {
+    format!("Approved: {agent}, until {until}.")
+}
+/// "Fri 10:05", in local time.
+pub fn weekday_time(at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map(|t| t.with_timezone(&chrono::Local).format("%a %H:%M").to_string())
+        .unwrap_or_else(|_| at.to_owned())
+}
+pub fn watch_ran(a: &crate::tasks::call::CallAnswer) -> String {
+    match (a.ok, a.error.as_deref(), a.exit) {
+        (true, _, _) => "Ran, exit 0.".into(),
+        (false, Some("failed"), Some(exit)) => format!("Ran, exit {exit}."),
+        (false, Some(code), _) => format!("Not run: {code}."),
+        (false, None, _) => "Not run.".into(),
+    }
+}
 pub const BAD_CHANGES: &str = "changes is now or ask.";
 pub const CHANGES_NOW: &str = "run right away";
 pub const CHANGES_ASK: &str = "ask me each time";

@@ -213,6 +213,14 @@ pub async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
     }
 }
 
+/// `GET /contacts/{id}`: one contact, by nickname, name or the start of its device ID.
+pub async fn get_contact(State(shared): State<Arc<Shared>>, Path(reference): Path<String>) -> Response {
+    match lookup(&shared, &reference) {
+        Ok(c) => Json(c).into_response(),
+        Err(resp) => resp,
+    }
+}
+
 /// Finds the contact named in the path, or answers 404 or 409.
 pub(super) fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
     match shared.store.find_contact(reference) {

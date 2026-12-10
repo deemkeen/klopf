@@ -49,7 +49,8 @@ write programs into the folder `tools` that your user already shares with that c
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
   contact's toolbox; "run right away" or "ask me each time" for a task's changes;
-- run or refuse a call that waits; lock, unlock, end, export or remove a task, and the
+- run or refuse a call that waits (Home, `klopf allow`/`deny` or `klopf watch`; never
+  start `klopf watch` for your user, it needs them at the terminal); lock, unlock, end, export or remove a task, and the
   longest task a contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
 - stop the daemon, install or remove the service.
@@ -727,7 +728,7 @@ it changes something.
 
 On the other side, the person sees each proposal on Home and in `klopf approvals`, and
 decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`) or
-`klopf deny <n>`; `klopf toolbox <contact>` and `klopf tasks` show what is approved. These
+`klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved. These
 are the person's decisions, never yours.
 
 ## 12. Tasks: calling a task or the diagnosis

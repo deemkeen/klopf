@@ -112,7 +112,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/invites", post(api::create_invite))
         .route("/link", post(api::link))
         .route("/contacts", get(api::contacts))
-        .route("/contacts/{id}", axum::routing::patch(api::patch_contact).delete(api::delete_contact))
+        .route("/contacts/{id}", get(api::get_contact).patch(api::patch_contact).delete(api::delete_contact))
         .route("/contacts/{id}/accept", post(api::accept))
         .route("/contacts/{id}/decline", post(api::decline))
         .route("/contacts/{id}/block", post(api::block))

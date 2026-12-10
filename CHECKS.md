@@ -3714,3 +3714,27 @@ operation runs only after approval, and the task has one day more; `maxDays` 2 r
 proposal of 3 days. `cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test`
 (510 tests in 29 suites) pass. Not checked by eye in a browser: Home and the Tasks page;
 the tests read their HTML.
+
+## T4b of SPEC-TASKS: `klopf watch`
+
+On 10 December 2026, on branch `tasks`. `src/watch.rs` shows what waits for the person
+through the local API, one item at a time, oldest first: proposals, amendments and calls
+under "ask me each time", with the sentences of Home, and decides with `y`/`n`, `r`/`e`
+for a task's changes, `s`/`d`/`o` to read through the pager, and `l` to lock everything
+from the contact. Enter alone asks again. `klopf watch [--contact <contact>]` feeds it
+lines from the terminal and refuses to start when standard input is not one. Approvals
+now carry `contactId`, `who` and, for a call, `request`; timeline lines carry `request`;
+`GET /api/contacts/{id}` resolves a contact by name.
+
+`tests/watch.rs`: with two daemons and watch driven line by line, Ben proposes proj-123;
+watch shows "Ben would like for 3 days:", each operation with "new program, 2 lines",
+the responsibility sentence and Ben's words. Enter decides nothing, `s` shows the
+programs, `y` then Enter then `e` approves with "ask me each time" and prints "Approved:
+ben-proj-123, until …". A waiting `cert_renew` shows as "Ben wants to: …", `y` runs it,
+"Ran, exit 0." and `o` shows `renewed shop.example`, which Ben also gets. A waiting
+`web_reload` is answered with `l`: everything from Ben is locked, the call gets `locked`,
+and so does the next. When the input ends, watching ends. `klopf watch` with a pipe as
+input exits with 1 and the sentence that it needs a terminal, without creating `~/Klopf`.
+`cargo fmt`, `cargo clippy --all-targets -D warnings` and `cargo test` (512 tests in 30
+suites) pass. Not tried by hand in a real terminal or over SSH; the test drives the same
+code with lines instead of a keyboard.

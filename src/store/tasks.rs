@@ -672,6 +672,9 @@ pub struct TimelineEntry {
     /// A call: `waiting`, `running` or `done`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// A call: its request ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// A call this computer sent to a contact's task or diagnosis.
@@ -751,7 +754,7 @@ impl Store {
         let conn = self.conn();
         let mut out: Vec<TimelineEntry> = {
             let mut stmt = conn.prepare(
-                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer, state FROM task_calls
+                "SELECT coalesce(started_at, created_at), contact, agent, op, params, sha256, answer, state, request_id FROM task_calls
                  WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
             )?;
             stmt.query_map(params![agent, contact], |r| {
@@ -765,6 +768,7 @@ impl Store {
                     sha256: r.get(5)?,
                     answer: r.get(6)?,
                     state: r.get(7)?,
+                    request: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?
@@ -783,6 +787,7 @@ impl Store {
                 sha256: None,
                 answer: None,
                 state: None,
+                request: None,
             })
         })?;
         for e in events {

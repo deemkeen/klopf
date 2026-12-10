@@ -331,6 +331,11 @@ impl Client {
         self.post("/link", &serde_json::json!({ "target": target })).await
     }
 
+    /// One contact, by nickname, name or the start of its device ID.
+    pub async fn contact(&self, contact: &str) -> Result<Contact, ClientError> {
+        self.get(&format!("/contacts/{}", percent_encode(contact))).await
+    }
+
     pub async fn contacts(&self) -> Result<Vec<Contact>, ClientError> {
         self.get("/contacts").await
     }

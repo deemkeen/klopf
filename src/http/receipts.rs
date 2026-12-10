@@ -63,6 +63,14 @@ pub struct ApprovalView {
     pub task: Option<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub values: std::collections::BTreeMap<String, String>,
+    /// The contact's device ID, and its name as shown here.
+    #[serde(default)]
+    pub contact_id: String,
+    #[serde(default)]
+    pub who: String,
+    /// A call: its request ID; the answer is in the task's timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 fn read_kind() -> String {
@@ -79,6 +87,9 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         needs_changes: w.asks_changes(),
         task: w.proposal.body.task.as_ref().and_then(|t| t.agent.clone()),
         values: Default::default(),
+        contact_id: w.proposal.contact.clone(),
+        who: w.name.clone(),
+        request: None,
         contact: w.handle,
         agent: w.proposal.from_agent,
         share: String::new(),
@@ -97,6 +108,9 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         needs_changes: false,
         task: Some(c.call.agent.clone()),
         values: c.values,
+        contact_id: c.call.contact.clone(),
+        who: c.name,
+        request: Some(c.call.request_id.clone()),
         contact: c.handle,
         agent: c.call.from_agent,
         share: String::new(),
@@ -116,6 +130,9 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             needs_changes: false,
             task: None,
             values: Default::default(),
+            contact_id: w.approval.contact.clone(),
+            who: String::new(),
+            request: None,
             note: None,
             text: w.sentence(),
             seq: w.approval.seq,

@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod proto;
 pub mod store;
 pub mod tasks;
+pub mod watch;
 
 /// The version of this Klopf, from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

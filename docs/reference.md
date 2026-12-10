@@ -58,6 +58,8 @@ Shared folders:
     klopf allow <n>                          # allow one waiting read once, approve a proposal, run a call
                                              # --changes now|ask: required to approve a task
     klopf deny <n>                           # decline one waiting read, proposal or call
+    klopf watch [--contact <contact>]        # decide proposals and waiting calls in this console,
+                                             # one at a time; needs a terminal, Ctrl-C ends it
     klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
@@ -316,6 +318,14 @@ toolbox: the tools that contact may use here, each one approved by you.
   proposer's end or the days running out end a task for good: its calls get `ended`. The
   timeline says who ended it. An ended task stays until you remove it on the Tasks page.
   A contact that is removed or blocked ends all its tasks.
+- **In a console.** On a server without a screen, `klopf watch [--contact <contact>]`,
+  usually through SSH, shows the same proposals, amendments and waiting calls as Home, one
+  at a time, oldest first. `y` approves or runs, `n` declines or refuses, then for a task
+  `r` (run right away) or `e` (ask me each time); `s` shows a program, `d` the changed
+  lines, `o` an output, through `$PAGER`; `l` locks everything from that contact at any
+  prompt. Enter alone decides nothing. It refuses to start when its input is not a
+  terminal, and Ctrl-C leaves everything waiting. What Home or `klopf allow` decides
+  meanwhile shows as "Already decided elsewhere."
 - **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.

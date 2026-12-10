@@ -327,6 +327,15 @@ enum Command {
     },
     /// Decline one waiting read, proposal or call. The number comes from `klopf approvals`.
     Deny { n: i64 },
+    /// Decide proposals and waiting calls in this console, one at a time, as on Home: for a
+    /// computer without a screen, through SSH. Needs a person at a terminal; Ctrl-C ends
+    /// watching and decides nothing.
+    Watch {
+        /// Only this contact's items. Nickname, name, or the first 8 or more characters of
+        /// the device ID.
+        #[arg(long)]
+        contact: Option<String>,
+    },
     /// List the tasks here, newest first.
     Tasks {
         /// Print one JSON line.
@@ -985,6 +994,35 @@ async fn run(cli: Cli) -> Result<()> {
                 _ => text::ALLOWED_ONCE,
             };
             println!("{sentence}");
+            Ok(())
+        }
+        Command::Watch { contact } => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() {
+                return Err(ClientError::Api(text::WATCH_NEEDS_TERMINAL.into()).into());
+            }
+            let client = client()?;
+            let contact = match contact {
+                Some(c) => Some(client.contact(&c).await?),
+                None => None,
+            };
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lines() {
+                    let Ok(line) = line else { break };
+                    if tx.blocking_send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            let w = klopf::watch::Watch {
+                client: &client,
+                contact,
+                pager: std::io::stdout().is_terminal(),
+                every: std::time::Duration::from_secs(1),
+            };
+            let mut out = std::io::stdout();
+            klopf::watch::run(&w, &mut rx, &mut out).await?;
             Ok(())
         }
         Command::Tasks { json } => {
