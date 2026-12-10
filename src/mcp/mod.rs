@@ -1,8 +1,9 @@
 //! `klopf mcp --agent <name>`: an MCP server over stdio for one agent.
 //!
 //! It is a thin client of the local API, like the CLI. It registers the agent on first start,
-//! hidden, and offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
-//! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share`. The inbox
+//! hidden, and offers ten tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
+//! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch`, `klopf_ask_share`, and for
+//! tasks (SPEC-TASKS) `klopf_task_propose` and `klopf_task_tools`. The inbox
 //! cursor lives in the daemon's `settings`, per agent, so a restart of this server does not
 //! replay old messages. Stdout carries only the protocol; logs and
 //! errors go to stderr.
@@ -107,6 +108,21 @@ pub struct AskShareArgs {
     /// What the folder is for, shown to the other person. At most 280 bytes.
     #[serde(default)]
     pub note: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TaskProposeArgs {
+    /// The contact, as klopf_contacts lists it, for example "anna".
+    pub contact: String,
+    /// The proposal: {"tools": [...], "remove": [...]}. A tool with `source` names a file in a
+    /// folder you share with <contact>/tasks, such as "tools/cert-renew.sh"; Klopf fills in its sha256.
+    pub proposal: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TaskToolsArgs {
+    /// The contact, as klopf_contacts lists it, for example "anna".
+    pub contact: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -362,6 +378,39 @@ impl KlopfMcp {
         Ok(json(&value))
     }
 
+    #[tool(description = "Propose tools to a contact who allows you to propose tasks. Returns the message \
+        `id`. Klopf checks the proposal here first and refuses it with `code` bad_proposal or bad_program. The \
+        contact's Klopf fetches each program from the folder you share with <contact>/tasks, checks it, and \
+        shows the proposal to the person. The answer arrives later in klopf_inbox from <contact>/tasks, with \
+        replyTo set to this id: a JSON text with kind task.answer and state approved, declined, refused (with \
+        error and reason) or expired. Klopf starts no program before the person approves.")]
+    async fn klopf_task_propose(
+        &self,
+        Parameters(args): Parameters<TaskProposeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let client = match self.client().await {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e.to_string())),
+        };
+        match client.propose(&self.agent, &args.contact, &args.proposal).await {
+            Ok(a) => Ok(json(&a)),
+            Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
+    #[tool(description = "Read the toolbox a contact keeps for you: the tools the person approved, as you \
+        proposed them. Waits up to 30 seconds for the contact's Klopf. Returns `contact` and `tools`.")]
+    async fn klopf_task_tools(&self, Parameters(args): Parameters<TaskToolsArgs>) -> Result<CallToolResult, McpError> {
+        let client = match self.client().await {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e.to_string())),
+        };
+        match client.remote_toolbox(&self.agent, &args.contact).await {
+            Ok(t) => Ok(json(&t)),
+            Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
     #[tool(description = "The current state of a message you sent, a file you fetched or a folder you asked \
         for, by the `id` that klopf_request, klopf_fetch or klopf_ask_share returned. `kind` is message, fetch or ask. \
         A message or an ask is \
@@ -509,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn eight_tools() {
+    fn ten_tools() {
         let router = KlopfMcp::tool_router();
         let mut names: Vec<_> = router.list_all().into_iter().map(|t| t.name.to_string()).collect();
         names.sort();
@@ -523,7 +572,9 @@ mod tests {
                 "klopf_list",
                 "klopf_request",
                 "klopf_shares",
-                "klopf_status"
+                "klopf_status",
+                "klopf_task_propose",
+                "klopf_task_tools"
             ]
         );
     }

@@ -423,6 +423,66 @@ impl Store {
         Ok(if hold { Stored::Held(seq) } else { Stored::New(seq) })
     }
 
+    /// Stores an answer of a contact's Klopf to a request of ours (SPEC-TASKS) outside every
+    /// inbox: the one who asked waits for it by the ID it sent, and no agent starts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store_quiet_answer(
+        &self,
+        contact: &str,
+        id: &str,
+        from_agent: &str,
+        to_agent: &str,
+        text: &str,
+        reply_to: &str,
+        deadline: &str,
+    ) -> Result<Stored> {
+        let now = now();
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)
+             ON CONFLICT DO NOTHING",
+            params![contact, id, now],
+        )?;
+        if n == 0 {
+            return Ok(Stored::Known);
+        }
+        tx.execute(
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, 'received', ?7, ?8, ?8)",
+            params![id, contact, from_agent, to_agent, text, reply_to, deadline, now],
+        )?;
+        let seq = tx.last_insert_rowid();
+        set_thread(&tx, seq)?;
+        tx.commit()?;
+        Ok(Stored::New(seq))
+    }
+
+    /// The first message a contact sent in answer to our message `id`.
+    pub fn answer_to(&self, contact: &str, id: &str) -> Result<Option<Message>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND contact = ?1 AND reply_to = ?2
+                     ORDER BY seq LIMIT 1"
+                ),
+                params![contact, id],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// Records a request as handled. Returns false if it was handled before.
+    pub fn mark_seen(&self, contact: &str, id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)
+             ON CONFLICT DO NOTHING",
+            params![contact, id, now()],
+        )?;
+        Ok(n == 1)
+    }
+
     /// An incoming message by the contact and the sender's ID.
     pub fn incoming(&self, contact: &str, id: &str) -> Result<Option<Message>> {
         Ok(self

@@ -198,6 +198,8 @@ pub enum AddError {
     BadName,
     #[error("You already have an agent with that name.")]
     Taken,
+    #[error("Klopf uses the names tasks and diagnose itself. Choose another name.")]
+    Reserved,
 }
 
 /// Adds a hidden agent.
@@ -205,6 +207,9 @@ pub fn add(shared: &Shared, name: &str, description: &str) -> anyhow::Result<Res
     let name = name.trim();
     if !valid_agent_name(name) {
         return Ok(Err(AddError::BadName));
+    }
+    if crate::tasks::RESERVED_AGENTS.contains(&name) {
+        return Ok(Err(AddError::Reserved));
     }
     if !shared.store.add_agent(name, &clean_description(description))? {
         return Ok(Err(AddError::Taken));
@@ -264,6 +269,7 @@ fn record_change(shared: &Shared, before: &OnMessage, after: &Agent, by: Changed
 /// Adds the agent if it does not exist yet. For `klopf mcp --agent <name>`.
 pub fn ensure(shared: &Shared, name: &str) -> anyhow::Result<Result<Agent, AddError>> {
     match shared.store.agent(name)? {
+        Some(_) if shared.store.is_klopf_agent(name)? => Ok(Err(AddError::Reserved)),
         Some(a) => Ok(Ok(a)),
         None => add(shared, name, ""),
     }

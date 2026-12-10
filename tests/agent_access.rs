@@ -290,7 +290,9 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
             "klopf_list",
             "klopf_request",
             "klopf_shares",
-            "klopf_status"
+            "klopf_status",
+            "klopf_task_propose",
+            "klopf_task_tools"
         ]
     );
     // SPEC-STAGE3: no tool reads or changes what happens when a message arrives, its runs,

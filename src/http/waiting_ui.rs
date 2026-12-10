@@ -68,6 +68,37 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
                 + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
         ));
     }
+    for w in crate::daemon::tasks::waiting(shared)? {
+        let seq = w.approval.seq;
+        let mut lines = String::new();
+        for t in &w.tools {
+            let mut line = esc(&t.sentence);
+            if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
+                line.push_str(&format!(" · {}", esc(&p.summary)));
+                line.push_str(&program_details(shared, &w.proposal.contact, &t.name, &p.sha256)?);
+                if !p.uses.is_empty() {
+                    let words: Vec<String> = p.uses.iter().map(|u| format!("<code>{}</code>", esc(u))).collect();
+                    line.push_str(&format!(" · uses: {}", words.join(", ")));
+                }
+            }
+            if !t.run.is_empty() {
+                line.push_str(&format!(
+                    r#"<br><span class="muted small">{} <code>{}</code></span>"#,
+                    esc(text::RUNS),
+                    esc(&t.run.join(" "))
+                ));
+            }
+            lines.push_str(&format!("<li>{line}</li>"));
+        }
+        let note = w.responsibility().map(|n| format!(r#"<p class="small">{}</p>"#, esc(&n))).unwrap_or_default();
+        rows.push_str(&format!(
+            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal">{lines}</ul>{note}<span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
+            heading = esc(&w.heading()),
+            when = esc(&ago(&w.approval.created_at)),
+            buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
+                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
+        ));
+    }
     for h in held_items(shared)? {
         let base = format!("/waiting/{}/{}", h.kind, h.seq);
         // An incoming message is passed on to the own agent, an outgoing one is sent.
@@ -128,6 +159,29 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
         r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
 "#,
         title = esc(text::WAITING_FOR_YOU),
+    ))
+}
+
+/// [Show] for a delivered program: its text, or the difference to the approved version.
+fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<String> {
+    let Some((program, diff)) = crate::daemon::tasks::program_and_diff(shared, contact, tool, sha256)? else {
+        return Ok(String::new());
+    };
+    let body = match diff {
+        Some(diff) => diff
+            .iter()
+            .map(|d| match d {
+                crate::tasks::toolbox::DiffLine::Same(l) => format!("  {}", esc(l)),
+                crate::tasks::toolbox::DiffLine::Removed(l) => format!(r#"<del>- {}</del>"#, esc(l)),
+                crate::tasks::toolbox::DiffLine::Added(l) => format!(r#"<ins>+ {}</ins>"#, esc(l)),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => esc(&program),
+    };
+    Ok(format!(
+        r#" <details class="program"><summary>{}</summary><pre class="held-text">{body}</pre></details>"#,
+        esc(text::SHOW)
     ))
 }
 
@@ -274,6 +328,7 @@ pub(super) fn verify_section(shared: &Shared, c: &Contact, view: &PinView) -> an
 pub(super) enum HoldSaved {
     Outgoing,
     Incoming,
+    Tasks,
 }
 
 /// The switches "Ask me before anything is sent to Anna" and "Show me messages from Anna
@@ -313,7 +368,7 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
         .collect();
     let asks = if asks.is_empty() { String::new() } else { format!(r#"<ul class="rows">{asks}</ul>"#) };
     Ok(format!(
-        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}<p class="hint">{line}</p></li><li id="hold-incoming">{switch_in}<p class="hint">{line_in}</p></li></ul></section>"#,
+        r#"{asks_card}<section class="card" id="hold"><ul class="switches"><li>{switch}<p class="hint">{line}</p></li><li id="hold-incoming">{switch_in}<p class="hint">{line_in}</p></li><li id="may-propose">{switch_tasks}<p class="hint">{line_tasks}</p></li></ul></section>"#,
         asks_card = if asks.is_empty() {
             String::new()
         } else {
@@ -339,6 +394,16 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
             saved == Some(HoldSaved::Incoming)
         ),
         line_in = esc(text::HOLD_INCOMING_LINE),
+        switch_tasks = switch(
+            &format!("/contacts/{}/tasks", c.device_id),
+            token,
+            &[],
+            &text::may_propose_label(&name),
+            c.may_propose,
+            !c.verified && !c.may_propose,
+            saved == Some(HoldSaved::Tasks)
+        ),
+        line_tasks = esc(&if c.verified { text::may_propose_hint(&name) } else { text::MAY_PROPOSE_NEEDS_PIN.into() }),
     ))
 }
 
@@ -372,6 +437,11 @@ pub(super) async fn contact_pin_action(
             shared.store.set_hold_outgoing(id, f.contains_key("visible"))?;
             shared.bump();
             contact_page(shared, id, ContactView::hold_saved(HoldSaved::Outgoing))
+        }
+        "tasks" if c.state == ContactState::Accepted => {
+            let on = f.contains_key("visible");
+            let saved = crate::daemon::tasks::set_may_propose(shared, c, on)?.is_ok();
+            contact_page(shared, id, if saved { ContactView::hold_saved(HoldSaved::Tasks) } else { Default::default() })
         }
         "hold-incoming" if c.state == ContactState::Accepted => {
             shared.store.set_hold_incoming(id, f.contains_key("visible"))?;

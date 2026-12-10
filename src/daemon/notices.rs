@@ -44,6 +44,8 @@ pub enum Cause {
     CommandChanged { agent: String },
     /// The limit was changed. Always sent.
     LimitChanged { from: u32, to: u32 },
+    /// A proposal of tools or a task waits. `from` is the contact's name.
+    ProposalWaits { from: String },
 }
 
 impl Cause {
@@ -69,6 +71,7 @@ impl Cause {
             Cause::ReadWaits => text::NOTICE_READ_WAITS.into(),
             Cause::HeldWaits => text::NOTICE_HELD_WAITS.into(),
             Cause::AskForFolder { from } => text::notice_ask(&contact_name(from)),
+            Cause::ProposalWaits { from } => text::notice_proposal(&contact_name(from)),
             Cause::CommandPaused { agent, limit } => text::command_paused(agent, *limit),
             Cause::LimitChanged { from, to } => text::limit_changed(*from, *to),
             Cause::CommandChanged { agent } => text::command_changed(agent),

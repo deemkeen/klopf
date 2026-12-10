@@ -7,6 +7,23 @@ pub const BRAND: &str = "Klopf";
 pub const NAV_HOME: &str = "Home";
 pub const NAV_CONTACTS: &str = "Contacts";
 pub const NAV_AGENTS: &str = "Agents";
+pub const NAV_TASKS: &str = "Tasks";
+pub fn toolbox_title(name: &str) -> String {
+    format!("{name}'s toolbox")
+}
+pub const NO_TOOLBOX: &str = "No contact has tools here yet. Turn on \"may propose tasks\" on a contact's page; what they propose waits for you on Home.";
+pub const EMPTY_TOOLBOX: &str = "No tools approved yet.";
+pub fn approved_on(day: &str) -> String {
+    format!("approved {day}")
+}
+pub fn proposal_sent(to: &str, from: &str) -> String {
+    format!("Sent to {to}. The answer arrives in the inbox of {from}.")
+}
+pub fn no_toolbox_answer(contact: &str) -> String {
+    format!("{contact}'s Klopf did not answer within 30 seconds. The computer may be offline; try again later.")
+}
+pub const NO_SUCH_TOOL: &str = "This contact has no such tool here.";
+pub const NO_SUCH_VERSION: &str = "This contact delivered no program with this sha256.";
 pub const NAV_ACTIVITY: &str = "Activity";
 // The colors switch in the top bar. Each says what is on now and what a click does.
 pub const THEME_AUTO: &str = "Colors follow this computer. Switch to light.";
@@ -683,6 +700,31 @@ pub fn approval_sentence(name: &str, agent: &str, path: &str, label: &str) -> St
 pub const NO_SUCH_APPROVAL: &str = "There is no waiting approval with that number.";
 pub const ALLOWED_ONCE: &str = "Allowed once.";
 pub const APPROVAL_DECLINED: &str = "Declined.";
+pub const APPROVED: &str = "Approved. The tools are in the toolbox.";
+pub fn proposal_heading(from: &str) -> String {
+    format!("{from} would like these tools:")
+}
+pub fn programs_responsibility(from: &str) -> String {
+    format!("Klopf does not check what {from}'s programs do. {from} is responsible for them.")
+}
+/// "new program, 84 lines" or "changed program, 6 lines changed".
+pub fn program_summary(state: &str, lines: usize) -> String {
+    let n = |one: &str, many: &str| if lines == 1 { format!("1 {one}") } else { format!("{lines} {many}") };
+    match state {
+        "changed" => format!("changed program, {} changed", n("line", "lines")),
+        "same" => "same program".into(),
+        _ => format!("new program, {}", n("line", "lines")),
+    }
+}
+pub fn remove_tool(label: &str) -> String {
+    format!("Remove: {label}")
+}
+pub fn uses_words(words: &[String]) -> String {
+    format!("uses: {}", words.join(", "))
+}
+pub const RUNS: &str = "runs:";
+pub const SHOW: &str = "Show";
+pub const APPROVE: &str = "Approve";
 pub const NO_APPROVALS: &str = "Nothing waits for your OK.";
 
 pub const RECEIPT_TITLE: &str = "Receipt";
@@ -825,6 +867,22 @@ pub const PASS_ON: &str = "Pass on";
 /// Not in the spec: the answer to "Pass on", as "Sent." answers Send.
 pub const PASSED_ON: &str = "Passed on.";
 /// Not in the spec: `klopf contact hold-incoming`.
+pub fn may_propose(name: &str, on: bool) -> String {
+    if on {
+        format!("{name} may now propose tools. Each proposal waits for you on Home and in `klopf approvals`.")
+    } else {
+        format!("{name} can no longer propose tools. The toolbox stays as it is.")
+    }
+}
+pub const MAY_PROPOSE_TITLE: &str = "Tasks";
+pub fn may_propose_label(name: &str) -> String {
+    format!("{name} may propose tasks")
+}
+pub fn may_propose_hint(name: &str) -> String {
+    format!("{name} can then propose tools and their programs. Nothing runs and nothing changes before you approve it.")
+}
+pub const MAY_PROPOSE_NEEDS_PIN: &str = "Check a PIN with this contact first.";
+
 pub fn holding_incoming(name: &str, on: bool) -> String {
     if on {
         format!("Messages from {name} now wait on Home until you pass them on.")
@@ -876,6 +934,9 @@ pub fn notice_messages(agent: &str, count: u32) -> String {
 }
 pub fn notice_ask(from: &str) -> String {
     format!("{from} asks for a folder.")
+}
+pub fn notice_proposal(from: &str) -> String {
+    format!("{from} proposes tools.")
 }
 pub const NOTICE_KNOCK: &str = "Someone is knocking.";
 pub const NOTICE_READ_WAITS: &str = "A read waits for your OK.";

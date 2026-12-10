@@ -3593,3 +3593,32 @@ on port 7560 and its own HOME, the Agents page changed the limit from 60 to 120 
 said so, Activity showed the row, and `klopf settings` printed, refused 5000 with exit
 code 1 and gave `{"limit":30}` with `--json`. `cargo fmt`, `cargo clippy --all-targets
 -D warnings` and `cargo test` pass.
+
+## T1 of SPEC-TASKS: the toolbox
+
+On 10 December 2026, on branch `tasks`. `src/tasks/toolbox.rs` holds every rule of a tool
+and every parameter type with its canonical form, the hint words and the line diff;
+`src/tasks/proposal.rs` the wire format and the refusal codes. Unit tests cover each rule
+and type (names, labels and placeholders, `run`, `{program}`, `source` with `sha256`,
+limits, `text` only through standard input, int/enum/ip/cidr/date/word/text with their
+values), the program check (hash, 1 MiB, text) and the diff. Schema version 11 adds
+`proposals`, `toolbox`, `tool_versions`, `agents.kind`, `contacts.may_propose` and the
+kind of an approval.
+
+How requests travel was open in the spec; SPEC-TASKS now says it ("How requests
+travel"): ordinary messages to `tasks` that Klopf reads itself, answered by a reply
+through the outbox. The switch creates `tasks` and shows it only to that contact;
+`tasks` and `diagnose` cannot be added, deleted or listed as own agents.
+
+`tests/tasks.rs` runs two daemons: a proposal from Ben's `dev` is fetched from the folder
+Ben shares with Anna's `tasks`, stored read-only, shown on Home with [Show] and the
+responsibility line, approved with `/approvals/{n}/allow`, answered `approved` in dev's
+inbox, and read back with `POST /tasks/tools` without entering the inbox. A wrong hash is
+refused by Ben's Klopf, and sent past that check, by Anna's with `bad_program` before
+anything waits. A stored program that changed is refused, one that is gone is written
+again from the database. A changed program shows as "changed program, 1 line changed"
+with its diff while the approved version stays, also after Decline. Without the switch
+the answer is `not_allowed`, naming Anna. `tests/two_paths.rs` has the two new MCP tools
+and checks that the skill names every refusal code. Found on the way: the first refusal
+sentence named the proposer instead of the customer. `cargo fmt`, `cargo clippy
+--all-targets -D warnings` and `cargo test` pass.

@@ -314,12 +314,30 @@ enum Command {
         #[arg(long)]
         agent: Option<String>,
     },
-    /// List the reads that wait for your OK.
+    /// List the reads and proposals that wait for your OK.
     Approvals,
-    /// Allow one waiting read, once. The number comes from `klopf approvals`.
+    /// Allow one waiting read once, or approve a proposal. The number comes from `klopf approvals`.
     Allow { n: i64 },
-    /// Decline one waiting read. The number comes from `klopf approvals`.
+    /// Decline one waiting read or proposal. The number comes from `klopf approvals`.
     Deny { n: i64 },
+    /// Show the tools a contact may use here; with a tool, its program.
+    Toolbox {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// One tool: print its program.
+        tool: Option<String>,
+        /// Another version of the tool's program, by its sha256: print it and what changed.
+        #[arg(long, value_name = "SHA256", requires = "tool")]
+        version: Option<String>,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Propose tools to a contact, and read the toolbox a contact keeps for you.
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
     /// List receipts of files you served and fetched.
     Receipts {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -356,7 +374,38 @@ enum ServiceCommand {
 }
 
 #[derive(Subcommand)]
+enum TaskCommand {
+    /// Propose tools to a contact: a JSON file with "tools" and "remove". The answer arrives
+    /// in the inbox of --from.
+    Propose {
+        /// Your agent that sends; it shares the folder with the programs with <contact>/tasks.
+        #[arg(long)]
+        from: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        /// The proposal, a JSON file.
+        file: PathBuf,
+    },
+    /// Read the toolbox a contact keeps for you, as JSON.
+    Tools {
+        /// Your agent that asks.
+        #[arg(long)]
+        from: String,
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum ContactCommand {
+    /// "Ben may propose tasks": on or off. On shows Ben your agent tasks; only for a contact
+    /// you checked a PIN with.
+    Tasks {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -653,6 +702,12 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::PASSED_ON);
             Ok(())
         }
+        Command::Contact { command: ContactCommand::Tasks { contact, state } } => {
+            let on = state == "on";
+            let c = client()?.set_may_propose(&contact, on).await?;
+            println!("{}", text::may_propose(&c.display_name(), on));
+            Ok(())
+        }
         Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {
             let on = state == "on";
             let c = client()?.set_hold_incoming(&contact, on).await?;
@@ -771,17 +826,84 @@ async fn run(cli: Cli) -> Result<()> {
             }
             for a in list {
                 println!("{}  {}", a.seq, a.text);
+                for t in &a.tools {
+                    let mut line = t.sentence.clone();
+                    if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
+                        line = format!("{line} · {}", p.summary);
+                        if !p.uses.is_empty() {
+                            line = format!("{line} · {}", text::uses_words(&p.uses));
+                        }
+                    }
+                    println!("     {line}");
+                }
+                if let Some(note) = &a.note {
+                    println!("   {note}");
+                }
             }
             Ok(())
         }
         Command::Allow { n } => {
-            client()?.decide_approval(n, true).await?;
-            println!("{}", text::ALLOWED_ONCE);
+            let d = client()?.decide_approval(n, true).await?;
+            println!("{}", if d.state == "approved" { text::APPROVED } else { text::ALLOWED_ONCE });
             Ok(())
         }
         Command::Deny { n } => {
             client()?.decide_approval(n, false).await?;
             println!("{}", text::APPROVAL_DECLINED);
+            Ok(())
+        }
+        Command::Toolbox { contact, tool: None, json, .. } => {
+            let view = client()?.toolbox(&contact).await?;
+            if json {
+                println!("{}", serde_json::to_string(&view)?);
+                return Ok(());
+            }
+            if view.tools.is_empty() {
+                println!("{}", text::EMPTY_TOOLBOX);
+            }
+            for t in view.tools {
+                println!("{}  {}  ({})", t.tool.name, t.sentence, text::approved_on(&day(&t.approved_at)));
+            }
+            Ok(())
+        }
+        Command::Toolbox { contact, tool: Some(tool), version, json } => {
+            let d = client()?.tool(&contact, &tool, version.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string(&d)?);
+                return Ok(());
+            }
+            if let Some(t) = &d.tool {
+                println!("{} {}", t.kind.sign(), t.sentence(&Default::default()));
+                println!("{} {}", text::RUNS, t.run.join(" "));
+            }
+            match (&d.diff, &d.program) {
+                (Some(diff), _) => {
+                    for line in diff {
+                        match line {
+                            klopf::tasks::toolbox::DiffLine::Same(l) => println!("  {l}"),
+                            klopf::tasks::toolbox::DiffLine::Removed(l) => println!("- {l}"),
+                            klopf::tasks::toolbox::DiffLine::Added(l) => println!("+ {l}"),
+                        }
+                    }
+                }
+                (None, Some(p)) => print!("{p}{}", if p.ends_with('\n') { "" } else { "\n" }),
+                (None, None) => {}
+            }
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Propose { from, contact, file } } => {
+            let body = std::fs::read_to_string(&file)
+                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
+            let proposal: serde_json::Value = serde_json::from_str(&body)
+                .map_err(|e| ClientError::Api(format!("{} is not JSON: {e}", file.display())))?;
+            let a = client()?.propose(&from, &contact, &proposal).await?;
+            println!("{}", a.message);
+            println!("{}", a.id);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Tools { from, contact } } => {
+            let t = client()?.remote_toolbox(&from, &contact).await?;
+            println!("{}", serde_json::to_string(&t)?);
             Ok(())
         }
         Command::Receipts { contact } => {

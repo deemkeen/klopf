@@ -429,6 +429,22 @@ Sharing a folder, a contact's switches, holding switches and the limit stay with
   `docs/reference.md`.
 - Every error code of the answer table and every refusal reason appears in the skill.
 
+### How requests travel
+
+Decided in T1. Everything the operator sends to the customer's `tasks` (and later to
+`diagnose` and to task agents) is an ordinary `message.send` whose text is one JSON
+object with a `kind`: `task.propose`, `task.tools`, later `task.amend`, `task.end`,
+`task.call`. The customer's Klopf reads a message to an agent it runs itself instead of
+putting it into an inbox, records the request ID as seen, and answers with one reply from
+that agent, `reply_to` set to the request: `{"kind": "task.answer", "state": ...}` with
+`error` and `reason` for a refusal. The outbox delivers it with its retries: 7 days for
+the answer to a proposal, 10 minutes for a toolbox. Klopf's own answers are not held by
+"Ask me before anything is sent": they say what the person decided. On the operator's
+side the answer to a proposal enters the sending agent's inbox; the answer to
+`task.tools` stays out of every inbox, for the CLI or MCP call that waits for it. The
+agent `tasks` answers a contact without the switch too, with `not_allowed`, so that the
+operator learns why; every other agent Klopf runs stays hidden like any hidden agent.
+
 ## Data model
 
 - `toolbox`: one row per tool, with the approved JSON and the approved program version.
@@ -441,6 +457,10 @@ Sharing a folder, a contact's switches, holding switches and the limit stay with
 - `diagnosis`: contact, tool.
 - `task_events`: the timeline.
 - The setting `limit`, beside the other settings of the computer.
+- `proposals`: what a contact proposed, its state (`fetching`, `waiting`, `approved`,
+  `declined`, `refused`, `expired`) and the refusal; `approvals` gains `kind` (`read` or
+  `proposal`) so that a proposal waits under the same numbers as a read.
+- `agents.kind`: `own`, or `klopf` for `tasks` and `diagnose`; `contacts.may_propose`.
 
 ## Acceptance test
 

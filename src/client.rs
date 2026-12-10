@@ -221,6 +221,45 @@ impl Client {
         self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "holdIncoming": on })).await
     }
 
+    pub async fn toolbox(&self, contact: &str) -> Result<crate::http::tasks_api::ToolboxView, ClientError> {
+        self.get(&format!("/toolbox?contact={}", percent_encode(contact))).await
+    }
+
+    pub async fn tool(
+        &self,
+        contact: &str,
+        tool: &str,
+        version: Option<&str>,
+    ) -> Result<crate::http::tasks_api::ToolDetail, ClientError> {
+        let mut path = format!("/toolbox?contact={}&tool={}", percent_encode(contact), percent_encode(tool));
+        if let Some(v) = version {
+            path.push_str(&format!("&version={}", percent_encode(v)));
+        }
+        self.get(&path).await
+    }
+
+    pub async fn propose(
+        &self,
+        from: &str,
+        contact: &str,
+        proposal: &serde_json::Value,
+    ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
+        self.post("/tasks/propose", &serde_json::json!({ "from": from, "contact": contact, "proposal": proposal }))
+            .await
+    }
+
+    pub async fn remote_toolbox(
+        &self,
+        from: &str,
+        contact: &str,
+    ) -> Result<crate::http::tasks_api::RemoteToolbox, ClientError> {
+        self.post("/tasks/tools", &serde_json::json!({ "from": from, "contact": contact })).await
+    }
+
+    pub async fn set_may_propose(&self, contact: &str, on: bool) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "mayPropose": on })).await
+    }
+
     pub async fn link(&self, target: &str) -> Result<LinkAnswer, ClientError> {
         self.post("/link", &serde_json::json!({ "target": target })).await
     }

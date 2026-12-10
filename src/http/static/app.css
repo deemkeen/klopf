@@ -699,3 +699,13 @@ button.linklike.file { color: var(--ink); }
 }
 .pin strong, p.pin { font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
 .check-mark { color: var(--ok, #2a7a3a); font-weight: 600; }
+
+/* SPEC-TASKS: a proposal of tools on Home. */
+ul.proposal { margin: 0.4rem 0; padding-left: 1.1rem; }
+ul.proposal li { margin: 0.2rem 0; }
+details.program { display: inline; }
+details.program[open] { display: block; }
+details.program summary { display: inline; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+details.program pre { font: 13px/1.45 var(--mono); max-height: 24rem; }
+details.program del { color: var(--danger, #b3261e); text-decoration: none; }
+details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }

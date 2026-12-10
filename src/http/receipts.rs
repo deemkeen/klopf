@@ -25,11 +25,14 @@ fn internal(e: anyhow::Error) -> Response {
 
 // ---------- approvals ----------
 
-/// A read that waits for the person's decision.
+/// A read or a proposal that waits for the person's decision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalView {
     pub seq: i64,
+    /// `read`, or `proposal` for tools a contact proposes (SPEC-TASKS).
+    #[serde(default = "read_kind")]
+    pub kind: String,
     /// The contact, as an agent writes it.
     pub contact: String,
     /// The contact's agent that asks.
@@ -40,12 +43,38 @@ pub struct ApprovalView {
     pub created_at: String,
     /// The sentence the web UI shows.
     pub text: String,
+    /// A proposal: its tools, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::daemon::tasks::ProposedTool>,
+    /// A proposal with programs: who is responsible for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+fn read_kind() -> String {
+    "read".into()
 }
 
 pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
-    Ok(approvals::waiting(shared)?
+    let proposals = crate::daemon::tasks::waiting(shared)?.into_iter().map(|w| ApprovalView {
+        seq: w.approval.seq,
+        kind: "proposal".into(),
+        text: w.heading(),
+        note: w.responsibility(),
+        contact: w.handle,
+        agent: w.proposal.from_agent,
+        share: String::new(),
+        path: String::new(),
+        deadline: w.approval.deadline,
+        created_at: w.approval.created_at,
+        tools: w.tools,
+    });
+    let mut all: Vec<ApprovalView> = approvals::waiting(shared)?
         .into_iter()
         .map(|w| ApprovalView {
+            kind: read_kind(),
+            tools: Vec::new(),
+            note: None,
             text: w.sentence(),
             seq: w.approval.seq,
             contact: w.handle,
@@ -55,7 +84,10 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             deadline: w.approval.deadline,
             created_at: w.approval.created_at,
         })
-        .collect())
+        .chain(proposals)
+        .collect();
+    all.sort_by_key(|a| a.seq);
+    Ok(all)
 }
 
 /// `GET /approvals`: the waiting approvals, oldest first.
@@ -74,11 +106,8 @@ pub struct Decision {
 
 async fn decide(shared: &Shared, seq: i64, allow: bool) -> Response {
     match approvals::decide(shared, seq, allow) {
-        Ok(true) => {
-            let state = if allow { "allowed" } else { "declined" };
-            Json(Decision { seq, state: state.into() }).into_response()
-        }
-        Ok(false) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
+        Ok(Some(d)) => Json(Decision { seq, state: d.as_str().into() }).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
         Err(e) => internal(e),
     }
 }

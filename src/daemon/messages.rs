@@ -162,8 +162,11 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         e.retry_after = Some(wait);
         return Reply::Frame(Msg::Error(e));
     }
-    // 6. A hidden agent and a missing one get the same answer.
+    // 6. A hidden agent and a missing one get the same answer. The agent `tasks` answers
+    // everyone with a proposal, so a contact learns why it may not propose (SPEC-TASKS).
+    let to_tasks = req.action == MESSAGE_SEND && req.to == crate::tasks::TASKS_AGENT;
     match shared.store.agent(&req.to) {
+        Ok(Some(_)) if to_tasks && shared.store.is_klopf_agent(&req.to).unwrap_or(false) => {}
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
         Ok(_) => return err(ErrorCode::NotFound),
         Err(e) => return internal(e),
@@ -180,6 +183,29 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     }
     if args.file_ref.as_ref().is_some_and(|r| !r.is_valid()) {
         return err(ErrorCode::BadRequest);
+    }
+    // Messages to an agent Klopf runs itself are Klopf's to read, and an answer to our
+    // `task.tools` waits for whoever asked, outside the inbox.
+    match super::tasks::is_klopf_agent(shared, &req.to) {
+        Ok(true) => {
+            return match super::tasks::receive(shared, remote, &req, &args.text) {
+                Ok(()) => Reply::Frame(Msg::Result(ResultMsg::done(&req.id))),
+                Err(e) => internal(e),
+            };
+        }
+        Ok(false) => {}
+        Err(e) => return internal(e),
+    }
+    match super::tasks::is_quiet_answer(shared, &device, &req.from, args.reply_to.as_deref()) {
+        Ok(true) => {
+            let reply_to = args.reply_to.as_deref().expect("checked");
+            return match super::tasks::store_quiet(shared, &device, &req, &args.text, reply_to, &fmt_time(deadline)) {
+                Ok(()) => Reply::Frame(Msg::Result(ResultMsg::done(&req.id))),
+                Err(e) => internal(e),
+            };
+        }
+        Ok(false) => {}
+        Err(e) => return internal(e),
     }
     // 8. Stored, and the outcome recorded, in one transaction. It checks the pair again, for
     // two copies of one request that arrive at the same time.

@@ -54,9 +54,9 @@ Shared folders:
                                                        # --agent <name>: when two of your agents share a
                                                        # folder under this name
     klopf unshare <label> --with <contact>   # --agent <name>, as for extend
-    klopf approvals                          # reads that wait for your OK
-    klopf allow <n>                          # allow one waiting read, once
-    klopf deny <n>                           # decline one waiting read
+    klopf approvals                          # reads and proposals that wait for your OK
+    klopf allow <n>                          # allow one waiting read once, or approve a proposal
+    klopf deny <n>                           # decline one waiting read or proposal
     klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
@@ -72,6 +72,15 @@ Shared folders:
     klopf receipt show <id> [--json]         # one receipt; with --json, save it for receipt verify
     klopf receipt verify <file>              # check an exported receipt; needs no daemon
 
+Tasks (see [Tasks](#tasks) below):
+
+    klopf contact tasks <contact> on         # they may propose tools; off again. Only after a PIN check
+    klopf toolbox <contact> [--json]         # the tools they may use here
+    klopf toolbox <contact> <tool>           # one tool and its approved program
+                                             # --version <sha256>: another version, and what changed
+    klopf task propose --from <agent> <contact> <file>   # propose tools from a JSON file
+    klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
+
 `klopf agent add <name>` and `klopf agent connect <name>` print the lines that connect an
 agent, with the full path to `klopf` if it is not on your PATH; the Agents page shows the
 same. Klopf does not write into the configuration of other programs:
@@ -83,9 +92,9 @@ same. Klopf does not write into the configuration of other programs:
 The JSON is for other MCP clients. [AGENTS.md](../AGENTS.md) tells an agent with a shell how
 to install Klopf, set it up and connect itself.
 
-It offers eight tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
-for messages, and `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
-shared folders. Agents without MCP use the CLI: every tool has a CLI command, listed in
+It offers ten tools: `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox`
+for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and `klopf_ask_share` for
+shared folders, and `klopf_task_propose` and `klopf_task_tools` for tasks. Agents without MCP use the CLI: every tool has a CLI command, listed in
 the skill.
 
 [skills/klopf](../skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
@@ -233,6 +242,48 @@ Links always name port 7557, because they open on the other person's computer. W
 several daemons run on one computer, the page a link opens offers the others: "Open with
 Anna · Laptop". The daemons find each other through small files in
 `~/Library/Caches/klopf/running` on macOS.
+
+## Tasks
+
+A contact you trust may run a few fixed operations on this computer for you, for example a
+technician who looks after your server. Klopf calls this tasks. The first part is the
+toolbox: the tools that contact may use here, each one approved by you.
+
+- **The switch.** On the contact's page, or `klopf contact tasks <contact> on`: "Ben may
+  propose tasks". Only for a contact you checked a PIN with. It creates the agent `tasks`,
+  which only contacts with the switch on see. Klopf reads what arrives there itself; the
+  names `tasks` and `diagnose` are Klopf's and cannot be used for your own agents.
+- **A proposal** names tools: what each does (a sentence with its sign 🔍 read, ✏️ change,
+  ⚠️ delete), the command it runs and its parameters. A tool may bring a program from a
+  folder the proposer shares with your `tasks`. Klopf fetches it, checks its SHA-256, that
+  it is at most 1 MiB and that it is text, and keeps it read-only under `tools/<sha256>` in
+  the data directory. A wrong hash, a broken rule or a missing program refuses the proposal
+  before you see it.
+- **It waits on Home** and in `klopf approvals`, with each program as "new program, 84
+  lines" or "changed program, 6 lines changed", [Show] for the text or the difference, and
+  the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
+  `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
+  proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
+  without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
+  `refused` or `expired`.
+- **The toolbox** is on the Tasks page and in `klopf toolbox <contact>`. A new version of a
+  program is a new SHA-256 and waits for approval; until then the approved one stays. A
+  stored program that changed on this computer is not run.
+
+The operator's side: `klopf task propose --from <agent> <contact> <file>` sends a proposal
+from your agent, which shares the folder with the programs with `<contact>/tasks`. Klopf
+fills in a missing `sha256` from the file, or checks the one given. The answer arrives in
+that agent's inbox. `klopf task tools --from <agent> <contact>` reads the toolbox the
+contact keeps for you. A proposal file:
+
+    { "tools": [
+        { "name": "cert_expiry", "kind": "read",
+          "label": "Read when the certificate of {domain} expires",
+          "source": "tools/cert-expiry.sh", "run": ["/bin/sh", "{program}", "{domain}"],
+          "params": { "domain": { "type": "enum", "values": ["shop.example"] } } } ],
+      "remove": [] }
+
+The rules for a tool and the parameter types are in the skill.
 
 ## Test
 

@@ -102,8 +102,8 @@ All of these are **your user's**.
 | `PATCH /grants/{id}` with `expires` or `exceptions` | Changes a given share. A new `expires` on an ended one makes it active again |
 | `DELETE /grants/{id}` | Ends a given share now |
 | `GET /folders?path=<absolute path>&files=1` | Sub-folders of a local folder, and with `files=1` its files. Names only. Without `path` it starts at the home directory |
-| `GET /approvals` | Reads that wait for your user's OK |
-| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch |
+| `GET /approvals` | Reads and proposals that wait for your user's OK. Each has `kind`: `read`, or `proposal` with `tools` (one line each: `sentence`, `run`, `change`, `program` with `summary` and `uses`) and `note` |
+| `POST /approvals/{seq}/allow`, `/decline` | Decides one. An allowed read covers that one fetch; an approved proposal puts its tools into the contact's toolbox. Returns `state`: `allowed`, `approved` or `declined` |
 
 ```json
 { "agent": "books", "contact": "b81d04e7", "toAgent": "tax",
@@ -126,6 +126,15 @@ All of these are **your user's**.
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
 | `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
 
+## Tasks
+
+| Call | Does |
+| --- | --- |
+| `GET /toolbox?contact=<id>` | The tools a contact may use here: `contact`, `mayPropose`, `tools` (each `tool`, `sentence`, `approvedAt`) |
+| `GET /toolbox?contact=<id>&tool=<name>&version=<sha256>` | One tool: the approved `tool`, the `program` of the approved version or of `version`, its `diff` to the approved one, and `versions` |
+| `POST /tasks/propose` with `{"from": "dev", "contact": "anna", "proposal": {"tools": [...], "remove": [...]}}` | Proposes tools to a contact, like `klopf task propose`. Returns `id`, `to` and `message`; 400 with `code` `bad_proposal` or `bad_program` |
+| `POST /tasks/tools` with `{"from": "dev", "contact": "anna"}` | The toolbox a contact keeps for you, like `klopf task tools`: `contact` and `tools`. Waits up to 30 seconds; 504 with `code` `no_answer`, 409 with the refusal's `code` |
+
 ## Receipts and events
 
 | Call | Does |
@@ -138,10 +147,10 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing` and `holdIncoming` |
+| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming` and `mayPropose` |
 | `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
-| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
+| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming`, `mayPropose` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), "Ben may propose tasks" (only for a verified contact; 400 otherwise), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |
 | `POST /contacts/{id}/accept`, `/decline`, `/block` | Same as the CLI. **Your user's** |
 | `POST /contacts/{id}/pin` | A PIN for this contact, valid for 10 minutes: `pin` and `expiresAt`. **Your user's**; never print or send the PIN |

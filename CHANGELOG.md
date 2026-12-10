@@ -5,6 +5,19 @@ the newest comes first. A release takes its text from its section here.
 
 ## Unreleased
 
+- Tasks, part one: the toolbox. A verified contact you let propose tasks (contact page or
+  `klopf contact tasks <contact> on`) can propose tools: fixed commands with checked
+  parameters, optionally with a program from a folder they share with your new agent
+  `tasks`. Klopf fetches each program, checks its SHA-256, size and that it is text, and
+  keeps it read-only. A proposal waits on Home and in `klopf approvals` with each program
+  as "new program, 84 lines" or "changed program, 6 lines changed", [Show], and hints such
+  as `rm` or `curl`; `klopf allow`/`deny` decide it, and it expires after 7 days. The
+  Tasks page and `klopf toolbox <contact> [<tool>] [--version <sha256>]` show the toolbox.
+  Nothing runs yet. The names `tasks` and `diagnose` are reserved.
+- For the one who proposes: `klopf task propose --from <agent> <contact> <file>` and
+  `klopf task tools --from <agent> <contact>`, and over MCP `klopf_task_propose` and
+  `klopf_task_tools`. The API adds `GET /toolbox`, `POST /tasks/propose`,
+  `POST /tasks/tools` and `mayPropose` on contacts.
 - One limit for how often a command may start: 60 starts in an hour and 60 messages per
   conversation, instead of 20 each. Change it from 1 to 1,000 on the Agents page or with
   `klopf settings --limit <n>`; `klopf settings` prints it. A change shows in Activity and

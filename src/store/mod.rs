@@ -11,6 +11,7 @@ mod invites;
 mod messages;
 mod pins;
 mod runs;
+mod tasks;
 
 use std::{path::Path, sync::Mutex};
 
@@ -36,6 +37,7 @@ pub use invites::invite_key;
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
+pub use tasks::{Decided, ProposalRow, ProposalState, ToolRow, ToolVersion};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -388,8 +390,64 @@ CREATE INDEX IF NOT EXISTS events_contact ON events (contact, at);
 CREATE INDEX IF NOT EXISTS events_age ON events (at);
 "#;
 
-const MIGRATIONS: &[&str] =
-    &[SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10];
+/// Version 11: the toolbox (SPEC-TASKS, "Data model").
+///
+/// - `agents.kind`: `own`, or `klopf` for an agent Klopf runs itself, such as `tasks`.
+/// - `contacts.may_propose`: the switch "Ben may propose tasks".
+/// - `tool_versions`: every program a contact delivered, with who approved it and when.
+/// - `toolbox`: the approved tools of each contact.
+/// - `proposals`: what contacts proposed, and the answer.
+/// - `approvals.kind` and `approvals.proposal`: a proposal waits beside the reads, under the
+///   same numbers.
+const SCHEMA_V11: &str = r#"
+ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'own' CHECK (kind IN ('own', 'klopf'));
+ALTER TABLE contacts ADD COLUMN may_propose INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS tool_versions (
+    contact      TEXT NOT NULL,
+    sha256       TEXT NOT NULL,
+    program      TEXT NOT NULL,
+    delivered_by TEXT NOT NULL,
+    delivered_at TEXT NOT NULL,
+    approved_at  TEXT,
+    approval     INTEGER,
+    PRIMARY KEY (contact, sha256)
+);
+
+CREATE TABLE IF NOT EXISTS toolbox (
+    contact     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    tool        TEXT NOT NULL,
+    sha256      TEXT,
+    approved_at TEXT NOT NULL,
+    approval    INTEGER NOT NULL,
+    PRIMARY KEY (contact, name)
+);
+
+CREATE TABLE IF NOT EXISTS proposals (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact     TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    from_agent  TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    state       TEXT NOT NULL
+        CHECK (state IN ('fetching', 'waiting', 'approved', 'declined', 'refused', 'expired')),
+    error       TEXT,
+    reason      TEXT,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    decided_at  TEXT,
+    UNIQUE (contact, request_id)
+);
+
+ALTER TABLE approvals ADD COLUMN kind TEXT NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'proposal'));
+ALTER TABLE approvals ADD COLUMN proposal INTEGER;
+"#;
+
+const MIGRATIONS: &[&str] = &[
+    SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
+    SCHEMA_V11,
+];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
 fn refuse_newer(conn: &Connection) -> Result<()> {

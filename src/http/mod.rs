@@ -16,6 +16,8 @@ pub mod html;
 pub mod receipts;
 mod run_ui;
 mod share;
+pub mod tasks_api;
+mod tasks_ui;
 pub mod text;
 mod ui;
 mod waiting_ui;
@@ -134,6 +136,9 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/fetches", post(files::post_fetch))
         .route("/requests/{id}", get(files::get_request))
         .route("/events", get(files::events))
+        .route("/toolbox", get(tasks_api::get_toolbox))
+        .route("/tasks/propose", post(tasks_api::propose))
+        .route("/tasks/tools", post(tasks_api::tools))
         .route("/approvals", get(receipts::list_approvals))
         .route("/approvals/{seq}/allow", post(receipts::allow))
         .route("/approvals/{seq}/decline", post(receipts::decline))

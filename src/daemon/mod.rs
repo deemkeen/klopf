@@ -21,6 +21,7 @@ pub mod running;
 pub mod scanner;
 pub mod serve;
 pub mod settings;
+pub mod tasks;
 pub mod typecheck;
 
 use std::{
@@ -101,6 +102,8 @@ pub struct Shared {
     fetch_locks: linking::KnockLocks,
     ack_wakeup: tokio::sync::Notify,
     ask_wakeup: tokio::sync::Notify,
+    /// Wakes the worker for proposals (SPEC-TASKS).
+    pub(crate) tasks_wakeup: tokio::sync::Notify,
     /// The tries of acknowledgements sent again.
     acks: acks::Pending,
     /// For tests only: the fetching side leaves out the acknowledgement on the stream of a
@@ -339,6 +342,7 @@ impl Daemon {
             fetch_locks: Default::default(),
             ack_wakeup: Default::default(),
             ask_wakeup: Default::default(),
+            tasks_wakeup: Default::default(),
             acks: Default::default(),
             skip_ack_on_stream: AtomicBool::new(false),
             pins: pin::PinState::default(),
@@ -358,6 +362,7 @@ impl Daemon {
         acks::spawn_ack_sender(shared.clone());
         asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
+        tasks::spawn_worker(shared.clone());
         notices::spawn_notifier(shared.clone());
         if let Err(e) = runner::startup(&shared) {
             tracing::error!("runner at startup: {e:#}");

@@ -33,7 +33,7 @@ impl Waiting {
 pub fn waiting(shared: &Shared) -> Result<Vec<Waiting>> {
     let contacts: Vec<Contact> = shared.store.contacts()?;
     let mut out = vec![];
-    for a in shared.store.waiting_approvals()? {
+    for a in shared.store.waiting_approvals()?.into_iter().filter(|a| a.kind == "read") {
         let Some(grant) = shared.store.given_grant(&a.grant_id)? else { continue };
         let name = contacts
             .iter()
@@ -45,18 +45,57 @@ pub fn waiting(shared: &Shared) -> Result<Vec<Waiting>> {
     Ok(out)
 }
 
-/// Allows or declines one waiting approval. Returns false if it does not wait (anymore).
-pub fn decide(shared: &Shared, seq: i64, allow: bool) -> Result<bool> {
+/// How a decision ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decided {
+    /// A read, allowed once.
+    Allowed,
+    /// A proposal: its tools are in the contact's toolbox.
+    Approved,
+    Declined,
+}
+
+impl Decided {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Decided::Allowed => "allowed",
+            Decided::Approved => "approved",
+            Decided::Declined => "declined",
+        }
+    }
+
+    /// The sentence after the decision.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Decided::Allowed => text::ALLOWED_ONCE,
+            Decided::Approved => text::APPROVED,
+            Decided::Declined => text::APPROVAL_DECLINED,
+        }
+    }
+}
+
+/// Allows or declines one waiting approval: a read or a proposal. `None` if it does not
+/// wait (anymore).
+pub fn decide(shared: &Shared, seq: i64, allow: bool) -> Result<Option<Decided>> {
     // Only what the person can see waiting can be decided.
-    if !shared.store.waiting_approvals()?.iter().any(|a| a.seq == seq) {
-        return Ok(false);
+    let Some(a) = shared.store.waiting_approvals()?.into_iter().find(|a| a.seq == seq) else {
+        return Ok(None);
+    };
+    let done = if a.kind == "proposal" {
+        super::tasks::decide(shared, seq, allow)?
+    } else {
+        shared.store.decide_approval(seq, allow)?
+    };
+    if !done {
+        return Ok(None);
     }
-    let done = shared.store.decide_approval(seq, allow)?;
-    if done {
-        shared.bump();
-        tracing::info!(seq, allow, "approval decided");
-    }
-    Ok(done)
+    shared.bump();
+    tracing::info!(seq, allow, kind = %a.kind, "approval decided");
+    Ok(Some(match (allow, a.kind.as_str()) {
+        (false, _) => Decided::Declined,
+        (true, "proposal") => Decided::Approved,
+        (true, _) => Decided::Allowed,
+    }))
 }
 
 /// Marks approvals whose deadline passed as expired. Runs with the minute sweep.

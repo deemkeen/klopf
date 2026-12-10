@@ -158,6 +158,7 @@ pub enum Nav {
     Home,
     Contacts,
     Agents,
+    Tasks,
     Activity,
 }
 
@@ -241,7 +242,7 @@ fn top_bar(status: &Status, nav: Nav) -> String {
     format!(
         r#"<header id="topbar">
 <div class="who"><a class="brand" href="/" data-knocks="{knocks}">{knocker}{brand}</a> <span class="me">{me}</span> <span class="{dot_class}" id="dot" tabindex="0" role="img" aria-label="{dot_text}" data-online="{online}" data-text-online="{t_on}" data-text-offline="{t_off}"><span class="tip">{dot_text}</span></span></div>
-<div class="bar-end"><nav>{home} {contacts} {agents} {activity}</nav> {theme}</div>
+<div class="bar-end"><nav>{home} {contacts} {agents} {tasks} {activity}</nav> {theme}</div>
 </header>"#,
         theme = theme_button(),
         brand = esc(text::BRAND),
@@ -259,6 +260,7 @@ fn top_bar(status: &Status, nav: Nav) -> String {
             Some((status.pending_knocks, "badge-contacts", text::PEOPLE_KNOCKING))
         ),
         agents = link(Nav::Agents, "/agents", text::NAV_AGENTS, None),
+        tasks = link(Nav::Tasks, "/tasks", text::NAV_TASKS, None),
         activity = link(
             Nav::Activity,
             "/activity",

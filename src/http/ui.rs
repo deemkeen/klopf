@@ -63,6 +63,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/on-message", post(run_ui::save))
         .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
+        .route("/tasks", get(super::tasks_ui::tasks))
         .route("/activity", get(activity))
         .route("/activity/{seq}", get(activity_item))
         .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
@@ -389,10 +390,9 @@ async fn approval_action(
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
     let page = crate::daemon::approvals::decide(&shared, seq, allow).and_then(|done| {
-        let notice = match (done, allow) {
-            (true, true) => (text::ALLOWED_ONCE.to_owned(), true),
-            (true, false) => (text::APPROVAL_DECLINED.to_owned(), true),
-            (false, _) => (text::NO_SUCH_APPROVAL.to_owned(), false),
+        let notice = match done {
+            Some(d) => (d.sentence().to_owned(), true),
+            None => (text::NO_SUCH_APPROVAL.to_owned(), false),
         };
         home_page(&shared, HomeView { approval: Some(notice), ..Default::default() })
     });

@@ -214,7 +214,7 @@ pub async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 /// Finds the contact named in the path, or answers 404 or 409.
-fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
+pub(super) fn lookup(shared: &Shared, reference: &str) -> Result<Contact, Response> {
     match shared.store.find_contact(reference) {
         Ok(Lookup::Found(c)) => Ok(*c),
         Ok(Lookup::NotFound) => Err(error(StatusCode::NOT_FOUND, text::NO_SUCH_CONTACT)),
@@ -290,6 +290,9 @@ pub struct ContactUpdate {
     /// "Show me messages from Ben before my agents get them". Left out: unchanged.
     #[serde(default, rename = "holdIncoming")]
     pub hold_incoming: Option<bool>,
+    /// "Ben may propose tasks" (SPEC-TASKS). Only for a verified contact. Left out: unchanged.
+    #[serde(default, rename = "mayPropose")]
+    pub may_propose: Option<bool>,
 }
 
 pub async fn patch_contact(
@@ -320,6 +323,16 @@ pub async fn patch_contact(
             return internal(e);
         }
         shared.bump();
+    }
+    if let Some(on) = update.may_propose {
+        match crate::daemon::tasks::set_may_propose(&shared, &contact, on) {
+            Ok(Ok(())) => {}
+            Ok(Err(e @ crate::daemon::tasks::SwitchError::NotVerified)) => {
+                return error(StatusCode::BAD_REQUEST, &e.to_string());
+            }
+            Ok(Err(e)) => return error(StatusCode::CONFLICT, &e.to_string()),
+            Err(e) => return internal(e),
+        }
     }
     if let Some(on) = update.hold_incoming {
         if let Err(e) = shared.store.set_hold_incoming(&contact.device_id, on) {
@@ -424,7 +437,9 @@ pub struct NewAgent {
 pub async fn add_agent(State(shared): State<Arc<Shared>>, Json(new): Json<NewAgent>) -> Response {
     match agents::add_with(&shared, &new.name, &new.description, new.on_message.as_ref(), ChangedBy::Api) {
         Ok(Ok(agent)) => (StatusCode::CREATED, Json(agent)).into_response(),
-        Ok(Err(AgentError::Add(e @ AddError::BadName))) => error(StatusCode::BAD_REQUEST, &e.to_string()),
+        Ok(Err(AgentError::Add(e @ (AddError::BadName | AddError::Reserved)))) => {
+            error(StatusCode::BAD_REQUEST, &e.to_string())
+        }
         Ok(Err(AgentError::Add(e @ AddError::Taken))) => error(StatusCode::CONFLICT, &e.to_string()),
         Ok(Err(AgentError::OnMessage(e))) => on_message_error(e),
         Err(e) => internal(e),
@@ -1006,7 +1021,7 @@ pub fn error_with_code(status: StatusCode, message: &str, code: Option<&str>) ->
     (status, Json(ApiError { error: message.into(), code: code.map(str::to_owned) })).into_response()
 }
 
-fn internal(e: anyhow::Error) -> Response {
+pub(super) fn internal(e: anyhow::Error) -> Response {
     tracing::error!("api: {e:#}");
     error(StatusCode::INTERNAL_SERVER_ERROR, text::INTERNAL)
 }
