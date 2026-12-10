@@ -230,7 +230,10 @@ Per task and for the diagnosis, on the customer's side, in sentences:
 > Wed 10:20 ✏️ Ben renewed the certificate of shop.example. [output]
 > Wed 10:21 Ben closed the task.
 
-A notice for every proposal, every `change` or `delete` call, and every end. Values of
+**Notices.** Right away only for what waits for the customer: a proposal, an amendment,
+a call under "ask me each time". Everything else goes into one summary a day, at 18:00
+local time and only if something happened: "Today Ben ran 2 changes and 5 reads in
+proj-123, and closed it." It opens the timeline. Values of
 parameters are shown to the customer, but not sent anywhere else. Each call names the
 version of the program that ran.
 
@@ -303,6 +306,7 @@ on Anna's computer.
 
 ## Verify first
 
-- [ ] A notice for every change call, or one summary a day.
+- [x] Notices for calls: one summary a day, decided by the author on Dec 10, 2026. What
+      waits for the customer still gives a notice right away.
 - [x] Interpreters for delivered programs: any absolute path to an existing file, decided
       by the author on Dec 10, 2026. No fixed list.
