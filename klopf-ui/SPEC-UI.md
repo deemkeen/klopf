@@ -366,15 +366,36 @@ provider?" for three lines picked at random.
 
 ## Verify first
 
-- [ ] The two variable fonts add about 600 KB to the binary. Acceptable, or subset them to
-      Latin first.
-- [ ] `default-src 'self'` covers fonts from `/static` in the browsers Klopf supports.
-- [ ] The live refresh can replace the end of the stream without moving the page.
-- [ ] A dark theme from these tokens: ground `#121722`, panel `#1A2130`, line `#2A3346`,
-      text `#EEF0F4`, muted `#A9B1BF`. Check every pair for contrast, and that the ink
-      bubbles still stand apart from the panel.
-- [ ] `watch` and the CLI show the kinds with the signs 🔍 ✏️ ⚠️. The portal draws its own
-      marks. The words beside them must be the same.
+- [x] The two variable fonts add 595,704 bytes (408,496 + 187,208) to the binary.
+      Accepted as they are: subsetting needs a font tool Klopf's build does not have, and
+      the files are the same as on the website.
+- [x] `default-src 'self'` covers fonts from `/static`: `font-src` falls back to
+      `default-src` in every browser that knows CSP. Checked in U0 in a browser: the fonts
+      load, the console shows no CSP error.
+- [ ] The live refresh can replace the end of the stream without moving the page. Checked
+      in U1, where the stream is built.
+- [x] A dark theme. Computed (WCAG contrast):
+
+      | Pair | Light | Dark |
+      | --- | --- | --- |
+      | text on ground / on panel | 15.7 / 17.9 | 15.7 / 14.1 |
+      | muted on panel / on ground | 7.6 / 6.7 | 7.5 / 8.3 |
+      | text on a person's bubble (fill) | white on ink 17.9 | ink on `#EEF0F4` 15.7 |
+      | fill against the panel | 17.9 | 14.1 |
+      | ink on the accents (lock, change, look, refused) | 13.6, 8.0, 7.8, 5.9 | the same: accents keep ink text in both themes |
+      | text on the tints | 9.4 (label on look tint) | 11.6 to 12.5 on `#173247`, `#3A2E12`, `#3A2333` |
+      | focus ring against the panel | 2.3 | 7.0 |
+
+      Two consequences. In dark, the person's bubbles, the primary buttons and the ink
+      cards turn light (`#EEF0F4` with ink text): a dark navy fill (`#2E3B57`) stood only
+      1.4:1 from the panel. And the focus ring in light needs a darker blue: `--look` on
+      white is 2.3:1, under the 3:1 a focus indicator needs; light uses `#1C6EA4` (5.3:1),
+      dark keeps `--look`. Hairlines (`--line`, 1.3:1 in dark) only separate, they carry
+      nothing; input borders use `#5A6579` in dark (2.7:1 against the panel, and the field
+      is labelled).
+- [x] `watch` and the CLI show a kind as 🔍 ✏️ ⚠️ before the tool's label; the portal draws
+      its round, square and warning marks before the same label. The words are the label in
+      both; only the mark differs.
 
 ## Decided before U0
 
