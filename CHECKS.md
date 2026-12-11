@@ -3833,3 +3833,16 @@ v0.4.1` prints `version=0.4.1`, `prerelease=false`. `cargo publish --dry-run --l
 --allow-dirty`: 87 files, 405.1 KiB compressed. `cargo fmt --check`, `cargo clippy
 --locked --all-targets -D warnings` and `cargo test --locked` (527 tests in 30 suites)
 pass. v0.4.0 is not tagged yet; nothing is pushed.
+
+## Released 0.4.1
+
+On 11 December 2026, with the author's go-ahead to tag once CI was green: CI run
+48672384455 on b16876f passed on Linux and macOS, then the annotated tag `v0.4.1` on
+b16876f was pushed. 0.4.0 was never tagged: 0.4.1 is the first release with tasks.
+Release run 48673683356 first failed because no macOS arm64 runner took the
+`aarch64-apple-darwin` build ("not acquired by Runner … even after multiple attempts");
+its failed jobs, run again, passed, and so did the draft, the crate and the release. The
+GitHub release v0.4.1 is no pre-release and has the four archives and SHA256SUMS;
+crates.io has 0.4.1 as the newest version. `install.sh` from main, run with a throwaway
+HOME, installed `klopf 0.4.1 (b16876ff3ceb)`, and `klopf version` printed that version and
+"Daemon not running."
