@@ -2528,6 +2528,42 @@ pub const FETCHED_HERE: &str = "On this computer";
 pub const GETTING: &str = "Getting it\u{2026}";
 pub const TRY_AGAIN: &str = "Try again";
 pub const FOLDERS: &str = "Folders";
+pub fn share_with(who: &str) -> String {
+    format!("Share a folder with {who}")
+}
+pub const CHOOSE_FOLDER_HINT: &str = "Open a folder to look inside, or choose it to share it.";
+pub const SHARE_THIS_FOLDER: &str = "Share this folder";
+pub const NO_FOLDERS_HERE: &str = "No folders in here.";
+pub const FOLDER_NOT_OPENED: &str = "Klopf cannot open this folder.";
+pub const OTHER_FOLDER: &str = "Another folder";
+pub fn folder_holds(files: u64, more: bool) -> String {
+    match (files, more) {
+        (_, true) => format!("more than {files} files"),
+        (1, _) => "1 file".into(),
+        _ => format!("{files} files"),
+    }
+}
+pub fn name_they_see(who: &str) -> String {
+    format!("The name {who} sees")
+}
+pub const LABEL_RULE: &str = "Lowercase letters, digits and dashes, starting with a letter or digit.";
+pub fn they_can_read(who: &str) -> String {
+    format!("{who} can read what is in it, never change or delete anything.")
+}
+pub const MORE_CHOICES_SHORT: &str = "More choices";
+pub fn ask_for_folder_title(who: &str) -> String {
+    format!("Ask {who} for a folder")
+}
+pub fn all_folders_with(who: &str) -> String {
+    format!("All folders with {who}")
+}
+pub const ASK_FOLDER_WORDS: &str = "Could you share a folder with me?";
+pub fn ask_folder_hint(who: &str) -> String {
+    format!("It goes to {who} as a note in your conversation. Once {who} shares a folder, it shows here.")
+}
+pub fn folder_asked(who: &str) -> String {
+    format!("Sent to {who}. Once {who} shares a folder, it shows here.")
+}
 pub fn fm_asked_first(who: &str) -> String {
     format!("{who} is asked first")
 }

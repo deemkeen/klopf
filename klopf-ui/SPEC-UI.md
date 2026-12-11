@@ -526,9 +526,16 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
 
 - **Left:** "You share": each active folder the person shares with the contact, its last
   day, and ✕, which asks "Stop sharing … with Ben?" in the row, then ends the share. Below,
-  "＋ Share a folder" opens the three questions; "Share" comes back to the window, open at
-  the new folder. Then "Ben shares with you": each folder the contact shares, and "＋ Ask
-  for a folder". A folder of the contact's has no ✕.
+  "＋ Share a folder" turns the right side into a chooser of this computer's folders (open
+  one, "Choose", or "Share this folder" where it stands), then the folder chosen with what
+  it holds, the name Ben sees, 7, 30 or 90 days or no end date, "Share" and "More choices"
+  (the full form). Shared as the person, for all of Ben's agents; the window opens at it.
+  No chat. Then "Ben shares with you": each folder the contact shares, and "＋ Ask for a
+  folder": a note to Ben, prefilled "Could you share a folder with me?", since an ask for a
+  folder travels only between agents. Without agents of one's own, `/contacts/{id}/ask`
+  is this. A folder of the contact's has no ✕.
+- **The sheet** links each folder the person shares to the window at it, "Share a folder"
+  to the chooser, and "All folders with Ben" to the window.
 - **Right:** the chosen folder, with the path above as links. One of the person's shows what
   the contact sees, read here through the same rules as the contact's reads (hidden paths
   left out, "asks you first" marked). One of the contact's is listed from the contact's

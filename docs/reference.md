@@ -216,14 +216,19 @@ without a PIN is under Advanced and in `klopf invite`.
 
 **Folders,** in the head of a contact's conversation, opens a window over it
 (`/contacts/<id>/folders`), laid out like a file manager. On the left are the folders you
-share with Ben, each with ✕ to stop sharing it (asked once more) and "＋ Share a folder"
-below them, then the folders Ben shares with you, with "＋ Ask for a folder". On the right is
+share with Ben, each with ✕ to stop sharing it (asked once more), and "＋ Share a folder"
+below them: on the right you open folders of this computer as in a file manager, choose one,
+see what it holds, keep or change the name Ben sees, pick 7, 30 or 90 days or no end date,
+and "Share" (hiding files or asking first is under "More choices"). Then come the folders
+Ben shares with you, and "＋ Ask for a folder", a note to Ben written there, since another
+person is asked with words. On the right is
 what is in the chosen folder: one of yours shows what Ben sees in it, by the same rules as
 Ben's reads, and one of Ben's is listed from Ben's computer, with "Get" for each file and,
 once it is here, "Show in folder". Folders come first; a click on one goes into it, and the
 path above leads back. Escape or ✕ closes the window.
 
-"Share a folder" asks three questions: which
+On Ben's sheet each folder you share opens the window at it, and "Share a folder" opens it
+ready to choose one. "Share a folder" on an ask from Ben's agent asks three questions: which
 folder, for how long (30 days, 90 days or until a date) and whether some files ask first,
 ticked from a list of the folder's files or typed. A summary names the folder, the person,
 the last day, what asks first and the name the other side sees; nothing is stored before

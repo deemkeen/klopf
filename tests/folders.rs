@@ -67,7 +67,7 @@ async fn the_folders_window_shows_both_sides_gets_a_file_and_stops_a_share() {
     let (_, html) = page(&w.ben, &url).await;
     assert!(html.contains("Folders with Anna"), "{html}");
     assert!(html.contains(&esc(&text::folders_empty("Anna"))), "{html}");
-    assert!(html.contains("share?back=folders") && html.contains(&format!("/contacts/{anna_id}/ask")), "{html}");
+    assert!(html.contains("folders?mode=share") && html.contains("folders?mode=ask"), "{html}");
     // The conversation opens it from its head.
     let (_, talk) = page(&w.ben, &format!("/contacts/{anna_id}")).await;
     assert!(talk.contains(&format!(r#"href="/contacts/{anna_id}/folders">Folders</a>"#)), "{talk}");
@@ -138,9 +138,56 @@ async fn the_folders_window_shows_both_sides_gets_a_file_and_stops_a_share() {
 }
 
 #[tokio::test]
-async fn sharing_from_the_window_comes_back_to_it() {
+async fn a_folder_is_shared_from_the_window_without_a_chat() {
     let w = world().await;
     let anna_id = w.anna.id().to_string();
-    let (_, html) = page(&w.ben, &format!("/contacts/{anna_id}/share?back=folders")).await;
-    assert!(html.contains(r#"name="back" value="folders""#), "{html}");
+    let url = format!("/contacts/{anna_id}/folders");
+    let root = folder(w._base.path(), "Receipts 2026", &[("a.pdf", "%PDF"), ("b/c.pdf", "%PDF")]);
+    let parent = root.parent().unwrap().to_string_lossy().into_owned();
+
+    // The chooser lists the folders where it stands, each to open or to choose.
+    let (_, html) = page(&w.ben, &format!("{url}?mode=share&browse={parent}")).await;
+    assert!(html.contains(&esc(&text::share_with("Anna"))), "{html}");
+    assert!(html.contains(">Receipts 2026<") && html.contains(text::SHARE_THIS_FOLDER), "{html}");
+    // Chosen: its name, what it holds, how long.
+    let pick = root.to_string_lossy().into_owned();
+    let (_, html) = page(&w.ben, &format!("{url}?mode=share&pick={}", pick.replace(' ', "%20"))).await;
+    assert!(html.contains(r#"value="receipts-2026""#) && html.contains("2 files"), "{html}");
+
+    // A bad name is told, and the form stays.
+    let token = w.ben.shared().token().to_owned();
+    let bad = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "Bad Name"), ("until", "90")];
+    let (_, html) = post_form(&w.ben, &format!("{url}/share"), &bad).await;
+    assert!(html.contains(r#"value="Bad Name""#) && html.contains(r#"value="90" checked"#), "{html}");
+    assert!(w.ben.shared().store.grants(GrantDirection::Given, None).unwrap().is_empty());
+
+    let good = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "receipts"), ("until", "90")];
+    let (_, html) = post_form(&w.ben, &format!("{url}/share"), &good).await;
+    assert!(html.contains(&esc(&text::shared_folder("Anna"))), "{html}");
+    let given = w.ben.shared().store.grants(GrantDirection::Given, None).unwrap();
+    assert_eq!(given.len(), 1);
+    assert_eq!((given[0].label.as_str(), given[0].state), ("receipts", GrantState::Active));
+    assert!(given[0].expires_at.is_some());
+    // The window opens at it.
+    assert!(html.contains(&esc(&text::fm_they_see("Anna"))) && html.contains(">a.pdf<"), "{html}");
+}
+
+#[tokio::test]
+async fn the_person_asks_for_a_folder_with_a_note() {
+    let w = world().await;
+    let anna_id = w.anna.id().to_string();
+    // Without agents, the old ask page is the window's ask.
+    let (_, html) = page(&w.ben, &format!("/contacts/{anna_id}/ask")).await;
+    assert!(html.contains(&esc(&text::ask_for_folder_title("Anna"))), "{html}");
+    assert!(html.contains(text::ASK_FOLDER_WORDS) && !html.contains("_person"), "{html}");
+
+    let token = w.ben.shared().token().to_owned();
+    let fields = [("token", token.as_str()), ("note", "Could you share the receipts?")];
+    let (_, html) = post_form(&w.ben, &format!("/contacts/{anna_id}/folders/ask"), &fields).await;
+    assert!(html.contains(&esc(&text::folder_asked("Anna"))), "{html}");
+    let ben_id = w.ben.id().to_string();
+    let anna = w.anna.shared();
+    let arrived =
+        || anna.store.person_notes(&ben_id, "").unwrap().iter().any(|m| m.text == "Could you share the receipts?");
+    assert!(eventually(5, arrived).await, "the note did not arrive");
 }

@@ -545,12 +545,23 @@ fn linked(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
 }
 
 pub(super) async fn ask_get(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    // Without agents of one's own, the person asks with words, in the folders window.
+    if shared.store.agents().is_ok_and(|a| a.is_empty()) {
+        let q = super::folders_ui::FoldersQuery::mode("ask");
+        return render(&shared, super::folders_ui::page(&shared, &id, &q, Default::default()).await);
+    }
     let page = (|| {
         let Some(c) = linked(&shared, &id)? else { return contact_page(&shared, &id, ContactView::default()) };
         let agent = shared.store.agents()?.first().map(|a| a.name.clone()).unwrap_or_default();
         // The contact's agent: the one with a share to us, if there is exactly one.
         let received = shared.store.grants(crate::store::GrantDirection::Received, Some(&c.device_id))?;
-        let to = match received.iter().map(|g| g.peer_agent.as_str()).collect::<std::collections::BTreeSet<_>>() {
+        // The person is no agent to ask.
+        let to = match received
+            .iter()
+            .map(|g| g.peer_agent.as_str())
+            .filter(|a| *a != crate::store::PERSON)
+            .collect::<std::collections::BTreeSet<_>>()
+        {
             s if s.len() == 1 => s.into_iter().next().unwrap_or_default().to_owned(),
             _ => String::new(),
         };

@@ -30,15 +30,18 @@ use crate::{
     daemon::{
         Shared,
         documents::{self, DocError, Target},
-        fetches, grants,
+        fetches,
+        grants::{self, CreateGrant, Until},
+        messages,
         peer::PeerError,
         serve, settings,
     },
     proto::{
+        grant::ALL_AGENTS,
         link::parse_device_id,
         msg::{Entry, EntryKind},
     },
-    store::{Contact, ContactState, Fetch, FetchState, Grant, GrantDirection, GrantState},
+    store::{Contact, ContactState, Fetch, FetchState, Grant, GrantDirection, GrantState, PERSON},
 };
 
 const LIST_WAIT: Duration = Duration::from_secs(20);
@@ -50,11 +53,20 @@ pub(super) struct FoldersQuery {
     f: Option<String>,
     dir: Option<String>,
     after: Option<String>,
+    /// `share`: choose a folder of this computer to share; `ask`: ask the contact for one.
+    mode: Option<String>,
+    /// Share mode: the folder the chooser stands in, and the one chosen.
+    browse: Option<String>,
+    pick: Option<String>,
 }
 
 impl FoldersQuery {
     pub(super) fn open(f: Option<String>) -> FoldersQuery {
         FoldersQuery { f, ..Default::default() }
+    }
+
+    pub(super) fn mode(mode: &str) -> FoldersQuery {
+        FoldersQuery { mode: Some(mode.to_owned()), ..Default::default() }
     }
 }
 
@@ -65,6 +77,8 @@ pub(super) struct Shown {
     note: Option<(String, bool)>,
     /// ✕ asked for this folder: "Stop sharing …?"
     ask_stop: Option<String>,
+    /// A form shown again: what was typed.
+    typed: HashMap<String, String>,
 }
 
 impl Shown {
@@ -144,7 +158,9 @@ pub(super) async fn folders_post(
 
 async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, String>) -> anyhow::Result<Page> {
     let get = |k: &str| f.get(k).cloned().unwrap_or_default();
-    let q = FoldersQuery { f: Some(get("f")).filter(|s| !s.is_empty()), dir: Some(get("dir")), after: None };
+    let some = |k: &str| Some(get(k)).filter(|s| !s.is_empty());
+    let q =
+        FoldersQuery { f: some("f"), dir: some("dir"), mode: some("mode"), pick: some("pick"), ..Default::default() };
     let Some(c) = contact_of(shared, id)? else { return page(shared, id, &q, Shown::default()).await };
     let shown = match action {
         // ✕, then "Yes, stop".
@@ -173,6 +189,50 @@ async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, S
                 },
             }
         }
+        "share" => {
+            let until = match get("until").as_str() {
+                "90" => Until::Days(90),
+                "7" => Until::Days(7),
+                "none" => Until::NoEnd,
+                _ => Until::Days(30),
+            };
+            let req = CreateGrant {
+                // Shared as the person, as the guided share does when no agent is picked.
+                agent: Some(PERSON.to_owned()),
+                contact: c.device_id.clone(),
+                to_agent: ALL_AGENTS.into(),
+                label: get("label"),
+                folder: get("pick"),
+                exceptions: vec![],
+                until,
+                ask_in_return: false,
+            };
+            match grants::create(shared, req)? {
+                Ok(created) => {
+                    let q = FoldersQuery::open(Some(format!("mine:{}", created.grant.id)));
+                    return page(shared, id, &q, Shown::said(text::shared_folder(&c.display_name()), true)).await;
+                }
+                Err(e) => Shown { note: Some((e.to_string(), false)), typed: f.clone(), ..Default::default() },
+            }
+        }
+        "ask" => {
+            let words = get("note");
+            if words.is_empty() {
+                Shown { note: Some((text::NOTE_EMPTY.to_owned(), false)), typed: f.clone(), ..Default::default() }
+            } else {
+                match messages::send_as_person(shared, &c, &words, None)? {
+                    Ok(_) => {
+                        let q = FoldersQuery::default();
+                        return page(shared, id, &q, Shown::said(text::folder_asked(&c.display_name()), true)).await;
+                    }
+                    Err(e) => Shown {
+                        note: Some((format!("{} {e}", text::NOTE_NOT_SENT), false)),
+                        typed: f.clone(),
+                        ..Default::default()
+                    },
+                }
+            }
+        }
         "reveal" => {
             let seq = get("seq").parse::<i64>().unwrap_or_default();
             let fetch =
@@ -188,6 +248,11 @@ async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, S
         }
         _ => Shown::default(),
     };
+    // A form that was refused is shown again where it was.
+    let mut q = q;
+    if !shown.typed.is_empty() && (action == "share" || action == "ask") {
+        q.mode = Some(action.to_owned());
+    }
     page(shared, id, &q, shown).await
 }
 
@@ -213,6 +278,8 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
             .or_else(|| mine.first().map(|g| (Side::Mine, g)))
             .or_else(|| theirs.first().map(|g| (Side::Theirs, g)));
     let dir = if q.f.is_some() { clean_dir(q.dir.as_deref()) } else { String::new() };
+    let mode = q.mode.as_deref().filter(|m| *m == "share" || *m == "ask");
+    let chosen = if mode.is_some() { None } else { chosen };
 
     // The left side.
     let row = |side: Side, g: &Grant| -> String {
@@ -270,24 +337,33 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
             format!(r#"<ul class="fm__folders">{}</ul>"#, gs.iter().map(|g| row(side, g)).collect::<String>())
         }
     };
-    let add = |href: String, label: &str| {
-        format!(r#"<a class="fm__add" href="{}"><span aria-hidden="true">＋</span> {}</a>"#, esc(&href), esc(label))
+    let add = |which: &str, label: &str| {
+        let current = mode == Some(which);
+        format!(
+            r#"<a class="fm__add{}" href="{}?mode={which}"{}><span aria-hidden="true">＋</span> {}</a>"#,
+            if current { " is-current" } else { "" },
+            esc(&base(&c)),
+            if current { r#" aria-current="true""# } else { "" },
+            esc(label)
+        )
     };
     let side = format!(
         r#"<nav class="fm__side" aria-label="{nav}"><h3>{you_share}</h3>{mine}{share}<h3>{they_share}</h3>{theirs}{ask}</nav>"#,
         nav = esc(&text::folders_title(&who)),
         you_share = esc(text::YOU_SHARE),
         mine = list(Side::Mine, &mine, text::you_share_none(&who)),
-        share = add(format!("/contacts/{}/share?back=folders", c.device_id), text::SHARE_A_FOLDER),
+        share = add("share", text::SHARE_A_FOLDER),
         they_share = esc(&text::they_share(&who)),
         theirs = list(Side::Theirs, &theirs, text::they_share_none(&who)),
-        ask = add(format!("/contacts/{}/ask", c.device_id), text::ASK_FOR_FOLDER),
+        ask = add("ask", text::ASK_FOR_FOLDER),
     );
 
     // The right side.
-    let main = match chosen {
-        None => format!(r#"<div class="fm__empty"><p>{}</p></div>"#, esc(&text::folders_empty(&who))),
-        Some((side, g)) => content(shared, &c, side, g, &dir, q.after.as_deref()).await?,
+    let main = match (mode, chosen) {
+        (Some("share"), _) => share_pane(shared, &c, q, &shown),
+        (Some(_), _) => ask_pane(shared, &c, &shown),
+        (None, None) => format!(r#"<div class="fm__empty"><p>{}</p></div>"#, esc(&text::folders_empty(&who))),
+        (None, Some((side, g))) => content(shared, &c, side, g, &dir, q.after.as_deref()).await?,
     };
 
     let note = match &shown.note {
@@ -305,13 +381,134 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
 
     let mut p = conversation::page(shared, id, Conversation::default())?;
     p.body.push_str(&window);
-    p.url = match chosen {
-        Some((side, g)) => at(&c, side, g, &dir),
-        None => base(&c),
+    p.url = match (mode, chosen) {
+        (Some(m), _) => format!("{}?mode={m}", base(&c)),
+        (None, Some((side, g))) => at(&c, side, g, &dir),
+        (None, None) => base(&c),
     };
-    // A question asked in the window stays until it is answered.
-    p.live = shown.ask_stop.is_none();
+    // A question asked in the window, or a form being filled in, stays until it is answered.
+    p.live = shown.ask_stop.is_none() && mode.is_none();
     Ok(p)
+}
+
+/// Share mode: a folder of this computer, chosen as in a file manager, then how long.
+fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> String {
+    let token = shared.token();
+    let who = c.display_name();
+    let typed = |k: &str| shown.typed.get(k).cloned();
+    let pick = typed("pick").or_else(|| q.pick.clone()).filter(|p| FsPath::new(p).is_dir());
+    let browse_url = |path: &str| format!("{}?mode=share&browse={}", base(c), notes::urlencode(path));
+    let title = format!(r#"<h3 class="fm__title">{}</h3>"#, esc(&text::share_with(&who)));
+
+    if let Some(folder) = pick {
+        let name = FsPath::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let sum = grants::summarize(FsPath::new(&folder), &[]);
+        let label = typed("label").unwrap_or_else(|| super::share::label_from(&name));
+        let until = typed("until").unwrap_or_else(|| "30".into());
+        let radio = |value: &str, text: &str| {
+            format!(
+                r#"<label class="radio"><input type="radio" name="until" value="{value}"{}> {}</label>"#,
+                if until == value { " checked" } else { "" },
+                esc(text)
+            )
+        };
+        let body = format!(
+            r#"<input type="hidden" name="pick" value="{pick}"><input type="hidden" name="mode" value="share">
+<div class="fm__chosen"><span class="fm__icon fm__icon--folder" aria-hidden="true"></span><span class="fm__name">{name}<small>{facts}</small></span><a class="pill small" href="{back}">{other}</a></div>
+<label for="fm-label">{name_label}</label><input id="fm-label" name="label" value="{label}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
+<p class="hint">{name_hint}</p>
+<fieldset><legend>{how_long}</legend><div class="radios">{d7}{d30}{d90}{none}</div></fieldset>
+<p class="hint">{can_read}</p>
+<div class="replies replies--left"><button class="pill pill--primary">{share}</button><a class="pill" href="/contacts/{id}/share?advanced=1">{more}</a></div>"#,
+            pick = esc(&folder),
+            name = esc(&name),
+            facts = esc(&text::folder_holds(sum.files, sum.more)),
+            back = esc(&browse_url(FsPath::new(&folder).parent().and_then(|p| p.to_str()).unwrap_or_default())),
+            other = esc(text::OTHER_FOLDER),
+            name_label = esc(&text::name_they_see(&who)),
+            label = esc(&label),
+            name_hint = esc(text::LABEL_RULE),
+            how_long = esc(text::FOR_HOW_LONG),
+            d7 = radio("7", text::DAYS_7),
+            d30 = radio("30", text::DAYS_30),
+            d90 = radio("90", text::DAYS_90),
+            none = radio("none", text::NO_END_DATE),
+            can_read = esc(&text::they_can_read(&who)),
+            share = esc(text::SHARE),
+            id = esc(&c.device_id),
+            more = esc(text::MORE_CHOICES_SHORT),
+        );
+        return format!(r#"{title}{}"#, form(&format!("{}/share", base(c)), token, &body));
+    }
+
+    let Some(listing) = grants::list_folder(q.browse.as_deref(), false) else {
+        return format!(r#"{title}<p class="feedback bad">{}</p>"#, esc(text::FOLDER_NOT_OPENED));
+    };
+    let mut rows = String::new();
+    if let Some(parent) = &listing.parent {
+        rows.push_str(&format!(
+            r#"<li class="fm__entry fm__entry--up"><a href="{}"><span class="fm__icon fm__icon--up" aria-hidden="true"></span><span class="fm__name">{}</span></a></li>"#,
+            esc(&browse_url(parent)),
+            esc(text::POINT_UP)
+        ));
+    }
+    for name in &listing.folders {
+        let path = FsPath::new(&listing.path).join(name);
+        let path = path.to_string_lossy();
+        rows.push_str(&format!(
+            r#"<li class="fm__entry"><a href="{}"><span class="fm__icon fm__icon--folder" aria-hidden="true"></span><span class="fm__name">{}</span></a><div class="fm__act"><a class="pill small" href="{}">{}</a></div></li>"#,
+            esc(&browse_url(&path)),
+            esc(name),
+            esc(&format!("{}?mode=share&pick={}", base(c), notes::urlencode(&path))),
+            esc(text::CHOOSE),
+        ));
+    }
+    if listing.folders.is_empty() {
+        rows.push_str(&format!(r#"<li class="fm__entry fm__entry--none">{}</li>"#, esc(text::NO_FOLDERS_HERE)));
+    }
+    let here = format!(
+        r#"<div class="fm__here"><span class="fm__where">{}</span><a class="pill pill--primary small" href="{}">{}</a></div>"#,
+        esc(&listing.path),
+        esc(&format!("{}?mode=share&pick={}", base(c), notes::urlencode(&listing.path))),
+        esc(text::SHARE_THIS_FOLDER),
+    );
+    let note = match &shown.note {
+        Some((m, false)) => format!(r#"<p class="feedback bad">{}</p>"#, esc(m)),
+        _ => String::new(),
+    };
+    format!(
+        r#"{title}<p class="fm__intro">{}</p>{note}{here}<ul class="fm__entries">{rows}</ul>"#,
+        esc(text::CHOOSE_FOLDER_HINT)
+    )
+}
+
+/// Ask mode: a note to the contact, as the person. Another person is asked with words;
+/// an ask for a folder travels only between agents.
+fn ask_pane(shared: &Shared, c: &Contact, shown: &Shown) -> String {
+    let who = c.display_name();
+    let title = format!(r#"<h3 class="fm__title">{}</h3>"#, esc(&text::ask_for_folder_title(&who)));
+    if !c.verified {
+        return format!(
+            r#"{title}<p>{} <a href="/contacts/{}/sheet#verify">{}</a></p>"#,
+            esc(&text::note_needs_pin(&who)),
+            esc(&c.device_id),
+            esc(text::CHECK_WITH_PIN)
+        );
+    }
+    if shared.lacks_person(&c.device_id) {
+        return format!(r#"{title}<p>{}</p>"#, esc(&text::notes_need_update(&who)));
+    }
+    let words = shown.typed.get("note").cloned().unwrap_or_else(|| text::ASK_FOLDER_WORDS.to_owned());
+    let body = format!(
+        r#"<input type="hidden" name="mode" value="ask"><label for="fm-note">{label}</label><textarea id="fm-note" name="note" rows="4" maxlength="{max}">{words}</textarea>
+<p class="hint">{hint}</p><div class="replies replies--left"><button class="pill pill--primary">{send}</button></div>"#,
+        label = esc(&text::write_note(&who)),
+        max = messages::MAX_TEXT,
+        words = esc(&words),
+        hint = esc(&text::ask_folder_hint(&who)),
+        send = esc(text::NOTE_SEND),
+    );
+    format!("{title}{}", form(&format!("{}/ask", base(c)), shared.token(), &body))
 }
 
 /// The path above, as links: the folder's name, then each folder down to `dir`.

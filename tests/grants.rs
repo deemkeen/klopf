@@ -322,9 +322,10 @@ async fn sharing_from_the_contact_page_takes_four_actions() {
     let anna = w.anna.id().to_string();
     let share_url = format!("/contacts/{anna}/share");
 
-    // 1. Share a folder: the contact page links to the share page.
+    // 1. Share a folder: the contact page opens the folders window to choose one; its "More
+    // choices" is the share page.
     let (_, html) = page(&w.ben, &format!("/contacts/{anna}/sheet")).await;
-    assert!(html.contains(&format!(r#"href="{share_url}""#)));
+    assert!(html.contains(&format!(r#"href="/contacts/{anna}/folders?mode=share""#)), "{html}");
     // The three questions come first; "More choices" is the full form.
     let (_, guided) = page(&w.ben, &share_url).await;
     assert!(guided.contains(&format!(r#"href="{share_url}?advanced=1""#)), "{guided}");

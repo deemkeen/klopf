@@ -231,7 +231,9 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             )
         };
         folders.push_str(&format!(
-            r#"<div class="sheet-row"><span class="sheet-icon sheet-icon--folder" aria-hidden="true"></span><div class="grow"><h3>{title}</h3><p class="quiet">{until}</p></div>{actions}</div>"#,
+            r#"<div class="sheet-row"><span class="sheet-icon sheet-icon--folder" aria-hidden="true"></span><div class="grow"><h3><a href="/contacts/{id}/folders?f=mine:{gid}">{title}</a></h3><p class="quiet">{until}</p></div>{actions}</div>"#,
+            id = esc(&c.device_id),
+            gid = esc(&g.id),
             title = esc(&text::read_your_folder(&g.label)),
             until = esc(&until),
         ));
@@ -240,7 +242,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         r#"<section class="sheet-card" id="may"><h2 class="sheet-title">{title}</h2>
 <div class="sheet-row"><span class="sheet-icon sheet-icon--look" aria-hidden="true"></span><div class="grow"><h3>{look_t}</h3><p class="quiet">{look_why}</p>{look}</div></div>
 <div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p></div><div>{propose}{days}</div></div>
-{folders}<p class="sheet-more"><a href="/contacts/{id}/share">{share}</a></p>{note}</section>"#,
+{folders}<p class="sheet-more"><a href="/contacts/{id}/folders?mode=share">{share}</a> · <a href="/contacts/{id}/folders">{all}</a></p>{note}</section>"#,
         title = esc(&text::sheet_may_do(&name)),
         look_t = esc(text::LOOK_ANY_TIME),
         look_why = esc(text::LOOK_ANY_TIME_WHY),
@@ -248,6 +250,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         change_why = esc(&text::change_things_why(running)),
         id = esc(&c.device_id),
         share = esc(text::SHARE_A_FOLDER),
+        all = esc(&text::all_folders_with(&name)),
         note = note_for(&view, "may"),
     );
 

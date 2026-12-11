@@ -57,8 +57,10 @@ the newest comes first. A release takes its text from its section here.
   file lands in `Klopf/<Ben>/<label>/`. `klopf share` without agents shares as you
   (database version 18 adds two indexes for notes).
 - U8: "Folders" in a conversation's head opens a window like a file manager. On the left are
-  the folders you share with Ben (✕ stops sharing one, "＋ Share a folder" adds one and comes
-  back) and the folders Ben shares with you ("＋ Ask for a folder"). On the right is the
+  the folders you share with Ben (✕ stops sharing one; "＋ Share a folder" chooses one of
+  this computer's folders right in the window, with its name and how long, no chat) and the
+  folders Ben shares with you ("＋ Ask for a folder" writes Ben a note; the ask page did not
+  work without agents of your own and offered `_person`). On the right is the
   chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
   "Get" for each file. Nothing changes in the protocol.
 - U7: work on a contact's computer from the portal, without an agent. When Ben lets you

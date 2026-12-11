@@ -1050,3 +1050,17 @@ body:has(.modal-backdrop) { overflow: hidden; }
   .fm__body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .fm__side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+.fm__add.is-current { background: var(--panel); box-shadow: inset 3px 0 0 var(--look); }
+.fm__title { margin: 0 0 var(--s1); font-size: 16px; }
+.fm__here { display: flex; align-items: center; gap: var(--s3); justify-content: space-between; margin: 0 0 var(--s2);
+  padding: var(--s2) var(--s3); border-radius: var(--r-row); background: var(--sunk); }
+.fm__where { min-width: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fm__chosen { display: flex; align-items: center; gap: var(--s3); margin: var(--s2) 0 var(--s4); padding: var(--s3);
+  border-radius: var(--r-row); background: var(--sunk); }
+.fm__chosen .fm__name { flex: 1; font-weight: 600; }
+.fm__main form { display: flex; flex-direction: column; gap: var(--s2); max-width: 560px; }
+.fm__main form label:not(.radio) { font-size: 14px; font-weight: 600; }
+.fm__main form .hint { margin: 0; }
+.fm__main form fieldset { border: 0; padding: 0; margin: var(--s2) 0 0; }
+.fm__main form legend { font-size: 14px; font-weight: 600; margin-bottom: var(--s2); }
+.fm__main .fm__entries form, .fm__main .fm__act form { display: contents; }
