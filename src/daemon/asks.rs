@@ -47,7 +47,7 @@ pub enum AskError {
     NotLinked,
     #[error("The note is too long. Use at most 280 bytes.")]
     TooLong,
-    #[error("This agent is hidden from this contact. Your user can show it on the Agents page.")]
+    #[error("This agent is hidden from this contact. Your user can show it under Advanced, in Agents.")]
     AgentHidden,
 }
 

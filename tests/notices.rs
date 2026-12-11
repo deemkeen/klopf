@@ -279,10 +279,10 @@ async fn an_ask_for_a_folder_gives_a_notice() {
 
 /// The settings page: the switch, saved over the form.
 #[tokio::test]
-async fn the_switch_on_home() {
+async fn the_switch_under_advanced() {
     let (_ben, anna, _l) = setup().await;
-    let (_, body) = page(&anna, "/").await;
-    assert!(body.contains("Tell me when something waits for me"), "the switch is on Home");
+    let (_, body) = page(&anna, "/advanced").await;
+    assert!(body.contains("Tell me when something waits for me"), "the switch is under Advanced");
     let token = api_token(&anna);
     let (status, _) = post_form(&anna, "/settings/notify-waiting", &[("token", &token)]).await;
     assert_eq!(status, StatusCode::OK);

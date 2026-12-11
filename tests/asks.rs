@@ -74,11 +74,13 @@ async fn an_ask_arrives_and_is_dismissed() {
     assert_eq!(st["kind"], "ask");
     assert_eq!(st["state"], "done");
 
-    // Ben's Home shows it, the note escaped.
+    // Anna's conversation on Ben's side shows it, the note escaped, and Klopf's says where.
+    let (_, talk) = page(&ben, &format!("/contacts/{}", anna.id())).await;
+    assert!(talk.contains(&klopf::http::html::esc(&text::asks_for_folder("Anna", "books"))), "{talk}");
+    assert!(talk.contains("&lt;b&gt;The 2026 receipts&lt;/b&gt;, please."));
+    assert!(!talk.contains("<b>The 2026"));
     let (_, home) = page(&ben, "/").await;
-    assert!(home.contains("Anna&#39;s agent tax asks books for a folder."));
-    assert!(home.contains("&lt;b&gt;The 2026 receipts&lt;/b&gt;, please."));
-    assert!(!home.contains("<b>The 2026"));
+    assert!(home.contains(&klopf::http::html::esc(&text::klopf_waits_in("Anna", 1))), "{home}");
     let (_, status) = api(&ben, Method::GET, "/status", None).await;
     assert_eq!(status["asks"], 1);
 
@@ -160,9 +162,9 @@ async fn a_held_message_leaves_only_after_send() {
     assert_eq!(held[0]["sentence"], "tax wants to send a message to ben/books");
     let (_, status) = api(&anna, Method::GET, "/status", None).await;
     assert_eq!(status["held"], 1);
-    let (_, home) = page(&anna, "/").await;
-    assert!(home.contains("tax wants to send a message to ben/books"));
-    assert!(home.contains("Do you have the receipts?"));
+    let (_, talk) = page(&anna, &format!("/contacts/{}", ben.id())).await;
+    assert!(talk.contains(&text::held_out_waits("tax", "Ben")), "{talk}");
+    assert!(talk.contains("Do you have the receipts?"));
     let (_, activity) = page(&anna, "/activity").await;
     assert!(activity.contains(text::WAITING_FOR_YOUR_OK));
 
@@ -378,8 +380,8 @@ async fn hostile_text_in_held_items_and_asks_is_escaped() {
         assert_eq!(status, StatusCode::OK, "{path}");
         assert!(!html.contains("<img src=x"), "{path} shows the text unescaped");
     }
-    let (_, home) = page(&anna, "/").await;
-    assert!(home.contains("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;"));
+    let (_, talk) = page(&anna, &format!("/contacts/{}", ben.id())).await;
+    assert!(talk.contains("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;"));
 }
 
 #[tokio::test]

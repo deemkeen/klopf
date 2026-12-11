@@ -110,8 +110,8 @@ says why. One limit stops a chain that runs away, 60 unless you change it with
 `klopf settings --limit <n>`: after that many starts in an hour the command pauses until
 you resume it, and after that many messages in one conversation the next ones start
 nothing until you continue it. It also counts the calls of each task, and of a contact's
-diagnosis, in an hour. `klopf agent runs books` lists the runs; the Agents page shows
-the end of their output.
+diagnosis, in an hour. `klopf agent runs books` lists the runs; Agents, under Advanced in
+the web UI, shows the end of their output.
 
 In a Claude Code session you run yourself, `klopf hook` shows new messages at your next
 prompt instead; see [docs/reference.md](docs/reference.md).

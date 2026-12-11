@@ -100,7 +100,7 @@ Tasks (see [Tasks](#tasks) below):
                                              # --deadline 15m (at most 24h), --wait 60 (at most 600), --json
 
 `klopf agent add <name>` and `klopf agent connect <name>` print the lines that connect an
-agent, with the full path to `klopf` if it is not on your PATH; the Agents page shows the
+agent, with the full path to `klopf` if it is not on your PATH; under Advanced, Agents shows the
 same. Klopf does not write into the configuration of other programs:
 
     claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent tax    # Claude Code
@@ -146,14 +146,28 @@ decisions wait in their own conversation; Klopf's conversation names who has som
   each contact looked at this computer, how often it changed something, and how many files
   it fetched from which folder.
 
+- **A paused command,** with "Resume" (as `klopf agent resume`).
+- **An invite that failed**: its PIN was typed wrong three times, or a computer whose Klopf
+  is too old tried it.
+
 What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
 does not read free text there: it asks, and you answer with a button.
+
+A contact's conversation also holds what waits for your OK from that contact: a message or
+an ask for a folder held before it is sent, a message from them held before your agents get
+it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an
+ask from them for a folder, with "Share a folder" and "Dismiss".
+
+**Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
+(creating an invite with or without a PIN, pasting a link, your address and "Only accept
+invites", and "Tell me when something waits for me"), Contacts, Agents, Records (each
+task's record and the toolbox) and Activity (every message, file and run).
 
 **Link with someone new,** at the foot of the side list, asks who has the invite. "I invite
 someone" makes an invite with a PIN (`klopf invite --pin`): a button copies the invite, the
 PIN shows in large digits to tell by phone, and the page waits until the other side has
 typed it. "I have an invite" is one form for the invite and the PIN together. An invite
-without a PIN stays with `klopf invite`.
+without a PIN is under Advanced and in `klopf invite`.
 
 **Share a folder,** in the head of a contact's conversation, asks three questions: which
 folder, for how long (30 days, 90 days or until a date) and whether some files ask first,
@@ -225,30 +239,30 @@ different: it saves the receipt as a JSON file in the current folder and says wh
 
 ## When a message arrives
 
-Each agent has a choice on the Agents page: nothing happens, you get a notice, or Klopf
+Each agent has a choice under Advanced, in Agents: nothing happens, you get a notice, or Klopf
 runs a command. The command is a program and its arguments, one per line; no shell reads
 it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
 `KLOPF_NEW`, the number of new messages. It reads the messages itself, through the MCP
 server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
-"Started by" (`--from`) can start it. With none ticked, the Agents page, Home and
+"Started by" (`--from`) can start it. With none ticked, Agents and "This computer" under Advanced and
 `klopf agent add`/`set` say that no contact may start it yet, and a message that starts
 nothing gives a notice that says why. `--from` names every contact who may start it: the
 list replaces the current one, so name the others again to keep them.
 
 One limit brakes a command that starts too often, 60 unless you change it, from 1 to
-1,000, on the Agents page or with `klopf settings --limit <n>`. No agent can change it.
-After that many starts in an hour the command pauses until you resume it, on Home, the
-Agents page or with `klopf agent resume`. After that many messages in one conversation the
+1,000, under Advanced in Agents or with `klopf settings --limit <n>`. No agent can change it.
+After that many starts in an hour the command pauses until you resume it, in Klopf's
+conversation, under Advanced in Agents or with `klopf agent resume`. After that many messages in one conversation the
 next ones start nothing until you continue it: "Continue" on its page,
 `klopf continue <message-id>` with the ID of any of its messages, or
 `POST /api/conversations/{id}/continue`; each allows as many again. A change of the limit shows in Activity and gives a notice.
 
 The other settings have no CLI command. "Only accept invites" and "Tell me when something
-waits for me" are on Home; the folder for received files, its space per contact and
+waits for me" are under Advanced, in "This computer"; the folder for received files, its space per contact and
 sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`,
 `inboxQuotaMb`, `verifiedOnly`). All of them also go through `PUT /api/settings`.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
-at most 1 MiB); the Agents page shows its last 20 lines under "Output of the last run".
+at most 1 MiB); Agents under Advanced shows its last 20 lines under "Output of the last run".
 
 To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
 after it. Without `--allowedTools` every Klopf tool call is refused, because no person is
@@ -283,7 +297,7 @@ through `klopf_inbox`.
 
 Ben's sheet ("What Ben may do", in the head of Ben's conversation) has the switch "Show me
 messages from Ben before my agents get them."
-With it on, Ben's messages wait on Home with their full text until you click "Pass on" or
+With it on, Ben's messages wait in Ben's conversation with their full text until you click "Pass on" or
 "Discard". Ben is not told. Proposals and calls to `tasks`, `diagnose` and task agents are
 not held: Klopf reads them itself, and the toolbox and the task's approvals decide them.
 
@@ -343,7 +357,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
   without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
   `refused` or `expired`; an end is answered with `done`.
-- **The toolbox** is on the Tasks page and in `klopf toolbox <contact>`. A new version of a
+- **The toolbox** is under Advanced, in Records, and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
   stored program that changed on this computer is not run.
 - **The diagnosis.** On Ben's sheet, or `klopf contact diagnose <contact> <tool>…`,
@@ -360,7 +374,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   settings`) also counts calls: at most that many programs per hour for each task, and for
   the diagnosis per contact; past it calls get `rate_limited`.
 - **The timeline.** Every call, with its values, the version of the program that ran and
-  its output, and every decision, is in Ben's conversation, on the Tasks page and in
+  its output, and every decision, is in Ben's conversation, in the task's record and in
   `klopf task show <agent>`. A call is one line in a fixed frame, with the tool's label:
   "Ben is ready to: <label>." before it runs, "Ben ran: <label>. Done." after it (or "It
   failed with exit code 2."), "You refused: <label>." and "Klopf refused: <label>, because
@@ -384,12 +398,12 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **An amendment** from the proposer names the whole new list of operations and more days
   if it likes; you see what is new, changed or removed, and until you approve it the old
   operations hold. It is void if the task ends first.
-- **Lock, end, remove.** On the Tasks page, or `klopf task lock <agent>` and `klopf task
+- **Lock, end, remove.** In the task's record (under Advanced, in Records), or `klopf task lock <agent>` and `klopf task
   unlock <agent>`: a pause, which changes nothing approved; a running program of it ends. `klopf task end <agent>`, the
   proposer's end or the days running out end a task for good: its calls get `ended`. The
-  timeline says who ended it. An ended task stays until you remove it on the Tasks page.
+  timeline says who ended it. An ended task stays until you remove it in its record.
   A contact that is removed or blocked ends all its tasks; they and its diagnosis calls
-  stay on the Tasks page under "a removed contact (…)". A contact no longer verified
+  stay under Advanced, in Records, under "a removed contact (…)". A contact no longer verified
   locks its tasks until a new PIN check.
 - **A program ended while it ran**, by its time limit, the daemon stopping, a lock or an
   end, answers with what it wrote so far; `watch` and the timeline say "Started, then
@@ -403,7 +417,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   terminal, and Ctrl-C leaves everything waiting. What a conversation or `klopf allow` decides
   meanwhile, or an item whose deadline passed, shows as "Already decided elsewhere, or its
   deadline passed."
-- **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
+- **The export**, in the task's record or `klopf task export <agent>`, is one JSON file with
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.
 - **Lock everything from Ben**, in the head of Ben's conversation, on Ben's sheet or

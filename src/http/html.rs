@@ -149,14 +149,23 @@ pub fn feedback(message: &str, ok: bool) -> String {
     format!(r#"<p class="{class}" role="status">{}</p>"#, esc(message))
 }
 
+/// Where a page sits. A page of the portal (a conversation, a sheet, a guided flow) has
+/// `None`; the pages under Advanced name their tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
     None,
-    Home,
+    Computer,
     Contacts,
     Agents,
     Tasks,
     Activity,
+}
+
+impl Nav {
+    /// Whether the page is one of those under Advanced.
+    pub fn advanced(self) -> bool {
+        self != Nav::None
+    }
 }
 
 pub struct Page {
@@ -167,17 +176,17 @@ pub struct Page {
     pub url: String,
     /// Whether the script reloads the content when something changes.
     pub live: bool,
-    /// Whether to show the top bar. Not on the first-run form.
-    pub top_bar: bool,
+    /// Whether to show the side list. Not on the first start.
+    pub side: bool,
     pub body: String,
 }
 
-/// A page of the portal. `side` is the side list; without it, as on the first-run form, the
+/// A page of the portal. `side` is the side list; without it, as on the first start, the
 /// page is one column.
 pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> String {
     let badges = status.pending_knocks + status.unread + status.waiting();
     let title = if badges > 0 { format!("({badges}) {}", text::BRAND) } else { text::BRAND.to_owned() };
-    let top = if page.top_bar { top_bar(status, page.nav) } else { String::new() };
+    let tabs = if page.nav.advanced() { advanced_tabs(status, page.nav) } else { String::new() };
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -194,9 +203,8 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
 <body>
 <div class="app{single}">
 {side}<div class="main">
-{top}
 <main id="main" data-page="{kind}" data-url="{url}"{live}>
-{body}
+{tabs}{body}
 </main>
 </div>
 </div>
@@ -218,7 +226,7 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
 
 /// The colors switch: Auto, Light, Dark. Hidden without the script, which stores the choice
 /// in this browser.
-fn theme_button() -> String {
+pub fn theme_button() -> String {
     format!(
         r#"<button type="button" id="theme" hidden data-mode="auto" data-text-auto="{auto}" data-text-light="{light}" data-text-dark="{dark}"><svg class="i-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="fill" d="M12 4a8 8 0 0 1 0 16z"/></svg><svg class="i-light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg><svg class="i-dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>"#,
         auto = esc(text::THEME_AUTO),
@@ -227,51 +235,26 @@ fn theme_button() -> String {
     )
 }
 
-fn top_bar(status: &Status, nav: Nav) -> String {
-    let me = match (&status.name, &status.device_label) {
-        (Some(n), Some(l)) if !l.is_empty() => {
-            format!(r#"<span class="me-name">{}</span><span class="me-device">{}</span>"#, esc(n), esc(l))
-        }
-        (Some(n), _) => format!(r#"<span class="me-name">{}</span>"#, esc(n)),
-        _ => String::new(),
-    };
-    let (dot_class, dot_text) =
-        if status.online { ("dot online", text::ONLINE) } else { ("dot offline", text::OFFLINE) };
-    let link = |target: Nav, href: &str, label: &str, badge: Option<(u64, &str, &str)>| {
+/// The tabs at the top of every page under Advanced.
+fn advanced_tabs(status: &Status, nav: Nav) -> String {
+    let tab = |target: Nav, href: &str, label: &str, badge: Option<(u64, &str)>| {
         let current = if nav == target { r#" aria-current="page""# } else { "" };
         let badge = badge
-            .map(|(n, id, what)| {
+            .map(|(n, what)| {
                 let hidden = if n == 0 { " hidden" } else { "" };
-                format!(r#" <span class="badge" id="{id}" aria-label="{n} {}"{hidden}>{n}</span>"#, esc(what))
+                format!(r#" <span class="badge" id="badge-activity" aria-label="{n} {}"{hidden}>{n}</span>"#, esc(what))
             })
             .unwrap_or_default();
         format!(r#"<a href="{href}"{current}>{}{badge}</a>"#, esc(label))
     };
     format!(
-        r#"<header id="topbar">
-<div class="who"><span class="me">{me}</span> <span class="{dot_class}" id="dot" tabindex="0" role="img" aria-label="{dot_text}" data-online="{online}" data-text-online="{t_on}" data-text-offline="{t_off}"><span class="tip">{dot_text}</span></span></div>
-<div class="bar-end"><nav>{home} {contacts} {agents} {tasks} {activity}</nav> {theme}</div>
-</header>"#,
-        theme = theme_button(),
-        dot_text = esc(dot_text),
-        online = status.online,
-        t_on = esc(text::ONLINE),
-        t_off = esc(text::OFFLINE),
-        home = link(Nav::Home, "/", text::NAV_HOME, Some((status.waiting(), "badge-home", text::WAITING_ITEMS))),
-        contacts = link(
-            Nav::Contacts,
-            "/contacts",
-            text::NAV_CONTACTS,
-            Some((status.pending_knocks, "badge-contacts", text::PEOPLE_KNOCKING))
-        ),
-        agents = link(Nav::Agents, "/agents", text::NAV_AGENTS, None),
-        tasks = link(Nav::Tasks, "/tasks", text::NAV_TASKS, None),
-        activity = link(
-            Nav::Activity,
-            "/activity",
-            text::NAV_ACTIVITY,
-            Some((status.unread, "badge-activity", text::UNREAD_MESSAGES))
-        ),
+        r#"<div class="advanced-head"><p class="advanced-title">{title}</p><nav class="tabs" aria-label="{title}">{computer}{contacts}{agents}{tasks}{activity}</nav></div>"#,
+        title = esc(text::ADVANCED),
+        computer = tab(Nav::Computer, "/advanced", text::NAV_COMPUTER, None),
+        contacts = tab(Nav::Contacts, "/contacts", text::NAV_CONTACTS, None),
+        agents = tab(Nav::Agents, "/agents", text::NAV_AGENTS, None),
+        tasks = tab(Nav::Tasks, "/tasks", text::NAV_TASKS, None),
+        activity = tab(Nav::Activity, "/activity", text::NAV_ACTIVITY, Some((status.unread, text::UNREAD_MESSAGES))),
     )
 }
 

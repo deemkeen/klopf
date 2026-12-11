@@ -51,8 +51,9 @@ async fn pin_invite(ben: &TestDaemon, anna: &TestDaemon) -> (String, String) {
     assert_eq!(state_of(anna, ben), Some(ContactState::PendingOut));
     assert!(anna.shared().pins.needed(&ben.id().to_string()));
     assert_eq!(state_of(ben, anna), None, "Ben keeps no contact before the PIN check");
-    // Home keeps the field until the check is done, also after a reload.
-    let (_, home) = page(anna, "/").await;
+    // "This computer", under Advanced, keeps the field until the check is done, also after
+    // a reload.
+    let (_, home) = page(anna, "/advanced").await;
     assert!(home.contains(klopf::http::text::PIN_NEEDED));
     assert!(home.contains(&format!(r#"action="/contacts/{}/verify""#, ben.id())));
     (invite.text, pin)
@@ -148,7 +149,7 @@ async fn three_wrong_tries_end_the_invite() {
     let notices = ben.shared().store.invite_notices_since("2000-01-01T00:00:00Z").unwrap();
     assert!(
         notices.iter().any(|n| n.outdated_name.is_none()),
-        "Ben's Home tells about the three wrong tries: {notices:?}"
+        "Klopf's conversation tells about the three wrong tries: {notices:?}"
     );
     let (_, home) = page(&ben, "/").await;
     assert!(home.contains(klopf::http::text::PIN_FAILED_THREE_TIMES));

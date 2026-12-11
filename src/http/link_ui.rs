@@ -252,11 +252,11 @@ fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
         )
     };
     Ok(Page {
-        nav: Nav::Home,
+        nav: Nav::None,
         kind: "link",
         url,
         live,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<header class="head"><div class="head__top"><div><h1 class="head__name">{title}</h1><span class="head__sub">{sub}</span></div></div></header><div class="stream" id="link-new">{s}{again}</div>"#,
             title = esc(text::LINK_NEW_TITLE),

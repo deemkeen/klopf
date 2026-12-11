@@ -75,7 +75,6 @@
       document.body.textContent = doc.body.textContent;
       return;
     }
-    const bar = doc.getElementById('topbar');
     const side = doc.getElementById('side');
     const oldSide = document.getElementById('side');
     const app = doc.querySelector('.app');
@@ -84,10 +83,6 @@
     if (app && oldApp && !side !== !oldSide) oldApp.replaceWith(app);
     else document.getElementById('main').replaceWith(main);
     if (side && oldSide) oldSide.replaceWith(side);
-    const oldBar = document.getElementById('topbar');
-    if (bar && oldBar) oldBar.replaceWith(bar);
-    else if (bar) document.body.prepend(bar);
-    else if (oldBar) oldBar.remove();
     document.title = doc.title;
     const url = main.dataset.url;
     if (url && url !== location.pathname + location.search) history.replaceState(null, '', url);
@@ -107,15 +102,8 @@
   // ---------- live updates ----------
 
   let rev = null;
-  function setDot(online) {
-    const dot = document.getElementById('dot');
-    if (!dot) return;
-    const sentence = online ? dot.dataset.textOnline : dot.dataset.textOffline;
-    dot.className = 'dot ' + (online ? 'online' : 'offline');
-    dot.setAttribute('aria-label', sentence);
-    const tip = dot.querySelector('.tip');
-    if (tip) tip.textContent = sentence;
-  }
+  // Online or not shows in the head of the side list: a change reloads it.
+  let online = null;
 
   function setBadge(id, n) {
     const b = document.getElementById(id);
@@ -160,7 +148,10 @@
     const r = await fetch(location.pathname + location.search);
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
     const freshSide = doc.getElementById('side');
-    if (side && freshSide) side.replaceWith(freshSide);
+    if (side && freshSide) {
+      side.replaceWith(freshSide);
+      paintTheme();
+    }
     if (!live) return true;
     const fresh = doc.getElementById('main');
     if (!fresh || busy(main)) return false;
@@ -177,18 +168,16 @@
       if (!r.ok) return;
       s = await r.json();
     } catch {
-      setDot(false);
       return;
     }
-    setDot(s.online);
-    setBadge('badge-contacts', s.pendingKnocks);
     setBadge('badge-activity', s.unread);
     const waiting =
       (s.approvals || 0) + (s.held || 0) + (s.heldIn || 0) + (s.asks || 0) + (s.endingGrants || 0) + (s.pausedAgents || []).length;
-    setBadge('badge-home', waiting);
     const n = s.pendingKnocks + s.unread + waiting;
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
-    if (rev !== null && s.rev !== rev && !(await refresh())) return;
+    const turned = online !== null && s.online !== online;
+    online = s.online;
+    if (rev !== null && (s.rev !== rev || turned) && !(await refresh())) return;
     rev = s.rev;
   }
 
@@ -408,7 +397,7 @@
     }
   }
 
-  // The top bar is replaced after a form, so the button is set up again each time.
+  // The side list is replaced after a form and on a change, so the button is set up again each time.
   function paintTheme() {
     const t = theme();
     if (t === 'auto') delete document.documentElement.dataset.theme;

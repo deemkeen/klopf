@@ -41,11 +41,13 @@ pub struct Waits {
     /// Contacts whose door was opened here, not checked with a PIN, and no "Later".
     pub pin_offers: Vec<Contact>,
     pub ending: Vec<grants::Ending>,
+    /// Own agents whose command is paused after too many starts.
+    pub paused: Vec<String>,
 }
 
 impl Waits {
     pub fn count(&self) -> u64 {
-        (self.knocks.len() + self.pin_offers.len() + self.ending.len()) as u64
+        (self.knocks.len() + self.pin_offers.len() + self.ending.len() + self.paused.len()) as u64
     }
 }
 
@@ -70,7 +72,7 @@ pub fn waits(shared: &Shared) -> anyhow::Result<Waits> {
             _ => {}
         }
     }
-    Ok(Waits { knocks, pin_offers, ending: grants::ending(shared)? })
+    Ok(Waits { knocks, pin_offers, ending: grants::ending(shared)?, paused: store.paused_agents()? })
 }
 
 /// What the page shows beyond the stream.
@@ -211,6 +213,16 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
             "",
         ));
     }
+    // Invites with a PIN that failed three times, or that a device without the PIN check
+    // tried, in the last day.
+    let day_ago = (chrono::Utc::now() - Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    for n in shared.store.invite_notices_since(&day_ago)? {
+        let sentence = match &n.outdated_name {
+            Some(name) => text::needs_update(name),
+            None => text::PIN_FAILED_THREE_TIMES.to_owned(),
+        };
+        stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&sentence)), ""));
+    }
     if let Some(e) = &view.error {
         stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(e)), ""));
     }
@@ -260,6 +272,14 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
             r#"<div class="replies">{}{}</div>"#,
             reply(&format!("/klopf/ending/{id}/extend"), token, text::MORE_30_DAYS, "pill--primary", "/", &[]),
             reply(&format!("/klopf/ending/{id}/let-end"), token, text::LET_IT_END, "", "/", &[]),
+        ));
+    }
+    for name in &w.paused {
+        let limit = shared.store.pause_limit(name)?;
+        waiting.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::command_paused(name, limit))), ""));
+        waiting.push_str(&format!(
+            r#"<div class="replies">{}</div>"#,
+            reply(&format!("/agents/{name}/resume"), token, text::RESUME, "pill--primary", "home", &[]),
         ));
     }
     let n = w.count();
@@ -479,7 +499,7 @@ pub fn first_start(token: &str, name: Option<&str>, error: Option<&str>, typed_d
         kind: "setup",
         url: "/".to_owned(),
         live: false,
-        top_bar: false,
+        side: false,
         body: format!(
             r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream">{stream}</div>"#,
             brand = esc(text::BRAND),

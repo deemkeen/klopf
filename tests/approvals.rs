@@ -115,7 +115,7 @@ async fn an_ask_me_first_file_arrives_after_one_click() {
     assert!(talk.contains(&text::read_asks("Anna")), "{talk}");
     assert!(talk.contains(r#"<span class="filecard__name">private/bank-2026.pdf</span>"#), "{talk}");
     assert!(talk.contains(">Allow once<") && talk.contains(">Decline<"));
-    assert!(talk.contains(r#"id="badge-home""#) && talk.contains("<title>(1) Klopf</title>"), "{talk}");
+    assert!(talk.contains("<title>(1) Klopf</title>"), "{talk}");
     let (_, home) = page(&w.ben, "/").await;
     assert!(home.contains(&esc_html(&text::klopf_waits_in("Anna", 1))), "{home}");
 

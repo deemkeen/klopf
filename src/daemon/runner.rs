@@ -162,7 +162,7 @@ async fn run_once(shared: &Shared, name: &str, reason: RunReason, started_by: &s
 }
 
 /// The log line of a run that did not start because the command has no folder.
-const NO_FOLDER: &str = "the command has no folder. Set one on the Agents page";
+const NO_FOLDER: &str = "the command has no folder. Set one under Advanced, in Agents";
 
 /// The log of an agent's runs.
 pub fn log_path(shared: &Shared, agent: &str) -> PathBuf {

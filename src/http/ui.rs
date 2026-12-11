@@ -49,6 +49,7 @@ const FONT_MONO_LICENSE: &str = include_str!("static/fonts/OFL-JetBrainsMono.txt
 pub fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/", get(home))
+        .route("/advanced", get(computer))
         .route("/setup", post(setup))
         .route("/klopf/{what}/{key}/{action}", post(super::klopf_ui::action))
         .route("/invite", post(invite))
@@ -113,8 +114,10 @@ fn font(body: &'static [u8]) -> Response {
 pub(crate) fn render(shared: &Shared, page: anyhow::Result<Page>) -> Response {
     let result = page.and_then(|p| {
         let status = read_status(shared)?;
-        let side = if p.top_bar {
-            Some(super::side::side_list(shared, &status, &super::side::Current::of(&p.url))?)
+        let side = if p.side {
+            let current =
+                if p.nav.advanced() { super::side::Current::Advanced } else { super::side::Current::of(&p.url) };
+            Some(super::side::side_list(shared, &status, &current)?)
         } else {
             None
         };
@@ -162,7 +165,7 @@ fn setup_page(token: &str, next: &str, error: Option<&str>, typed: Option<(&str,
         kind: "setup",
         url: next.to_owned(),
         live: false,
-        top_bar: false,
+        side: false,
         body: format!(
             r#"<section class="card setup">
 <h1>{title}</h1>
@@ -249,18 +252,25 @@ async fn setup(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
 /// The sentence after "Link", whether it is good news, and the contact (ID, name) to go on with.
 type LinkFeedback = (String, bool, Option<(String, String)>);
 
+/// Klopf's conversation, at `/`: what belongs to no contact (SPEC-UI 07).
 #[derive(Default)]
 struct HomeView {
+    /// The answer to a decision made from elsewhere, such as Resume.
+    approval: Option<(String, bool)>,
+    /// What Klopf's conversation shows beyond its stream.
+    klopf: super::klopf_ui::View,
+}
+
+/// "This computer" under Advanced, at `/advanced`: invites, a link to paste, the address and
+/// the notices.
+#[derive(Default)]
+struct ComputerView {
     invite: Option<Invite>,
     link: Option<LinkFeedback>,
     invite_only_saved: bool,
     notify_waiting_saved: bool,
-    /// The answer to a decision in "Waiting for you".
-    approval: Option<(String, bool)>,
     /// The device whose invite needs a PIN: the field shows under the link answer.
     pin_for: Option<String>,
-    /// What Klopf's conversation shows beyond its stream.
-    klopf: super::klopf_ui::View,
 }
 
 /// Klopf's conversation after one of its buttons.
@@ -268,18 +278,26 @@ pub(super) fn home_with_klopf(shared: &Shared, klopf: super::klopf_ui::View) -> 
     home_page(shared, HomeView { klopf, ..Default::default() })
 }
 
-/// Home with an answer in "Waiting for you".
+/// Klopf's conversation with an answer at its top.
 pub(super) fn home_with_notice(shared: &Shared, notice: (String, bool)) -> anyhow::Result<Page> {
     home_page(shared, HomeView { approval: Some(notice), ..Default::default() })
 }
 
-/// Home with an answer under "Got a link?", and the PIN field for `pin_for`.
-pub(super) fn home_with_link(shared: &Shared, answer: LinkFeedback, pin_for: Option<String>) -> anyhow::Result<Page> {
-    home_page(shared, HomeView { link: Some(answer), pin_for, ..Default::default() })
+/// "This computer" with an answer under "Got a link?", and the PIN field for `pin_for`.
+pub(super) fn computer_with_link(
+    shared: &Shared,
+    answer: LinkFeedback,
+    pin_for: Option<String>,
+) -> anyhow::Result<Page> {
+    computer_page(shared, ComputerView { link: Some(answer), pin_for, ..Default::default() })
 }
 
 async fn home(State(shared): State<Arc<Shared>>) -> Response {
     render(&shared, home_page(&shared, HomeView::default()))
+}
+
+async fn computer(State(shared): State<Arc<Shared>>) -> Response {
+    render(&shared, computer_page(&shared, ComputerView::default()))
 }
 
 /// How long Home says "You are linked with …" after an invite was used.
@@ -289,9 +307,27 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
     if !linking::is_set_up(shared)? {
         return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
     }
+    let notice = view
+        .approval
+        .as_ref()
+        .map(|(m, ok)| format!(r#"<div class="notice-line">{}</div>"#, feedback(m, *ok)))
+        .unwrap_or_default();
+    Ok(Page {
+        nav: Nav::None,
+        kind: "home",
+        url: "/".into(),
+        live: true,
+        side: true,
+        body: format!("{notice}{}", super::klopf_ui::conversation(shared, &view.klopf)?),
+    })
+}
+
+fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
+    if !linking::is_set_up(shared)? {
+        return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
+    }
     let token = shared.token();
     let id = shared.id();
-    let klopf = super::klopf_ui::conversation(shared, &view.klopf)?;
 
     // Invites used in the last minutes: who is linked now. The live reload shows this on
     // the inviter's Home page while it still shows the invite.
@@ -309,16 +345,6 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
                 esc(&text::choose_what_they_see(&name)),
             ));
         }
-    }
-    // Invites with a PIN that failed three times, or that a device without the PIN check
-    // tried, in the last day.
-    let day_ago = (chrono::Utc::now() - chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    for n in shared.store.invite_notices_since(&day_ago)? {
-        let sentence = match &n.outdated_name {
-            Some(name) => text::needs_update(name),
-            None => text::PIN_FAILED_THREE_TIMES.to_owned(),
-        };
-        linked_news.push_str(&feedback(&sentence, false));
     }
     // The invite itself only comes with the answer to Create invite. A live reload keeps it
     // (`data-keep`) until the reloaded page names it as used.
@@ -385,7 +411,6 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         String::new()
     };
 
-    let waiting = waiting_card(shared, view.approval.as_ref())?;
     let runs_lines = run_ui::home_lines(shared)?;
 
     let create_buttons = format!(
@@ -394,13 +419,13 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         button_form("/invite", token, text::INVITE_CREATE_PIN, "secondary", &[("pin", "1")])
     );
     Ok(Page {
-        nav: Nav::Home,
-        kind: "home",
-        url: "/".into(),
+        nav: Nav::Computer,
+        kind: "computer",
+        url: "/advanced".into(),
         live: true,
-        top_bar: true,
+        side: true,
         body: format!(
-            r#"{klopf}{waiting}{runs_lines}<section class="card hero" id="invite-card">
+            r#"{runs_lines}<section class="card hero" id="invite-card">
 <h2>{invite_title}</h2>
 <p class="lead">{invite_lead}</p>
 {create}
@@ -442,10 +467,6 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
             ),
         ),
     })
-}
-
-fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> anyhow::Result<String> {
-    waiting_ui::waiting_card(shared, notice)
 }
 
 /// Allow once or Decline, from the card on Home.
@@ -513,7 +534,7 @@ async fn invite(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response 
     }
     let with_pin = f.get("pin").map(String::as_str) == Some("1");
     let page = linking::create_invite(&shared, with_pin)
-        .and_then(|invite| home_page(&shared, HomeView { invite: Some(invite), ..Default::default() }));
+        .and_then(|invite| computer_page(&shared, ComputerView { invite: Some(invite), ..Default::default() }));
     render(&shared, page)
 }
 
@@ -527,7 +548,7 @@ async fn link(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
     let pin_for = parse_target(target)
         .map(|t| t.device.to_string())
         .filter(|id| answer.0 == text::PIN_NEEDED && shared.pins.needed(id));
-    render(&shared, home_page(&shared, HomeView { link: Some(answer), pin_for, ..Default::default() }))
+    render(&shared, computer_page(&shared, ComputerView { link: Some(answer), pin_for, ..Default::default() }))
 }
 
 /// The sentence for a link attempt: one of the four from the spec, or why it could not start.
@@ -583,7 +604,7 @@ async fn notify_waiting(State(shared): State<Arc<Shared>>, Form(f): Fields) -> R
     }
     let update = SettingsUpdate { notify_waiting: Some(f.contains_key("notify_waiting")), ..Default::default() };
     let page = settings::apply(&shared, update)
-        .and_then(|_| home_page(&shared, HomeView { notify_waiting_saved: true, ..Default::default() }));
+        .and_then(|_| computer_page(&shared, ComputerView { notify_waiting_saved: true, ..Default::default() }));
     render(&shared, page)
 }
 
@@ -593,7 +614,7 @@ async fn invite_only(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Resp
     }
     let update = SettingsUpdate { invite_only: Some(f.contains_key("invite_only")), ..Default::default() };
     let page = settings::apply(&shared, update)
-        .and_then(|_| home_page(&shared, HomeView { invite_only_saved: true, ..Default::default() }));
+        .and_then(|_| computer_page(&shared, ComputerView { invite_only_saved: true, ..Default::default() }));
     render(&shared, page)
 }
 
@@ -690,7 +711,7 @@ fn landing_page(token: &str, path: &str, own_id: &str, others: &[running::Runnin
         kind: "landing",
         url: path.to_owned(),
         live: false,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<section class="card" id="landing" data-question="{q}" data-invite="{inv}" data-address="{addr}" data-working="{working}" data-choose="{choose}" data-error="{error}">
 <h1>{title}</h1>
@@ -843,7 +864,7 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
     if knocking.is_empty() && waiting.is_empty() && linked.is_empty() {
         body.push_str(&format!(r#"<p class="empty">{}</p>"#, esc(text::NOBODY_YET)));
     }
-    Ok(Page { nav: Nav::Contacts, kind: "contacts", url: "/contacts".into(), live: true, top_bar: true, body })
+    Ok(Page { nav: Nav::Contacts, kind: "contacts", url: "/contacts".into(), live: true, side: true, body })
 }
 
 /// "sees 1 of your agents" as the start of a sentence.
@@ -947,7 +968,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             kind: "contact",
             url,
             live: false,
-            top_bar: true,
+            side: true,
             body: format!(
                 r#"<section class="card"><p>{}</p><p><a href="/contacts">{}</a></p></section>"#,
                 esc(text::CONTACT_GONE),
@@ -1005,7 +1026,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
         kind: "contact",
         url,
         live: true,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"{back}<section class="card">
 <div class="person">{avatar}<div><h1>{name}</h1>
@@ -1425,7 +1446,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         code = esc(text::AGENTS_HINT_CODE),
         after = esc(text::AGENTS_HINT_AFTER),
     ));
-    Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: true, top_bar: true, body })
+    Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: true, side: true, body })
 }
 
 /// The commands that connect an agent to this daemon, as `klopf agent connect` prints them.
@@ -1848,7 +1869,7 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
         kind: "activity",
         url: activity_url(&filter, show, page),
         live: true,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<section class="card"><h1>{title}</h1>{filters}{content}{paging}</section>"#,
             title = esc(text::ACTIVITY_TITLE),
@@ -1885,7 +1906,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
             kind: "message",
             url,
             live: false,
-            top_bar: true,
+            side: true,
             body: format!(r#"<section class="card"><p>{}</p>{back}</section>"#, esc(text::MESSAGE_GONE)),
         });
     };
@@ -1963,7 +1984,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
         kind: "message",
         url,
         live: true,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<section class="card">
 <h1>{sentence}</h1>

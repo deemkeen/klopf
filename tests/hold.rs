@@ -231,24 +231,38 @@ async fn asks_for_a_folder_are_not_held() {
 }
 
 #[tokio::test]
-async fn home_shows_it_escaped_with_pass_on_and_discard() {
+async fn the_conversation_shows_it_escaped_with_pass_on_and_discard() {
     let (ben, anna, _l) = setup().await;
     hold(&anna, &ben, true).await;
     let hostile = "<script>alert(1)</script> & \"quotes\"";
     let id = send(&ben, hostile).await;
     let m = incoming(&anna, &id);
 
-    let (_, body) = page(&anna, "/").await;
+    let (_, body) = page(&anna, &format!("/contacts/{}", ben.id())).await;
     assert!(!body.contains("<script>alert(1)</script>"), "the text is escaped");
     assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;"));
     assert!(body.contains("Pass on"));
     assert!(body.contains("Discard"));
     assert!(body.contains(&format!("/waiting/message_in/{}/pass", m.seq)));
 
+    // Ben's words come first, then Klopf's question, then the replies.
+    let words = body.find("&lt;script&gt;alert(1)").unwrap();
+    let question = body.find(&klopf::http::html::esc(&klopf::http::text::held_in_waits("Ben", "review"))).unwrap();
+    let replies = body.find(&format!("/waiting/message_in/{}/pass", m.seq)).unwrap();
+    assert!(words < question && question < replies, "words, question, replies");
+
+    // Pass on, from the conversation: the answer is the conversation, with the button's label.
     let token = anna.shared().token();
-    let (status, body) = post_form(&anna, &format!("/waiting/message_in/{}/pass", m.seq), &[("token", token)]).await;
+    let back = format!("/contacts/{}", ben.id());
+    let (status, body) = post_form(
+        &anna,
+        &format!("/waiting/message_in/{}/pass", m.seq),
+        &[("token", token), ("back", &back), ("label", "Pass on")],
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Passed on."), "{body}");
+    assert!(body.contains(r#"<div class="bubble bubble--you">Pass on</div>"#), "{body}");
     assert_eq!(texts(&read_inbox(&anna).await), [hostile]);
 }
 
@@ -258,7 +272,7 @@ async fn the_switch_on_the_contact_page() {
     let path = format!("/contacts/{}", ben.id());
     let (_, body) = page(&anna, &format!("{path}/advanced")).await;
     assert!(body.contains("Show me messages from Ben before my agents get them."), "{body}");
-    assert!(body.contains("They wait on Home until you pass them on."));
+    assert!(body.contains("They wait in the conversation until you pass them on."));
 
     let token = anna.shared().token();
     let (status, _) = post_form(&anna, &format!("{path}/hold-incoming"), &[("token", token), ("visible", "1")]).await;

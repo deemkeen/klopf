@@ -910,11 +910,11 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         cancel = esc(text::CANCEL),
     );
     Ok(Page {
-        nav: Nav::Contacts,
+        nav: Nav::None,
         kind: "share",
         url,
         live: false,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<section class="card share"><h1>{title}</h1>{form}</section>"#,
             title = esc(&title),

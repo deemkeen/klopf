@@ -16,6 +16,7 @@ use reqwest::StatusCode;
 fn pages(contact: &str) -> Vec<String> {
     [
         "/",
+        "/advanced",
         "/contacts",
         "/agents",
         "/tasks",
@@ -66,6 +67,12 @@ async fn every_page_shows_the_side_list_and_nothing_inline() {
         assert!(html.contains(r#"<nav class="side" id="side""#), "{path}: no side list");
         assert!(html.contains(text::SIDE_HEADING), "{path}");
         assert_no_inline(&path, &html);
+        // The old layout is gone: no top bar, and "Advanced" at the foot of the side list.
+        assert!(!html.contains(r#"id="topbar""#), "{path}: the top bar of before");
+        assert!(html.contains(r#"<a class="side-advanced" href="/advanced""#), "{path}: no Advanced");
+        let advanced = ["/advanced", "/contacts", "/agents", "/tasks", "/activity"].contains(&path.as_str())
+            || path.ends_with("/advanced");
+        assert_eq!(html.contains(r#"<nav class="tabs""#), advanced, "{path}: the tabs of Advanced");
         // Nothing is loaded from elsewhere.
         assert!(!html.contains("https://") && !html.contains("http://fonts"), "{path}: an outside address");
     }
@@ -76,6 +83,14 @@ async fn every_page_shows_the_side_list_and_nothing_inline() {
     let (_, hers) = page(&ben, &format!("/contacts/{anna_id}")).await;
     assert!(hers.contains(&format!(r#"<a class="side-row" href="/contacts/{anna_id}" aria-current="page">"#)));
     assert!(!hers.contains(r#"<a class="side-row" href="/" aria-current="page">"#));
+
+    // `/` is Klopf's conversation and nothing else; invites, the address and the settings
+    // are under Advanced.
+    assert!(!home.contains(r#"id="invite-card""#) && !home.contains(r#"id="address-card""#));
+    let (_, computer) = page(&ben, "/advanced").await;
+    assert!(computer.contains(r#"id="invite-card""#) && computer.contains(r#"id="address-card""#));
+    assert!(computer.contains(r#"<a class="side-advanced" href="/advanced" aria-current="page">"#));
+    assert!(computer.contains(&format!(r#"<a href="/advanced" aria-current="page">{}</a>"#, text::NAV_COMPUTER)));
 }
 
 #[tokio::test]

@@ -450,6 +450,50 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
             reply(&format!("/approvals/{seq}/decline"), token, text::REFUSE, "", &back, &[]),
         ));
     }
+
+    // Messages and asks held for your OK: the words first, then Klopf's question.
+    for h in super::asks::held_items(shared)?.into_iter().filter(|h| h.contact == c.device_id) {
+        n += 1;
+        let base = format!("/waiting/{}/{}", h.kind, h.seq);
+        let incoming = h.kind == "message_in";
+        let own = if incoming { h.to.as_str() } else { h.from.as_str() };
+        if !h.text.is_empty() {
+            let writer = if incoming { who.clone() } else { own.to_owned() };
+            let letter = if incoming { initial.clone() } else { super::side::initial(own) };
+            out.push_str(&their_bubble(&text::they_wrote(&writer), &format!("<p>{}</p>", esc(&h.text)), &letter));
+        }
+        let (question, go, go_label) = match h.kind.as_str() {
+            "message_in" => (text::held_in_waits(&who, own), "pass", text::PASS_ON),
+            "ask" => (text::held_ask_waits(own, &who), "send", text::SEND),
+            _ => (text::held_out_waits(own, &who), "send", text::SEND),
+        };
+        out.push_str(&klopf_bubble(&format!("<h3>{}</h3>", esc(&question)), ""));
+        out.push_str(&format!(
+            r#"<div class="replies">{}{}</div>"#,
+            reply(&format!("{base}/{go}"), token, go_label, "pill--primary", &back, &[]),
+            reply(&format!("{base}/discard"), token, text::DISCARD, "", &back, &[]),
+        ));
+    }
+
+    // Asks for a folder from them.
+    for a in shared.store.open_asks()?.into_iter().filter(|a| a.contact == c.device_id) {
+        n += 1;
+        if !a.note.is_empty() {
+            out.push_str(&their_bubble(&text::they_wrote(&who), &format!("<p>{}</p>", esc(&a.note)), &initial));
+        }
+        let share = format!(
+            "/contacts/{}/share?agent={}&to={}",
+            esc(&c.device_id),
+            esc(&super::ui::url_encode(&a.own_agent)),
+            esc(&super::ui::url_encode(&a.peer_agent))
+        );
+        out.push_str(&klopf_bubble(&format!("<h3>{}</h3>", esc(&text::asks_for_folder(&who, &a.own_agent))), ""));
+        out.push_str(&format!(
+            r#"<div class="replies"><a class="pill pill--primary" href="{share}">{}</a>{}</div>"#,
+            esc(text::SHARE_A_FOLDER),
+            reply(&format!("/waiting/incoming/{}/dismiss", a.seq), token, text::DISMISS, "", &back, &[]),
+        ));
+    }
     Ok((n, out))
 }
 
@@ -733,12 +777,12 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         },
     };
     Ok(Page {
-        nav: Nav::Contacts,
+        nav: Nav::None,
         kind: "conversation",
         url,
         // A step of the guided approval or of unlocking is not pulled from under the person.
         live: view.step.is_none() && view.unlock.is_none(),
-        top_bar: true,
+        side: true,
         body,
     })
 }

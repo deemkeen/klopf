@@ -310,7 +310,7 @@ fn receipt_page_for(shared: &Shared, id: &str) -> anyhow::Result<Page> {
         kind: "receipt",
         url: format!("/receipts/{id}"),
         live: true,
-        top_bar: true,
+        side: true,
         body,
     };
     let found = match find_receipt(shared, id)? {

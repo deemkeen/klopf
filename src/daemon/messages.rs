@@ -294,7 +294,7 @@ pub enum SendError {
     BadPath,
     #[error("There is no such file in the shared folder.")]
     NotShared,
-    #[error("This agent is hidden from this contact. Your user can show it on the Agents page.")]
+    #[error("This agent is hidden from this contact. Your user can show it under Advanced, in Agents.")]
     AgentHidden,
 }
 

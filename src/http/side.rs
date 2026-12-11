@@ -67,6 +67,8 @@ impl Mark {
 pub enum Current {
     Klopf,
     Contact(String),
+    /// A page under Advanced.
+    Advanced,
     None,
 }
 
@@ -124,6 +126,13 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
     for a in store.waiting_approvals()? {
         *waiting.entry(a.contact).or_default() += 1;
     }
+    // Held messages and asks, and asks for a folder, wait in the contact's conversation too.
+    for h in super::asks::held_items(shared)? {
+        *waiting.entry(h.contact).or_default() += 1;
+    }
+    for a in store.open_asks()? {
+        *waiting.entry(a.contact).or_default() += 1;
+    }
     let mut rows: Vec<Row> = store
         .contacts()?
         .into_iter()
@@ -168,7 +177,8 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
     let mut who = me;
     who.push(esc(word));
     out.push_str(&format!(
-        r#"<div class="side-head"><a href="/" class="logo-link">{LOGO}</a><span class="own-status{offline}" title="{sentence}">{who}</span></div><h2 class="caps">{heading}</h2><ul class="side-list" role="list">"#,
+        r#"<div class="side-head"><div class="side-head__top"><a href="/" class="logo-link">{LOGO}</a>{theme}</div><span class="own-status{offline}" title="{sentence}">{who}</span></div><h2 class="caps">{heading}</h2><ul class="side-list" role="list">"#,
+        theme = super::html::theme_button(),
         sentence = esc(sentence),
         who = who.join(" · "),
         heading = esc(text::SIDE_HEADING),
@@ -245,10 +255,21 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
     out.push_str("</ul>");
 
     out.push_str(&format!(
-        r#"<p class="legend"><span class="legend__item"><span class="dot-mark dot-mark--reached" aria-hidden="true"></span>{reached}</span><span class="legend__item"><span class="dot-mark dot-mark--unreachable" aria-hidden="true"></span>{unreachable}</span></p><a class="link-new" href="/link">{link}</a>"#,
+        r#"<p class="legend"><span class="legend__item"><span class="dot-mark dot-mark--reached" aria-hidden="true"></span>{reached}</span><span class="legend__item"><span class="dot-mark dot-mark--unreachable" aria-hidden="true"></span>{unreachable}</span></p><a class="link-new" href="/link">{link}</a><a class="side-advanced" href="/advanced"{current}>{advanced}{badge}</a>"#,
         reached = esc(text::LEGEND_REACHED),
         unreachable = esc(text::LEGEND_UNREACHABLE),
         link = esc(text::LINK_NEW),
+        current = if *current == Current::Advanced { r#" aria-current="page""# } else { "" },
+        advanced = esc(text::ADVANCED),
+        badge = if status.unread > 0 {
+            format!(
+                r#" <span class="badge" aria-label="{n} {what}">{n}</span>"#,
+                n = status.unread,
+                what = esc(text::UNREAD_MESSAGES)
+            )
+        } else {
+            String::new()
+        },
     ));
     Ok(out)
 }

@@ -151,6 +151,9 @@ pub struct HeldItem {
     pub created_at: String,
     /// The sentence the web UI shows.
     pub sentence: String,
+    /// The contact's device ID: in whose conversation it waits.
+    #[serde(skip, default)]
+    pub contact: String,
 }
 
 pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
@@ -165,6 +168,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
             HeldItem {
                 kind: "message".into(),
                 sentence: text::held_message(&m.from_agent, &to),
+                contact: m.contact.clone(),
                 seq: m.seq,
                 id: m.id,
                 from: m.from_agent,
@@ -179,6 +183,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         HeldItem {
             kind: "ask".into(),
             sentence: text::held_ask(&a.own_agent, &to),
+            contact: a.contact.clone(),
             seq: a.seq,
             id: a.id,
             from: a.own_agent,
@@ -192,6 +197,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         HeldItem {
             kind: "message_in".into(),
             sentence: text::sent_sentence(&from, &m.to_agent),
+            contact: m.contact.clone(),
             seq: m.seq,
             id: m.id,
             from,

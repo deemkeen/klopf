@@ -595,7 +595,7 @@ async fn the_agents_page_escapes_a_hostile_command_folder_and_name() {
     let carl_id = carl.id().to_string();
 
     let mut pages = vec![];
-    for path in ["/agents", "/", "/activity"] {
+    for path in ["/agents", "/advanced", "/activity"] {
         let (status, html) = page(&anna, path).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         pages.push(html);
@@ -936,8 +936,8 @@ async fn a_command_nobody_may_start_says_so() {
     let (_, html) = page(&anna, "/agents").await;
     assert!(html.contains(line), "on the Agents page");
     assert!(html.contains("Turn a contact on under Started by."), "and what to do");
-    let (_, home) = page(&anna, "/").await;
-    assert!(home.contains(line), "on Home");
+    let (_, computer) = page(&anna, "/advanced").await;
+    assert!(computer.contains(line), "under Advanced");
 
     body["triggers"]["contacts"] = json!([BEN_NICKNAME]);
     let (status, a) = api(&anna, Method::PUT, "/agents/review/on-message", Some(body)).await;

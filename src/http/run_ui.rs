@@ -303,22 +303,7 @@ pub(super) async fn resume(State(shared): State<Arc<Shared>>, Path(name): Path<S
     render(&shared, page)
 }
 
-/// The rows "Waiting for you" shows for paused commands.
-pub(super) fn paused_rows(shared: &Shared) -> anyhow::Result<String> {
-    let token = shared.token();
-    let mut rows = String::new();
-    for name in shared.store.paused_agents()? {
-        rows.push_str(&format!(
-            r#"<li class="row" id="paused-{id}"><div class="grow">{sentence}</div><div class="actions">{button}</div></li>"#,
-            id = esc(&name),
-            sentence = esc(&text::command_paused(&name, shared.store.pause_limit(&name)?)),
-            button = button_form(&format!("/agents/{name}/resume"), token, text::RESUME, "", &[("back", "home")]),
-        ));
-    }
-    Ok(rows)
-}
-
-/// The lines on Home for agents that run a command when a message arrives.
+/// The lines on "This computer", under Advanced, for agents that run a command when a message arrives.
 pub(super) fn home_lines(shared: &Shared) -> anyhow::Result<String> {
     let lines: String = shared
         .store

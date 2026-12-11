@@ -100,7 +100,7 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
         kind: "tasks",
         url: "/tasks".into(),
         live: true,
-        top_bar: true,
+        side: true,
         body: format!(r#"<h1>{}</h1>{cards}"#, esc(text::NAV_TASKS)),
     })
 }
@@ -223,7 +223,7 @@ pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<
             kind: "record",
             url: format!("/tasks/{}", t.agent),
             live: true,
-            top_bar: true,
+            side: true,
             body: format!(
                 r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,
                 id = esc(&t.contact),

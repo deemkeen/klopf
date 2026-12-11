@@ -30,7 +30,7 @@ async fn first_run_then_an_invite_in_three_clicks() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(text::SETUP_HELLO) && html.contains(text::SETUP_Q_NAME));
     assert!(!html.contains(text::SETUP_Q_DEVICE), "one question at a time");
-    assert!(!html.contains(r#"id="topbar""#), "nothing but Klopf's questions on first run");
+    assert!(!html.contains(r#"id="side""#), "nothing but Klopf's questions on first run");
     assert!(!html.contains(text::INVITE_CREATE));
 
     // The name: the second question, and nothing stored yet.
@@ -45,14 +45,15 @@ async fn first_run_then_an_invite_in_three_clicks() {
             .await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(text::SETUP_DONE) && html.contains(r#"<div class="bubble bubble--you">Office Mac</div>"#));
-    assert!(html.contains(text::INVITE_CREATE));
-    assert!(html.contains(r#"<span class="me-name">Ben</span><span class="me-device">Office Mac</span>"#));
-    // The colors switch is in the top bar; the script shows it.
+    assert!(html.contains("<bdi>Ben</bdi> · <bdi>Office Mac</bdi>"), "the head of the side list");
+    assert!(!html.contains(r#"id="topbar""#), "no top bar");
+    // The colors switch is in the head of the side list; the script shows it.
     assert!(html.contains(r#"<button type="button" id="theme" hidden data-mode="auto""#));
     assert!(html.contains(text::THEME_AUTO));
-    assert!(html.contains(text::NO_CONTACTS_YET));
+    let (_, computer) = page(&ben, "/advanced").await;
+    assert!(computer.contains(text::INVITE_CREATE) && computer.contains(text::NO_CONTACTS_YET));
 
-    // Click 2: Create invite.
+    // Click 2: Create invite, under Advanced.
     let (_, html) = post_form(&ben, "/invite", &[("token", &t)]).await;
     // Links name the default port: they open on the other person's computer.
     let prefix = format!("http://klopf.localhost:7557/i#{}.", device_in_link(ben.id()));
@@ -70,14 +71,17 @@ async fn first_run_then_an_invite_in_three_clicks() {
 }
 
 #[tokio::test]
-async fn home_says_who_used_the_invite() {
+async fn this_computer_says_who_used_the_invite() {
     let (ben, anna, _l) = start_pair().await;
     set_up(&ben, "Ben", "Office Mac");
     set_up(&anna, "Anna", "Laptop");
     let t = token(&ben);
 
-    let (_, html) = page(&ben, "/").await;
-    assert!(html.contains(r#"data-page="home" data-url="/" data-live>"#), "Home reloads when something changes");
+    let (_, html) = page(&ben, "/advanced").await;
+    assert!(
+        html.contains(r#"data-page="computer" data-url="/advanced" data-live>"#),
+        "it reloads when something changes"
+    );
     assert!(html.contains(r#"<div id="invite-lines" data-keep data-used=""></div>"#));
 
     // The answer to Create invite marks its lines, so a reload keeps them.
@@ -90,7 +94,7 @@ async fn home_says_who_used_the_invite() {
     // Anna uses it. The reload names it as used and says who is linked now.
     let r = linking::link(anna.shared(), parse_target(&link).unwrap()).await.unwrap();
     assert_eq!(r.outcome, linking::LinkOutcome::Linked);
-    let (_, html) = page(&ben, "/").await;
+    let (_, html) = page(&ben, "/advanced").await;
     assert!(html.contains(&format!(r#"data-used="{key}""#)));
     assert!(html.contains(&text::linked_with("Anna")));
     assert!(html.contains(&text::choose_what_they_see("Anna")));
@@ -239,7 +243,6 @@ async fn contacts_page_actions() {
     let (_, html) = page(&ben, "/contacts").await;
     assert!(html.contains(text::KNOCKING_TITLE));
     assert!(html.contains("Anna") && html.contains("Eve"));
-    assert!(html.contains(r#"id="badge-contacts" aria-label="2 people knocking">2</span>"#));
     assert!(html.contains("<title>(2) Klopf</title>"));
 
     // Open Anna.

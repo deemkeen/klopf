@@ -4,10 +4,10 @@
 // ---------- top bar ----------
 
 pub const BRAND: &str = "Klopf";
-pub const NAV_HOME: &str = "Home";
+pub const NAV_COMPUTER: &str = "This computer";
 pub const NAV_CONTACTS: &str = "Contacts";
 pub const NAV_AGENTS: &str = "Agents";
-pub const NAV_TASKS: &str = "Tasks";
+pub const NAV_TASKS: &str = "Records";
 pub fn toolbox_title(name: &str) -> String {
     format!("{name}'s toolbox")
 }
@@ -60,7 +60,7 @@ pub fn caller_hidden(agent: &str, who: &str, handle: &str) -> String {
          Your user shows it with `klopf agent show {agent} --to {handle}`."
     )
 }
-pub const TOOLBOX_TOO_LARGE: &str = "The toolbox is larger than one answer, 16,384 bytes. The person sees it on the Tasks page; propose removing tools you no longer need.";
+pub const TOOLBOX_TOO_LARGE: &str = "The toolbox is larger than one answer, 16,384 bytes. The person sees it under Advanced, in Records; propose removing tools you no longer need.";
 pub const CALL_TOO_LONG: &str = "The call is longer than one message, 16,384 bytes. Send shorter values.";
 pub const PROPOSAL_TOO_LONG: &str =
     "The proposal is longer than one message, 16,384 bytes. Propose fewer tools, or fewer operations, at a time.";
@@ -89,7 +89,7 @@ pub fn removed_contact(short_id: &str) -> String {
 pub fn tool_only_proposed(tool: &str, sha: &str) -> String {
     format!("{tool} waits for approval and has no approved program yet. Give --version {sha} to see the proposed one.")
 }
-pub const KLOPF_AGENT_DELETE: &str = "Klopf runs tasks, diagnose and task agents itself: a task's agent goes when you remove its ended task on the Tasks page.";
+pub const KLOPF_AGENT_DELETE: &str = "Klopf runs tasks, diagnose and task agents itself: a task's agent goes when you remove its ended task under Advanced, in Records.";
 pub const KLOPF_AGENT_ON_MESSAGE: &str =
     "Klopf answers the messages of tasks, diagnose and task agents itself; no command or notice runs for them.";
 pub const CALL_TO_TASKS: &str = "tasks takes proposals, not calls. Call a task by its agent, such as anna/ben-proj-123, or the diagnosis, such as anna/diagnose.";
@@ -137,7 +137,7 @@ pub fn diagnosis_set(who: &str, tools: &[String]) -> String {
     }
 }
 pub const DIAGNOSIS: &str = "Diagnosis";
-pub const SEE_TIMELINE: &str = "See every call on the Tasks page";
+pub const SEE_TIMELINE: &str = "See every call under Advanced, in Records";
 pub fn diagnosis_question(who: &str) -> String {
     format!("What may {who} read at any time, without asking you?")
 }
@@ -324,7 +324,7 @@ pub const SETUP_TITLE: &str = "Welcome to Klopf";
 pub const SETUP_NAME: &str = "What should others call you?";
 pub const SETUP_DEVICE: &str = "Name of this computer";
 pub const SETUP_START: &str = "Start";
-pub const SETUP_FIRST: &str = "Finish the setup first: open the Home page and enter your name.";
+pub const SETUP_FIRST: &str = "Finish the setup first: open Klopf in the browser and enter your name.";
 
 // ---------- home ----------
 
@@ -385,7 +385,7 @@ pub fn open_with(label: &str) -> String {
     format!("Open with {label}")
 }
 pub const LANDING_NEEDS_SCRIPT: &str =
-    "This page needs JavaScript to read the link. Copy the link and paste it on the Home page instead.";
+    "This page needs JavaScript to read the link. Copy the link and paste it under Advanced instead.";
 
 // ---------- contacts ----------
 
@@ -399,7 +399,7 @@ pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
 pub const RENAME: &str = "Rename";
 pub const NICKNAME: &str = "Nickname";
-pub const NOBODY_YET: &str = "Nobody here yet. Create an invite on the Home page.";
+pub const NOBODY_YET: &str = "Nobody here yet. Link with someone new, at the foot of the side list.";
 
 pub fn you_knocked_at(name: &str, ago: &str) -> String {
     format!("You knocked at {name} {ago}.")
@@ -431,7 +431,7 @@ pub fn ask_block(name: &str) -> String {
 pub fn ask_remove(name: &str) -> String {
     format!("Remove {name}? You can link again later.")
 }
-pub const STATE_PENDING_IN: &str = "Knocking at you. Answer on the Contacts page.";
+pub const STATE_PENDING_IN: &str = "Knocking at you. Answer in Klopf's conversation.";
 pub const STATE_PENDING_OUT: &str = "You knocked. Waiting for an answer.";
 pub const STATE_DECLINED: &str = "You declined this knock.";
 pub const STATE_BLOCKED: &str = "You blocked this computer.";
@@ -580,7 +580,7 @@ pub fn what_they_show(name: &str) -> String {
 }
 pub const REFRESH: &str = "Refresh";
 pub const LOADING: &str = "Asking…";
-pub const NO_OWN_AGENTS: &str = "You have no agents yet. Add one on the Agents page.";
+pub const NO_OWN_AGENTS: &str = "You have no agents yet. Add one under Advanced, in Agents.";
 pub fn shows_nothing(name: &str) -> String {
     format!("{name} shows you no agents yet.")
 }
@@ -1253,7 +1253,7 @@ pub fn held_ask(own_agent: &str, to: &str) -> String {
 pub fn hold_incoming_switch(name: &str) -> String {
     format!("Show me messages from {name} before my agents get them.")
 }
-pub const HOLD_INCOMING_LINE: &str = "They wait on Home until you pass them on.";
+pub const HOLD_INCOMING_LINE: &str = "They wait in the conversation until you pass them on.";
 pub const PASS_ON: &str = "Pass on";
 /// Not in the spec: the answer to "Pass on", as "Sent." answers Send.
 pub const PASSED_ON: &str = "Passed on.";
@@ -1278,7 +1278,7 @@ pub const MAY_PROPOSE_NEEDS_PIN: &str = "Check a PIN with this contact first.";
 
 pub fn holding_incoming(name: &str, on: bool) -> String {
     if on {
-        format!("Messages from {name} now wait on Home until you pass them on.")
+        format!("Messages from {name} now wait in {name}'s conversation until you pass them on.")
     } else {
         format!("Messages from {name} now go straight to your agents.")
     }
@@ -1299,7 +1299,8 @@ pub const NOTHING_HELD: &str = "Nothing waits for your OK.";
 pub const NO_SUCH_HELD: &str = "There is no held item with that number.";
 pub const NOT_LISTED: &str =
     "The contact has not listed this path. With the hold switch on, an agent can only use names the contact listed.";
-pub const AGENT_HIDDEN: &str = "This agent is hidden from this contact. Your user can show it on the Agents page.";
+pub const AGENT_HIDDEN: &str =
+    "This agent is hidden from this contact. Your user can show it under Advanced, in Agents.";
 
 // The reminder before an end date.
 /// "The folder receipts for Anna ends in 3 days."
@@ -1960,6 +1961,7 @@ pub fn link_ended(name: &str) -> String {
 pub fn unlock_on_conversation(name: &str) -> String {
     format!("Everything from {name} is locked. You unlock in the conversation.")
 }
+pub const ADVANCED: &str = "Advanced";
 pub fn back_to_sheet(name: &str) -> String {
     format!("Back to {name}'s sheet")
 }
@@ -1973,6 +1975,21 @@ pub fn check_really_sheet_why(name: &str) -> String {
 pub const SHOW_A_PIN: &str = "Show a PIN";
 pub fn name_told_pin(name: &str) -> String {
     format!("{name} told you a PIN")
+}
+
+// ---------- the portal: what waits for your OK (SPEC-UI, U5) ----------
+
+pub fn held_out_waits(own: &str, name: &str) -> String {
+    format!("{own} wants to send this to {name}. It waits for your OK.")
+}
+pub fn held_ask_waits(own: &str, name: &str) -> String {
+    format!("{own} wants to ask {name} for a folder. It waits for your OK.")
+}
+pub fn held_in_waits(name: &str, own: &str) -> String {
+    format!("{name} sent this to {own}. It waits until you pass it on.")
+}
+pub fn asks_for_folder(name: &str, own: &str) -> String {
+    format!("{name} asks {own} for a folder.")
 }
 
 // ---------- the portal: a locked contact (SPEC-UI 11) ----------

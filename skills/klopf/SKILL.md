@@ -162,8 +162,8 @@ Other clients take:
 { "mcpServers": { "klopf": { "command": "klopf", "args": ["mcp", "--agent", "tax"] } } }
 ```
 
-Run a line only when your user asked you to connect an agent. The Agents page of the web
-UI shows the same lines. The tools appear after the client restarts.
+Run a line only when your user asked you to connect an agent. The web UI shows the same
+lines under Advanced, in Agents. The tools appear after the client restarts.
 
 A computer can run several daemons, each with its own data directory and port. Then pass
 `--data-dir <dir> --port <port>` to every command, or set `KLOPF_DATA_DIR` and
@@ -226,7 +226,7 @@ and the receiver sees the deadline. The default is 24 hours.
 | --- | --- | --- |
 | `done` | Delivered into the receiver's inbox | Nothing. An answer, if any, comes to your inbox later |
 | `queued` | The other computer is offline. Klopf retries until the deadline, 24 hours unless you set one | Tell your user it is waiting. Check again later |
-| `held` | Your user turned on "Ask me before anything is sent" for this contact. Nothing was sent yet | Tell your user it waits for their OK in Klopf (Home, "Waiting for you"). Do not send it again |
+| `held` | Your user turned on "Ask me before anything is sent" for this contact. Nothing was sent yet | Tell your user it waits for their OK in that contact's conversation in Klopf. Do not send it again |
 | `rejected` | Refused for good; `reason` says why | Report the reason. Do not resend unchanged |
 | `expired` | Not delivered before its deadline | Report it. Resend only if your user still wants it |
 
@@ -630,7 +630,7 @@ does the local API described in `references/http-api.md`:
   contacts"
 - incoming asks for a folder (answer one by sharing with `klopf share`)
 - the history of all messages (Activity) and each conversation
-- removing an ended task from the Tasks page (`DELETE /tasks/{agent}`)
+- removing an ended task from its record (`DELETE /tasks/{agent}`)
 
 Point your user to the web UI for these unless they asked you to do it through the API.
 

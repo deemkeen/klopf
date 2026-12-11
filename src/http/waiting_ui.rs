@@ -10,7 +10,7 @@ use axum::{
 };
 
 use super::{
-    asks::{held_items, verify_answer, verify_error_sentence},
+    asks::{verify_answer, verify_error_sentence},
     html::{Nav, Page, button_form, esc, feedback, form, switch},
     text,
     ui::{ContactView, contact_page, render, stale, token_ok},
@@ -28,87 +28,6 @@ use crate::{
 };
 
 type Fields = Form<HashMap<String, String>>;
-
-fn ago(timestamp: &str) -> String {
-    super::ui::ago(timestamp)
-}
-
-/// The card "Waiting for you": approvals, held messages and asks, incoming asks and shares
-/// that end soon, oldest first within each kind. Shown when something waits, or to answer a
-/// decision.
-pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> anyhow::Result<String> {
-    let token = shared.token();
-    let contacts = shared.store.contacts()?;
-    let name_of = |device: &str| {
-        contacts
-            .iter()
-            .find(|c| c.device_id == device)
-            .map(Contact::display_name)
-            .unwrap_or_else(|| super::html::short(device).to_owned())
-    };
-    let mut rows = String::new();
-    let row = |id: &str, sentence: &str, extra: &str, when: &str, buttons: String| {
-        format!(
-            r#"<li class="row" id="{id}"><div class="grow">{sentence}{extra}<br><span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
-            id = esc(id),
-            sentence = esc(sentence),
-            when = esc(when),
-        )
-    };
-    let quote = |t: &str| format!(r#"<blockquote class="held-text">{}</blockquote>"#, esc(t));
-
-    // Reads, proposals and waiting calls are decided in the contact's conversation, and a
-    // share that ends in Klopf's own (SPEC-UI, U1 and U2).
-    for h in held_items(shared)? {
-        let base = format!("/waiting/{}/{}", h.kind, h.seq);
-        // An incoming message is passed on to the own agent, an outgoing one is sent.
-        let (go, go_label) = if h.kind == "message_in" { ("pass", text::PASS_ON) } else { ("send", text::SEND) };
-        rows.push_str(&row(
-            &format!("held-{}-{}", h.kind, h.seq),
-            &h.sentence,
-            &quote(&h.text),
-            &ago(&h.created_at),
-            button_form(&format!("{base}/{go}"), token, go_label, "", &[])
-                + &button_form(&format!("{base}/discard"), token, text::DISCARD, "secondary", &[]),
-        ));
-    }
-    for a in shared.store.open_asks()? {
-        // "Share a folder" opens the share page: have the contact's agents ready for it.
-        if let Some(device) = crate::proto::link::parse_device_id(&a.contact) {
-            crate::daemon::agents::ask_soon(shared, device);
-        }
-        let share = format!(
-            "/contacts/{}/share?agent={}&to={}",
-            a.contact,
-            super::ui::url_encode(&a.own_agent),
-            super::ui::url_encode(&a.peer_agent)
-        );
-        rows.push_str(&row(
-            &format!("ask-{}", a.seq),
-            &text::incoming_ask(&name_of(&a.contact), &a.peer_agent, &a.own_agent),
-            &if a.note.is_empty() { String::new() } else { quote(&a.note) },
-            &ago(&a.created_at),
-            format!(r#"<a class="button" href="{}">{}</a>"#, esc(&share), esc(text::SHARE_A_FOLDER))
-                + &button_form(&format!("/waiting/incoming/{}/dismiss", a.seq), token, text::DISMISS, "secondary", &[]),
-        ));
-    }
-    rows.push_str(&super::run_ui::paused_rows(shared)?);
-
-    if rows.is_empty() && notice.is_none() {
-        return Ok(String::new());
-    }
-    let list = if rows.is_empty() {
-        format!(r#"<p class="empty">{}</p>"#, esc(text::NO_APPROVALS))
-    } else {
-        format!(r#"<ul class="rows">{rows}</ul>"#)
-    };
-    let notice = notice.map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
-    Ok(format!(
-        r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
-"#,
-        title = esc(text::WAITING_FOR_YOU),
-    ))
-}
 
 /// A proposed program as escaped HTML: the whole text, or its changed lines marked.
 pub(super) fn program_html(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<Option<String>> {
@@ -139,6 +58,17 @@ pub(super) async fn waiting_action(
         return stale();
     }
     let answer = decide(&shared, &kind, &key, &decision);
+    if let Some(contact) = f.get("back").and_then(|b| b.strip_prefix("/contacts/")) {
+        let label = f.get("label").cloned().unwrap_or_default();
+        let page = answer.and_then(|(sentence, _)| {
+            super::conversation::page(
+                &shared,
+                contact,
+                super::conversation::View { done: Some((label, sentence)), ..Default::default() },
+            )
+        });
+        return render(&shared, page);
+    }
     let page = answer.and_then(|notice| super::ui::home_with_notice(&shared, notice));
     render(&shared, page)
 }
@@ -448,7 +378,7 @@ pub(super) async fn contact_pin_action(
             let (message, ok, again, linked) = run_verify(shared, c, typed).await?;
             if f.get("page").map(String::as_str) == Some("home") {
                 let feedback = (message, ok, linked.then(|| (id.to_owned(), contact_name(shared, id))));
-                return Ok(Some(super::ui::home_with_link(shared, feedback, again.then(|| id.to_owned()))));
+                return Ok(Some(super::ui::computer_with_link(shared, feedback, again.then(|| id.to_owned()))));
             }
             contact_page(shared, id, view(PinView { answer: Some((message, ok, again)), ..Default::default() }))
         }
@@ -597,11 +527,11 @@ fn ask_page(
         cancel = esc(text::CANCEL),
     );
     Ok(Page {
-        nav: Nav::Contacts,
+        nav: Nav::None,
         kind: "ask",
         url: format!("/contacts/{}/ask", c.device_id),
         live: false,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<section class="card"><h1>{}</h1>{}</section>"#,
             esc(&text::ask_title(&name)),

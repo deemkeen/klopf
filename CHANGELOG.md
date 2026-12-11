@@ -30,6 +30,14 @@ the newest comes first. A release takes its text from its section here.
   former contact page is under "Advanced" at `/contacts/<id>/advanced`. A locked contact's
   conversation shows a dark line under its head, and "Unlock Ben" first names a task you
   approved that may run again; it unlocks only with "Yes, unlock".
+- U5: the old Home and the top bar are gone. `/` is Klopf's conversation alone. What waited
+  on Home now waits where it belongs: held messages and asks, and asks for a folder, in the
+  contact's conversation; a paused command and a failed invite in Klopf's conversation.
+  "Advanced", at the foot of the side list, opens `/advanced` with tabs: "This computer"
+  (invites, pasting a link, your address, the settings), Contacts, Agents, Records and
+  Activity. The colors switch moved into the head of the side list. Sentences name the new
+  places ("under Advanced, in Agents", "in Ben's conversation") instead of "Home" or "the
+  Tasks page".
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

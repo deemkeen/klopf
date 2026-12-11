@@ -360,11 +360,11 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     };
 
     Ok(Page {
-        nav: Nav::Contacts,
+        nav: Nav::None,
         kind: "sheet",
         url: format!("/contacts/{}/sheet", c.device_id),
         live: view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end,
-        top_bar: true,
+        side: true,
         body: format!(
             r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
             back_label = esc(text::BACK_TO_CONVERSATION),
