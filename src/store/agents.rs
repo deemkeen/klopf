@@ -15,6 +15,16 @@ pub const ALL: &str = "*";
 /// The longest description, in characters.
 pub const MAX_DESCRIPTION: usize = 200;
 
+/// The person's own mailbox (SPEC-UI, U6). Others address it as the bare contact name, `anna`,
+/// never as `anna/…`. It is no valid agent name, so it never meets an agent of that name, and
+/// it has no row in `agents`: the person needs no agent to write and read.
+pub const PERSON: &str = "_person";
+
+/// A name a message may come from or go to: an agent's, or the person's.
+pub fn valid_mailbox(name: &str) -> bool {
+    name == PERSON || valid_agent_name(name)
+}
+
 /// `[a-z0-9][a-z0-9-]{0,31}`
 pub fn valid_agent_name(name: &str) -> bool {
     let b = name.as_bytes();
@@ -326,6 +336,8 @@ mod tests {
         let a = s.agent("books").unwrap().unwrap();
         assert!(a.visible_to.is_empty());
         assert!(s.agents_visible_to_contact("anna").unwrap().is_empty());
+        assert!(!valid_agent_name(PERSON), "the person's mailbox never meets an agent");
+        assert!(valid_mailbox(PERSON) && valid_mailbox("books") && !valid_mailbox("_x"));
     }
 
     #[test]

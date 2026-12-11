@@ -401,7 +401,9 @@ impl Store {
         let hold: bool = tx
             .query_row("SELECT hold_incoming FROM contacts WHERE device_id = ?1", [contact], |r| r.get::<_, i64>(0))
             .optional()?
-            .is_some_and(|v| v != 0);
+            .is_some_and(|v| v != 0)
+            // A note to the person is already where the person reads it.
+            && to_agent != super::PERSON;
         let (state, done_at, pos) =
             if hold { ("held_in", None, None) } else { ("received", Some(&now), Some(next_inbox_pos(&tx)?)) };
         tx.execute(
@@ -618,7 +620,7 @@ impl Store {
     /// Incoming messages no agent has fetched yet.
     pub fn unread(&self) -> Result<u64> {
         let n: i64 = self.conn().query_row(
-            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.inbox_pos > coalesce(
+            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.to_agent != '_person' AND m.inbox_pos > coalesce(
                 (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'inbox_cursor:' || m.to_agent), 0)",
             [],
             |r| r.get(0),
@@ -639,6 +641,9 @@ impl Store {
              JOIN (SELECT MAX(seq) AS last, COUNT(*) AS n FROM messages
                    WHERE (?1 IS NULL OR (direction = 'out' AND from_agent = ?1) OR (direction = 'in' AND to_agent = ?1))
                      AND (?2 IS NULL OR contact = ?2)
+                     -- The person's own notes live in the conversation with the contact.
+                     AND NOT (direction = 'out' AND from_agent = '_person')
+                     AND NOT (direction = 'in' AND to_agent = '_person')
                    GROUP BY thread) AS t ON m.seq = t.last
              ORDER BY m.seq DESC LIMIT ?3 OFFSET ?4"
         ))?;
@@ -650,6 +655,20 @@ impl Store {
         let more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
         Ok((rows, more))
+    }
+
+    // ---------- the person's notes ----------
+
+    /// The person's notes with a contact since a time, oldest first (SPEC-UI, U6): what the
+    /// person wrote, and what the contact's person or agents wrote to the person.
+    pub fn person_notes(&self, contact: &str, since: &str) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE contact = ?1 AND created_at >= ?2
+               AND ((direction = 'out' AND from_agent = ?3) OR (direction = 'in' AND to_agent = ?3))
+             ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map(params![contact, since, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)
     }
 
     // ---------- conversation ----------

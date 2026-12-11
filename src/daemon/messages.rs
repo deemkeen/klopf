@@ -29,7 +29,7 @@ use crate::{
             Retry, new_id, now,
         },
     },
-    store::{Contact, ContactState, Lookup, Message, OutState, Stored, find_in, valid_agent_name},
+    store::{Contact, ContactState, Lookup, Message, OutState, PERSON, Stored, find_in, valid_mailbox},
 };
 
 /// The longest message text, in bytes.
@@ -105,14 +105,15 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         err(ErrorCode::Internal)
     };
 
-    match shared.store.contact(&device) {
-        Ok(Some(c)) if c.state == ContactState::Accepted => {}
+    // Notes to the person come only from a contact checked with a PIN and not locked.
+    let may_note = match shared.store.contact(&device) {
+        Ok(Some(c)) if c.state == ContactState::Accepted => c.verified && !c.locked,
         Ok(_) => return err(ErrorCode::UnknownContact),
         Err(e) => return internal(e),
-    }
+    };
     // 1. The frame parsed; now every field must make sense, with the fields of its `do`.
     let deadline = normalize_time(&req.deadline);
-    let (Some(deadline), true, true) = (deadline, valid_id(&req.id), valid_agent_name(&req.from)) else {
+    let (Some(deadline), true, true) = (deadline, valid_id(&req.id), valid_mailbox(&req.from)) else {
         return err(ErrorCode::BadRequest);
     };
     let fields = match req.action.as_str() {
@@ -179,7 +180,12 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             Ok(Some(_)) => shared.store.is_klopf_agent(&req.to).unwrap_or(false),
             Err(e) => return internal(e),
         };
+    // The person's own mailbox takes notes from contacts checked with a PIN and not locked,
+    // and nothing else.
+    let to_person = req.to == PERSON;
     match shared.store.agent(&req.to) {
+        _ if to_person && req.action == MESSAGE_SEND && may_note => {}
+        _ if to_person => return err(ErrorCode::NotFound),
         _ if tasks_here => {}
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
         Ok(_) => return err(ErrorCode::NotFound),
@@ -200,7 +206,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     }
     // Messages to an agent Klopf runs itself are Klopf's to read, and an answer to our
     // `task.tools` waits for whoever asked, outside the inbox.
-    match super::tasks::is_klopf_agent(shared, &req.to).map(|k| k || tasks_here) {
+    match super::tasks::is_klopf_agent(shared, &req.to).map(|k| (k || tasks_here) && !to_person) {
         Ok(true) if req.to != crate::tasks::TASKS_AGENT => {
             // A call: its run may take a while, so it goes on in the background, and the
             // answer follows as a reply.
@@ -274,7 +280,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
 pub enum SendError {
     #[error("You have no agent with that name.")]
     NoSuchAgent,
-    #[error("Write the receiver as contact/agent, for example ben/books.")]
+    #[error("Write the receiver as contact/agent, for example ben/books, or the contact alone, ben, for the person.")]
     BadTarget,
     #[error("There is no contact with that name or ID.")]
     NoSuchContact,
@@ -334,7 +340,7 @@ pub fn send_with_ref(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, reply_to, file_ref, deadline, true, None)
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, true, None, false)
 }
 
 /// As [`send`], for a call with the ID it was recorded under, so that it goes out marked
@@ -348,13 +354,25 @@ pub fn send_call(
     id: &str,
     deadline: Duration,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, Some(deadline), true, Some(id))
+    send_message(shared, from, to, text, None, None, Some(deadline), true, Some(id), false)
 }
 
 /// As [`send`], for a request that carries nothing of the person's, such as reading a
 /// contact's toolbox: like a folder list, it goes out with the hold switch on.
 pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, None, false, None)
+    send_message(shared, from, to, text, None, None, None, false, None, false)
+}
+
+/// A note the person writes in a conversation (SPEC-UI, U6) to the contact's person, with a
+/// file of a folder this computer shares with the contact if `file_ref` is given.
+pub fn send_as_person(
+    shared: &Shared,
+    contact: &Contact,
+    text: &str,
+    file_ref: Option<(&str, &str)>,
+) -> Result<Result<Message, SendError>> {
+    // The device ID finds exactly this contact, whatever it is called.
+    send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, true, None, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -368,16 +386,18 @@ fn send_message(
     deadline: Option<Duration>,
     may_hold: bool,
     id: Option<&str>,
+    as_person: bool,
 ) -> Result<Result<Message, SendError>> {
-    if shared.store.agent(from)?.is_none() {
+    if from != PERSON && shared.store.agent(from)?.is_none() {
         return Ok(Err(SendError::NoSuchAgent));
     }
-    let Some((contact_ref, agent)) = to.trim().rsplit_once('/') else {
+    // Only the portal writes as the person, through `send_as_person`: an agent never can.
+    if from == PERSON && !as_person {
+        return Ok(Err(SendError::NoSuchAgent));
+    }
+    let Some((contact_ref, agent)) = parse_target(to) else {
         return Ok(Err(SendError::BadTarget));
     };
-    if !valid_agent_name(agent) || contact_ref.trim().is_empty() {
-        return Ok(Err(SendError::BadTarget));
-    }
     let contact = match shared.store.find_contact(contact_ref)? {
         Lookup::Found(c) if c.state == ContactState::Accepted => *c,
         Lookup::Found(_) => return Ok(Err(SendError::NotLinked)),
@@ -404,8 +424,12 @@ fn send_message(
             .active_given_grants(&contact.device_id)?
             .into_iter()
             // Shared with the receiving agent, or with all of the contact's: else it cannot fetch.
+            // The person points to any folder of this computer's shared with the contact: the
+            // contact's person fetches it through the share, whoever it was given to.
             .find(|g| {
-                g.own_agent == from && g.label == label && (g.peer_agent == agent || g.peer_agent == crate::store::ALL)
+                g.label == label
+                    && (from == PERSON
+                        || g.own_agent == from && (g.peer_agent == agent || g.peer_agent == crate::store::ALL))
             });
         let Some(grant) = grant else { return Ok(Err(SendError::NoShare)) };
         let rules = super::serve::Rules::new(grant.exceptions.as_deref().unwrap_or_default());
@@ -419,9 +443,14 @@ fn send_message(
     }
     // With the hold switch on, the message waits for the person, and only an agent visible to
     // the contact may send to it.
-    let held = match super::asks::held_for(shared, &contact, from)? {
-        Ok(h) => h && may_hold,
-        Err(_) => return Ok(Err(SendError::AgentHidden)),
+    // What the person wrote herself waits for nobody.
+    let held = if from == PERSON {
+        false
+    } else {
+        match super::asks::held_for(shared, &contact, from)? {
+            Ok(h) => h && may_hold,
+            Err(_) => return Ok(Err(SendError::AgentHidden)),
+        }
     };
     let deadline = after(deadline.unwrap_or(DEFAULT_DEADLINE));
     let m = shared.store.queue_message_with_ref(
@@ -668,6 +697,19 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
 
 // ---------- names ----------
 
+/// The receiver of a message: `contact/agent` for an agent, the contact alone for the person.
+pub fn parse_target(to: &str) -> Option<(&str, &str)> {
+    let to = to.trim();
+    let (contact, agent) = to.rsplit_once('/').unwrap_or((to, PERSON));
+    (!contact.trim().is_empty() && valid_mailbox(agent) && (agent == PERSON) == !to.contains('/'))
+        .then_some((contact.trim(), agent))
+}
+
+/// How a mailbox of a contact is written: `ben/books` for an agent, `ben` for the person.
+pub fn address(handle: &str, agent: &str) -> String {
+    if agent == PERSON { handle.to_owned() } else { format!("{handle}/{agent}") }
+}
+
 /// How an agent refers to a contact in `contact/agent`: the lowercase nickname or name if
 /// that finds exactly this contact, else the shortest unique prefix of the device ID.
 /// A device that is no longer a contact shows as its first 8 characters, never in full.
@@ -691,6 +733,18 @@ pub fn contact_handle(all: &[Contact], device_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_person_is_the_contact_alone() {
+        assert_eq!(parse_target("ben/books"), Some(("ben", "books")));
+        assert_eq!(parse_target(" ben "), Some(("ben", PERSON)));
+        assert_eq!(parse_target("ben/_person"), None, "the person is never written as an agent");
+        assert_eq!(parse_target("ben/"), None);
+        assert_eq!(parse_target("/books"), None);
+        assert_eq!(parse_target(""), None);
+        assert_eq!(address("ben", PERSON), "ben");
+        assert_eq!(address("ben", "books"), "ben/books");
+    }
 
     #[test]
     fn a_device_that_is_no_longer_a_contact_shows_short() {

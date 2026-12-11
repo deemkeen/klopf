@@ -117,7 +117,9 @@
   function busy(main) {
     const a = document.activeElement;
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
-    return typing || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
+    // Words in the note field stay, focused or not.
+    const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
+    return typing || note || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
 
   document.addEventListener('input', (e) => {

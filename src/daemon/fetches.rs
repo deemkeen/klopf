@@ -172,6 +172,40 @@ pub fn start(shared: &Shared, agent: &str, from: &str, share: &str, file: &str) 
     Ok(Ok(f))
 }
 
+/// "Get the file" under a note (SPEC-UI, U6): fetches the file a contact's message points to,
+/// through the folder with that label the contact shares with this computer. The share given
+/// to one of the own agents is fetched as that agent; one given to all of them as the first
+/// own agent, or as the person if there is none, so an older Klopf on the other side still
+/// knows the name. Returns `NoShare` if no active share with that label is there.
+pub fn start_for_note(shared: &Shared, m: &crate::store::Message) -> Result<Result<Fetch, StartError>> {
+    let (Some(label), Some(file)) = (m.ref_label.as_deref(), m.ref_path.as_deref()) else {
+        return Ok(Err(StartError::NoShare));
+    };
+    if file.is_empty() || !path::valid_path(file) {
+        return Ok(Err(StartError::BadPath));
+    }
+    let grants: Vec<Grant> = shared
+        .store
+        .grants(GrantDirection::Received, Some(&m.contact))?
+        .into_iter()
+        .filter(|g| g.state == GrantState::Active && g.label == label)
+        .collect();
+    // The share of the agent that wrote, if it was one; else any share with the label.
+    let Some(grant) = grants.iter().find(|g| g.peer_agent == m.from_agent).or(grants.first()).cloned() else {
+        return Ok(Err(StartError::NoShare));
+    };
+    let agent = if grant.own_agent == crate::store::ALL {
+        shared.store.agents()?.into_iter().next().map_or_else(|| crate::store::PERSON.to_owned(), |a| a.name)
+    } else {
+        grant.own_agent.clone()
+    };
+    let f = shared.store.insert_fetch(&new_id(), &m.contact, &agent, &grant.id, file, &after(FETCH_DEADLINE))?;
+    tracing::info!(agent, seq = f.seq, "fetch for a note started");
+    changed(shared);
+    shared.fetch_wakeup.notify_one();
+    Ok(Ok(f))
+}
+
 /// Waits up to `limit` for a fetch to reach a final state. Returns it as it is then.
 pub async fn wait_for(shared: &Shared, seq: i64, limit: Duration) -> Result<Option<Fetch>> {
     let mut changes = shared.fetch_changed.subscribe();

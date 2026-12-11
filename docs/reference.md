@@ -37,6 +37,8 @@ what happens when a message arrives, and where files and data go. The skill in
                                                     # show, hide and set refuse tasks, diagnose and
                                                     # task agents: Klopf runs them itself
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
+                                                         # <contact> alone: to the person, if they
+                                                         # checked you with a PIN
                                                          # --deadline 30m: stop trying after 30 minutes
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
     klopf request <id>                                   # the state of a sent message, fetch or ask
@@ -157,6 +159,17 @@ A contact's conversation also holds what waits for your OK from that contact: a 
 an ask for a folder held before it is sent, a message from them held before your agents get
 it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an
 ask from them for a folder, with "Share a folder" and "Dismiss".
+
+**Notes.** At the foot of a contact's conversation you write to that person: a note goes
+to Ben himself, not to an agent, and Ben reads it in his conversation with you. Both sides
+must have checked each other with a PIN; until then the foot says so and links to the
+check. The paper clip points to a file in a folder you share with Ben: the file stays
+where it is until Ben fetches it. A note from Ben with a file comes with Klopf's question
+"Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
+Klopf's folder for fetched files, checked on arrival, with a receipt for both of you, and
+"Show in folder" opens it on this computer. Agents write to the person the same way, as
+the contact alone: `klopf send --from books anna "…"`. No agent can write as the person,
+and notes are in no agent's inbox and not in Activity.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
 (creating an invite with or without a PIN, pasting a link, your address and "Only accept

@@ -1,0 +1,245 @@
+//! SPEC-UI, U6: notes and files in a conversation. The person is addressed as the contact
+//! alone, `anna`; only a contact checked with a PIN may write to her. A note's file is
+//! fetched only after "Get the file". No agent can write as the person.
+
+mod common;
+
+use common::*;
+use iroh::address_lookup::memory::MemoryLookup;
+use klopf::{
+    daemon::messages::{self, SendError},
+    http::text,
+    proto::msg::now,
+    store::{FetchState, GrantDirection, Message, PERSON},
+};
+use reqwest::{Method, StatusCode};
+use serde_json::json;
+
+struct World {
+    ben: TestDaemon,
+    anna: TestDaemon,
+    _lookup: MemoryLookup,
+    _base: tempfile::TempDir,
+}
+
+/// Ben and Anna, linked. `verified` says whether each has checked the other with a PIN.
+async fn world(verified: bool) -> World {
+    let (ben, anna, lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    if verified {
+        ben.shared().store.set_verified(&anna.id().to_string(), &now()).unwrap();
+        anna.shared().store.set_verified(&ben.id().to_string(), &now()).unwrap();
+    }
+    let base = tempfile::Builder::new().prefix("klopf-notes").tempdir().unwrap();
+    World { ben, anna, _lookup: lookup, _base: base }
+}
+
+impl World {
+    /// Ben shares a folder "receipts" with all of Anna's agents; it has one PDF.
+    async fn ben_shares(&self) {
+        klopf::daemon::agents::add(self.ben.shared(), "books", "Receipts").unwrap().unwrap();
+        let root = self._base.path().canonicalize().unwrap().join("receipts");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("estimate.pdf"), b"%PDF-1.4\n% estimate\n%%EOF\n").unwrap();
+        let body = json!({
+            "contact": self.anna.id().to_string(), "agent": "books", "toAgent": "*", "label": "receipts",
+            "path": root.to_string_lossy(), "expires": null,
+        });
+        let (status, created) = api(&self.ben, Method::POST, "/grants", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let arrived = || !self.anna.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
+        assert!(eventually(5, arrived).await, "the share did not arrive");
+    }
+}
+
+/// Writes a note in `from`'s conversation with `to`, as the browser does.
+async fn write(from: &TestDaemon, to: &TestDaemon, words: &str, file: Option<&str>) -> String {
+    let token = from.shared().token().to_owned();
+    let mut fields = vec![("token", token.as_str()), ("text", words)];
+    if let Some(f) = file {
+        fields.push(("file", f));
+    }
+    let (status, body) = post_form(from, &format!("/contacts/{}/note", to.id()), &fields).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+/// The notes `d` received from `from`, oldest first.
+fn received(d: &TestDaemon, from: &TestDaemon) -> Vec<Message> {
+    d.shared()
+        .store
+        .person_notes(&from.id().to_string(), "")
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.direction.is_in())
+        .collect()
+}
+
+fn sent_state(d: &TestDaemon, to: &TestDaemon) -> Option<String> {
+    let notes = d.shared().store.person_notes(&to.id().to_string(), "").unwrap();
+    notes.into_iter().rfind(|m| !m.direction.is_in()).map(|m| m.state)
+}
+
+#[tokio::test]
+async fn the_person_writes_and_the_other_person_reads_it_in_the_conversation() {
+    let w = world(true).await;
+    let mine = write(&w.anna, &w.ben, "Hi Ben, the <b>receipts</b> are in.", None).await;
+    assert!(mine.contains("bubble--note") && mine.contains("the &lt;b&gt;receipts&lt;/b&gt; are in."), "{mine}");
+    assert!(mine.contains(r#"class="note""#), "the field stays under the stream");
+
+    assert!(eventually(15, || received(&w.ben, &w.anna).len() == 1).await, "Ben's Klopf took the note");
+    assert!(eventually(15, || sent_state(&w.anna, &w.ben).as_deref() == Some("done")).await);
+    let m = &received(&w.ben, &w.anna)[0];
+    assert_eq!(m.to_agent, PERSON);
+
+    let (_, conv) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    // The side list repeats her words as its last line: look in the conversation itself.
+    let conv = conv.split(r#"id="main""#).nth(1).unwrap().to_owned();
+    let words = conv.find("Hi Ben, the &lt;b&gt;receipts&lt;/b&gt; are in.").expect("Ben reads it, escaped");
+    let who = conv.find(&text::they_wrote("Anna")).expect("under Anna's name");
+    assert!(who < words, "the name first, then her words");
+    assert!(!conv.contains("<b>receipts</b>"), "never as markup");
+
+    // It is the person's, not an agent's: not in Activity, not unread, in no inbox.
+    let (_, activity) = page(&w.ben, "/activity").await;
+    let activity = activity.split(r#"id="main""#).nth(1).unwrap();
+    assert!(!activity.contains("receipts"), "{activity}");
+    let (_, status) = api(&w.ben, Method::GET, "/status", None).await;
+    assert_eq!(status["unread"], 0, "{status}");
+    let (code, _) = api(&w.ben, Method::GET, "/inbox?agent=_person&wait=0", None).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "no agent reads the person's notes");
+
+    // The side list shows her words as the last line.
+    let (_, home) = page(&w.ben, "/").await;
+    assert!(home.contains("Hi Ben, the &lt;b&gt;receipts&lt;/b&gt; are in."), "{home}");
+}
+
+#[tokio::test]
+async fn only_a_contact_checked_with_a_pin_may_write() {
+    let w = world(false).await;
+    // Without the check there is no field, only the way to the check.
+    let (_, conv) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(conv.contains(&klopf::http::html::esc(&text::note_needs_pin("Ben"))), "{conv}");
+    assert!(!conv.contains(r#"id="note-text""#));
+
+    // Anna checked Ben, but Ben has not checked Anna: Ben's Klopf does not take it.
+    w.anna.shared().store.set_verified(&w.ben.id().to_string(), &now()).unwrap();
+    write(&w.anna, &w.ben, "Hello?", None).await;
+    assert!(eventually(15, || sent_state(&w.anna, &w.ben).as_deref() == Some("rejected")).await);
+    assert!(received(&w.ben, &w.anna).is_empty());
+    let (_, conv) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(conv.contains(&klopf::http::html::esc(&text::note_refused("Ben", "not_found"))), "{conv}");
+
+    // Checked, but locked: "Lock everything from Anna" holds for notes too.
+    w.ben.shared().store.set_verified(&w.anna.id().to_string(), &now()).unwrap();
+    w.ben.shared().store.set_locked(&w.anna.id().to_string(), true).unwrap();
+    write(&w.anna, &w.ben, "Still there?", None).await;
+    let refused = || {
+        let notes = w.anna.shared().store.person_notes(&w.ben.id().to_string(), "").unwrap();
+        notes.iter().filter(|m| m.state == "rejected").count() == 2
+    };
+    assert!(eventually(15, refused).await, "a locked contact's note is refused");
+    assert!(received(&w.ben, &w.anna).is_empty());
+}
+
+#[tokio::test]
+async fn an_agent_writes_to_the_person_as_the_contact_alone_but_never_as_the_person() {
+    let w = world(true).await;
+    klopf::daemon::agents::add(w.ben.shared(), "books", "").unwrap().unwrap();
+    let m = messages::send(w.ben.shared(), "books", "anna", "Your estimate is ready.", None, None).unwrap().unwrap();
+    assert_eq!(m.to_agent, PERSON);
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+    let (_, conv) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(conv.contains(&text::they_wrote("books")) && conv.contains("Your estimate is ready."), "{conv}");
+
+    // `ben/_person` is no address, and no agent sends as the person, by any way in.
+    let as_person = messages::send(w.ben.shared(), PERSON, "anna", "I am Ben.", None, None).unwrap();
+    assert_eq!(as_person.unwrap_err(), SendError::NoSuchAgent);
+    let spelled = messages::send(w.ben.shared(), "books", "anna/_person", "x", None, None).unwrap();
+    assert_eq!(spelled.unwrap_err(), SendError::BadTarget);
+    let body = json!({ "from": PERSON, "to": "anna", "text": "I am Ben." });
+    let (code, _) = api(&w.ben, Method::POST, "/messages", Some(body)).await;
+    assert!(code.is_client_error(), "{code}");
+}
+
+#[tokio::test]
+async fn a_file_is_fetched_only_after_get_the_file() {
+    let w = world(true).await;
+    w.ben_shares().await;
+    // The file must be in the share: anything else is refused before it leaves.
+    let refused = write(&w.ben, &w.anna, "Wrong one", Some("receipts/missing.pdf")).await;
+    assert!(refused.contains(text::NOTE_NOT_SENT) && refused.contains("Wrong one"), "the words stay in the field");
+
+    write(&w.ben, &w.anna, "Your tax estimate for 2026 is ready.", Some("receipts/estimate.pdf")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+    let seq = received(&w.anna, &w.ben)[0].seq;
+
+    let at = format!("/contacts/{}", w.ben.id());
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains("estimate.pdf") && conv.contains(&text::decisions_wait_below(1)), "{conv}");
+    let side = conv.split(r#"id="main""#).next().unwrap();
+    let badge = format!(r#"<span class="badge" aria-label="{}">1</span>"#, text::side_badge(1));
+    assert!(side.contains(&badge), "the side list counts the file that waits: {side}");
+    let offer = conv.find(&klopf::http::html::esc(&text::file_offer("Ben", "estimate.pdf"))).expect("Klopf asks");
+    let words = conv.find("Your tax estimate for 2026 is ready.").unwrap();
+    assert!(words < offer, "her words, then Klopf's question");
+    assert!(w.anna.shared().store.fetches(None, 50).unwrap().is_empty(), "nothing fetched by itself");
+
+    let token = w.anna.shared().token().to_owned();
+    let (status, _) = post_form(&w.anna, &format!("{at}/notes/{seq}/get"), &[("token", &token), ("back", &at)]).await;
+    assert_eq!(status, StatusCode::OK);
+    let done = || w.anna.shared().store.fetches(None, 50).unwrap().iter().any(|f| f.state == FetchState::Done);
+    assert!(eventually(20, done).await, "the file arrived");
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains(text::FILE_HERE) && conv.contains(text::SHOW_IN_FOLDER), "{conv}");
+    assert!(conv.contains(&text::decisions_wait_below(0)) || conv.contains(text::NOTHING_WAITS));
+    let placed = w.anna.shared().data_dir.join("Klopf");
+    assert!(walk(&placed).iter().any(|p| p.ends_with("estimate.pdf")), "in Klopf's folder for fetched files");
+}
+
+#[tokio::test]
+async fn not_now_leaves_the_file_where_it_is() {
+    let w = world(true).await;
+    w.ben_shares().await;
+    write(&w.ben, &w.anna, "Later is fine.", Some("receipts/estimate.pdf")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+    let seq = received(&w.anna, &w.ben)[0].seq;
+    let at = format!("/contacts/{}", w.ben.id());
+    let token = w.anna.shared().token().to_owned();
+    let (_, conv) = post_form(&w.anna, &format!("{at}/notes/{seq}/later"), &[("token", &token), ("back", &at)]).await;
+    assert!(conv.contains(&klopf::http::html::esc(&text::file_later("Ben"))), "{conv}");
+    assert!(conv.contains(text::NOTHING_WAITS), "it no longer waits");
+    assert!(conv.contains(&format!("{at}/notes/{seq}/get")), "the file can still be fetched");
+    assert!(w.anna.shared().store.fetches(None, 50).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_paper_clip_lists_only_what_is_shared_with_the_contact() {
+    let w = world(true).await;
+    let at = format!("/contacts/{}/attach", w.anna.id());
+    let (_, none) = page(&w.ben, &at).await;
+    assert!(none.contains(&klopf::http::html::esc(&text::point_nothing("Anna"))), "{none}");
+
+    w.ben_shares().await;
+    let grant = w.ben.shared().store.grants(GrantDirection::Given, None).unwrap().remove(0);
+    let (_, list) = page(&w.ben, &format!("{at}?share={}", grant.id)).await;
+    assert!(list.contains("estimate.pdf") && list.contains(text::POINT_TO), "{list}");
+    assert!(list.contains("?attach=receipts/estimate.pdf#note"), "{list}");
+    // A path out of the folder finds nothing.
+    let (_, out) = page(&w.ben, &format!("{at}?share={}&dir=../..", grant.id)).await;
+    assert!(out.contains(text::POINT_EMPTY), "{out}");
+
+    let (_, conv) = page(&w.ben, &format!("/contacts/{}?attach=receipts/estimate.pdf", w.anna.id())).await;
+    assert!(conv.contains(r#"name="file" value="receipts/estimate.pdf""#), "{conv}");
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}

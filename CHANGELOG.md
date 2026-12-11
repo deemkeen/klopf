@@ -38,6 +38,14 @@ the newest comes first. A release takes its text from its section here.
   Activity. The colors switch moved into the head of the side list. Sentences name the new
   places ("under Advanced, in Agents", "in Ben's conversation") instead of "Home" or "the
   Tasks page".
+- U6: notes and files in a conversation. The person has a mailbox of their own and is
+  addressed as the contact alone (`klopf send --from books anna "…"`); agents stay
+  `anna/books`. Only a contact checked with a PIN may write to it, and no agent can write as
+  the person. At the foot of a conversation you write a note; the paper clip points to a file
+  in a folder you share with the contact. A note with a file asks "Get the file" or "Not
+  now", and nothing is fetched before; a fetched file is checked on arrival and "Show in
+  folder" opens it. Notes are in no agent's inbox and not in Activity. An older Klopf on the
+  other side refuses notes; the conversation says so.
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

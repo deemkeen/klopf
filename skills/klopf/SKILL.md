@@ -16,7 +16,8 @@ Words used below:
   sender of what you send and the owner of the inbox you read.
 - **Receiver:** `contact/agent`, for example `ben/books`. The contact part is the
   contact's nickname, their name (any case), or the first 8 or more characters of their
-  device ID.
+  device ID. The contact alone, `ben`, is Ben himself: he reads it in his conversation
+  with your user in Klopf. His Klopf takes it only if he checked your user with a PIN.
 - **Knock:** a request to link that waits for the other person to open the door.
 
 ## Who decides what

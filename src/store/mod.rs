@@ -27,8 +27,8 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub use agents::{
-    ALL, Agent, CommandBlock, DEFAULT_RUN_MINUTES, Level, MAX_DESCRIPTION, OnMessage, RunSummary, Triggers,
-    clean_description, valid_agent_name,
+    ALL, Agent, CommandBlock, DEFAULT_RUN_MINUTES, Level, MAX_DESCRIPTION, OnMessage, PERSON, RunSummary, Triggers,
+    clean_description, valid_agent_name, valid_mailbox,
 };
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
 pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};

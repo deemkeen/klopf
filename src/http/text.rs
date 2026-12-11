@@ -2027,6 +2027,84 @@ pub fn stays_locked(name: &str) -> String {
     format!("Nothing changed. Everything from {name} stays locked.")
 }
 
+// ---------- notes and files in a conversation (SPEC-UI, U6) ----------
+
+pub fn write_note(who: &str) -> String {
+    format!("Write {who} a note")
+}
+pub const NOTE_SEND: &str = "Send";
+pub fn note_hint(who: &str) -> String {
+    format!(
+        "The paper clip points to a file in a folder you share with {who}. The file stays there until {who} fetches it."
+    )
+}
+pub fn clip_label(who: &str) -> String {
+    format!("Point to a file in a folder you share with {who}")
+}
+pub fn note_needs_pin(who: &str) -> String {
+    format!("You can write to {who} here once you have checked each other with a PIN.")
+}
+pub const NOTE_EMPTY: &str = "The note is empty.";
+pub const NOTE_NOT_SENT: &str = "Klopf could not send the note:";
+pub const REMOVE_FILE: &str = "Remove the file";
+/// The file card of a note.
+pub fn in_their_folder(who: &str, label: &str) -> String {
+    format!("In {who}'s folder \u{201c}{label}\u{201d}")
+}
+/// Under a note of the person's that has not arrived yet.
+pub const NOTE_ON_THE_WAY: &str = "On the way. Klopf keeps trying for a day.";
+pub fn note_expired(who: &str) -> String {
+    format!("It did not reach {who} within a day.")
+}
+/// The other side refused the note: no place for it, or a Klopf without notes.
+pub fn note_refused(who: &str, code: &str) -> String {
+    match code {
+        "not_found" => {
+            format!("{who}'s Klopf did not take it: it takes notes only from contacts it has checked with a PIN.")
+        }
+        "bad_request" => format!("{who}'s Klopf did not take it: it is older and has no place for notes yet."),
+        _ => format!("{who}'s Klopf did not take it."),
+    }
+}
+/// A note with a file: the decision at the end.
+pub fn file_offer(who: &str, file: &str) -> String {
+    format!("{who} sent you a file: {file}. Klopf fetches it only when you say so.")
+}
+pub const GET_THE_FILE: &str = "Get the file";
+pub fn file_later(who: &str) -> String {
+    format!("The file stays in {who}'s folder. You can get it later.")
+}
+pub fn fetching_file(file: &str) -> String {
+    format!("Klopf is fetching {file}.")
+}
+pub const FILE_HERE: &str = "The file is on this computer.";
+pub fn file_checked(size: &str) -> String {
+    format!(
+        "Checked on arrival: {size}, and it arrived unchanged. Klopf did not open it. A receipt is saved for both of you."
+    )
+}
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+pub const SHOWN_IN_FOLDER: &str = "The folder is open on this computer.";
+pub fn file_gone(who: &str) -> String {
+    format!("{who} no longer shares this folder with you.")
+}
+/// The page of the paper clip.
+pub fn point_title(who: &str) -> String {
+    format!("Point to a file for {who}")
+}
+pub fn point_intro(who: &str) -> String {
+    format!(
+        "Only files in folders you share with {who} can be pointed to. {who} fetches the file only if they want it."
+    )
+}
+pub fn point_nothing(who: &str) -> String {
+    format!("You share no folder with {who} yet.")
+}
+pub const POINT_TO: &str = "Point to this file";
+pub const POINT_UP: &str = "Up one folder";
+pub const POINT_ASKS: &str = "asks you first";
+pub const POINT_EMPTY: &str = "Nothing here that you share.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

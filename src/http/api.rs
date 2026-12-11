@@ -613,7 +613,7 @@ pub async fn put_visibility(
 #[serde(rename_all = "camelCase")]
 pub struct NewMessage {
     pub from: String,
-    /// `contact/agent`, for example `ben/books`.
+    /// `contact/agent`, for example `ben/books`, or the contact alone, `ben`, for the person.
     pub to: String,
     pub text: String,
     #[serde(default)]
@@ -678,7 +678,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
         id: m.id.clone(),
         state: m.state.clone(),
         from: m.from_agent.clone(),
-        to: format!("{}/{}", contact_handle(&contacts, &m.contact), m.to_agent),
+        to: crate::daemon::messages::address(&contact_handle(&contacts, &m.contact), &m.to_agent),
         reply_to: m.reply_to.clone(),
         created_at: m.created_at.clone(),
         deadline: m.deadline.clone(),
@@ -820,11 +820,11 @@ async fn read_inbox_with(
             pos: m.inbox_pos.unwrap_or_default(),
             deadline: m.deadline.clone(),
             file_ref: m.ref_label.clone().zip(m.ref_path.clone()).map(|(share, path)| InboxRef {
-                from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
+                from: crate::daemon::messages::address(&contact_handle(&contacts, &m.contact), &m.from_agent),
                 share,
                 path,
             }),
-            from: format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent),
+            from: crate::daemon::messages::address(&contact_handle(&contacts, &m.contact), &m.from_agent),
             id: m.id,
             reply_to: m.reply_to,
             received_at: m.created_at,

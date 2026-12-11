@@ -882,3 +882,36 @@ details.program summary { display: inline; cursor: pointer; text-decoration: und
 details.program pre { font: 13px/1.45 var(--mono); max-height: 24rem; }
 details.program del { color: var(--danger, #b3261e); text-decoration: none; }
 details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
+
+/* Notes and files in a conversation (SPEC-UI, U6) */
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.stream .bubble--note { gap: 10px; font-weight: 600; }
+.stream .bubble--note .filecard { background: color-mix(in srgb, var(--on-fill) 10%, var(--fill)); }
+.stream .bubble--note .filecard__icon { background: var(--on-fill); color: var(--fill); }
+.stream .bubble--note .filecard__meta { color: inherit; opacity: .8; font-weight: 400; }
+.stream .bubble--them .filecard { margin-top: 8px; background: var(--panel); }
+.note-state { align-self: flex-end; margin: -8px 0 0; font-size: 14px; color: var(--muted); }
+.with-mark { display: flex; align-items: center; gap: 10px; }
+.done-mark { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--fill); color: var(--on-fill); display: inline-flex; align-items: center; justify-content: center; }
+.done-mark .icon { width: 16px; height: 16px; }
+.code-line { padding: 10px 12px; border-radius: var(--r-inner); background: var(--sunk); overflow-wrap: anywhere; }
+.code-line code { font-family: var(--mono); font-size: 14px; }
+.note { background: var(--panel); border-radius: var(--r-card); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.note form { margin: 0; }
+.note__row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.note__clip { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
+.note__clip:hover { border-color: var(--ink); }
+.note__text { flex: 1; min-width: 180px; min-height: 46px; padding: 11px 18px; border-radius: 23px; border: 1.5px solid var(--line-strong); background: var(--panel); color: var(--ink); font: inherit; resize: vertical; field-sizing: content; max-height: 220px; }
+.note__file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 6px 4px 4px; border-radius: var(--r-btn); background: var(--sunk); font-family: var(--mono); font-size: 14px; }
+.note__file .filecard__icon { width: 30px; height: 30px; border-radius: 8px; }
+.note__remove { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 50%; color: var(--ink); text-decoration: none; font-size: 18px; }
+.note__remove:hover { background: var(--ground); }
+.note__hint { margin: 0; font-size: 14px; color: var(--muted); }
+.note-foot { text-align: center; }
+.note-foot a { color: var(--ink); font-weight: 600; }
+.pick { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pick__where { margin: 18px 0 0; font-size: 17px; }
+.pick__row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px; border-radius: var(--r-row); background: var(--panel); color: var(--ink); text-decoration: none; }
+.pick__row:hover { outline: 2px solid var(--ink); }
+.pick__icon { flex: none; width: 40px; text-align: center; }
+.pick__go { margin-left: auto; font-weight: 600; font-size: 14px; }

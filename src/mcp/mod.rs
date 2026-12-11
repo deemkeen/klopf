@@ -86,7 +86,9 @@ pub struct KlopfMcp {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RequestArgs {
-    /// The receiver as contact/agent, as klopf_contacts lists it, for example "ben/books".
+    /// The receiver as contact/agent, as klopf_contacts lists it, for example "ben/books". The contact
+    /// alone, "ben", writes to Ben himself: he reads it in his conversation with your user in Klopf,
+    /// if he has checked your user with a PIN.
     pub to: String,
     /// The message text. At most 16,384 bytes.
     pub text: String,

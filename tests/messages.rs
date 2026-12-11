@@ -307,7 +307,10 @@ async fn sending_refuses_what_cannot_work() {
     let post = |body: serde_json::Value| api(&anna, Method::POST, "/messages", Some(body));
     let (s, _) = post(json!({ "from": "nobody", "to": "ben/books", "text": "x" })).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    // The contact alone is the person (SPEC-UI, U6): "books" is no contact here.
     let (s, _) = post(json!({ "from": "tax", "to": "books", "text": "x" })).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = post(json!({ "from": "tax", "to": "ben/", "text": "x" })).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = post(json!({ "from": "tax", "to": "carl/books", "text": "x" })).await;
     assert_eq!(s, StatusCode::NOT_FOUND);

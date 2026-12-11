@@ -57,8 +57,8 @@ content and get the new colours and type, nothing more.
 - **A decision is always asked by Klopf.** A reply button never sits in or under the other
   side's bubble. Otherwise "just click Approve" in Ben's words would look like part of the
   approval.
-- **Free text never decides.** If a note field exists (see U6), a typed "ok" is a message
-  to the contact and nothing else.
+- **Free text never decides.** The note field (U6) sends a message to the contact's person
+  and nothing else: a typed "ok" approves nothing.
 - **The marks show only what Klopf knows.** "reached 10:05" and "not reachable since 03:10"
   are facts Klopf has. "online" for a contact is not, and is not shown.
 - **Every surface still agrees.** A sentence that also appears in the CLI or in `watch`
@@ -315,7 +315,7 @@ Each of these is more than a restyle. None changes the protocol.
 | N1 | A time "last reached" per contact, set on every successful exchange, and the time the first try of what is queued for them failed | The words of the reachability mark. Klopf stores neither today: the outbox keeps tries and the next try, not when the first one failed | two columns, set in the outbox |
 | N2 | The daily summary as a stored message in Klopf's conversation | Klopf has no daily summary today, not even as a desktop notice | a query over yesterday's timeline, a daily trigger, and a table for Klopf's own messages |
 | N3 | Approvals in steps (`step` in the query) | The guided approval and the two-step unlock | pages only |
-| N4 | **The person's own mailbox** (U6) | Notes, "Get the file" and the paper clip need a sender. Every message and fetch in Klopf comes from an agent, and a person without agents has none | an agent Klopf creates at setup; see "Open decisions" |
+| N4 | **The person's own mailbox** (U6) | Notes, "Get the file" and the paper clip need a sender. Every message and fetch in Klopf comes from an agent, and a person without agents has none | Decided: no agent. The person is addressed as the contact alone, `anna`; agents stay `anna/x`. Inside, the mailbox has a reserved name that is no valid agent name, so it never meets an agent. Only a contact checked with a PIN may write to it |
 
 Not in this spec: a live online status of contacts, an export across all tasks of one
 contact, "Ask someone first", approving from a phone.
@@ -330,9 +330,10 @@ contact, "Ask someone first", approving from a phone.
 | U3 | Linking (06) and sharing a folder (08) as guided flows | A folder is shared for 30 days with one file that asks first |
 | U4 | The contact sheet (09), the locked banner and the two-step unlock (11) | Everything the Contacts page can do today is on the sheet or in Advanced |
 | U5 | "Advanced": Agents, Activity and settings with the new tokens. The old Home and top bar are gone | No page of the old layout is left. The docs match |
-| U6 | Open: the person's mailbox (N4), the note field, files in a conversation (lower half of 05) | Decided by the author first |
+| U6 | The person's mailbox (N4), the note field, files in a conversation (lower half of 05) | Two people checked with a PIN write notes, point to a shared file and fetch it with "Get the file", in the conversation alone |
 
-U0 to U5 need no decision. Build them in order, one commit each.
+U0 to U5 need no decision. Build them in order, one commit each. U6 follows the author's
+decisions below.
 
 ## Tests
 
@@ -432,15 +433,13 @@ Further, from checking this spec against 0.4.1:
 
 ## Open decisions for the author
 
-1. **The person's mailbox (U6).** Without it the portal is complete for a customer who
-   only decides. With it the person can write a note and exchange files in the
-   conversation, which needs an agent that Klopf creates at setup and shows to verified
-   contacts. That is a new default with consequences: a contact can then write to the
-   person without any agent being set up. Build it or leave the note field out.
+1. ~~The person's mailbox (U6).~~ Decided: build it, without an agent. Others write to
+   the person as the contact alone (`anna`), and only a contact checked with a PIN may.
+   No agent can write as the person; agents can write to the contact's person. A note's
+   file is fetched only after "Get the file", through a folder shared with this computer.
 2. ~~Dark theme in the same step, or after.~~ Decided: in U0.
-3. **A role per contact, and "this is my own computer".** The designs show both; Klopf
-   has neither. Either the device label stays, or the contact sheet gets one text field
-   for the role and one switch "This is one of my computers", both set by the person.
+3. ~~A role per contact, and "this is my own computer".~~ Decided: the device label
+   stays. No role field, no switch; avatars stay round.
 
 ## Known limits
 

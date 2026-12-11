@@ -53,7 +53,9 @@ user's OK in Klopf. For rejected, `error` is the code
 (`not_found`, `too_large`, `unknown_contact`, …) and `reason` the sentence for a person.
 
 `POST /messages` with `{"from": "tax", "to": "ben/books", "text": "…", "replyTo": null}`
-sends, like `klopf send`. To point to a file, add
+sends, like `klopf send`. `"to": "ben"`, the contact alone, writes to Ben himself, in his
+conversation in Klopf; his Klopf refuses it with `not_found` unless he checked you with a
+PIN. No agent can send as the person. To point to a file, add
 `"ref": {"share": "results", "path": "report-2026.pdf"}`: `tax` must share a folder
 under that label with the receiving agent, or with all agents of the contact. For a
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):

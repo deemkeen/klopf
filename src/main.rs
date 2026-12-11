@@ -211,7 +211,8 @@ enum Command {
         /// Your agent that sends.
         #[arg(long)]
         from: String,
-        /// The receiver as contact/agent, for example ben/books.
+        /// The receiver as contact/agent, for example ben/books, or the contact alone, ben, to
+        /// write to Ben himself.
         to: String,
         /// The message. Several words are joined with spaces.
         #[arg(required = true, num_args = 1.., trailing_var_arg = true)]

@@ -41,6 +41,12 @@ pub struct View {
     pub done: Option<(String, String)>,
     /// A step of unlocking a locked contact.
     pub unlock: Option<Unlock>,
+    /// The file the paper clip points to, as `label/path`, for the note field.
+    pub attach: Option<String>,
+    /// The words of a note that was not sent, back in the field.
+    pub draft: Option<String>,
+    /// Why the note was not sent.
+    pub notice: Option<String>,
 }
 
 /// The steps of unlocking (SPEC-UI 11), in the query: nothing is stored before "Yes, unlock".
@@ -71,6 +77,7 @@ pub struct Params {
     step: Option<u8>,
     changes: Option<String>,
     unlock: Option<String>,
+    attach: Option<String>,
 }
 
 pub(super) async fn conversation_get(
@@ -87,7 +94,8 @@ pub(super) async fn conversation_get(
         Some("kept") => Some(Unlock::Kept),
         _ => None,
     };
-    render(&shared, page(&shared, &id, View { days: q.days, step, done: None, unlock }))
+    let attach = q.attach.filter(|a| a.split_once('/').is_some_and(|(l, p)| !l.is_empty() && !p.is_empty()));
+    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, ..Default::default() }))
 }
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
@@ -138,6 +146,8 @@ fn split_sign(sentence: &str) -> (Option<Kind>, &str) {
 struct Item {
     at: DateTime<Local>,
     html: String,
+    /// The plain line for the side list, where the markup has none to take.
+    line: Option<String>,
 }
 
 pub(super) fn local(t: &str) -> Option<DateTime<Local>> {
@@ -153,7 +163,7 @@ pub(super) fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str
 }
 
 /// The other side's own words, under "Ben wrote".
-fn their_bubble(who_line: &str, body: &str, initial: &str) -> String {
+pub(super) fn their_bubble(who_line: &str, body: &str, initial: &str) -> String {
     format!(
         r#"<div class="msg msg--them"><span class="avatar avatar--s" aria-hidden="true">{initial}</span><div class="bubble bubble--them"><span class="bubble__who">{who_line}</span>{body}</div></div>"#,
         initial = esc(initial),
@@ -237,7 +247,7 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
                     .filter(|o| !o.trim().is_empty())
                     .map(|o| output_bubble(&who, &o, &initial))
                     .unwrap_or_default();
-                items.push(Item { at, html: event(kind, &esc(rest), at, &output) });
+                items.push(Item { at, line: None, html: event(kind, &esc(rest), at, &output) });
             } else {
                 // The end of a task has a bubble of its own.
                 if e.kind == "ended" {
@@ -247,7 +257,7 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
                     "proposed" => Kind::Note,
                     _ => Kind::You,
                 };
-                items.push(Item { at, html: event(kind, &esc(&line.sentence), at, "") });
+                items.push(Item { at, line: None, html: event(kind, &esc(&line.sentence), at, "") });
             }
         }
     }
@@ -259,7 +269,7 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
             "declined" => (Kind::You, text::read_declined(&who, &a.path)),
             _ => (Kind::Note, text::read_expired(&who, &a.path)),
         };
-        items.push(Item { at, html: event(kind, &esc(&sentence), at, "") });
+        items.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
     }
 
     for r in shared.store.receipts(ReceiptDirection::Issued, Some(&c.device_id), 500)? {
@@ -275,7 +285,7 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
             esc(&r.id),
             esc(text::RECEIPT_SAVED)
         );
-        items.push(Item { at, html: event(Kind::Look, &sentence, at, "") });
+        items.push(Item { at, line: None, html: event(Kind::Look, &sentence, at, "") });
     }
 
     for t in tasks.iter().filter(|t| t.state == TaskState::Ended) {
@@ -289,7 +299,11 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
             open = esc(text::OPEN_RECORD),
             export = esc(text::EXPORT_RECORD),
         );
-        items.push(Item { at, html: klopf_bubble(&inner, "") });
+        items.push(Item { at, line: None, html: klopf_bubble(&inner, "") });
+    }
+
+    for n in super::notes::history(shared, c, since)? {
+        items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
     }
 
     items.sort_by_key(|i| i.at);
@@ -301,6 +315,9 @@ pub fn last_line(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>>
     let since = (Local::now() - Duration::days(DAYS)).with_timezone(&chrono::Utc);
     let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let Some(last) = history(shared, c, &since)?.pop() else { return Ok(None) };
+    if last.line.is_some() {
+        return Ok(last.line);
+    }
     // The sentence of the line, without its markup.
     let text = last.html.split(r#"<span class="event__text">"#).nth(1).or_else(|| last.html.split("<strong>").nth(1));
     Ok(text.map(|t| {
@@ -741,7 +758,10 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     if c.locked && view.done.is_none() {
         stream.push_str(&unlock_steps(shared, &c, view.unlock)?);
     }
-    let (n, waiting) = decisions(shared, &c, &view)?;
+    let (mut n, mut waiting) = decisions(shared, &c, &view)?;
+    let (files, offers) = super::notes::decisions(shared, &c)?;
+    n += files;
+    waiting.push_str(&offers);
     if n > 0 {
         stream.push_str(&format!(r#"<div id="waiting" class="waiting">{waiting}</div>"#));
     }
@@ -760,8 +780,9 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         String::new()
     };
     let body = format!(
-        r#"{head}{banner}<div class="stream">{pill}{stream}</div><p class="foot-link"><a href="/tasks">{records}</a></p>"#,
+        r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link"><a href="/tasks">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
+        field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view) },
         records = esc(text::RECORD_OF_EACH_TASK),
     );
     let url = match (view.step, view.days) {
@@ -770,10 +791,11 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
             format!("{back}?approval={a}&step={s}{ch}")
         }
         (None, Some(d)) => format!("{back}?days={d}"),
-        (None, None) => match view.unlock {
-            Some(Unlock::Ask) => format!("{back}?unlock=ask"),
-            Some(Unlock::Kept) => format!("{back}?unlock=kept"),
-            None => back.clone(),
+        (None, None) => match (view.unlock, &view.attach) {
+            (Some(Unlock::Ask), _) => format!("{back}?unlock=ask"),
+            (Some(Unlock::Kept), _) => format!("{back}?unlock=kept"),
+            (None, Some(a)) if view.notice.is_none() => format!("{back}?attach={}", super::notes::urlencode(a)),
+            (None, _) => back.clone(),
         },
     };
     Ok(Page {

@@ -133,6 +133,10 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
     for a in store.open_asks()? {
         *waiting.entry(a.contact).or_default() += 1;
     }
+    // A note's file waits for "Get the file" or "Not now".
+    for contact in super::notes::waiting_files(shared)? {
+        *waiting.entry(contact).or_default() += 1;
+    }
     let mut rows: Vec<Row> = store
         .contacts()?
         .into_iter()

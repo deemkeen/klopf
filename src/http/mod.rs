@@ -16,6 +16,7 @@ mod files_ui;
 pub mod html;
 mod klopf_ui;
 mod link_ui;
+mod notes;
 pub mod receipts;
 mod run_ui;
 mod share;

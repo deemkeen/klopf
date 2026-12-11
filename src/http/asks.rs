@@ -193,7 +193,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         }
     }));
     items.extend(shared.store.held_incoming()?.into_iter().map(|m| {
-        let from = format!("{}/{}", contact_handle(&contacts, &m.contact), m.from_agent);
+        let from = crate::daemon::messages::address(&contact_handle(&contacts, &m.contact), &m.from_agent);
         HeldItem {
             kind: "message_in".into(),
             sentence: text::sent_sentence(&from, &m.to_agent),

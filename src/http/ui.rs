@@ -67,6 +67,10 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts/{id}/advanced", get(contact_advanced))
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
+        .route("/contacts/{id}/note", post(super::notes::note_post))
+        .route("/contacts/{id}/attach", get(super::notes::attach_get))
+        .route("/contacts/{id}/notes/{seq}/{action}", post(super::notes::note_action))
+        .route("/fetches/{seq}/reveal", post(super::notes::reveal_post))
         .route("/contacts/{id}/{action}", post(contact_action))
         .route("/agents", get(agents))
         .route("/agents/add", post(add_agent))
@@ -1630,7 +1634,7 @@ impl MessageWords {
     /// `ben/books`: the other side's agent.
     fn remote(&self, m: &Message) -> String {
         let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
-        format!("{}/{agent}", messages::contact_handle(&self.contacts, &m.contact))
+        messages::address(&messages::contact_handle(&self.contacts, &m.contact), agent)
     }
 
     fn sentence(&self, m: &Message) -> String {
