@@ -2489,6 +2489,49 @@ pub fn work_call_result(a: &crate::tasks::call::CallAnswer, who: &str) -> String
     }
 }
 
+// ---------- U8: the folders window ----------
+
+pub fn folders_title(who: &str) -> String {
+    format!("Folders with {who}")
+}
+pub const YOU_SHARE: &str = "You share";
+pub fn you_share_none(who: &str) -> String {
+    format!("You share no folder with {who} yet.")
+}
+pub fn they_share(who: &str) -> String {
+    format!("{who} shares with you")
+}
+pub fn they_share_none(who: &str) -> String {
+    format!("{who} shares no folder with you yet.")
+}
+pub fn folders_empty(who: &str) -> String {
+    format!("No folder between you and {who} yet. Share one of yours, or ask {who} for one.")
+}
+pub fn stop_sharing_named(label: &str) -> String {
+    format!("Stop sharing {label}")
+}
+pub const NO_END_DATE: &str = "No end date";
+pub const CLOSE: &str = "Close";
+pub const WHERE_IN_FOLDER: &str = "Where in the folder";
+pub fn fm_they_see(who: &str) -> String {
+    format!("This is what {who} sees here. {who} can read it, never change it.")
+}
+pub fn fm_their_folder(who: &str) -> String {
+    format!("On {who}'s computer. \"Get\" puts a copy on this one, checked by Klopf.")
+}
+pub const FOLDER_GONE: &str =
+    "Klopf cannot find this folder on this computer anymore: it was moved, renamed or deleted.";
+pub const SHOW_MORE: &str = "Show more";
+pub const FOLDER_TOO_LONG: &str = "This folder holds more than Klopf shows at once.";
+pub const GET: &str = "Get";
+pub const FETCHED_HERE: &str = "On this computer";
+pub const GETTING: &str = "Getting it\u{2026}";
+pub const TRY_AGAIN: &str = "Try again";
+pub const FOLDERS: &str = "Folders";
+pub fn fm_asked_first(who: &str) -> String {
+    format!("{who} is asked first")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

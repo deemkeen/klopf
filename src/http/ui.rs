@@ -72,6 +72,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts/{id}/notes/{seq}/{action}", post(super::notes::note_action))
         .route("/fetches/{seq}/reveal", post(super::notes::reveal_post))
         .route("/contacts/{id}/work", get(super::work_ui::work_get))
+        .route("/contacts/{id}/folders", get(super::folders_ui::folders_get))
+        .route("/contacts/{id}/folders/{action}", post(super::folders_ui::folders_post))
         .route("/contacts/{id}/work/new", get(super::work_ui::draft_get))
         .route("/contacts/{id}/work/new/{action}", post(super::work_ui::draft_post))
         .route("/contacts/{id}/work/{action}", post(super::work_ui::work_post))

@@ -67,9 +67,11 @@ async fn a_folder_is_shared_for_30_days_with_one_file_that_asks_first() {
     let anna_id = anna.id().to_string();
     let url = format!("/contacts/{anna_id}/share");
 
-    // 1. Which folder: from the conversation's head.
+    // 1. Which folder: from the conversation's head, through the folders window.
     let (_, talk) = page(&ben, &format!("/contacts/{anna_id}")).await;
-    assert!(talk.contains(&format!(r#"href="{url}">{}</a>"#, text::SHARE_A_FOLDER)), "{talk}");
+    assert!(talk.contains(&format!(r#"href="/contacts/{anna_id}/folders">{}</a>"#, text::FOLDERS)), "{talk}");
+    let (_, window) = page(&ben, &format!("/contacts/{anna_id}/folders")).await;
+    assert!(window.contains(&format!(r#"href="{url}?back=folders""#)), "{window}");
     let (_, html) = page(&ben, &url).await;
     assert!(html.contains(&esc(&text::which_folder("Anna"))) && html.contains(text::CHOOSE_A_FOLDER), "{html}");
     let html = press(&ben, &html, "choose", &[]).await;

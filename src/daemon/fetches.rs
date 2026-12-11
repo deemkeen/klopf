@@ -190,13 +190,36 @@ pub fn start_for_note(shared: &Shared, m: &crate::store::Message) -> Result<Resu
     let Some(grant) = grants.iter().find(|g| g.peer_agent == m.from_agent).or(grants.first()).cloned() else {
         return Ok(Err(StartError::NoShare));
     };
-    let agent = if grant.own_agent == crate::store::ALL {
+    let agent = local_agent(shared, &grant)?;
+    let f = shared.store.insert_fetch(&new_id(), &m.contact, &agent, &grant.id, file, &after(FETCH_DEADLINE))?;
+    tracing::info!(agent, seq = f.seq, "fetch for a note started");
+    changed(shared);
+    shared.fetch_wakeup.notify_one();
+    Ok(Ok(f))
+}
+
+/// The own mailbox that uses a folder a contact shares: the agent it was given to, or for one
+/// given to all of them the first own agent, or the person if there is none, so an older
+/// Klopf on the other side still knows the name.
+pub fn local_agent(shared: &Shared, grant: &Grant) -> Result<String> {
+    Ok(if grant.own_agent == crate::store::ALL {
         shared.store.agents()?.into_iter().next().map_or_else(|| crate::store::PERSON.to_owned(), |a| a.name)
     } else {
         grant.own_agent.clone()
-    };
-    let f = shared.store.insert_fetch(&new_id(), &m.contact, &agent, &grant.id, file, &after(FETCH_DEADLINE))?;
-    tracing::info!(agent, seq = f.seq, "fetch for a note started");
+    })
+}
+
+/// "Get" in the folder window (SPEC-UI, U8): fetches `file` from a folder the contact shares.
+pub fn start_for_person(shared: &Shared, grant: &Grant, file: &str) -> Result<Result<Fetch, StartError>> {
+    if grant.state != GrantState::Active || grant.direction != GrantDirection::Received {
+        return Ok(Err(StartError::NoShare));
+    }
+    if file.is_empty() || !path::valid_path(file) {
+        return Ok(Err(StartError::BadPath));
+    }
+    let agent = local_agent(shared, grant)?;
+    let f = shared.store.insert_fetch(&new_id(), &grant.contact, &agent, &grant.id, file, &after(FETCH_DEADLINE))?;
+    tracing::info!(agent, seq = f.seq, "fetch from the folder window started");
     changed(shared);
     shared.fetch_wakeup.notify_one();
     Ok(Ok(f))

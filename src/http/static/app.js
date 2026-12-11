@@ -428,6 +428,18 @@
     if (e.key === 'klopf-theme') paintTheme();
   });
 
+  // ---------- the window over a page ----------
+
+  // Escape closes it, as its ✕ does.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const close = document.querySelector('.modal__close');
+    if (close) {
+      e.preventDefault();
+      location.href = close.href;
+    }
+  });
+
   // ---------- start ----------
 
   function init() {

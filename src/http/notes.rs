@@ -375,7 +375,7 @@ pub(super) async fn reveal_post(State(shared): State<Arc<Shared>>, Path(seq): Pa
 }
 
 /// Only a file Klopf placed in its own folder for fetched files, named without `..`.
-fn may_reveal(file: &std::path::Path, inbox: &std::path::Path) -> bool {
+pub(super) fn may_reveal(file: &std::path::Path, inbox: &std::path::Path) -> bool {
     file.is_absolute()
         && file.starts_with(inbox)
         && !file.components().any(|c| matches!(c, std::path::Component::ParentDir))
@@ -401,7 +401,7 @@ fn reveal_command(os: Desktop, file: &std::path::Path) -> (&'static str, Vec<Str
 
 /// Opens the file manager at a file. A thread waits for the program, so nothing is left
 /// behind once it ends.
-fn reveal(file: &std::path::Path) {
+pub(super) fn reveal(file: &std::path::Path) {
     let os = if cfg!(target_os = "macos") {
         Desktop::MacOs
     } else if cfg!(windows) {

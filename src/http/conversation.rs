@@ -927,13 +927,13 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
         String::new()
     };
     Ok(format!(
-        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions">{work}<a class="pill" href="/contacts/{id}/share">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
+        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions">{work}<a class="pill" href="/contacts/{id}/folders">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
         initial = esc(&super::side::initial(&who)),
         name = esc(&who),
         facts = facts.join(" · "),
         id = esc(&c.device_id),
         sheet = esc(&text::what_may_do(&who)),
-        share = esc(text::SHARE_A_FOLDER),
+        share = esc(text::FOLDERS),
     ))
 }
 

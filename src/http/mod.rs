@@ -13,6 +13,7 @@ pub mod asks;
 mod conversation;
 pub mod files;
 mod files_ui;
+mod folders_ui;
 pub mod html;
 mod klopf_ui;
 mod link_ui;

@@ -56,6 +56,11 @@ the newest comes first. A release takes its text from its section here.
   first. Ben's agents find it as `ben` (`klopf ls --agent tax ben/receipts`), and a fetched
   file lands in `Klopf/<Ben>/<label>/`. `klopf share` without agents shares as you
   (database version 18 adds two indexes for notes).
+- U8: "Folders" in a conversation's head opens a window like a file manager. On the left are
+  the folders you share with Ben (✕ stops sharing one, "＋ Share a folder" adds one and comes
+  back) and the folders Ben shares with you ("＋ Ask for a folder"). On the right is the
+  chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
+  "Get" for each file. Nothing changes in the protocol.
 - U7: work on a contact's computer from the portal, without an agent. When Ben lets you
   propose tasks and you checked each other with a PIN, Ben's conversation offers "Work on
   Ben's computer" (`/contacts/<id>/work`): your tasks there, each thing a task may do with

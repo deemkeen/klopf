@@ -51,6 +51,8 @@ pub(super) struct Guide {
     to: String,
     /// Klopf's sentence when an answer did not fit.
     error: Option<String>,
+    /// Started from the folders window, which "Share" opens again.
+    pub(super) back_to_folders: bool,
 }
 
 impl Guide {
@@ -77,6 +79,7 @@ impl Guide {
             agent: get("agent"),
             to: Some(get("to")).filter(|t| valid_agent_name(t)).unwrap_or_default(),
             error: None,
+            back_to_folders: get("back") == "folders",
         }
     }
 
@@ -95,6 +98,9 @@ impl Guide {
         }
         put("agent", &self.agent);
         put("to", &self.to);
+        if self.back_to_folders {
+            put("back", "folders");
+        }
         if let Some(asks) = &self.asks {
             put("asked", "1");
             for (i, a) in asks.iter().enumerate() {

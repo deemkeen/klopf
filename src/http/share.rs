@@ -405,6 +405,8 @@ pub(super) struct ShareQuery {
     /// From an incoming ask: the own agent asked, and the contact's agent that asked.
     agent: Option<String>,
     to: Option<String>,
+    /// `folders`: back to the folders window after "Share".
+    back: Option<String>,
 }
 
 /// The contact for the share page, if it is linked.
@@ -428,7 +430,9 @@ pub(super) async fn share_get(
         // A new share is three questions; changing one, or "More choices", is the full form.
         if grant.is_none() && q.advanced.is_none() {
             let agent = q.agent.filter(|a| shared.store.agents().is_ok_and(|l| l.iter().any(|x| &x.name == a)));
-            return super::share_guide::page(&shared, &c, &super::share_guide::Guide::fresh(agent, q.to));
+            let mut guide = super::share_guide::Guide::fresh(agent, q.to);
+            guide.back_to_folders = q.back.as_deref() == Some("folders");
+            return super::share_guide::page(&shared, &c, &guide);
         }
         let mut form = ShareForm::fresh(&shared, grant)?;
         ask_peer_agents(&shared, &c, &mut form).await;
@@ -467,6 +471,18 @@ pub(super) async fn share_post(State(shared): State<Arc<Shared>>, Path(id): Path
         if f.contains_key("guide") {
             return match super::share_guide::step(&shared, &c, &f)? {
                 Ok(page) => Ok(page),
+                Err(done) if f.get("back").map(String::as_str) == Some("folders") => {
+                    // The window again, open at the folder just shared.
+                    let newest = shared
+                        .store
+                        .grants(GrantDirection::Given, Some(&c.device_id))?
+                        .into_iter()
+                        .filter(|g| g.state == GrantState::Active)
+                        .max_by(|a, b| a.created_at.cmp(&b.created_at));
+                    let q = super::folders_ui::FoldersQuery::open(newest.map(|g| format!("mine:{}", g.id)));
+                    super::folders_ui::page(&shared, &c.device_id, &q, super::folders_ui::Shown::said(done.1, true))
+                        .await
+                }
                 Err(done) => super::conversation::page(
                     &shared,
                     &c.device_id,

@@ -518,6 +518,29 @@ go through the Tasks acceptance test from the operator's side in the portal alon
 thing to do with a program and a task, see it approved, do something with a value, see
 the output, change the task, end it.
 
+## U8 Folders as a file manager
+
+"Folders" in the head of a conversation (it replaces "Share a folder" there) opens a window
+over the conversation, `/contacts/{id}/folders`: the conversation page with the window drawn
+over it, so ✕ is a link back and it works without the script; Escape closes it too.
+
+- **Left:** "You share": each active folder the person shares with the contact, its last
+  day, and ✕, which asks "Stop sharing … with Ben?" in the row, then ends the share. Below,
+  "＋ Share a folder" opens the three questions; "Share" comes back to the window, open at
+  the new folder. Then "Ben shares with you": each folder the contact shares, and "＋ Ask
+  for a folder". A folder of the contact's has no ✕.
+- **Right:** the chosen folder, with the path above as links. One of the person's shows what
+  the contact sees, read here through the same rules as the contact's reads (hidden paths
+  left out, "asks you first" marked). One of the contact's is listed from the contact's
+  computer, a page at a time; each file has "Get", then "Getting it…", "On this computer"
+  with "Show in folder", or why not with "Try again". Folders come first.
+- Nothing new travels: ending, sharing, asking, listing and fetching are what the sheet,
+  the share page and the agents already do. The window follows changes like the
+  conversation, except while ✕ waits for an answer.
+
+**Done when** two people checked with a PIN share a folder each way from the window, look
+into both, get a file, and stop sharing with ✕.
+
 ## Known limits
 
 - **A chat invites typing.** Klopf does not answer free text and has no model on this side.
