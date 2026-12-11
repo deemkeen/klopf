@@ -2148,6 +2148,317 @@ pub fn point_same_name(label: &str) -> String {
     )
 }
 
+// ---------- SPEC-UI, U7: the person's work on a contact's computer ----------
+
+pub fn work_on(who: &str) -> String {
+    format!("Work on {who}'s computer")
+}
+pub fn on_computer(who: &str) -> String {
+    format!("On {who}'s computer")
+}
+pub fn work_sub(who: &str) -> String {
+    format!("{who} decides what you may do there, and can stop it at any time.")
+}
+pub fn work_not_checked(who: &str) -> String {
+    format!("Check {who} with a PIN first: only then can you work on {who}'s computer.")
+}
+pub fn work_old_klopf(who: &str) -> String {
+    format!("{who}'s Klopf is too old for this. It works once {who} updates Klopf.")
+}
+pub fn work_not_allowed(who: &str) -> String {
+    format!(
+        "{who} has not let you propose tasks. {who} turns it on under \"What you may do\" in your conversation on {who}'s computer."
+    )
+}
+pub fn work_asking(who: &str) -> String {
+    format!("Klopf asks {who}'s computer what you may do there…")
+}
+pub const YOUR_TASKS_THERE: &str = "Your tasks there";
+pub fn no_task_yet(who: &str) -> String {
+    format!("No task yet. Ask {who} for one under \"Ask for more\".")
+}
+pub fn task_until(day: &str) -> String {
+    format!("Until {day}")
+}
+pub fn task_waits(who: &str) -> String {
+    format!("Waits for {who}'s answer.")
+}
+pub fn task_locked(who: &str) -> String {
+    format!("{who} locked it for now: nothing runs until {who} unlocks it.")
+}
+pub fn work_task_ended(name: &str) -> String {
+    format!("{name} ended.")
+}
+pub const DO_IT: &str = "Do it";
+pub const CHANGE_THE_TASK: &str = "Change the task";
+pub const END_THE_TASK: &str = "End the task";
+pub fn end_task_ask(name: &str, who: &str) -> String {
+    format!("End {name} on {who}'s computer? Nothing of it runs after that.")
+}
+pub const YES_END_TASK: &str = "Yes, end it";
+pub fn end_task_sent(name: &str, who: &str) -> String {
+    format!("Sent: {name} ends as soon as {who}'s computer has it.")
+}
+pub fn did_sent(who: &str) -> String {
+    format!("Sent to {who}'s computer. The answer comes below and into your conversation.")
+}
+pub fn fill_in(value: &str) -> String {
+    format!("Fill in {value}.")
+}
+pub fn value_must_be(value: &str, expected: &str) -> String {
+    format!("{value} must be {expected}.")
+}
+pub fn unknown_thing(who: &str) -> String {
+    format!("Ask {who}'s computer again under \"What {who} approved for you\" to see what this does.")
+}
+pub fn sent_at(time: &str, who: &str) -> String {
+    format!("Sent at {time}. Waits for {who}'s computer.")
+}
+pub fn done_at(time: &str) -> String {
+    format!("Done at {time}.")
+}
+pub fn not_done_at(time: &str, why: &str) -> String {
+    format!("Not done at {time}: {why}")
+}
+pub fn computer_said(who: &str) -> String {
+    format!("{who}'s computer said")
+}
+pub fn left_open(name: &str) -> String {
+    format!("{name}, left open")
+}
+pub fn look_why(who: &str) -> String {
+    format!("{who} lets you look at these at any time, without a task.")
+}
+pub const SEE_WHAT_YOU_MAY_LOOK: &str = "See what you may look at";
+pub fn looks_none(who: &str) -> String {
+    format!("{who}'s computer named nothing to look at.")
+}
+pub fn approved_for_you(who: &str) -> String {
+    format!("What {who} approved for you")
+}
+pub fn approved_as_of(who: &str, day: &str) -> String {
+    format!("As {who}'s computer told it on {day}.")
+}
+pub fn approved_not_yet(who: &str) -> String {
+    format!("{who}'s computer has not told yet.")
+}
+pub fn approved_none(who: &str) -> String {
+    format!("{who} has approved nothing for you yet.")
+}
+pub const ASK_AGAIN: &str = "Ask again";
+pub fn asked_again(who: &str) -> String {
+    format!("Asked {who}'s computer. Its answer comes here.")
+}
+pub const ASK_FOR_MORE: &str = "Ask for more";
+pub const NEW_THINGS_TO_DO: &str = "New things to do";
+pub fn new_things_why(who: &str) -> String {
+    format!("Something {who}'s computer cannot do for you yet: a command, or a program of yours.")
+}
+pub const A_NEW_TASK: &str = "A new task";
+pub const A_NEW_TASK_WHY: &str = "Which things it may do, what for, and for how many days.";
+pub fn draft_waits(n: usize) -> String {
+    if n == 1 {
+        "Your draft has 1 part not sent yet.".into()
+    } else {
+        format!("Your draft has {n} parts not sent yet.")
+    }
+}
+pub const OPEN_THE_DRAFT: &str = "Open the draft";
+pub const BACK_TO_WORK: &str = "Back";
+
+// The draft.
+pub fn what_goes_to(who: &str) -> String {
+    format!("What goes to {who}")
+}
+pub const DRAFT_EMPTY: &str = "Nothing yet. Add a new thing to do or a new task below.";
+pub fn send_to(who: &str) -> String {
+    format!("Send to {who}")
+}
+pub const THROW_DRAFT_AWAY: &str = "Throw it away";
+pub const TAKE_OUT: &str = "Take out";
+pub fn draft_new_thing(program: Option<&str>) -> String {
+    match program {
+        Some(p) => format!("New thing to do, runs your program {p}"),
+        None => "New thing to do".into(),
+    }
+}
+pub fn draft_task(name: &str, days: u32) -> String {
+    if days == 1 { format!("A new task: {name}, for 1 day") } else { format!("A new task: {name}, for {days} days") }
+}
+pub fn draft_change(name: &str, days: Option<u32>) -> String {
+    match days {
+        Some(1) => format!("Change {name}, and 1 day more"),
+        Some(d) => format!("Change {name}, and {d} days more"),
+        None => format!("Change {name}"),
+    }
+}
+pub fn draft_sent(who: &str) -> String {
+    format!("Sent to {who}. {who} decides; the answer comes into your conversation.")
+}
+pub fn draft_not_sent(why: &str) -> String {
+    format!("Klopf could not send it: {why}")
+}
+pub const DRAFT_THROWN_AWAY: &str = "The draft is thrown away.";
+pub const ADDED_TO_DRAFT: &str = "Added to the draft.";
+pub const A_NEW_THING: &str = "A new thing to do";
+pub const THING_SENTENCE: &str = "What it does, in one sentence";
+pub const THING_SENTENCE_HINT: &str = "Put each value in braces: Read when the certificate of {domain} expires.";
+pub const THING_KIND: &str = "It";
+pub const KIND_LOOKS: &str = "looks";
+pub const KIND_CHANGES: &str = "changes something";
+pub const KIND_DELETES: &str = "deletes something";
+pub const THING_NAME: &str = "A short name";
+pub const THING_NAME_HINT: &str = "Lowercase letters, digits and _, starting with a letter, such as cert_expiry.";
+pub const THING_COMMAND: &str = "The command, one part per line";
+pub const THING_COMMAND_HINT: &str =
+    "The first line is a program such as /bin/sh, or {program} for yours. A value goes in braces where it belongs.";
+pub const THING_PROGRAM: &str = "Your program";
+pub const NO_PROGRAM_OF_MINE: &str = "None of mine";
+pub const THING_FILE: &str = "The file in that folder";
+pub fn share_for_tasks(who: &str) -> String {
+    format!("To bring a program of yours, share its folder with {who}'s computer, for tasks or for all.")
+}
+pub const SHARE_A_FOLDER_SHORT: &str = "Share a folder";
+pub const THING_VALUES: &str = "The values";
+pub const THING_VALUES_HINT: &str = "Say what each value in braces may be. Its default is used when it is left empty.";
+pub const VALUE_WORD: &str = "a word";
+pub const VALUE_INT: &str = "a whole number";
+pub const VALUE_ENUM: &str = "one of a list";
+pub const VALUE_DATE: &str = "a date";
+pub const VALUE_IP: &str = "an IP address";
+pub const VALUE_CIDR: &str = "a network such as 10.0.0.0/24";
+pub const VALUE_TEXT: &str = "a text, which goes to the program's input";
+pub const VALUE_FROM: &str = "From";
+pub const VALUE_TO: &str = "To";
+pub const VALUE_CHOICES: &str = "The choices, separated by commas";
+pub const VALUE_MAX_LEN: &str = "At most, characters";
+pub const VALUE_DEFAULT: &str = "Default";
+pub const ADD_TO_DRAFT: &str = "Add to the draft";
+pub const SAY_EACH_VALUE: &str = "Say below what each value may be.";
+pub const THING_NEEDS_SENTENCE: &str = "Say in one sentence what it does.";
+pub const THING_BAD_BRACES: &str = "A brace stands alone. Put each value in braces, such as {domain}.";
+pub const THING_BAD_VALUE_NAME: &str =
+    "A value in braces is named with lowercase letters, digits and _, starting with a letter.";
+pub const THING_BAD_NAME: &str = "The short name: lowercase letters, digits and _, starting with a letter.";
+pub const THING_NEEDS_COMMAND: &str = "Give the command, one part per line.";
+pub const THING_FIRST_PART: &str = "The first line is a program such as /bin/sh, or {program}.";
+pub const THING_NEEDS_PROGRAM_LINE: &str = "Your program runs where {program} stands: put it on a line of the command.";
+pub const THING_PROGRAM_NOT_CHOSEN: &str = "{program} stands in the command, but no program of yours is chosen.";
+pub const THING_TEXT_IN_COMMAND: &str = "A text value goes to the program's input, never into the command.";
+pub const THING_ONE_TEXT: &str = "Only one value can be a text.";
+pub const THING_BAD_CHOICES: &str = "The choices: letters, digits and ._:/-, separated by commas.";
+pub const THING_BAD_RANGE: &str = "From is larger than To.";
+pub fn thing_value_error(value: &str, why: &str) -> String {
+    format!("{value}: {why}")
+}
+pub const TASK_NAME: &str = "Its name";
+pub const TASK_NAME_HINT: &str = "Lowercase letters, digits and -, such as proj-123.";
+pub const TASK_PURPOSE: &str = "What it is for";
+pub const TASK_DAYS: &str = "For how many days";
+pub const TASK_DAYS_MORE: &str = "How many days more";
+pub const TASK_THINGS: &str = "What it may do";
+pub const TASK_THINGS_HINT: &str = "Fill in a value to fix it for good; leave it empty to leave it open.";
+pub fn task_no_things(who: &str) -> String {
+    format!("Add a new thing to do first, or ask {who}'s computer what you may do.")
+}
+pub const TASK_BAD_NAME: &str = "The name: lowercase letters, digits and -, such as proj-123.";
+pub const TASK_BAD_PURPOSE: &str = "Say what it is for in one line of at most 500 characters.";
+pub fn task_bad_days(max: u32) -> String {
+    format!("The days: a whole number from 1 to {max}.")
+}
+pub const TASK_NEEDS_THINGS: &str = "Tick at least one thing it may do.";
+pub const SAVE_THE_CHANGE: &str = "Save the change";
+
+// In the conversation.
+pub fn you_asked_task(who: &str, name: &str, days: u32) -> String {
+    if days == 1 {
+        format!("You asked to work on {who}'s computer for 1 day: {name}.")
+    } else {
+        format!("You asked to work on {who}'s computer for {days} days: {name}.")
+    }
+}
+pub fn you_asked_things(who: &str, n: usize) -> String {
+    if n == 1 {
+        format!("You asked {who} for 1 new thing to do.")
+    } else {
+        format!("You asked {who} for {n} new things to do.")
+    }
+}
+pub fn you_asked_change(who: &str, name: &str) -> String {
+    format!("You asked {who} to change {name}.")
+}
+pub fn you_asked_end(name: &str) -> String {
+    format!("You ended {name}.")
+}
+pub fn they_approved_until(who: &str, name: &str, day: &str) -> String {
+    format!("{who} approved {name} until {day}.")
+}
+pub fn they_approved_things(who: &str, n: usize) -> String {
+    if n == 1 {
+        format!("{who} approved the new thing to do.")
+    } else {
+        format!("{who} approved the {n} new things to do.")
+    }
+}
+pub fn they_approved(who: &str) -> String {
+    format!("{who} approved it.")
+}
+pub fn they_declined(who: &str) -> String {
+    format!("{who} declined it.")
+}
+pub fn klopf_refused_it(who: &str, why: &str) -> String {
+    format!("{who}'s Klopf refused it: {why}")
+}
+pub fn not_delivered(who: &str) -> String {
+    format!("It did not reach {who}'s computer in time.")
+}
+pub fn you_did(who: &str, label: &str) -> String {
+    format!("You did on {who}'s computer: {label}.")
+}
+pub fn you_looked(who: &str) -> String {
+    format!("You asked what you may look at on {who}'s computer.")
+}
+/// Why a request was refused, in the person's words.
+pub fn work_refusal(code: &str, reason: Option<&str>, who: &str) -> String {
+    use crate::tasks::proposal::code as c;
+    match code {
+        c::NOT_ALLOWED => format!("{who} has not let you propose tasks."),
+        c::NOT_VERIFIED => format!("{who} has not checked you with a PIN."),
+        c::LOCKED => format!("{who} locked everything from you."),
+        c::ENDED => "the task has ended.".into(),
+        c::EXPIRED => format!("{who} did not decide within 7 days."),
+        _ => reason.map(str::to_owned).unwrap_or_else(|| format!("the answer was {code}.")),
+    }
+}
+/// What came of something the person did there, in the person's words.
+pub fn work_call_result(a: &crate::tasks::call::CallAnswer, who: &str) -> String {
+    use crate::tasks::call::code as c;
+    if a.ok {
+        return if a.truncated == Some(true) { "Done; the output was cut.".into() } else { "Done.".into() };
+    }
+    match a.error.as_deref().unwrap_or_default() {
+        c::FAILED => match a.exit {
+            Some(n) => format!("It failed with exit code {n}."),
+            None => "The program could not be started.".into(),
+        },
+        c::REFUSED_BY_CUSTOMER => format!("{who} said no."),
+        c::BAD_PARAM => format!(
+            "{} must be {}.",
+            a.param.as_deref().unwrap_or("A value"),
+            a.expected.as_deref().unwrap_or("something else")
+        ),
+        c::LOCKED => format!("{who} locked it for now."),
+        c::ENDED => "The task has ended.".into(),
+        c::TOOL_CHANGED => format!("It changed on {who}'s computer since {who} approved it. Change the task to go on."),
+        c::EXPIRED => format!("{who} did not decide in time."),
+        c::RATE_LIMITED => "Too many in this hour. Try again later.".into(),
+        c::UNKNOWN_OP => format!("{who}'s computer cannot do that."),
+        c::INTERRUPTED => format!("Klopf stopped on {who}'s computer before it ran."),
+        c::TIMEOUT => "It took too long and was stopped.".into(),
+        other => format!("{who}'s computer answered {other}."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

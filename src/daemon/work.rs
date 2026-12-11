@@ -250,22 +250,28 @@ pub fn toolbox(shared: &Shared, contact: &str) -> Result<Option<(String, Vec<Too
     Ok(None)
 }
 
-/// The definition of each thing the person may do there, by name: from what the contact
-/// approved of the person's proposals, then from what its computer told last.
+/// The definition of each thing the person may do there, by name, in the order things
+/// happened: what the contact's computer told replaces what was known, and each of the
+/// person's proposals the contact approved adds its things.
 pub fn known_tools(shared: &Shared, contact: &str) -> Result<BTreeMap<String, Tool>> {
     let mut out = BTreeMap::new();
     for r in requests(shared, contact)? {
-        if let (Asked::Propose(p), Some(_)) = (&r.asked, r.approved()) {
-            for name in &p.remove {
-                out.remove(name);
+        match (&r.asked, &r.outcome) {
+            (Asked::Toolbox, Some(Outcome::Answered { answer, .. })) => {
+                if let Some(tools) = &answer.tools {
+                    out = tools.iter().map(|t| (t.name.clone(), t.clone())).collect();
+                }
             }
-            for t in &p.tools {
-                out.insert(t.name.clone(), t.clone());
+            (Asked::Propose(p), _) if r.approved().is_some() => {
+                for name in &p.remove {
+                    out.remove(name);
+                }
+                for t in &p.tools {
+                    out.insert(t.name.clone(), t.clone());
+                }
             }
+            _ => {}
         }
-    }
-    if let Some((_, tools)) = toolbox(shared, contact)? {
-        out = tools.into_iter().map(|t| (t.name.clone(), t)).collect();
     }
     Ok(out)
 }

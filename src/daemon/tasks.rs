@@ -542,7 +542,12 @@ pub fn propose_by(shared: &Shared, by: By, contact: &str, text: &str) -> Result<
 }
 
 /// The bytes of `<label>/<path>` as `from` shares them with the contact's `tasks`.
-fn shared_file(shared: &Shared, from: &str, contact: &Contact, source: &str) -> Result<Result<Vec<u8>, String>> {
+pub(crate) fn shared_file(
+    shared: &Shared,
+    from: &str,
+    contact: &Contact,
+    source: &str,
+) -> Result<Result<Vec<u8>, String>> {
     let Some((label, file)) = source.split_once('/') else {
         return Ok(Err(format!("{source}: give the source as <folder>/<path>.")));
     };
@@ -736,6 +741,8 @@ pub fn store_quiet(
         shared.store.store_quiet_answer(device, &req.id, &req.from, &req.to, text, reply_to, deadline)?
     {
         shared.inbox_seq.send_modify(|_| {});
+        // The person's page "On Ben's computer" shows it (SPEC-UI, U7).
+        shared.bump();
         tracing::info!(seq, "toolbox answer received");
     }
     Ok(())

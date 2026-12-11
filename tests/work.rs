@@ -165,3 +165,173 @@ async fn the_person_proposes_does_changes_and_ends_a_task_without_an_agent() {
     assert!(ben.store.person_notes(&anna_id, "2000-01-01T00:00:00Z").unwrap().is_empty());
     assert_eq!(ben.store.person_notes_after(&anna_id, "2000-01-01T00:00:00Z", 0).unwrap().0, 0);
 }
+
+/// The visible words of a page, without its markup.
+fn words(html: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => inside = true,
+            '>' => {
+                inside = false;
+                out.push(' ');
+            }
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+async fn form(w: &World, path: &str, fields: &[(&str, &str)]) -> String {
+    let token = w.ben.shared().token().to_owned();
+    let mut all = vec![("token", token.as_str())];
+    all.extend_from_slice(fields);
+    let (status, html) = post_form(&w.ben, path, &all).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {html}");
+    html
+}
+
+/// A page once it says `what`, after the contact's computer answered.
+async fn page_with(w: &World, path: &str, what: &str) -> String {
+    for _ in 0..75 {
+        let (_, html) = page(&w.ben, path).await;
+        if html.contains(what) {
+            return html;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("{path} never said {what}: {}", page(&w.ben, path).await.1);
+}
+
+#[tokio::test]
+async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test() {
+    let w = world().await;
+    let anna_id = w.anna.id().to_string();
+    let work = format!("/contacts/{anna_id}/work");
+    let new = format!("{work}/new");
+
+    // Ben's conversation offers it once Anna's computer shows that Ben may propose.
+    let html = page_with(&w, &work, "Your tasks there").await;
+    assert!(html.contains("On Anna&#39;s computer"), "{html}");
+    page_with(&w, &format!("/contacts/{anna_id}"), "Work on Anna").await;
+
+    // A new thing to do with Ben's own program: the values are asked for first.
+    let thing = [
+        ("label", "Read when the certificate of {domain} expires"),
+        ("kind", "read"),
+        ("name", "cert_expiry"),
+        ("run", "/bin/sh\n{program}\n{domain}"),
+        ("folder", "tools"),
+        ("file", "cert-expiry.sh"),
+    ];
+    let html = form(&w, &format!("{new}/thing"), &thing).await;
+    assert!(html.contains("Say below what each value may be."), "{html}");
+    assert!(html.contains(r#"name="kind-domain""#));
+    let mut with_kind = thing.to_vec();
+    with_kind.push(("kind-domain", "word"));
+    with_kind.push(("len-domain", "253"));
+    let html = form(&w, &format!("{new}/thing"), &with_kind).await;
+    assert!(html.contains("Added to the draft."), "{html}");
+
+    // A task with it; a bad name is told in plain words.
+    let task = [("name", "Proj 9"), ("purpose", "PROJ-9: the certificate."), ("days", "2"), ("op-cert_expiry", "1")];
+    let html = form(&w, &format!("{new}/task"), &task).await;
+    assert!(html.contains("The name: lowercase letters"), "{html}");
+    let mut task = task.to_vec();
+    task[0] = ("name", "proj-9");
+    let html = form(&w, &format!("{new}/task"), &task).await;
+    assert!(html.contains("A new task: proj-9, for 2 days"), "{html}");
+    let draft = words(&html);
+    for word in ["toolbox", "diagnos", "amendment", "operation", "agent", "proposal"] {
+        assert!(!draft.to_lowercase().contains(word), "the draft says {word}: {draft}");
+    }
+
+    // Sent; Anna approves as any task.
+    let html = form(&w, &format!("{new}/send"), &[]).await;
+    assert!(html.contains("Sent to Anna."), "{html}");
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) =
+        api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({ "changes": "now" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let html = page_with(&w, &work, "Until ").await;
+    let shown = words(&html);
+    for word in ["toolbox", "diagnos", "amendment", "operation", "agent", "proposal"] {
+        assert!(!shown.to_lowercase().contains(word), "the page says {word}: {shown}");
+    }
+
+    // "Do it": a wrong value is told before anything is sent, then the output comes back.
+    let agent = klopf::daemon::work::tasks(w.ben.shared(), &anna_id).unwrap()[0].agent.clone().unwrap();
+    let html = form(&w, &format!("{work}/do"), &[("agent", &agent), ("op", "cert_expiry"), ("v-domain", "-x")]).await;
+    assert!(html.contains("domain must be a word"), "{html}");
+    let html =
+        form(&w, &format!("{work}/do"), &[("agent", &agent), ("op", "cert_expiry"), ("v-domain", "shop.example")])
+            .await;
+    assert!(html.contains("Sent to Anna&#39;s computer"), "{html}");
+    page_with(&w, &work, "shop.example 2027-03-01").await;
+    let talk =
+        page_with(&w, &format!("/contacts/{anna_id}"), "Read when the certificate of shop.example expires. Done.")
+            .await;
+    assert!(talk.contains("You asked to work on Anna"), "{talk}");
+    assert!(talk.contains("Anna approved proj-9 until"), "{talk}");
+    assert!(talk.contains("approved the new thing to do") || talk.contains("Anna approved proj-9"), "{talk}");
+
+    // A change: the domain fixed for good, and one day more.
+    let html = form(&w, &format!("{work}/change"), &[("task", "proj-9")]).await;
+    assert!(html.contains("Change proj-9"), "{html}");
+    let html = form(
+        &w,
+        &format!("{new}/change"),
+        &[("days", "1"), ("op-cert_expiry", "1"), ("fix-cert_expiry-domain", "shop.example")],
+    )
+    .await;
+    assert!(html.contains("Change proj-9, and 1 day more"), "{html}");
+    form(&w, &format!("{new}/send"), &[]).await;
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    page_with(&w, &format!("/contacts/{anna_id}"), "You asked Anna to change proj-9.").await;
+    let fixed = || {
+        klopf::daemon::work::tasks(w.ben.shared(), &anna_id).unwrap()[0].ops[0].fix.get("domain")
+            == Some(&json!("shop.example"))
+    };
+    assert!(eventually(15, fixed).await);
+
+    // The end asks once more.
+    let html = form(&w, &format!("{work}/end"), &[("task", "proj-9")]).await;
+    assert!(html.contains("End proj-9 on Anna"), "{html}");
+    form(&w, &format!("{work}/end"), &[("task", "proj-9"), ("step", "do")]).await;
+    page_with(&w, &work, "proj-9 ended.").await;
+    page_with(&w, &format!("/contacts/{anna_id}"), "You ended proj-9.").await;
+
+    // None of it counts as new words from Anna.
+    let (_, home) = page(&w.ben, "/").await;
+    assert!(!home.contains("wrote to you"), "{home}");
+}
+
+#[tokio::test]
+async fn a_contact_who_does_not_let_the_person_propose_shows_no_work() {
+    let (ben, anna, _lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Server");
+    link_by_invite(&ben, &anna).await;
+    let anna_id = anna.id().to_string();
+    ben.shared().store.set_verified(&anna_id, &now()).unwrap();
+    anna.shared().store.set_verified(&ben.id().to_string(), &now()).unwrap();
+    let work = format!("/contacts/{anna_id}/work");
+    for _ in 0..50 {
+        let (_, html) = page(&ben, &work).await;
+        if html.contains("has not let you propose tasks") {
+            let (_, talk) = page(&ben, &format!("/contacts/{anna_id}")).await;
+            assert!(!talk.contains("Work on Anna"), "{talk}");
+            // A form posted anyway sends nothing.
+            let token = ben.shared().token().to_owned();
+            post_form(&ben, &format!("{work}/toolbox"), &[("token", &token)]).await;
+            assert!(ben.shared().store.person_requests(&anna_id, "tasks").unwrap().is_empty());
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("the page never said Ben may not propose");
+}

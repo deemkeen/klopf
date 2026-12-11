@@ -927,3 +927,45 @@ html:not(.js) button[data-copy] { display: none; }
 .by-hand { margin-top: var(--s2); }
 .by-hand summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .by-hand textarea { margin-top: var(--s2); font-family: var(--mono); font-size: 13px; resize: vertical; }
+
+/* ---------- U7: work on a contact's computer ---------- */
+.work .sheet-card > form { display: contents; }
+.work-form form { display: flex !important; flex-direction: column; }
+.work-form label:not(.radio):not(.tick):not(.work-value) { margin: var(--s3) 0 var(--s1); }
+.work-form .hint { margin: var(--s1) 0 0; }
+.work fieldset { margin: var(--s3) 0 0; padding: 0; border: none; }
+.work legend { margin: 0 0 var(--s1); padding: 0; font-weight: 600; font-size: 14px; }
+.work-form h3 { margin-top: var(--s4); }
+.work-form .replies { margin-top: var(--s4); }
+.work-op { align-items: flex-start; }
+.work-op > .grow { padding-top: 6px; }
+.work-do { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s2); }
+.work-op > form, .work-op > .work-last, .work-op > .work-do { flex-basis: 100%; }
+.work-op > form .work-do { padding-left: 46px; }
+label.work-value { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+label.work-value input, label.work-value select { min-width: 9em; width: auto; }
+label.work-value textarea { min-width: 18em; }
+.work-last { padding-left: 46px; }
+.work-last .more { margin-top: var(--s1); }
+.work-last pre.code { margin: var(--s1) 0 0; max-height: 16em; overflow: auto; }
+.work-ops { margin: var(--s1) 0 0; padding-left: var(--s5); }
+.work-task h3 { font-family: var(--mono); }
+.work-task__end { padding-top: var(--s2); border-top: 0; }
+.work-slot { padding: var(--s2) 0 0 !important; }
+.work-slot legend { font-family: var(--mono); }
+.work-form .work-op label.tick { flex-basis: 100%; }
+.work-form .work-op .work-do { padding-left: 26px; }
+@media (max-width: 560px) {
+  .work-op > form .work-do, .work-last { padding-left: 0; }
+  label.work-value input, label.work-value select, label.work-value textarea { min-width: 0; width: 100%; }
+  label.work-value { flex: 1 1 100%; }
+}
+/* Only the fields the chosen kind of value needs. */
+.work-slot .work-value--int, .work-slot .work-value--enum, .work-slot .work-value--len { display: none; }
+.work-slot:has(option[value="int"]:checked) .work-value--int,
+.work-slot:has(option[value="enum"]:checked) .work-value--enum,
+.work-slot:has(option[value="word"]:checked) .work-value--len,
+.work-slot:has(option[value="text"]:checked) .work-value--len { display: flex; }
+.work .inline { align-items: center; }
+.work .inline label { margin: 0; }
+.work .inline .field--days { flex: none; width: 90px; }

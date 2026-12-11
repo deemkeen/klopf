@@ -56,6 +56,18 @@ the newest comes first. A release takes its text from its section here.
   first. Ben's agents find it as `ben` (`klopf ls --agent tax ben/receipts`), and a fetched
   file lands in `Klopf/<Ben>/<label>/`. `klopf share` without agents shares as you
   (database version 18 adds two indexes for notes).
+- U7: work on a contact's computer from the portal, without an agent. When Ben lets you
+  propose tasks and you checked each other with a PIN, Ben's conversation offers "Work on
+  Ben's computer" (`/contacts/<id>/work`): your tasks there, each thing a task may do with
+  a field for each open value and "Do it", the output under "Ben's computer said", "Change
+  the task" and "End the task"; the looks at any time Ben gave you; and what Ben approved
+  for you, with "Ask again". "New things to do" and "A new task" fill a draft
+  (`/contacts/<id>/work/new`) that stays until "Send to Ben": a thing in one sentence with
+  its values in braces, the command one part per line, your own program from a folder you
+  share with Ben's computer for tasks, and the kind of each value. Nothing changes in the
+  protocol: Ben's Klopf checks it as an agent's proposal. Only the portal sends as you; the
+  API, the CLI and MCP still cannot. The conversation says what you asked, what Ben
+  decided and what you did there; none of it counts as a note.
 - Words of your own agents that wait for your Send stand on your side, outlined, under
   "Your agent books wrote". The badge at "Advanced" says what it counts on hover. "This
   computer" says "ask to link with you" and "Only link with people I invited". Without the

@@ -184,6 +184,22 @@ one, or share it again under another name. Agents write to the person the same w
 the contact alone: `klopf send --from books anna "…"`. No agent can write as the person,
 and notes are in no agent's inbox and not in Activity.
 
+**Work on Ben's computer.** When Ben lets you propose tasks ("may propose tasks" on
+Ben's side) and you checked each other with a PIN, the head of Ben's conversation offers "Work on
+Ben's computer". The page shows your tasks there: what each is for, its last day, and each
+thing it may do with a field for each value left open and "Do it". What the program printed
+comes under "Ben's computer said", on the page and in the conversation. "Change the task"
+and "End the task" (asked once more) are under each task. "Look at any time" lists what Ben
+lets you look at without a task, and "What Ben approved for you" what Ben's computer
+last told, with "Ask again". "New things to do" and "A new task" open a draft that stays until
+"Send to Ben": a new thing is one sentence with each value in braces ("Read when the
+certificate of {domain} expires"), whether it looks, changes or deletes, a short name, the
+command one part per line, and, to bring a program of yours, a file in a folder you share
+with Ben's computer for tasks (`{program}` in the command); then the kind of each value. A
+task names the things it may do, each value fixed for good or left open. Ben approves it as
+an agent's proposal. Only the portal does this as you; no agent, API call or CLI
+command can.
+
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
 (creating an invite with or without a PIN, pasting a link, your address and "Only accept
 invites", and "Tell me when something waits for me"), Contacts, Agents, Records (each

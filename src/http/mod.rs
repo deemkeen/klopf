@@ -28,6 +28,7 @@ mod tasks_ui;
 pub mod text;
 mod ui;
 mod waiting_ui;
+mod work_ui;
 
 use std::sync::Arc;
 

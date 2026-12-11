@@ -329,6 +329,15 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool) -> anyhow::Res
         items.push(Item { at, line: None, html: klopf_bubble(&inner, "") });
     }
 
+    // The person's own work on the contact's computer (SPEC-UI, U7).
+    let mut work = work_items(shared, c, since, &initial)?;
+    work.sort_by_key(|i| i.at);
+    if newest {
+        items.extend(work.pop());
+    } else {
+        items.extend(work);
+    }
+
     if newest {
         if let Some(m) = shared.store.last_person_note(&c.device_id, since)?
             && let Some(at) = local(&m.created_at)
@@ -343,6 +352,161 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool) -> anyhow::Res
 
     items.sort_by_key(|i| i.at);
     Ok(items)
+}
+
+/// What the person asked and did on the contact's computer, and what came of it, since
+/// `since`. Asking what the person may do there is quiet.
+fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyhow::Result<Vec<Item>> {
+    use crate::{
+        daemon::work::{self, Asked, CallOutcome, Outcome},
+        tasks::proposal::state,
+    };
+    let who = c.display_name();
+    let mut out = vec![];
+    for r in work::requests(shared, &c.device_id)? {
+        let asked = match &r.asked {
+            Asked::Propose(p) => match &p.task {
+                Some(t) => (text::you_asked_task(&who, &t.name, t.days.unwrap_or(1)), Some(t.name.clone())),
+                None => (text::you_asked_things(&who, p.tools.len()), None),
+            },
+            Asked::Change(t) => (text::you_asked_change(&who, &t.name), Some(t.name.clone())),
+            Asked::End(name) => (text::you_asked_end(name), None),
+            Asked::Toolbox => continue,
+        };
+        if r.message.created_at.as_str() >= since
+            && let Some(at) = local(&r.message.created_at)
+        {
+            out.push(Item { at, line: None, html: event(Kind::You, &esc(&asked.0), at, "") });
+        }
+        let (kind, sentence, when) = match &r.outcome {
+            None => continue,
+            Some(Outcome::NotDelivered { .. }) => {
+                (Kind::Refused, text::not_delivered(&who), r.message.created_at.clone())
+            }
+            Some(Outcome::Answered { answer, at }) => {
+                let sentence = match answer.state.as_str() {
+                    state::APPROVED | state::DONE if matches!(r.asked, Asked::End(_)) => continue,
+                    state::APPROVED | state::DONE => match (&asked.1, answer.ends_at.as_deref()) {
+                        (Some(name), Some(ends)) => text::they_approved_until(
+                            &who,
+                            name,
+                            &local(ends).map(|t| t.format("%-d %B").to_string()).unwrap_or_default(),
+                        ),
+                        _ => match &r.asked {
+                            Asked::Propose(p) => text::they_approved_things(&who, p.tools.len()),
+                            _ => text::they_approved(&who),
+                        },
+                    },
+                    state::DECLINED => text::they_declined(&who),
+                    state::EXPIRED => text::work_refusal(crate::tasks::proposal::code::EXPIRED, None, &who),
+                    _ => text::klopf_refused_it(
+                        &who,
+                        &text::work_refusal(
+                            answer.error.as_deref().unwrap_or_default(),
+                            answer.reason.as_deref(),
+                            &who,
+                        ),
+                    ),
+                };
+                let kind = if answer.state == state::REFUSED { Kind::Refused } else { Kind::Note };
+                (kind, sentence, at.clone())
+            }
+        };
+        if when.as_str() >= since
+            && let Some(at) = local(&when)
+        {
+            out.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
+        }
+    }
+
+    let calls = work::calls(shared, &c.device_id)?;
+    if calls.iter().all(|k| k.sent_at.as_str() < since) {
+        return Ok(out);
+    }
+    let tools = work::known_tools(shared, &c.device_id)?;
+    let tasks = work::tasks(shared, &c.device_id)?;
+    let looks = work::looks(shared, &c.device_id)?.unwrap_or_default();
+    for call in calls.iter().filter(|k| k.sent_at.as_str() >= since) {
+        if call.op == crate::tasks::toolbox::HELP {
+            continue;
+        }
+        let Some(at) = local(&call.sent_at) else { continue };
+        let mut values = call.values.clone();
+        if let Some(op) = tasks
+            .iter()
+            .find(|t| t.agent.as_deref() == Some(&call.agent))
+            .and_then(|t| t.ops.iter().find(|o| o.tool == call.op))
+        {
+            for (k, v) in &op.fix {
+                values.insert(k.clone(), v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()));
+            }
+        }
+        let (sign, label) = match (tools.get(&call.op), looks.iter().find(|l| l.op == call.op)) {
+            (Some(t), _) if call.agent != crate::tasks::DIAGNOSE_AGENT => (t.kind, t.sentence(&values)),
+            (_, Some(l)) => {
+                let label = crate::tasks::toolbox::pieces(&l.label)
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .map(|p| match p {
+                                crate::tasks::toolbox::Piece::Text(t) => (*t).to_owned(),
+                                crate::tasks::toolbox::Piece::Slot(s) => {
+                                    values.get(*s).cloned().unwrap_or_else(|| format!("‹{s}›"))
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_else(|| l.label.clone());
+                (
+                    if l.kind == "read" {
+                        crate::tasks::toolbox::Kind::Read
+                    } else {
+                        crate::tasks::toolbox::Kind::Change
+                    },
+                    label,
+                )
+            }
+            _ => (crate::tasks::toolbox::Kind::Read, call.op.clone()),
+        };
+        let did = text::you_did(&who, label.trim_end_matches('.'));
+        let (kind, result, output) = match &call.outcome {
+            None => (Kind::You, text::sent_at(&at.format("%H:%M").to_string(), &who), None),
+            Some(CallOutcome::NotDelivered { .. }) => (Kind::Refused, text::not_delivered(&who), None),
+            Some(CallOutcome::Answered(a)) => {
+                let kind = match (a.ok, a.error.as_deref()) {
+                    (true, _) | (false, Some("failed")) => match sign {
+                        crate::tasks::toolbox::Kind::Read => Kind::Look,
+                        crate::tasks::toolbox::Kind::Change => Kind::Change,
+                        crate::tasks::toolbox::Kind::Delete => Kind::Delete,
+                    },
+                    _ => Kind::Refused,
+                };
+                (kind, text::work_call_result(a, &who), a.output.clone().filter(|o| !o.trim().is_empty()))
+            }
+        };
+        let below = output
+            .map(|o| {
+                let lines: Vec<&str> = o.lines().collect();
+                let shown = lines.iter().take(OUTPUT_LINES).copied().collect::<Vec<_>>().join("\n");
+                let rest = if lines.len() > OUTPUT_LINES {
+                    format!(
+                        r#"<details class="more"><summary>{}</summary><pre class="code">{}</pre></details>"#,
+                        esc(&text::show_more_lines(lines.len() - OUTPUT_LINES)),
+                        esc(&lines[OUTPUT_LINES..].join("\n"))
+                    )
+                } else {
+                    String::new()
+                };
+                their_bubble(
+                    &text::computer_said(&who),
+                    &format!(r#"<pre class="code">{}</pre>{rest}"#, esc(&shown)),
+                    initial,
+                )
+            })
+            .unwrap_or_default();
+        out.push(Item { at, line: None, html: event(kind, &esc(&format!("{did} {result}")), at, &below) });
+    }
+    Ok(out)
 }
 
 /// The last thing that happened with a contact, as one plain sentence, for the side list.
@@ -756,8 +920,14 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
             &[("page", "conversation")],
         )
     };
+    // The person's own work there (SPEC-UI, U7), once the contact lets the person propose.
+    let work = if !c.locked && crate::daemon::work::may_work(shared, c)? {
+        format!(r#"<a class="pill" href="/contacts/{}/work">{}</a>"#, esc(&c.device_id), esc(&text::work_on(&who)))
+    } else {
+        String::new()
+    };
     Ok(format!(
-        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions"><a class="pill" href="/contacts/{id}/share">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
+        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions">{work}<a class="pill" href="/contacts/{id}/share">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
         initial = esc(&super::side::initial(&who)),
         name = esc(&who),
         facts = facts.join(" · "),

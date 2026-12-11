@@ -170,7 +170,13 @@ pub async fn fetch(shared: &Arc<Shared>, device: EndpointId) -> Result<Vec<Agent
         Err(_elapsed) => Err(FetchError::Unreachable),
         Ok(Ok(Msg::Agents(a))) => {
             let list = a.sanitized();
+            let names = |l: &[AgentInfo]| l.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+            let changed = known_agents(shared, device).is_none_or(|old| names(&old) != names(&list));
             shared.known_agents.remember(device, &list);
+            // An open page that offers what the contact shows draws itself again (SPEC-UI, U7).
+            if changed {
+                shared.bump();
+            }
             Ok(list)
         }
         Ok(Ok(other)) => {
