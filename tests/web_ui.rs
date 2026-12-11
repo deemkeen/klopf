@@ -255,7 +255,7 @@ async fn contacts_page_actions() {
     assert_eq!(state_of(&ben, &eve), Some(ContactState::Blocked));
 
     // Rename and remove Anna on her contact page.
-    let (status, html) = page(&ben, &format!("/contacts/{anna_id}")).await;
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/sheet")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Linked by address on"));
     let (_, html) =
@@ -300,7 +300,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
 
     let mut pages = vec![];
     pages.push(page(&ben, "/contacts").await.1);
-    pages.push(page(&ben, &format!("/contacts/{mid}")).await.1);
+    pages.push(page(&ben, &format!("/contacts/{mid}/sheet")).await.1);
     pages.push(
         post_form(&ben, &format!("/contacts/{mid}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")])
             .await
@@ -314,7 +314,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     );
     pages.push(post_form(&ben, &format!("/contacts/{mid}/refresh-shares"), &[("token", &t)]).await.1);
     pages.push(page(&ben, "/contacts").await.1);
-    pages.push(page(&ben, &format!("/contacts/{mid}")).await.1);
+    pages.push(page(&ben, &format!("/contacts/{mid}/sheet")).await.1);
     pages.push(post_form(&ben, &format!("/contacts/{mid}/remove"), &[("token", &t), ("step", "ask")]).await.1);
     pages.push(page(&ben, "/").await.1);
     assert_eq!(state_of(&ben, &mallory), Some(ContactState::Accepted));
@@ -415,7 +415,8 @@ async fn pages_need_no_inline_script_or_style() {
     link_by_invite(&ben, &anna).await;
     let contact = format!("/contacts/{}", anna.id());
     let share = format!("/contacts/{}/share", anna.id());
-    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &contact, &share] {
+    let sheet = format!("/contacts/{}/sheet", anna.id());
+    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &contact, &sheet, &share] {
         let (_, html) = page(&ben, path).await;
         assert!(!html.contains("<script>"), "{path}: inline script");
         assert!(!html.contains("<style"), "{path}: style element");

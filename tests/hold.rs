@@ -256,7 +256,7 @@ async fn home_shows_it_escaped_with_pass_on_and_discard() {
 async fn the_switch_on_the_contact_page() {
     let (ben, anna, _l) = setup().await;
     let path = format!("/contacts/{}", ben.id());
-    let (_, body) = page(&anna, &path).await;
+    let (_, body) = page(&anna, &format!("{path}/sheet")).await;
     assert!(body.contains("Show me messages from Ben before my agents get them."), "{body}");
     assert!(body.contains("They wait on Home until you pass them on."));
 

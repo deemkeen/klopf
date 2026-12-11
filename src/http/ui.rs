@@ -58,7 +58,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/i", get(landing))
         .route("/c", get(landing))
         .route("/contacts", get(contacts))
-        .route("/contacts/{id}", get(contact))
+        .route("/contacts/{id}", get(super::conversation::conversation_get))
+        .route("/contacts/{id}/sheet", get(contact))
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
         .route("/contacts/{id}/{action}", post(contact_action))
@@ -69,6 +70,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/tasks", get(super::tasks_ui::tasks))
+        .route("/tasks/{agent}", get(super::tasks_ui::record))
         .route("/tasks/{agent}/{action}", post(super::tasks_ui::task_action))
         .route("/tasks/{agent}/export", get(super::tasks_ui::export))
         .route("/activity", get(activity))
@@ -420,6 +422,27 @@ async fn approval_action(
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
     let changes = f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c));
+    // From a conversation: the answer is that conversation, with the label of the button
+    // and Klopf's sentence in place of the replies.
+    if let Some(back) = f.get("back").and_then(|b| b.strip_prefix("/contacts/")) {
+        let contact = back.to_owned();
+        let label = f.get("label").cloned().unwrap_or_default();
+        let page = (|| -> anyhow::Result<Page> {
+            let c = shared.store.contact(&contact)?;
+            let done = super::receipts::decide_one(&shared, seq, allow, changes)?;
+            let sentence = match (&done, &c) {
+                (Ok(Some(d)), Some(c)) => super::conversation::confirmation(c, d),
+                (Ok(_), _) => text::NO_SUCH_APPROVAL.to_owned(),
+                (Err(e), _) => e.to_string(),
+            };
+            super::conversation::page(
+                &shared,
+                &contact,
+                super::conversation::View { done: Some((label, sentence)), ..Default::default() },
+            )
+        })();
+        return render(&shared, page);
+    }
     let page = super::receipts::decide_one(&shared, seq, allow, changes).and_then(|done| {
         let notice = match done {
             Ok(Some(d)) => (d.sentence(), true),
@@ -870,7 +893,7 @@ async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> R
 
 pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
     let token = shared.token();
-    let url = format!("/contacts/{id}");
+    let url = format!("/contacts/{id}/sheet");
     let Some(c) = shared.store.contact(id)? else {
         return Ok(Page {
             nav: Nav::Contacts,

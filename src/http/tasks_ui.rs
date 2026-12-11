@@ -213,6 +213,28 @@ pub(super) async fn task_action(
 }
 
 /// `GET /tasks/{agent}/export` from the page: the evidence as a JSON download.
+/// The record of one task: what it may do, every step, and the export.
+pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {
+    let page = (|| -> anyhow::Result<Page> {
+        let Some(t) = shared.store.task(&agent)? else { return tasks_page(&shared) };
+        let who = shared.store.contact(&t.contact)?.map(|c| c.display_name()).unwrap_or_default();
+        Ok(Page {
+            nav: Nav::Tasks,
+            kind: "record",
+            url: format!("/tasks/{}", t.agent),
+            live: true,
+            top_bar: true,
+            body: format!(
+                r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,
+                id = esc(&t.contact),
+                back = esc(&text::back_to_conversation(&who)),
+                card = task_card(&shared, &t)?,
+            ),
+        })
+    })();
+    render(&shared, page)
+}
+
 pub(super) async fn export(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {
     use axum::{
         http::{StatusCode, header},

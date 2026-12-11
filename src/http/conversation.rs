@@ -1,0 +1,714 @@
+//! The conversation with one contact (SPEC-UI, U1): everything that happened, oldest first,
+//! with what waits for the person at the end.
+//!
+//! Three voices, never mixed: Klopf's bubbles (white, with the Klopf mark) say what Klopf
+//! knows from approved data; the other side's own words (a purpose, what their program
+//! printed) sit in a tinted bubble under "Ben wrote"; the person's decisions sit on the
+//! right. A reply button is always under a bubble of Klopf's, never under their words.
+
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, Query, State},
+    response::Response,
+};
+use chrono::{DateTime, Duration, Local, NaiveDate};
+
+use super::{
+    html::{Nav, Page, esc, form},
+    side::{KLOPF_ICON, Mark},
+    text,
+    ui::render,
+};
+use crate::{
+    daemon::{Shared, approvals::Changes},
+    store::{Contact, ContactState, ReceiptDirection, TaskState},
+};
+
+/// How many days a conversation shows before "Earlier".
+pub const DAYS: i64 = 7;
+/// Lines of a program's output shown before "Show all".
+const OUTPUT_LINES: usize = 4;
+
+/// What the page shows beyond the stream.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    /// How many days back.
+    pub days: Option<i64>,
+    /// A step of the guided approval of a task: the approval, the step, the choice of step 2.
+    pub step: Option<(i64, u8, Option<Changes>)>,
+    /// The decision just made: the label of the button and Klopf's sentence.
+    pub done: Option<(String, String)>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct Params {
+    days: Option<i64>,
+    approval: Option<i64>,
+    step: Option<u8>,
+    changes: Option<String>,
+}
+
+pub(super) async fn conversation_get(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Query(q): Query<Params>,
+) -> Response {
+    let step = match (q.approval, q.step) {
+        (Some(a), Some(s)) if (1..=3).contains(&s) => Some((a, s, q.changes.as_deref().and_then(Changes::parse))),
+        _ => None,
+    };
+    render(&shared, page(&shared, &id, View { days: q.days, step, done: None }))
+}
+
+/// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// They looked or read: round, blue.
+    Look,
+    /// They changed something: square, orange.
+    Change,
+    /// They deleted something: square, orange, with the warning sign.
+    Delete,
+    /// Klopf refused: square, pink.
+    Refused,
+    /// The person did it: round, ink.
+    You,
+    /// Something else that happened.
+    Note,
+}
+
+impl Kind {
+    fn html(self) -> String {
+        let (class, icon) = match self {
+            Kind::Look => (
+                "kind",
+                r#"<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
+            ),
+            Kind::Change => ("kind kind--change", r#"<path d="M4 20h4L19 9l-4-4L4 16z"/>"#),
+            Kind::Delete => ("kind kind--change", r#"<path d="M12 4 2 20h20z"/><path d="M12 10v4M12 17v.5"/>"#),
+            Kind::Refused => ("kind kind--refused", r#"<path d="M6 6l12 12M18 6 6 18"/>"#),
+            Kind::You => ("kind kind--you", r#"<path d="M5 12l5 5 9-10"/>"#),
+            Kind::Note => ("kind kind--note", r#"<circle cx="12" cy="12" r="3"/>"#),
+        };
+        format!(r#"<span class="{class}" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24">{icon}</svg></span>"#)
+    }
+}
+
+/// A sentence that starts with a tool's sign: the kind it names, and the rest.
+fn split_sign(sentence: &str) -> (Option<Kind>, &str) {
+    for (sign, kind) in [("🔍", Kind::Look), ("✏️", Kind::Change), ("⚠️", Kind::Delete)] {
+        if let Some(rest) = sentence.strip_prefix(sign) {
+            return (Some(kind), rest.trim_start());
+        }
+    }
+    (None, sentence)
+}
+
+/// One thing that happened.
+struct Item {
+    at: DateTime<Local>,
+    html: String,
+}
+
+fn local(t: &str) -> Option<DateTime<Local>> {
+    DateTime::parse_from_rfc3339(t).ok().map(|t| t.with_timezone(&Local))
+}
+
+fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str) -> String {
+    format!(
+        r#"<div class="event">{kind}<span class="event__text">{sentence}</span><span class="time">{time}</span></div>{below}"#,
+        kind = kind.html(),
+        time = at.format("%H:%M"),
+    )
+}
+
+/// The other side's own words, under "Ben wrote".
+fn their_bubble(who_line: &str, body: &str, initial: &str) -> String {
+    format!(
+        r#"<div class="msg msg--them"><span class="avatar avatar--s" aria-hidden="true">{initial}</span><div class="bubble bubble--them"><span class="bubble__who">{who_line}</span>{body}</div></div>"#,
+        initial = esc(initial),
+        who_line = esc(who_line),
+    )
+}
+
+/// Klopf's bubble.
+fn klopf_bubble(inner: &str, extra_class: &str) -> String {
+    format!(r#"<div class="msg">{KLOPF_ICON}<div class="bubble{extra_class}">{inner}</div></div>"#)
+}
+
+/// The person's bubble: the label of the button they pressed.
+fn you_bubble(label: &str) -> String {
+    format!(r#"<div class="bubble bubble--you">{}</div>"#, esc(label))
+}
+
+/// The person's bubble at a step of the guided approval, which the next link scrolls to.
+fn you_bubble_at(label: &str, id: &str) -> String {
+    format!(r#"<div class="bubble bubble--you" id="{}">{}</div>"#, esc(id), esc(label))
+}
+
+/// What a program printed: the other side's words, cut to a few lines.
+fn output_bubble(who: &str, output: &str, initial: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    let shown = lines.iter().take(OUTPUT_LINES).copied().collect::<Vec<_>>().join("\n");
+    let rest = if lines.len() > OUTPUT_LINES {
+        format!(
+            r#"<details class="more"><summary>{}</summary><pre class="code">{}</pre></details>"#,
+            esc(&text::show_more_lines(lines.len() - OUTPUT_LINES)),
+            esc(&lines[OUTPUT_LINES..].join("\n"))
+        )
+    } else {
+        String::new()
+    };
+    their_bubble(&text::program_said(who), &format!(r#"<pre class="code">{}</pre>{rest}"#, esc(&shown)), initial)
+}
+
+fn day_line(day: NaiveDate, today: NaiveDate) -> String {
+    let words = if day == today {
+        text::TODAY.to_owned()
+    } else if Some(day) == today.pred_opt() {
+        text::YESTERDAY.to_owned()
+    } else {
+        day.format("%A, %-d %B").to_string()
+    };
+    format!(r#"<h2 class="day">{}</h2>"#, esc(&words))
+}
+
+/// The things that happened with a contact since a time, oldest first.
+fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item>> {
+    let who = c.display_name();
+    let initial = super::side::initial(&who);
+    let mut items: Vec<Item> = vec![];
+    let mut agents: Vec<String> = vec![crate::tasks::DIAGNOSE_AGENT.to_owned()];
+    let tasks = shared.store.tasks(Some(&c.device_id))?;
+    agents.extend(tasks.iter().map(|t| t.agent.clone()));
+
+    for agent in &agents {
+        for line in super::tasks_api::timeline(shared, agent, Some(&c.device_id))? {
+            let e = &line.entry;
+            if e.at.as_str() < since {
+                continue;
+            }
+            let Some(at) = local(&e.at) else { continue };
+            if e.kind == "call" {
+                // A call that waits is a decision at the end, not something that happened.
+                if e.state.as_deref() == Some("waiting") {
+                    continue;
+                }
+                let answer = e.answer.as_deref().and_then(crate::tasks::call::CallAnswer::of);
+                let (sign, rest) = split_sign(&line.sentence);
+                let kind = match answer.as_ref().and_then(|a| a.error.as_deref()) {
+                    Some("refused_by_customer") => Kind::You,
+                    Some("failed") | None => sign.unwrap_or(Kind::Note),
+                    Some(_) if answer.as_ref().is_some_and(|a| a.ended_while_running()) => sign.unwrap_or(Kind::Note),
+                    Some(_) => Kind::Refused,
+                };
+                let output = answer
+                    .and_then(|a| a.output)
+                    .filter(|o| !o.trim().is_empty())
+                    .map(|o| output_bubble(&who, &o, &initial))
+                    .unwrap_or_default();
+                items.push(Item { at, html: event(kind, &esc(rest), at, &output) });
+            } else {
+                // The end of a task has a bubble of its own.
+                if e.kind == "ended" {
+                    continue;
+                }
+                let kind = match e.kind.as_str() {
+                    "proposed" => Kind::Note,
+                    _ => Kind::You,
+                };
+                items.push(Item { at, html: event(kind, &esc(&line.sentence), at, "") });
+            }
+        }
+    }
+
+    for a in shared.store.decided_reads(&c.device_id, since)? {
+        let Some(at) = local(a.decided_at.as_deref().unwrap_or(&a.deadline)) else { continue };
+        let (kind, sentence) = match a.state.as_str() {
+            "allowed" => (Kind::You, text::read_allowed(&who, &a.path)),
+            "declined" => (Kind::You, text::read_declined(&who, &a.path)),
+            _ => (Kind::Note, text::read_expired(&who, &a.path)),
+        };
+        items.push(Item { at, html: event(kind, &esc(&sentence), at, "") });
+    }
+
+    for r in shared.store.receipts(ReceiptDirection::Issued, Some(&c.device_id), 500)? {
+        if r.created_at.as_str() < since {
+            continue;
+        }
+        let Some(at) = local(&r.created_at) else { continue };
+        let label = shared.store.given_grant(&r.grant_id)?.map(|g| g.label).unwrap_or_default();
+        let file = r.path.rsplit('/').next().unwrap_or(&r.path);
+        let sentence = format!(
+            r#"{}. <a href="/receipts/{}">{}</a>"#,
+            esc(&text::served_sentence(&who, file, &label)),
+            esc(&r.id),
+            esc(text::RECEIPT_SAVED)
+        );
+        items.push(Item { at, html: event(Kind::Look, &sentence, at, "") });
+    }
+
+    for t in tasks.iter().filter(|t| t.state == TaskState::Ended) {
+        let Some(ended) = t.ended_at.as_deref().filter(|e| *e >= since) else { continue };
+        let Some(at) = local(ended) else { continue };
+        let inner = format!(
+            r#"<p><strong>{title}</strong> {record}</p><div class="replies replies--left"><a class="pill" href="/tasks/{agent}">{open}</a><a class="pill pill--lock" href="/tasks/{agent}/export" download="{agent}.json">{export}</a></div>"#,
+            title = esc(&text::task_ended(&who, &t.name, t.ended_by.as_deref().unwrap_or(""))),
+            record = esc(text::RECORD_HOLDS),
+            agent = esc(&t.agent),
+            open = esc(text::OPEN_RECORD),
+            export = esc(text::EXPORT_RECORD),
+        );
+        items.push(Item { at, html: klopf_bubble(&inner, "") });
+    }
+
+    items.sort_by_key(|i| i.at);
+    Ok(items)
+}
+
+/// The last thing that happened with a contact, as one plain sentence, for the side list.
+pub fn last_line(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
+    let since = (Local::now() - Duration::days(DAYS)).with_timezone(&chrono::Utc);
+    let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let Some(last) = history(shared, c, &since)?.pop() else { return Ok(None) };
+    // The sentence of the line, without its markup.
+    let text = last.html.split(r#"<span class="event__text">"#).nth(1).or_else(|| last.html.split("<strong>").nth(1));
+    Ok(text.map(|t| {
+        let t = t.split("</span>").next().unwrap_or(t).split("</strong>").next().unwrap_or(t);
+        let plain = t.split(r#". <a "#).next().unwrap_or(t);
+        html_unescape(&strip_tags(plain))
+    }))
+}
+
+fn strip_tags(s: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in s.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn html_unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// A form with one button that sends its own label, so that the answer can show it.
+fn reply(action: &str, token: &str, label: &str, class: &str, back: &str, extra: &[(&str, &str)]) -> String {
+    let mut fields = format!(r#"<input type="hidden" name="back" value="{}">"#, esc(back));
+    for (k, v) in extra {
+        fields.push_str(&format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v)));
+    }
+    form(
+        action,
+        token,
+        &format!(
+            r#"{fields}<button class="pill {class}" name="label" value="{label}">{label}</button>"#,
+            label = esc(label)
+        ),
+    )
+}
+
+/// The decisions that wait in this conversation, at its end.
+fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, String)> {
+    let token = shared.token();
+    let who = c.display_name();
+    let initial = super::side::initial(&who);
+    let back = format!("/contacts/{}", c.device_id);
+    let mut n = 0;
+    let mut out = String::new();
+
+    // Reads of a file that asks first.
+    for w in crate::daemon::approvals::waiting(shared)?.into_iter().filter(|w| w.approval.contact == c.device_id) {
+        n += 1;
+        let seq = w.approval.seq;
+        let file = &w.approval.path;
+        let inner = format!(
+            r#"<h3>{title}</h3><div class="filecard"><span class="filecard__icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></span><span><span class="filecard__name">{file}</span><br><span class="filecard__meta">{meta}</span></span></div>"#,
+            title = esc(&text::read_asks(&who)),
+            file = esc(file),
+            meta = esc(&text::in_your_folder(&w.label)),
+        );
+        out.push_str(&klopf_bubble(&inner, ""));
+        out.push_str(&format!(
+            r#"<div class="replies">{}{}</div>"#,
+            reply(&format!("/approvals/{seq}/allow"), token, text::ALLOW_ONCE, "pill--primary", &back, &[]),
+            reply(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "", &back, &[]),
+        ));
+    }
+
+    // Proposals: a task (guided), a change of a task, or tools alone.
+    for w in crate::daemon::tasks::waiting(shared)?.into_iter().filter(|w| w.proposal.contact == c.device_id) {
+        n += 1;
+        let seq = w.approval.seq;
+        if let Some(p) = w.purpose() {
+            out.push_str(&their_bubble(&text::they_wrote(&who), &format!("<p>{}</p>", esc(&p)), &initial));
+        }
+        if w.asks_changes() {
+            let step = view.step.filter(|(a, ..)| *a == seq);
+            out.push_str(&guided(shared, c, &w, step, token, &back)?);
+        } else if w.proposal.is_amendment() {
+            let mut lines = String::new();
+            for o in w.ops.iter().filter(|o| o.change != "same") {
+                lines.push_str(&mark_line(&o.sentence));
+            }
+            for t in w.tools.iter().filter(|t| t.change != "same") {
+                lines.push_str(&tool_line(shared, c, t)?);
+            }
+            let inner = format!(
+                r#"<h3>{title}</h3><div class="new"><span class="new__label">{new}</span><ul class="lines">{lines}</ul></div><p class="quiet">{rest}</p>"#,
+                title = esc(&w.heading()),
+                new = esc(text::NEW_LABEL),
+                rest = esc(text::EVERYTHING_ELSE_STAYS),
+            );
+            out.push_str(&klopf_bubble(&inner, ""));
+            if let Some(r) = w.responsibility() {
+                out.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&r)), " bubble--warn"));
+            }
+            out.push_str(&format!(
+                r#"<div class="replies">{}{}</div>"#,
+                reply(&format!("/approvals/{seq}/allow"), token, text::APPROVE_CHANGE, "pill--primary", &back, &[]),
+                reply(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "", &back, &[]),
+            ));
+        } else {
+            let mut lines = String::new();
+            for t in &w.tools {
+                lines.push_str(&tool_line(shared, c, t)?);
+            }
+            out.push_str(&klopf_bubble(
+                &format!(r#"<h3>{}</h3><ul class="lines">{lines}</ul>"#, esc(&w.heading())),
+                "",
+            ));
+            if let Some(r) = w.responsibility() {
+                out.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&r)), " bubble--warn"));
+            }
+            out.push_str(&format!(
+                r#"<div class="replies">{}{}</div>"#,
+                reply(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "pill--primary", &back, &[]),
+                reply(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "", &back, &[]),
+            ));
+        }
+    }
+
+    // Calls under "ask me each time".
+    for v in
+        crate::daemon::task_agents::waiting_call_views(shared)?.into_iter().filter(|v| v.call.contact == c.device_id)
+    {
+        n += 1;
+        let seq = v.call.approval;
+        let (_, label) = split_sign(&v.op.sentence);
+        let values: String = v
+            .values
+            .iter()
+            .map(|(k, val)| format!(r#"<div class="kv"><dt>{}</dt><dd><code>{}</code></dd></div>"#, esc(k), esc(val)))
+            .collect();
+        let values = if values.is_empty() { String::new() } else { format!("<dl>{values}</dl>") };
+        let inner = format!(
+            r#"<h3>{title}</h3><p class="quiet">{task}</p>{values}"#,
+            title = esc(&text::ready_to(&who, label)),
+            task = esc(&text::in_the_task(&v.task_name)),
+        );
+        out.push_str(&klopf_bubble(&inner, ""));
+        out.push_str(&format!(
+            r#"<div class="replies">{}{}</div>"#,
+            reply(&format!("/approvals/{seq}/allow"), token, text::RUN, "pill--primary", &back, &[]),
+            reply(&format!("/approvals/{seq}/decline"), token, text::REFUSE, "", &back, &[]),
+        ));
+    }
+    Ok((n, out))
+}
+
+/// One line with its mark: an operation of a task, or "New:" for a change.
+fn mark_line(sentence: &str) -> String {
+    // A removed operation comes as "No longer: ✏️ …": the mark goes first, the words stay.
+    let no_longer = text::remove_op("");
+    let (removed, sentence) = match sentence.strip_prefix(&no_longer) {
+        Some(rest) => (true, rest),
+        None => (false, sentence),
+    };
+    let (kind, rest) = split_sign(sentence);
+    let words = if removed { text::remove_op(rest) } else { rest.to_owned() };
+    format!(r#"<li class="line">{}<span>{}</span></li>"#, kind.unwrap_or(Kind::Note).html(), esc(&words))
+}
+
+/// A tool of a proposal: its sentence, what comes with its program, and the program to show.
+fn tool_line(shared: &Shared, c: &Contact, t: &crate::daemon::tasks::ProposedTool) -> anyhow::Result<String> {
+    let (kind, rest) = split_sign(&t.sentence);
+    let mut below = String::new();
+    if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
+        below.push_str(&format!(r#"<span class="quiet">{}</span>"#, esc(&p.summary)));
+        below.push_str(&program(shared, c, &t.name, &p.sha256)?);
+    }
+    if let Some(u) = &t.used_by {
+        below.push_str(&format!(r#" <span class="quiet">{}</span>"#, esc(u)));
+    }
+    Ok(format!(
+        r#"<li class="line">{}<span>{}{}</span></li>"#,
+        kind.unwrap_or(Kind::Note).html(),
+        esc(rest),
+        if below.is_empty() { String::new() } else { format!("<br>{below}") }
+    ))
+}
+
+/// "Show the program", folded: the whole text, or its changed lines marked.
+fn program(shared: &Shared, c: &Contact, tool: &str, sha256: &str) -> anyhow::Result<String> {
+    Ok(match super::waiting_ui::program_html(shared, &c.device_id, tool, sha256)? {
+        Some(body) => format!(
+            r#"<details class="program"><summary>{}</summary><pre class="code">{body}</pre></details>"#,
+            esc(text::SHOW_PROGRAM)
+        ),
+        None => String::new(),
+    })
+}
+
+/// The guided approval of a task (SPEC-UI 04): three steps, each a page load, and nothing
+/// stored before the POST of the last.
+fn guided(
+    shared: &Shared,
+    c: &Contact,
+    w: &crate::daemon::tasks::WaitingProposal,
+    step: Option<(i64, u8, Option<Changes>)>,
+    token: &str,
+    back: &str,
+) -> anyhow::Result<String> {
+    let who = c.display_name();
+    let seq = w.approval.seq;
+    let task = w.proposal.body.task.clone().unwrap_or_default();
+    let days = task.days.unwrap_or(1);
+    let changes_count =
+        w.ops.iter().filter(|o| matches!(split_sign(&o.sentence).0, Some(Kind::Change | Kind::Delete))).count();
+    let new_programs =
+        w.tools.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state == "new" || p.state == "changed")).count();
+    let ends = (Local::now() + Duration::days(days as i64)).format("%A, %-d %B").to_string();
+    let link = |s: u8, changes: Option<&str>| {
+        let mut href = format!("{back}?approval={seq}&step={s}");
+        if let Some(ch) = changes {
+            href.push_str(&format!("&changes={ch}"));
+        }
+        format!("{href}#approval-{seq}-{s}")
+    };
+    let mut out = String::new();
+
+    // Step 1: who, for how long, and what it means.
+    let mut chips = format!(r#"<span class="chip chip--change">{}</span>"#, esc(&text::changes_things(changes_count)));
+    if new_programs > 0 {
+        chips.push_str(&format!(r#"<span class="chip">{}</span>"#, esc(&text::brings_programs(new_programs))));
+    }
+    chips.push_str(&format!(r#"<span class="chip">{}</span>"#, esc(&text::ends_on(&ends))));
+    out.push_str(&klopf_bubble(
+        &format!(
+            r#"<h3 id="approval-{seq}">{title}</h3><p class="quiet">{name}</p><div class="chips">{chips}</div>"#,
+            title = esc(&text::would_like_to_work(&who, days)),
+            name = esc(&text::task_called(&task.name)),
+        ),
+        "",
+    ));
+    let (n, changes) = match step {
+        Some((_, n, changes)) => (n, changes),
+        None => (1, None),
+    };
+    if n == 1 {
+        out.push_str(&format!(
+            r#"<div class="replies"><a class="pill pill--primary" href="{more}">{more_label}</a><a class="pill" href="{back}">{not_now}</a></div>"#,
+            more = esc(&link(2, None)),
+            more_label = esc(text::TELL_ME_MORE),
+            back = esc(back),
+            not_now = esc(text::NOT_NOW),
+        ));
+        return Ok(out);
+    }
+
+    // Step 2: each thing it may do, and how changes run.
+    out.push_str(&you_bubble_at(text::TELL_ME_MORE, &format!("approval-{seq}-2")));
+    let mut lines = String::new();
+    for o in &w.ops {
+        lines.push_str(&mark_line(&o.sentence));
+    }
+    let mut programs = String::new();
+    for t in w.tools.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state != "same")) {
+        let Some(p) = t.program.as_ref() else { continue };
+        programs.push_str(&format!(
+            r#"<li class="line">{}<span>{} <span class="quiet">{}</span>{}</span></li>"#,
+            split_sign(&t.sentence).0.unwrap_or(Kind::Note).html(),
+            esc(&text::program_of(&t.name)),
+            esc(&p.summary),
+            program(shared, c, &t.name, &p.sha256)?,
+        ));
+    }
+    out.push_str(&klopf_bubble(
+        &format!(
+            r#"<p>{intro}</p><ul class="lines">{lines}{programs}</ul><p><strong>{question}</strong></p>"#,
+            intro = esc(&text::may_do(&who)),
+            question = esc(&text::changes_question(&who)),
+        ),
+        "",
+    ));
+    let Some(changes) = changes.filter(|_| n == 3) else {
+        out.push_str(&format!(
+            r#"<div class="replies"><a class="pill pill--primary" href="{ask}">{ask_label}</a><a class="pill" href="{now}">{now_label}</a></div>"#,
+            ask = esc(&link(3, Some("ask"))),
+            ask_label = esc(text::ASK_EACH_TIME),
+            now = esc(&link(3, Some("now"))),
+            now_label = esc(text::RUN_RIGHT_AWAY),
+        ));
+        return Ok(out);
+    };
+
+    // Step 3: the one sentence before the decision, then the decision.
+    let (choice, value) = match changes {
+        Changes::Ask => (text::ASK_EACH_TIME, "ask"),
+        Changes::Now => (text::RUN_RIGHT_AWAY, "now"),
+    };
+    out.push_str(&you_bubble_at(choice, &format!("approval-{seq}-3")));
+    if new_programs > 0 {
+        out.push_str(&klopf_bubble(
+            &format!("<p>{}</p>", esc(&text::one_thing_before(&who, new_programs))),
+            " bubble--warn",
+        ));
+    }
+    out.push_str(&format!(
+        r#"<div class="replies">{}{}</div>"#,
+        reply(
+            &format!("/approvals/{seq}/allow"),
+            token,
+            &text::approve_for(days),
+            "pill--primary",
+            back,
+            &[("changes", value)]
+        ),
+        reply(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "", back, &[]),
+    ));
+    Ok(out)
+}
+
+/// The head of a conversation: the name, one line of facts, the lock, and the way to the sheet.
+fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<String> {
+    let who = c.display_name();
+    let reach = shared.store.reach()?.remove(&c.device_id).unwrap_or_default();
+    let mut facts: Vec<String> = vec![];
+    if let Some(l) = c.device_label.as_deref().filter(|l| !l.trim().is_empty()) {
+        facts.push(format!("<bdi>{}</bdi>", esc(l)));
+    }
+    facts.push(esc(if c.verified { text::CHECKED_WITH_PIN } else { text::NOT_CHECKED_WITH_PIN }));
+    if let Some(words) = Mark::of(c, &reach).words(Local::now().date_naive()) {
+        facts.push(esc(&words));
+    }
+    let token = shared.token();
+    let lock = if c.locked {
+        reply(
+            &format!("/contacts/{}/unlock", c.device_id),
+            token,
+            &text::unlock_label(&who),
+            "pill--lock",
+            back,
+            &[("page", "conversation")],
+        )
+    } else {
+        reply(
+            &format!("/contacts/{}/lock", c.device_id),
+            token,
+            &text::lock_label(&who),
+            "pill--lock",
+            back,
+            &[("page", "conversation")],
+        )
+    };
+    Ok(format!(
+        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions"><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
+        initial = esc(&super::side::initial(&who)),
+        name = esc(&who),
+        facts = facts.join(" · "),
+        id = esc(&c.device_id),
+        sheet = esc(&text::what_may_do(&who)),
+    ))
+}
+
+/// The conversation with one contact.
+pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
+    let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
+        return super::ui::contact_page(shared, id, Default::default());
+    };
+    let back = format!("/contacts/{}", c.device_id);
+    let days = view.days.unwrap_or(DAYS).clamp(1, 3650);
+    let today = Local::now().date_naive();
+    let since_day = today - Duration::days(days - 1);
+    let since = since_day
+        .and_hms_opt(0, 0, 0)
+        .and_then(|t| t.and_local_timezone(Local).single())
+        .map(|t| t.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default();
+
+    let mut stream = String::new();
+    if c.created_at.as_str() < since.as_str() {
+        stream.push_str(&format!(
+            r#"<a class="earlier" href="{back}?days={more}">{earlier}</a>"#,
+            more = days + 30,
+            earlier = esc(text::EARLIER),
+        ));
+    }
+    let mut last_day: Option<NaiveDate> = None;
+    for item in history(shared, &c, &since)? {
+        let day = item.at.date_naive();
+        if last_day != Some(day) {
+            stream.push_str(&day_line(day, today));
+            last_day = Some(day);
+        }
+        stream.push_str(&item.html);
+    }
+    if let Some((label, sentence)) = &view.done {
+        stream.push_str(&you_bubble(label));
+        stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(sentence)), ""));
+    }
+    let (n, waiting) = decisions(shared, &c, &view)?;
+    if n > 0 {
+        stream.push_str(&format!(r#"<div id="waiting" class="waiting">{waiting}</div>"#));
+    }
+    let pill = if n > 0 {
+        format!(r##"<a class="waits" href="#waiting">{}</a>"##, esc(&text::decisions_wait_below(n)))
+    } else {
+        format!(r#"<p class="waits waits--none">{}</p>"#, esc(text::NOTHING_WAITS))
+    };
+    let body = format!(
+        r#"{head}<div class="stream">{pill}{stream}</div><p class="foot-link"><a href="/tasks">{records}</a></p>"#,
+        head = head(shared, &c, &back)?,
+        records = esc(text::RECORD_OF_EACH_TASK),
+    );
+    let url = match (view.step, view.days) {
+        (Some((a, s, ch)), _) => {
+            let ch = ch.map(|c| if c == Changes::Ask { "&changes=ask" } else { "&changes=now" }).unwrap_or("");
+            format!("{back}?approval={a}&step={s}{ch}")
+        }
+        (None, Some(d)) => format!("{back}?days={d}"),
+        (None, None) => back.clone(),
+    };
+    Ok(Page {
+        nav: Nav::Contacts,
+        kind: "conversation",
+        url,
+        // A step of the guided approval is not pulled from under the person.
+        live: view.step.is_none(),
+        top_bar: true,
+        body,
+    })
+}
+
+/// The confirmation after a decision in a conversation: Klopf's one sentence.
+pub fn confirmation(c: &Contact, d: &super::receipts::Decision) -> String {
+    let who = c.display_name();
+    match (d.kind.as_str(), d.state.as_str()) {
+        (_, "declined") => text::APPROVAL_DECLINED.to_owned(),
+        ("read", _) => text::ALLOWED_ONCE.to_owned(),
+        ("call", _) => text::CALL_RUNS_HERE.to_owned(),
+        ("amendment", _) => text::CHANGE_APPROVED.to_owned(),
+        (_, _) => match d.ends_at.as_deref().and_then(local) {
+            Some(end) => text::task_approved(&who, &end.format("%A, %-d %B").to_string()),
+            None => text::TOOLS_APPROVED.to_owned(),
+        },
+    }
+}

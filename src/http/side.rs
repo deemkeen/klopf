@@ -226,7 +226,7 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         } else if r.queued > 0 {
             text::side_queued(r.queued)
         } else {
-            String::new()
+            super::conversation::last_line(shared, c)?.unwrap_or_default()
         };
         out.push_str(&row_html(RowView {
             href: format!("/contacts/{}", esc(&c.device_id)),

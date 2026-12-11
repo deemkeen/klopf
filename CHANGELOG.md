@@ -10,6 +10,16 @@ the newest comes first. A release takes its text from its section here.
   everyone linked, those with a decision waiting first. Each row shows whether Klopf reached
   that computer ("reached 10:05") or could not deliver to it ("not reachable since 03:10").
   The two fonts ship inside the binary; no page loads anything from elsewhere.
+- U1: a conversation for each contact, at `/contacts/<id>`: everything that happened with
+  Ben, oldest first, by day, and what waits for you at its end: a read to allow, a proposal,
+  a change of a task or a call to run. A task is approved in three steps ("Tell me more",
+  then "Ask me each time" or "Run right away", then "Approve for 3 days"), and only the last
+  one decides. Ben's own words and what his programs printed stay in his bubble, never in
+  Klopf's sentence. An ended task leaves "Open the record" (`/tasks/<agent>`) and "Export the
+  record". The page with the switches moves to `/contacts/<id>/sheet` ("What Ben may do").
+- The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
+  "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>" (was
+  "Ben wants to: …", "You refused it." and "Refused: <code>.").
 
 ## 0.4.1 - 2026-12-11
 

@@ -229,28 +229,54 @@ pub fn timeline_call(
     answer: Option<&crate::tasks::call::CallAnswer>,
     waits: CallWait,
 ) -> String {
-    let what = match tool {
-        Some(t) => format!("{} {who}: {}", t.kind.sign(), t.sentence(values)),
-        None => format!("{who}: {op}"),
+    // A fixed frame around the proposer's label: "Ben is ready to: …" before it runs,
+    // "Ben ran: …" after (SPEC-UI, decided before U0). The label is a command in their
+    // words; Klopf does not bend it into the past.
+    let (sign, label) = match tool {
+        Some(t) => (format!("{} ", t.kind.sign()), t.sentence(values)),
+        None => (String::new(), op.to_owned()),
     };
-    let outcome = match answer {
-        None if waits == CallWait::ForYou => "Waits for your OK.".to_owned(),
-        None if waits == CallWait::Allowed => "Allowed; runs after the call before it.".to_owned(),
-        None => "Runs now.".to_owned(),
+    let label = label.trim_end_matches('.');
+    match answer {
+        None => {
+            let outcome = match waits {
+                CallWait::ForYou => "Waits for your OK.",
+                CallWait::Allowed => "Allowed; runs after the call before it.",
+                CallWait::No => "Runs now.",
+            };
+            format!("{sign}{who} is ready to: {label}. {outcome}")
+        }
         Some(a) if a.ok => match a.truncated {
-            Some(true) => "Done; the output was cut.".to_owned(),
-            _ => "Done.".to_owned(),
+            Some(true) => format!("{sign}{who} ran: {label}. Done; the output was cut."),
+            _ => format!("{sign}{who} ran: {label}. Done."),
         },
         Some(a) => match (a.error.as_deref(), a.exit) {
-            (Some("failed"), Some(code)) => format!("Failed with exit code {code}."),
-            (Some("failed"), None) => "Failed: the program could not be started.".to_owned(),
-            (Some("refused_by_customer"), _) => "You refused it.".to_owned(),
-            (Some(e), _) if a.ended_while_running() => format!("Started, then ended: {e}."),
-            (Some(e), _) => format!("Refused: {e}."),
-            (None, _) => "Failed.".to_owned(),
+            (Some("failed"), Some(code)) => format!("{sign}{who} ran: {label}. It failed with exit code {code}."),
+            (Some("failed"), None) => format!("{sign}{who} is ready to: {label}. The program could not be started."),
+            (Some("refused_by_customer"), _) => format!("{sign}You refused: {label}."),
+            (Some(e), _) if a.ended_while_running() => format!("{sign}{who} ran: {label}. Started, then ended: {e}."),
+            (Some(e), _) => format!("{sign}Klopf refused: {label}, because {}.", call_refusal_reason(e, who)),
+            (None, _) => format!("{sign}{who} ran: {label}. It failed."),
         },
-    };
-    format!("{what}. {outcome}")
+    }
+}
+
+/// Why Klopf refused a call, in plain words. An unknown code is named as it is.
+pub fn call_refusal_reason(code: &str, who: &str) -> String {
+    use crate::tasks::call::code as codes;
+    match code {
+        codes::LOCKED => format!("everything from {who} is locked"),
+        codes::ENDED => "the task has ended".into(),
+        codes::BAD_PARAM => "a value did not fit what you approved".into(),
+        codes::UNKNOWN_OP => "the task cannot do that".into(),
+        codes::NOT_JSON => "the call could not be read".into(),
+        codes::TOOL_CHANGED => "the program changed since you approved it".into(),
+        codes::EXPIRED => "nobody decided in time".into(),
+        codes::RATE_LIMITED => "there were too many calls this hour".into(),
+        codes::INTERRUPTED => "Klopf stopped before it ran".into(),
+        codes::TIMEOUT => "it took too long".into(),
+        other => format!("the answer was {other}"),
+    }
 }
 
 /// Another line of a timeline: of the diagnosis (`agent` diagnose) or of a task.
@@ -1030,11 +1056,11 @@ pub const CALL_REFUSED: &str = "Refused. The answer goes back by itself.";
 pub fn watch_lock(who: &str) -> String {
     format!("[l] lock everything from {who}")
 }
-/// "✏️ Ben wants to: Renew the certificate of shop.example": the sign comes first.
+/// "✏️ Ben is ready to: Renew the certificate of shop.example": the sign comes first.
 pub fn watch_call(who: &str, sentence: &str) -> String {
     match sentence.split_once(' ') {
-        Some((sign, rest)) if !sign.chars().any(char::is_alphanumeric) => format!("{sign} {who} wants to: {rest}"),
-        _ => format!("{who} wants to: {sentence}"),
+        Some((sign, rest)) if !sign.chars().any(char::is_alphanumeric) => format!("{sign} {who} is ready to: {rest}"),
+        _ => format!("{who} is ready to: {sentence}"),
     }
 }
 pub fn watch_approved(agent: &str, until: &str) -> String {
@@ -1514,6 +1540,136 @@ pub fn side_waits(n: u64) -> String {
 /// The last line of a row with messages or asks in the outbox.
 pub fn side_queued(n: u64) -> String {
     if n == 1 { "1 message waits to be sent.".into() } else { format!("{n} messages wait to be sent.") }
+}
+
+// The conversation.
+
+pub const TODAY: &str = "Today";
+pub const YESTERDAY: &str = "Yesterday";
+pub const EARLIER: &str = "Earlier";
+pub const RECEIPT_SAVED: &str = "Receipt saved.";
+pub const RECORD_HOLDS: &str = "Every step, every approval and every program are in its record.";
+pub const OPEN_RECORD: &str = "Open the record";
+pub const EXPORT_RECORD: &str = "Export the record";
+pub const RECORD_OF_EACH_TASK: &str = "The record of each task";
+pub const NEW_LABEL: &str = "New";
+pub const EVERYTHING_ELSE_STAYS: &str = "Everything else stays as you approved it.";
+pub const APPROVE_CHANGE: &str = "Approve the change";
+pub const TELL_ME_MORE: &str = "Tell me more";
+pub const NOT_NOW: &str = "Not now";
+pub const SHOW_PROGRAM: &str = "Show the program";
+pub const ASK_EACH_TIME: &str = "Ask me each time";
+pub const RUN_RIGHT_AWAY: &str = "Run right away";
+pub const CHECKED_WITH_PIN: &str = "checked with a PIN";
+pub const NOT_CHECKED_WITH_PIN: &str = "not checked with a PIN yet";
+pub const CALL_RUNS_HERE: &str = "It runs now, if the task still allows it. What comes of it shows up here.";
+pub const CHANGE_APPROVED: &str = "Approved. The task changed as proposed.";
+pub const TOOLS_APPROVED: &str = "Approved.";
+
+/// The pill at the top of a conversation.
+pub fn decisions_wait_below(n: u64) -> String {
+    if n == 1 { "1 decision waits for you below".into() } else { format!("{n} decisions wait for you below") }
+}
+
+/// The line above their own words.
+pub fn they_wrote(who: &str) -> String {
+    format!("{who} wrote")
+}
+
+/// The line above what their program printed: it is their text, not Klopf's.
+pub fn program_said(who: &str) -> String {
+    format!("{who}'s program said")
+}
+
+/// A read decided or not decided in time.
+pub fn read_allowed(who: &str, path: &str) -> String {
+    format!("You let {who} read {path} once.")
+}
+pub fn read_declined(who: &str, path: &str) -> String {
+    format!("You did not let {who} read {path}.")
+}
+pub fn read_expired(who: &str, path: &str) -> String {
+    format!("Nobody decided in time whether {who} may read {path}.")
+}
+
+/// A read that waits for the person.
+pub fn read_asks(who: &str) -> String {
+    format!("{who} would like to read a file that asks you first.")
+}
+pub fn in_your_folder(label: &str) -> String {
+    format!("In your folder \u{201c}{label}\u{201d}")
+}
+
+/// A call under "ask me each time".
+pub fn ready_to(who: &str, label: &str) -> String {
+    format!("{who} is ready to: {}.", label.trim_end_matches('.'))
+}
+pub fn in_the_task(name: &str) -> String {
+    format!("In the task \u{201c}{name}\u{201d}.")
+}
+
+/// The end of a task. `by` is `you`, `proposer` or `days`.
+pub fn task_ended(who: &str, name: &str, by: &str) -> String {
+    match by {
+        "you" => format!("You ended the task \u{201c}{name}\u{201d}."),
+        "days" => format!("The task \u{201c}{name}\u{201d} ran out of days."),
+        _ => format!("{who} ended the task \u{201c}{name}\u{201d}."),
+    }
+}
+
+/// The guided approval of a task.
+pub fn would_like_to_work(who: &str, days: u32) -> String {
+    let days = if days == 1 { "1 day".to_owned() } else { format!("{days} days") };
+    format!("{who} would like to work on this computer for {days}.")
+}
+pub fn task_called(name: &str) -> String {
+    format!("The task is called \u{201c}{name}\u{201d}.")
+}
+pub fn changes_things(n: usize) -> String {
+    match n {
+        0 => "Changes nothing".into(),
+        1 => "Changes 1 thing".into(),
+        n => format!("Changes {n} things"),
+    }
+}
+pub fn brings_programs(n: usize) -> String {
+    if n == 1 { "Brings 1 new program".into() } else { format!("Brings {n} new programs") }
+}
+pub fn ends_on(date: &str) -> String {
+    format!("Ends {date}")
+}
+pub fn may_do(who: &str) -> String {
+    format!("In this task {who} may:")
+}
+pub fn program_of(tool: &str) -> String {
+    format!("The program of {tool}")
+}
+pub fn changes_question(who: &str) -> String {
+    format!("When {who} is ready to change something, what should happen?")
+}
+pub fn one_thing_before(who: &str, programs: usize) -> String {
+    let what = if programs == 1 { "new program does" } else { "new programs do" };
+    format!(
+        "One thing before you decide. Klopf does not check what {who}'s {what}. With your approval you say: I trust {who} with this."
+    )
+}
+pub fn show_more_lines(n: usize) -> String {
+    if n == 1 { "Show 1 more line".into() } else { format!("Show {n} more lines") }
+}
+pub fn approve_for(days: u32) -> String {
+    if days == 1 { "Approve for 1 day".into() } else { format!("Approve for {days} days") }
+}
+pub fn task_approved(who: &str, until: &str) -> String {
+    format!("Approved. {who} may work on this computer until {until}.")
+}
+
+pub fn back_to_conversation(who: &str) -> String {
+    format!("Back to the conversation with {who}")
+}
+
+/// The link from a conversation to the contact's sheet.
+pub fn what_may_do(who: &str) -> String {
+    format!("What {who} may do")
 }
 
 /// What a badge counts, for a screen reader.

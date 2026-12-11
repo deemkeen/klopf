@@ -174,6 +174,18 @@ impl Store {
         Ok(stmt.query_map([now()], row)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The reads of a contact that were decided or expired since a time, oldest first: the
+    /// event lines of a conversation.
+    pub fn decided_reads(&self, contact: &str, since: &str) -> Result<Vec<Approval>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM approvals
+             WHERE contact = ?1 AND kind = 'read' AND state != 'waiting' AND coalesce(decided_at, deadline) >= ?2
+             ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map(params![contact, since], row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn count_waiting_approvals(&self) -> Result<u64> {
         Ok(self.waiting_approvals()?.len() as u64)
     }

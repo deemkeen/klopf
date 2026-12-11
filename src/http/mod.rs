@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod asks;
+mod conversation;
 pub mod files;
 mod files_ui;
 pub mod html;

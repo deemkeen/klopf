@@ -173,7 +173,7 @@ async fn steps_3_4_and_8_decided_in_watch() {
 
     // 4. cert_renew waits in watch until Anna runs it; she sees the output.
     let renew = call(&ben, "cert_renew").await;
-    screen.shows("✏️ Ben wants to: Renew the certificate of shop.example").await;
+    screen.shows("✏️ Ben is ready to: Renew the certificate of shop.example").await;
     screen.asks("[y] run").await;
     keys.send("y".into()).await.unwrap();
     screen.shows("Ran, exit 0.").await;
@@ -185,7 +185,7 @@ async fn steps_3_4_and_8_decided_in_watch() {
     // 8. Another call runs; at the output prompt Anna locks everything from Ben: `l` locks
     // at any prompt.
     let reload = call(&ben, "web_reload").await;
-    screen.shows("✏️ Ben wants to: Reload the web server").await;
+    screen.shows("✏️ Ben is ready to: Reload the web server").await;
     screen.asks("[y] run").await;
     keys.send("y".into()).await.unwrap();
     assert_eq!(reply(&ben, &anna, &reload).await["output"], "reloaded\n");

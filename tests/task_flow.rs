@@ -352,7 +352,7 @@ async fn steps_3_to_10_of_the_acceptance_test() {
     ] {
         assert!(sentences.contains(&s), "{s:?} not in {sentences:?}");
     }
-    assert!(sentences.iter().any(|s| s.contains("You refused it.")), "{sentences:?}");
+    assert!(sentences.iter().any(|s| s.contains("You refused: ")), "{sentences:?}");
 
     // The export holds both versions of cert-renew.sh with their approvals.
     let (status, x) = api(&w.anna, Method::GET, "/tasks/ben-proj-123/export", None).await;
@@ -405,7 +405,7 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     // The contact page sets it too.
     let ben_id = w.ben.id().to_string();
-    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
+    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
     assert!(html.contains("The longest task Ben may propose, in days:") && html.contains(r#"value="2""#), "{html}");
     let token = api_token(&w.anna);
     let (status, _) =
@@ -717,7 +717,7 @@ async fn a_call_waiting_behind_a_running_one_obeys_a_lock_made_meanwhile() {
     let (_, view) = api(&w.anna, Method::GET, "/tasks/ben-proj-8", None).await;
     let lines = view.to_string();
     assert!(lines.contains("Started, then ended: locked."), "{lines}");
-    assert!(lines.contains("Refused: locked."), "{lines}");
+    assert!(lines.contains("Klopf refused: ") && lines.contains(", because everything from Ben is locked."), "{lines}");
 }
 
 #[tokio::test]

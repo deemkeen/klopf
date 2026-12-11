@@ -220,11 +220,22 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
 }
 
 /// [Show] for a delivered program: its text, or the difference to the approved version.
-fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<String> {
-    let Some((program, diff)) = crate::daemon::tasks::program_and_diff(shared, contact, tool, sha256)? else {
+pub(super) fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<String> {
+    let Some(body) = program_html(shared, contact, tool, sha256)? else {
         return Ok(String::new());
     };
-    let body = match diff {
+    Ok(format!(
+        r#" <details class="program"><summary>{}</summary><pre class="held-text">{body}</pre></details>"#,
+        esc(text::SHOW)
+    ))
+}
+
+/// A proposed program as escaped HTML: the whole text, or its changed lines marked.
+pub(super) fn program_html(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<Option<String>> {
+    let Some((program, diff)) = crate::daemon::tasks::program_and_diff(shared, contact, tool, sha256)? else {
+        return Ok(None);
+    };
+    Ok(Some(match diff {
         Some(diff) => diff
             .iter()
             .map(|d| match d {
@@ -235,11 +246,7 @@ fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> 
             .collect::<Vec<_>>()
             .join("\n"),
         None => esc(&program),
-    };
-    Ok(format!(
-        r#" <details class="program"><summary>{}</summary><pre class="held-text">{body}</pre></details>"#,
-        esc(text::SHOW)
-    ))
+    }))
 }
 
 /// Send, Discard, Dismiss, Extend by 30 days and Let it end, from the card on Home.
@@ -596,6 +603,18 @@ pub(super) async fn contact_pin_action(
         }
         "lock" | "unlock" => {
             crate::daemon::diagnosis::set_locked(shared, c, action == "lock")?;
+            if f.get("page").map(String::as_str) == Some("conversation") {
+                let name = c.display_name();
+                let label = f.get("label").cloned().unwrap_or_default();
+                return Ok(Some(super::conversation::page(
+                    shared,
+                    id,
+                    super::conversation::View {
+                        done: Some((label, text::locked_sentence(&name, action == "lock"))),
+                        ..Default::default()
+                    },
+                )));
+            }
             if f.get("page").map(String::as_str) == Some("home") {
                 let name = c.display_name();
                 return Ok(Some(super::ui::home_with_notice(

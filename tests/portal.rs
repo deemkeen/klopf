@@ -21,6 +21,7 @@ fn pages(contact: &str) -> Vec<String> {
         "/tasks",
         "/activity",
         &format!("/contacts/{contact}"),
+        &format!("/contacts/{contact}/sheet"),
         &format!("/contacts/{contact}/share"),
         &format!("/contacts/{contact}/ask"),
     ]
@@ -117,6 +118,14 @@ async fn names_from_another_computer_are_escaped_in_the_side_list() {
     assert!(!side.contains("<b>") && !side.contains("<i>"));
     // The avatar shows the first letter of the name as given, never a "<".
     assert!(side.contains(r#"aria-hidden="true">B<span class="mark"#), "{side}");
+
+    // The head of the conversation: the name and the device label, escaped and isolated.
+    let (_, html) = page(&ben, &format!("/contacts/{}", anna.id())).await;
+    let head = html.split(r#"<header class="head">"#).nth(1).unwrap().split("</header>").next().unwrap();
+    assert!(head.contains("<bdi>&lt;b&gt;&quot;Anna\u{202E}</bdi>"), "{head}");
+    assert!(head.contains("<bdi>&lt;i&gt;Lab&quot;</bdi>"), "{head}");
+    assert!(!head.contains("<b>") && !head.contains("<i>"), "{head}");
+    assert!(head.contains(r#"aria-hidden="true">B</span>"#), "{head}");
 }
 
 #[tokio::test]

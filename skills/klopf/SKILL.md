@@ -49,9 +49,10 @@ write programs into the folder `tools` that your user already shares with that c
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
   contact's toolbox; "run right away" or "ask me each time" for a task's changes;
-- run or refuse a call that waits (Home, `klopf allow`/`deny` or `klopf watch`; never
-  start `klopf watch` for your user, it needs them at the terminal); lock, unlock, end,
-  export or remove a task, and the longest task a contact may propose;
+- run or refuse a call that waits (Home, the conversation with that contact, `klopf
+  allow`/`deny` or `klopf watch`; never start `klopf watch` for your user, it needs them
+  at the terminal); lock, unlock, end, export or remove a task, and the longest task a
+  contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
 - stop the daemon, install or remove the service.
 
@@ -593,7 +594,7 @@ contact, and a blocked computer gets no answer at all.
 | `Ben does not share this folder with you.` / `Ben's share has ended. …` | A fetch was refused | Tell your user. Ask for a folder only if they want that |
 | `Ben declined.` | Ben did not allow an "Ask me first" read | Do not fetch the same file again unless your user asks |
 | `Your folder for files from Ben is full.` | The quota for this contact is used up | Tell your user. They free space or raise the quota in Klopf |
-| `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on the contact page |
+| `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on that contact's sheet ("What Ben may do", in the head of Ben's conversation) |
 | `The file arrived damaged, …` / `Your scanner rejected the file. …` | Nothing was kept | Report it. Do not try to get the file some other way |
 
 Every CLI command exits with 1 and prints one sentence on stderr when it fails, with
@@ -758,7 +759,8 @@ Do not propose again and again after `declined`: the person said no. Never put a
 into a program that your user did not agree to, and never describe a tool as `read` when
 it changes something.
 
-On the other side, the person sees each proposal on Home and in `klopf approvals`, and
+On the other side, the person sees each proposal on Home, in their conversation with you
+and in `klopf approvals`, and
 decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`) or
 `klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved. These
 are the person's decisions, never yours.

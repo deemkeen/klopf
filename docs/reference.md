@@ -228,7 +228,8 @@ run, so it never blocks a prompt. It marks a message as read only after printing
 hook that gives up loses nothing. A message it shows is read: it does not come back
 through `klopf_inbox`.
 
-A contact's page has the switch "Show me messages from Ben before my agents get them."
+Ben's sheet ("What Ben may do", in the head of Ben's conversation) has the switch "Show me
+messages from Ben before my agents get them."
 With it on, Ben's messages wait on Home with their full text until you click "Pass on" or
 "Discard". Ben is not told. Proposals and calls to `tasks`, `diagnose` and task agents are
 not held: Klopf reads them itself, and the toolbox and the task's approvals decide them.
@@ -272,7 +273,7 @@ A contact you trust may run a few fixed operations on this computer for you, for
 technician who looks after your server. Klopf calls this tasks. The first part is the
 toolbox: the tools that contact may use here, each one approved by you.
 
-- **The switch.** On the contact's page, or `klopf contact tasks <contact> on`: "Ben may
+- **The switch.** On Ben's sheet, or `klopf contact tasks <contact> on`: "Ben may
   propose tasks". Only for a contact you checked a PIN with. It creates the agent `tasks`,
   which only contacts with the switch on see. Klopf reads what arrives there itself; the
   names `tasks` and `diagnose` are Klopf's and cannot be used for your own agents.
@@ -282,7 +283,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   it is at most 1 MiB and that it is text, and keeps it read-only under `tools/<sha256>` in
   the data directory. A wrong hash, a broken rule or a missing program refuses the proposal
   before you see it.
-- **It waits on Home** and in `klopf approvals`, with each program as "new program, 84
+- **It waits on Home, in Ben's conversation** and in `klopf approvals`, with each program as "new program, 84
   lines" or "changed program, 6 lines changed", [Show] for the text or the difference, and
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
   `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
@@ -292,7 +293,7 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **The toolbox** is on the Tasks page and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
   stored program that changed on this computer is not run.
-- **The diagnosis.** On the contact's page, or `klopf contact diagnose <contact> <tool>…`,
+- **The diagnosis.** On Ben's sheet, or `klopf contact diagnose <contact> <tool>…`,
   you choose which read tools of that contact's toolbox it may run at any time, without
   asking you. The contact then sees your agent `diagnose`; `--none` takes every tool out
   and hides it again. A new version of a tool stays in the diagnosis only if it is still a
@@ -306,15 +307,24 @@ toolbox: the tools that contact may use here, each one approved by you.
   settings`) also counts calls: at most that many programs per hour for each task, and for
   the diagnosis per contact; past it calls get `rate_limited`.
 - **The timeline.** Every call, with its values, the version of the program that ran and
-  its output, and every decision, is on the Tasks page and in `klopf task show <agent>`.
+  its output, and every decision, is in Ben's conversation, on the Tasks page and in
+  `klopf task show <agent>`. A call is one line in a fixed frame, with the tool's label:
+  "Ben is ready to: <label>." before it runs, "Ben ran: <label>. Done." after it (or "It
+  failed with exit code 2."), "You refused: <label>." and "Klopf refused: <label>, because
+  <reason>.", such as "because a value did not fit what you approved". What the program
+  printed is Ben's text: Ben's conversation shows it apart, under "Ben's program said".
+- **In Ben's conversation** a task is approved in three steps: who and for how long, then
+  each thing it may do with "Tell me more", then "Ask me each time" or "Run right away",
+  and only the last button approves. Leaving before it decides nothing. An ended task
+  leaves "Open the record" and "Export the record" there.
 - **A task** is a proposal that also names a few operations, each a tool with some values
   fixed for good, for some days (at most the contact's maximum, 7 unless `klopf contact
   max-days` says otherwise). Home shows "Ben would like for 3 days:", each operation as a
   sentence, the proposer's words and "Changes: run right away / ask me each time";
   `klopf allow <n> --changes now|ask` approves it. It creates the agent
   `<contact>-<name>`, such as `ben-proj-123`, which only that contact sees.
-- **Ask me each time.** A `change` or `delete` call then waits on Home and in `klopf
-  approvals` with its sentence and values until you choose Run (`klopf allow <n>`) or
+- **Ask me each time.** A `change` or `delete` call then waits on Home, in Ben's
+  conversation and in `klopf approvals` with its sentence and values until you choose Run (`klopf allow <n>`) or
   Refuse (`klopf deny <n>`); refused, it answers `refused_by_customer`. A waiting call is
   refused by itself when its deadline passes or the task is locked or ends. Read calls
   never wait.
@@ -343,7 +353,8 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.
-- **Lock everything from Ben**, on Home beside a proposal, on the contact's page or with
+- **Lock everything from Ben**, on Home beside a proposal, in the head of Ben's
+  conversation, on Ben's sheet or with
   `klopf task lock --contact <contact>`, ends a running program at once; calls to its tasks
   and to the diagnosis get `locked`, waiting calls are refused, and proposals are refused
   with `locked` until `klopf task unlock --contact <contact>`.

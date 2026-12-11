@@ -79,13 +79,13 @@ async fn a_shared_folder_reaches_the_other_side_and_ends_there() {
     assert!(g.asks_first);
     assert_eq!(g.path, None, "the folder never leaves Ben's computer");
     assert_eq!(g.expires_at, None);
-    let (_, html) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    let (_, html) = page(&w.anna, &format!("/contacts/{}/sheet", w.ben.id())).await;
     assert!(html.contains("receipts from books, for tax, no end"), "{html}");
     assert!(html.contains("Some files need Ben&#39;s OK."));
     assert!(!html.contains(&folder_path(&w)), "no page shows a path of the other computer");
 
     // Ben's side lists it with the folder.
-    let (_, html) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    let (_, html) = page(&w.ben, &format!("/contacts/{}/sheet", w.anna.id())).await;
     assert!(html.contains("Folders you share with Anna"));
     assert!(html.contains("through books, for tax, no end, 1 exception"), "{html}");
 
@@ -95,9 +95,9 @@ async fn a_shared_folder_reaches_the_other_side_and_ends_there() {
     assert_eq!(ended["state"], "revoked");
     assert_eq!(ended["version"], 2);
     assert!(eventually(5, || active_received(&w.anna).is_empty()).await, "the end did not arrive");
-    let (_, html) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    let (_, html) = page(&w.anna, &format!("/contacts/{}/sheet", w.ben.id())).await;
     assert!(html.contains("Ben shares no folders with you."));
-    let (_, html) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    let (_, html) = page(&w.ben, &format!("/contacts/{}/sheet", w.anna.id())).await;
     assert!(html.contains("Ended on"), "an ended share stays listed");
     assert!(html.contains("Share again"));
 }
@@ -305,7 +305,7 @@ async fn a_peer_without_the_feature_gets_no_stage_2_message() {
     assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "a Stage 2 message went to a Stage 1 peer");
 
     // Its contact page says why nothing arrives from it.
-    let (_, html) = page(&ben, &format!("/contacts/{old_id}")).await;
+    let (_, html) = page(&ben, &format!("/contacts/{old_id}/sheet")).await;
     assert!(html.contains("needs to update Klopf."), "{html}");
 }
 
@@ -323,7 +323,7 @@ async fn sharing_from_the_contact_page_takes_four_actions() {
     let share_url = format!("/contacts/{anna}/share");
 
     // 1. Share a folder: the contact page links to the share page.
-    let (_, html) = page(&w.ben, &format!("/contacts/{anna}")).await;
+    let (_, html) = page(&w.ben, &format!("/contacts/{anna}/sheet")).await;
     assert!(html.contains(&format!(r#"href="{share_url}""#)));
     let (status, html) = page(&w.ben, &share_url).await;
     assert_eq!(status, StatusCode::OK);
@@ -407,7 +407,7 @@ fn grants_label(folder: &str) -> String {
 async fn the_share_page_uses_the_agents_the_contact_page_asked_for() {
     let World { ben, anna, lookup: _l, folder: _f } = world().await;
     let anna_id = anna.id();
-    let (_, _) = page(&ben, &format!("/contacts/{anna_id}")).await;
+    let (_, _) = page(&ben, &format!("/contacts/{anna_id}/sheet")).await;
     assert!(
         eventually(5, || agents::known_agents(ben.shared(), anna_id).is_some()).await,
         "the contact page asked in the background"

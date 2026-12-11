@@ -134,7 +134,7 @@ async fn a_proposal_waits_is_approved_and_fills_the_toolbox() {
     {
         assert!(home.contains(part), "Home lacks {part}");
     }
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
     assert!(contact.contains("Ben may propose tasks"));
 
     let seq = a["seq"].as_i64().unwrap();

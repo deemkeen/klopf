@@ -372,8 +372,9 @@ provider?" for three lines picked at random.
 - [x] `default-src 'self'` covers fonts from `/static`: `font-src` falls back to
       `default-src` in every browser that knows CSP. Checked in U0 in a browser: the fonts
       load, the console shows no CSP error.
-- [ ] The live refresh can replace the end of the stream without moving the page. Checked
-      in U1, where the stream is built.
+- [x] The live refresh can replace the end of the stream without moving the page. Checked
+      in U1 in a browser: a call refused while the page was scrolled added its line, and
+      the scroll position stayed the same. A step of the guided approval is not refreshed.
 - [x] A dark theme. Computed (WCAG contrast):
 
       | Pair | Light | Dark |
