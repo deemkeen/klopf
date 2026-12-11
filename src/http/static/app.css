@@ -154,7 +154,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 
 .side-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s1) var(--s2); padding: 0 var(--s1); }
 .logo-link { display: inline-flex; min-height: var(--target); align-items: center; }
-.logo { height: 26px; width: 62px; }
+.logo { height: 40px; width: 96px; }
 .logo .ink { fill: var(--ink); }
 .look { fill: var(--look); } .change { fill: var(--change); } .refused { fill: var(--refused); }
 /* One line of text that wraps as text, with the mark in front. */
