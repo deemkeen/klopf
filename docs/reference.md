@@ -167,7 +167,11 @@ check. The paper clip points to a file in a folder you share with Ben: the file 
 where it is until Ben fetches it. A note from Ben with a file comes with Klopf's question
 "Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
 Klopf's folder for fetched files, checked on arrival, with a receipt for both of you, and
-"Show in folder" opens it on this computer. Agents write to the person the same way, as
+"Show in folder" opens it on this computer. A new note counts at the contact in the side list until
+you open the conversation, and with "Tell me when something waits for me" on, a notice
+says "Ben wrote to you." or "Ben sent you a file.", never the note's words. If two of your
+agents share folders under the same name with Ben, neither can be pointed to: stop sharing
+one, or share it again under another name. Agents write to the person the same way, as
 the contact alone: `klopf send --from books anna "…"`. No agent can write as the person,
 and notes are in no agent's inbox and not in Activity.
 

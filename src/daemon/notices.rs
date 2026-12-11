@@ -49,6 +49,9 @@ pub enum Cause {
     ProposalWaits { from: String, task: Option<String>, amends: bool },
     /// A call under "ask me each time" waits. `from` is the contact's name.
     CallWaits { from: String },
+    /// A note to the person arrived (SPEC-UI, U6), with a file or without. `from` is the
+    /// contact's name. Never the note's words.
+    Note { from: String, file: bool },
 }
 
 impl Cause {
@@ -78,6 +81,7 @@ impl Cause {
                 text::notice_proposal(&contact_name(from), task.as_deref(), *amends)
             }
             Cause::CallWaits { from } => text::notice_call(&contact_name(from)),
+            Cause::Note { from, file } => text::notice_note(&contact_name(from), *file),
             Cause::CommandPaused { agent, limit } => text::command_paused(agent, *limit),
             Cause::LimitChanged { from, to } => text::limit_changed(*from, *to),
             Cause::CommandChanged { agent } => text::command_changed(agent),

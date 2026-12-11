@@ -44,7 +44,10 @@ the newest comes first. A release takes its text from its section here.
   the person. At the foot of a conversation you write a note; the paper clip points to a file
   in a folder you share with the contact. A note with a file asks "Get the file" or "Not
   now", and nothing is fetched before; a fetched file is checked on arrival and "Show in
-  folder" opens it. Notes are in no agent's inbox and not in Activity. An older Klopf on the
+  folder" opens it. A new note counts at the contact in the side list and in the tab title
+  until the conversation is open, and with the switch on a notice says "Ben wrote to you." A
+  folder name two of your agents share with the same contact cannot be pointed to. Notes are
+  in no agent's inbox and not in Activity. An older Klopf on the
   other side refuses notes; the conversation says so.
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3

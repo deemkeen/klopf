@@ -255,7 +255,14 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
             shared.bump();
             shared.inbox_seq.send_replace(seq);
-            super::on_message::arrived(shared, &device, &req.to, seq);
+            if to_person {
+                // A note for the person: no agent starts, the person hears of it.
+                let from = shared.store.contact(&device).ok().flatten().map(|c| c.display_name()).unwrap_or_default();
+                let file = args.file_ref.is_some();
+                super::notices::notify(shared, super::notices::Cause::Note { from, file });
+            } else {
+                super::on_message::arrived(shared, &device, &req.to, seq);
+            }
             Reply::Frame(Msg::Result(ResultMsg::done(&req.id)))
         }
         Ok(Stored::Held(seq)) => {
@@ -302,6 +309,12 @@ pub enum SendError {
     NotShared,
     #[error("This agent is hidden from this contact. Your user can show it under Advanced, in Agents.")]
     AgentHidden,
+    /// Only the person meets this: several own agents share a folder under this name with the
+    /// contact, and the other side could fetch from the wrong one.
+    #[error(
+        "You share more than one folder with this name with this contact, from different agents. Stop sharing one of them on the contact's sheet, or share it again under another name."
+    )]
+    SameName,
 }
 
 impl SendError {
@@ -419,9 +432,11 @@ fn send_message(
         if !shared_file.is_valid() {
             return Ok(Err(SendError::BadPath));
         }
-        let grant = shared
-            .store
-            .active_given_grants(&contact.device_id)?
+        let given = shared.store.active_given_grants(&contact.device_id)?;
+        if from == PERSON && given.iter().filter(|g| g.label == label).count() > 1 {
+            return Ok(Err(SendError::SameName));
+        }
+        let grant = given
             .into_iter()
             // Shared with the receiving agent, or with all of the contact's: else it cannot fetch.
             // The person points to any folder of this computer's shared with the contact: the

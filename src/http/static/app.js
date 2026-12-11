@@ -174,7 +174,7 @@
     }
     setBadge('badge-activity', s.unread);
     const waiting =
-      (s.approvals || 0) + (s.held || 0) + (s.heldIn || 0) + (s.asks || 0) + (s.endingGrants || 0) + (s.pausedAgents || []).length;
+      (s.approvals || 0) + (s.held || 0) + (s.heldIn || 0) + (s.asks || 0) + (s.endingGrants || 0) + (s.pausedAgents || []).length + (s.notes || 0);
     const n = s.pendingKnocks + s.unread + waiting;
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
     const turned = online !== null && s.online !== online;

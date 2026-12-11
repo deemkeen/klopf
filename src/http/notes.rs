@@ -176,17 +176,49 @@ pub(super) fn decisions(shared: &Shared, c: &Contact) -> anyhow::Result<(u64, St
     Ok((n, out))
 }
 
-/// For the side list: the contact of each note whose file waits for an answer.
-pub(super) fn waiting_files(shared: &Shared) -> anyhow::Result<Vec<String>> {
+/// The last note to the person from a contact that the person has seen in the conversation:
+/// `notes_seen:{device}` → message seq.
+const SEEN_KEY: &str = "notes_seen:";
+
+/// One incoming note that still asks for the person: not seen yet, or its file waits for
+/// "Get the file" or "Not now".
+pub(super) struct Open {
+    pub contact: String,
+    pub unseen: bool,
+    pub file_waits: bool,
+}
+
+/// The notes that still ask for the person, of every contact.
+pub(super) fn open_notes(shared: &Shared) -> anyhow::Result<Vec<Open>> {
     let mut out = vec![];
-    for c in shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted) {
-        for m in shared.store.person_notes(&c.device_id, &c.created_at)? {
-            if incoming(&m) && m.ref_path.is_some() && fetch_of(shared, &m)?.is_none() && !later(shared, &m)? {
-                out.push(c.device_id.clone());
+    for c in shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted && !c.locked) {
+        let seen = shared
+            .store
+            .setting(&format!("{SEEN_KEY}{}", c.device_id))?
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        for m in shared.store.person_notes(&c.device_id, &c.created_at)?.into_iter().filter(incoming) {
+            let unseen = m.seq > seen;
+            let file_waits = m.ref_path.is_some() && fetch_of(shared, &m)?.is_none() && !later(shared, &m)?;
+            if unseen || file_waits {
+                out.push(Open { contact: c.device_id.clone(), unseen, file_waits });
             }
         }
     }
     Ok(out)
+}
+
+/// The conversation with `c` was shown: its notes so far are seen.
+pub(super) fn mark_seen(shared: &Shared, c: &Contact) -> anyhow::Result<()> {
+    let key = format!("{SEEN_KEY}{}", c.device_id);
+    let seen = shared.store.setting(&key)?.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let last =
+        shared.store.person_notes(&c.device_id, &c.created_at)?.into_iter().filter(incoming).map(|m| m.seq).max();
+    if let Some(last) = last.filter(|l| *l > seen) {
+        shared.store.set_setting(&key, &last.to_string())?;
+        shared.bump();
+    }
+    Ok(())
 }
 
 /// The note field at the foot of a conversation, or why there is none yet.
@@ -373,8 +405,22 @@ fn attach_page(shared: &Shared, id: &str, q: &AttachQuery) -> anyhow::Result<Pag
         .into_iter()
         .filter(|g| g.state == GrantState::Active && grants::listed(g))
         .collect();
+    // A name two own agents share under cannot be pointed to: the other side could fetch from
+    // the wrong folder. It is named once, with the way out.
+    let mut same: Vec<String> = shares
+        .iter()
+        .filter(|g| shares.iter().filter(|o| o.label == g.label).count() > 1)
+        .map(|g| g.label.clone())
+        .collect();
+    same.sort();
+    same.dedup();
+    let shares: Vec<_> = shares.into_iter().filter(|g| !same.contains(&g.label)).collect();
     let mut list = String::new();
+    for label in &same {
+        list.push_str(&format!(r#"<p class="quiet">{}</p>"#, esc(&text::point_same_name(label))));
+    }
     match q.share.as_deref().and_then(|s| shares.iter().find(|g| g.id == s)) {
+        None if shares.is_empty() && !same.is_empty() => {}
         None if shares.is_empty() => list.push_str(&format!(
             r#"<p>{}</p><p><a class="pill" href="/contacts/{}/share">{}</a></p>"#,
             esc(&text::point_nothing(&who)),

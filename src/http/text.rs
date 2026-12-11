@@ -1326,6 +1326,9 @@ pub fn notice_message(agent: &str, from: &str) -> String {
 pub fn notice_messages(agent: &str, count: u32) -> String {
     format!("{agent} has {count} new messages.")
 }
+pub fn notice_note(from: &str, file: bool) -> String {
+    if file { format!("{from} sent you a file.") } else { format!("{from} wrote to you.") }
+}
 pub fn notice_ask(from: &str) -> String {
     format!("{from} asks for a folder.")
 }
@@ -1792,6 +1795,14 @@ pub fn what_may_do(who: &str) -> String {
 pub fn side_badge(n: u64) -> String {
     plural(n, "decision waits", "decisions wait")
 }
+/// A contact's badge: decisions that wait, and notes not seen yet.
+pub fn side_badge_with_notes(waiting: u64, notes: u64) -> String {
+    match (waiting, notes) {
+        (_, 0) => side_badge(waiting),
+        (0, n) => plural(n, "new note", "new notes"),
+        (w, n) => format!("{}, {}", side_badge(w), plural(n, "new note", "new notes")),
+    }
+}
 
 // ---------- the portal: linking with someone new (SPEC-UI 06) ----------
 
@@ -2104,6 +2115,11 @@ pub const POINT_TO: &str = "Point to this file";
 pub const POINT_UP: &str = "Up one folder";
 pub const POINT_ASKS: &str = "asks you first";
 pub const POINT_EMPTY: &str = "Nothing here that you share.";
+pub fn point_same_name(label: &str) -> String {
+    format!(
+        "Two of your agents share a folder named \u{201c}{label}\u{201d} with this contact, so neither can be pointed to. Stop sharing one of them, or share it again under another name."
+    )
+}
 
 #[cfg(test)]
 mod tests {

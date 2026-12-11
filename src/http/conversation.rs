@@ -734,6 +734,8 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         .map(|t| t.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_default();
 
+    // Showing the conversation is reading its notes.
+    super::notes::mark_seen(shared, &c)?;
     let mut stream = String::new();
     if c.created_at.as_str() < since.as_str() {
         stream.push_str(&format!(

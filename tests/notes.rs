@@ -243,3 +243,64 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[tokio::test]
+async fn a_folder_name_two_agents_share_cannot_be_pointed_to() {
+    let w = world(true).await;
+    w.ben_shares().await;
+    // A second agent of Ben's shares another folder under the same name with Anna.
+    klopf::daemon::agents::add(w.ben.shared(), "files", "").unwrap().unwrap();
+    let other = w._base.path().canonicalize().unwrap().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("estimate.pdf"), b"%PDF-1.4\n% other\n%%EOF\n").unwrap();
+    let body = json!({
+        "contact": w.anna.id().to_string(), "agent": "files", "toAgent": "*", "label": "receipts",
+        "path": other.to_string_lossy(), "expires": null,
+    });
+    let (status, created) = api(&w.ben, Method::POST, "/grants", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+
+    let refused = write(&w.ben, &w.anna, "Which one?", Some("receipts/estimate.pdf")).await;
+    let sentence = klopf::http::html::esc(&SendError::SameName.to_string());
+    assert!(refused.contains(&sentence), "{refused}");
+    assert!(w.ben.shared().store.person_notes(&w.anna.id().to_string(), "").unwrap().is_empty(), "nothing left");
+
+    let (_, clip) = page(&w.ben, &format!("/contacts/{}/attach", w.anna.id())).await;
+    assert!(clip.contains(&klopf::http::html::esc(&text::point_same_name("receipts"))), "{clip}");
+    assert!(!clip.contains("?share="), "neither folder is offered: {clip}");
+}
+
+#[tokio::test]
+async fn a_new_note_is_told_and_counted_until_the_conversation_is_open() {
+    let w = world(true).await;
+    // "Tell me when something waits for me" is on.
+    let token = w.anna.shared().token().to_owned();
+    post_form(&w.anna, "/settings/notify-waiting", &[("token", &token), ("notify_waiting", "1")]).await;
+    write(&w.ben, &w.anna, "Are you there?", None).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+
+    // A notice with a fixed sentence, never the note's words.
+    let told = || {
+        w.anna
+            .shared()
+            .notices
+            .recorded()
+            .iter()
+            .any(|c| c.last().is_some_and(|s| s == &text::notice_note("Ben", false)))
+    };
+    assert!(eventually(10, told).await, "{:?}", w.anna.shared().notices.recorded());
+    assert!(w.anna.shared().notices.recorded().iter().all(|c| !c.concat().contains("Are you there")));
+
+    // Counted on Klopf's page and in the status, until Ben's conversation is shown.
+    let (_, home) = page(&w.anna, "/").await;
+    let badge = format!(r#"<span class="badge" aria-label="{}">1</span>"#, text::side_badge_with_notes(0, 1));
+    assert!(home.contains(&badge), "{home}");
+    let (_, status) = api(&w.anna, Method::GET, "/status", None).await;
+    assert_eq!(status["notes"], 1, "{status}");
+
+    page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    let (_, home) = page(&w.anna, "/").await;
+    assert!(!home.contains(&badge), "seen once the conversation was open");
+    let (_, status) = api(&w.anna, Method::GET, "/status", None).await;
+    assert_eq!(status["notes"], 0, "{status}");
+}

@@ -90,6 +90,8 @@ struct Row {
     contact: Contact,
     mark: Mark,
     waiting: u64,
+    /// Notes to the person not seen yet.
+    new_notes: u64,
     queued: u64,
     last: Option<String>,
 }
@@ -133,9 +135,15 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
     for a in store.open_asks()? {
         *waiting.entry(a.contact).or_default() += 1;
     }
-    // A note's file waits for "Get the file" or "Not now".
-    for contact in super::notes::waiting_files(shared)? {
-        *waiting.entry(contact).or_default() += 1;
+    // A note's file waits for "Get the file" or "Not now"; a note not seen yet is new.
+    let mut new_notes: HashMap<String, u64> = HashMap::new();
+    for o in super::notes::open_notes(shared)? {
+        if o.file_waits {
+            *waiting.entry(o.contact.clone()).or_default() += 1;
+        }
+        if o.unseen {
+            *new_notes.entry(o.contact).or_default() += 1;
+        }
     }
     let mut rows: Vec<Row> = store
         .contacts()?
@@ -146,6 +154,7 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
             Row {
                 mark: Mark::of(&c, &r),
                 waiting: waiting.get(&c.device_id).copied().unwrap_or(0),
+                new_notes: new_notes.get(&c.device_id).copied().unwrap_or(0),
                 queued: r.queued,
                 last: last.get(&c.device_id).cloned(),
                 contact: c,
@@ -158,7 +167,8 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
 
 fn order(rows: &mut [Row]) {
     let key = |r: &Row| r.last.clone().unwrap_or_else(|| r.contact.created_at.chars().take(19).collect());
-    rows.sort_by(|a, b| (b.waiting > 0).cmp(&(a.waiting > 0)).then_with(|| key(b).cmp(&key(a))));
+    let asks = |r: &Row| r.waiting + r.new_notes > 0;
+    rows.sort_by(|a, b| asks(b).cmp(&asks(a)).then_with(|| key(b).cmp(&key(a))));
 }
 
 /// The side list, for every page of the portal.
@@ -252,8 +262,8 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
             name: format!("<bdi>{}</bdi>", esc(&name)),
             status,
             last: if c.locked { text::side_locked(&format!("<bdi>{}</bdi>", esc(&name))) } else { esc(&last) },
-            badge: r.waiting,
-            badge_label: text::side_badge(r.waiting),
+            badge: r.waiting + r.new_notes,
+            badge_label: text::side_badge_with_notes(r.waiting, r.new_notes),
         }));
     }
     out.push_str("</ul>");
@@ -340,6 +350,7 @@ mod tests {
             contact: contact(id, "2026-12-01T00:00:00Z"),
             mark: Mark::None,
             waiting,
+            new_notes: 0,
             queued: 0,
             last: last.map(Into::into),
         }

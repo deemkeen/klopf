@@ -55,6 +55,10 @@ pub struct Status {
     /// Agents whose command the brake paused.
     #[serde(default)]
     pub paused_agents: Vec<String>,
+    /// Notes to the person not seen yet in the conversation, or whose file waits for "Get the
+    /// file" or "Not now" (SPEC-UI, U6).
+    #[serde(default)]
+    pub notes: u64,
     pub rev: u64,
     /// The process ID of the daemon, for `klopf status` and `klopf daemon`.
     #[serde(default)]
@@ -86,6 +90,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         asks: store.open_asks()?.len() as u64,
         ending_grants: grants::ending(shared)?.len() as u64,
         paused_agents: store.paused_agents()?,
+        notes: super::notes::open_notes(shared)?.len() as u64,
         rev: shared.rev(),
         pid: std::process::id(),
         version: crate::VERSION.to_owned(),

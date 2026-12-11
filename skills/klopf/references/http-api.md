@@ -204,7 +204,8 @@ yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 
 `GET /status` returns `deviceId`, `name`, `deviceLabel`, `online`, `pendingKnocks`,
 `unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`,
-`pausedAgents`: the agents whose command the brake paused, `pid`, the daemon's process ID,
+`pausedAgents`: the agents whose command the brake paused, `notes`: notes to your user not
+seen yet in the conversation or whose file waits for "Get the file", `pid`, the daemon's process ID,
 and `version`, the daemon's Klopf version. Every answer also carries it in the header
 `x-klopf-version`.
 
