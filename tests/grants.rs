@@ -325,7 +325,10 @@ async fn sharing_from_the_contact_page_takes_four_actions() {
     // 1. Share a folder: the contact page links to the share page.
     let (_, html) = page(&w.ben, &format!("/contacts/{anna}/sheet")).await;
     assert!(html.contains(&format!(r#"href="{share_url}""#)));
-    let (status, html) = page(&w.ben, &share_url).await;
+    // The three questions come first; "More choices" is the full form.
+    let (_, guided) = page(&w.ben, &share_url).await;
+    assert!(guided.contains(&format!(r#"href="{share_url}?advanced=1""#)), "{guided}");
+    let (status, html) = page(&w.ben, &format!("{share_url}?advanced=1")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Share a folder with Anna"));
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "For lists Anna's agents: {html}");
@@ -413,7 +416,7 @@ async fn the_share_page_uses_the_agents_the_contact_page_asked_for() {
         "the contact page asked in the background"
     );
     anna.shutdown().await;
-    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share")).await;
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share?advanced=1")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "the known agents: {html}");
 }
@@ -427,7 +430,7 @@ async fn the_share_page_does_not_wait_for_an_unreachable_contact() {
     let anna_id = anna.id();
     anna.shutdown().await;
     let started = std::time::Instant::now();
-    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share")).await;
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/share?advanced=1")).await;
     let took = started.elapsed();
     assert_eq!(status, StatusCode::OK);
     assert!(took < Duration::from_millis(1500), "the page waited {took:?}");
@@ -442,7 +445,7 @@ async fn the_share_page_does_not_wait_for_an_unreachable_contact() {
 async fn the_share_page_remembers_the_agents_it_was_told() {
     let World { ben, anna, lookup: _l, folder: _f } = world().await;
     let anna_id = anna.id();
-    let url = format!("/contacts/{anna_id}/share");
+    let url = format!("/contacts/{anna_id}/share?advanced=1");
     let (_, html) = page(&ben, &url).await;
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#));
     anna.shutdown().await;

@@ -149,6 +149,20 @@ decisions wait in their own conversation; Klopf's conversation names who has som
 What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
 does not read free text there: it asks, and you answer with a button.
 
+**Link with someone new,** at the foot of the side list, asks who has the invite. "I invite
+someone" makes an invite with a PIN (`klopf invite --pin`): a button copies the invite, the
+PIN shows in large digits to tell by phone, and the page waits until the other side has
+typed it. "I have an invite" is one form for the invite and the PIN together. An invite
+without a PIN stays with `klopf invite`.
+
+**Share a folder,** in the head of a contact's conversation, asks three questions: which
+folder, for how long (30 days, 90 days or until a date) and whether some files ask first,
+ticked from a list of the folder's files or typed. A summary names the folder, the person,
+the last day, what asks first and the name the other side sees; nothing is stored before
+"Share". The share is for all of the contact's agents; with more than one agent of yours,
+the first shares, and the summary names it. Sharing without an end date, hiding files and
+choosing the agents are under "More choices" and in `klopf share`.
+
 ## The daemon
 
 `klopf daemon` starts the daemon as a process of its own and returns once it answers. It

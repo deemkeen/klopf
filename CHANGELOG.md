@@ -17,6 +17,12 @@ the newest comes first. A release takes its text from its section here.
   one decides. Ben's own words and what his programs printed stay in his bubble, never in
   Klopf's sentence. An ended task leaves "Open the record" (`/tasks/<agent>`) and "Export the
   record". The page with the switches moves to `/contacts/<id>/sheet` ("What Ben may do").
+- U3: linking and sharing are guided in the web UI. "Link with someone new" asks who has
+  the invite: "I invite someone" makes one with a PIN and waits until the other side has
+  typed it; "I have an invite" takes the invite and its PIN in one form. "Share a folder",
+  now in the head of each conversation, asks which folder, for how long and which files
+  ask first (ticked from the folder's files), then shows a summary; nothing is stored
+  before "Share". The full share form stays under "More choices".
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

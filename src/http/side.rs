@@ -245,7 +245,7 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
     out.push_str("</ul>");
 
     out.push_str(&format!(
-        r#"<p class="legend"><span class="legend__item"><span class="dot-mark dot-mark--reached" aria-hidden="true"></span>{reached}</span><span class="legend__item"><span class="dot-mark dot-mark--unreachable" aria-hidden="true"></span>{unreachable}</span></p><a class="link-new" href="/#link-card">{link}</a>"#,
+        r#"<p class="legend"><span class="legend__item"><span class="dot-mark dot-mark--reached" aria-hidden="true"></span>{reached}</span><span class="legend__item"><span class="dot-mark dot-mark--unreachable" aria-hidden="true"></span>{unreachable}</span></p><a class="link-new" href="/link">{link}</a>"#,
         reached = esc(text::LEGEND_REACHED),
         unreachable = esc(text::LEGEND_UNREACHABLE),
         link = esc(text::LINK_NEW),

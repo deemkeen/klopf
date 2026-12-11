@@ -1792,6 +1792,96 @@ pub fn side_badge(n: u64) -> String {
     plural(n, "decision waits", "decisions wait")
 }
 
+// ---------- the portal: linking with someone new (SPEC-UI 06) ----------
+
+pub const LINK_NEW_TITLE: &str = "Link with someone new";
+pub const LINK_NEW_SUB: &str = "Two computers, one invite, one PIN. Nobody else is in between.";
+pub const LINK_WHO_HAS: &str = "Who has the invite: do you send one, or did someone send one to you?";
+pub const I_INVITE_SOMEONE: &str = "I invite someone";
+pub const I_HAVE_AN_INVITE: &str = "I have an invite";
+pub const LINK_STEP_1: &str = "Step 1: send them this invite.";
+pub const LINK_STEP_1_HOW: &str = "By mail, by messenger, any way you like. It works once and for 24 hours.";
+pub const COPY_THE_INVITE: &str = "Copy the invite";
+pub const LINK_STEP_2: &str = "Step 2: tell them this PIN by phone.";
+pub const LINK_STEP_2_WHY: &str =
+    "Say it, do not write it next to the invite. If someone else got hold of the invite, the PIN stops them.";
+pub const LINK_WAITING: &str = "Waiting for them to open the invite and type the PIN. This page updates by itself.";
+pub const LINK_GONE: &str =
+    "The invite and its PIN show once. If you lost them, start again: Klopf makes a new invite.";
+pub fn you_are_linked_with(who: &str) -> String {
+    format!("You are linked with {who}.")
+}
+pub fn sees_nothing_yet(name: &str) -> String {
+    format!(
+        "The PIN matched, so it is really the person you spoke to. {name} sees nothing on this computer yet: you decide what to share."
+    )
+}
+pub const DONE_FOR_NOW: &str = "Done for now";
+pub const LINK_PASTE: &str = "Paste the invite, then type the PIN they told you.";
+pub const LINK_THE_INVITE: &str = "The invite";
+pub const LINK_PASTE_HERE: &str = "Paste it here";
+pub const LINK_THE_PIN: &str = "The PIN, six digits";
+pub const LINK_THREE_TRIES: &str = "Three tries. After that the invite stops working and they send a new one.";
+pub const LINK_BUTTON_SHORT: &str = "Link";
+pub const START_AGAIN: &str = "Start again";
+pub const LINK_NO_PIN_ASKED: &str = "This invite came without a PIN, so Klopf could not check it. You are linked; check with a PIN in the conversation.";
+
+// ---------- the portal: sharing a folder, guided (SPEC-UI 08) ----------
+
+pub fn which_folder(name: &str) -> String {
+    format!("Which folder should {name} be able to read?")
+}
+pub fn which_folder_why(name: &str) -> String {
+    format!("{name} can read what is in it. {name} can never change or delete anything.")
+}
+pub const CHOOSE_A_FOLDER: &str = "Choose a folder";
+pub fn files_in_folder(n: usize) -> String {
+    match n {
+        1 => "1 file".to_owned(),
+        n if n >= 10_000 => "more than 10,000 files".to_owned(),
+        n => format!("{n} files"),
+    }
+}
+pub const FOR_HOW_LONG: &str = "For how long?";
+pub const UNTIL_A_DATE: &str = "Until a date";
+pub const THE_LAST_DAY: &str = "The last day";
+pub fn until_day_reminds(day: &str) -> String {
+    format!("Until {day}. Klopf reminds you 3 days before.")
+}
+pub fn until_day(day: &str) -> String {
+    format!("Until {day}")
+}
+pub fn ask_before_reading(name: &str) -> String {
+    format!("Should {name} ask you before reading some of the files?")
+}
+pub const NO_ALL_OF_IT: &str = "No, all of it";
+pub const YES_I_PICK_FILES: &str = "Yes, I pick files";
+pub const TICK_WHAT_ASKS: &str = "Tick what needs your OK each time.";
+pub const TYPE_A_PATH: &str = "Or type a path inside the folder";
+pub fn more_files_than_shown(n: usize) -> String {
+    format!("The folder has more files than these {n}. Type the path of one that is not listed.")
+}
+pub const NO_FILES_TO_TICK: &str = "The folder has no files yet. Type the path of one that will be there.";
+pub const DONE: &str = "Done";
+pub fn files_ask_first(n: usize) -> String {
+    match n {
+        1 => "1 file asks first".to_owned(),
+        n => format!("{n} files ask first"),
+    }
+}
+pub const READY_TO_SHARE: &str = "Ready to share:";
+pub const SUMMARY_FOLDER: &str = "Folder";
+pub const SUMMARY_WITH: &str = "With";
+pub const SUMMARY_UNTIL: &str = "Until";
+pub const SUMMARY_ASKS_FIRST: &str = "Asks first";
+pub const SUMMARY_THEY_SEE: &str = "They see it as";
+pub const SUMMARY_THROUGH: &str = "Through your agent";
+pub const SUMMARY_NOTHING: &str = "Nothing";
+pub const EVERY_READ_RECEIPT: &str = "Every read leaves a receipt for both of you.";
+pub const START_OVER: &str = "Start over";
+pub const MORE_CHOICES: &str = "More choices: no end date, hidden files";
+pub const LINK_EXPIRED: &str = "This invite has run out. Start again: Klopf makes a new one.";
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -318,6 +318,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     pages.push(post_form(&ben, &format!("/contacts/{mid}/open"), &[("token", &t)]).await.1);
     // The share page and the folder sections name the contact too.
     pages.push(page(&ben, &format!("/contacts/{mid}/share")).await.1);
+    pages.push(page(&ben, &format!("/contacts/{mid}/share?advanced=1")).await.1);
     pages.push(
         post_form(&ben, &format!("/contacts/{mid}/share"), &[("token", &t), ("op", "share"), ("until", "30")]).await.1,
     );

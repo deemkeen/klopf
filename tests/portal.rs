@@ -23,6 +23,9 @@ fn pages(contact: &str) -> Vec<String> {
         &format!("/contacts/{contact}"),
         &format!("/contacts/{contact}/sheet"),
         &format!("/contacts/{contact}/share"),
+        &format!("/contacts/{contact}/share?advanced=1"),
+        "/link",
+        "/link?have=1",
         &format!("/contacts/{contact}/ask"),
     ]
     .iter()

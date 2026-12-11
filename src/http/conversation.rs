@@ -593,7 +593,7 @@ fn guided(
 }
 
 /// The head of a conversation: the name, one line of facts, the lock, and the way to the sheet.
-fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<String> {
+pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<String> {
     let who = c.display_name();
     let reach = shared.store.reach()?.remove(&c.device_id).unwrap_or_default();
     let mut facts: Vec<String> = vec![];
@@ -625,12 +625,13 @@ fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<String> {
         )
     };
     Ok(format!(
-        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions"><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
+        r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions"><a class="pill" href="/contacts/{id}/share">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
         initial = esc(&super::side::initial(&who)),
         name = esc(&who),
         facts = facts.join(" · "),
         id = esc(&c.device_id),
         sheet = esc(&text::what_may_do(&who)),
+        share = esc(text::SHARE_A_FOLDER),
     ))
 }
 

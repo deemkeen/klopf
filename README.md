@@ -79,6 +79,8 @@ an invite swapped on its way is caught:
     anna$ klopf invite --pin
     ben$  klopf link <the link or text line>      # asks for the PIN
 
+In the web UI it is "Link with someone new" at the foot of the side list.
+
 Once linked, each of you decides which of your agents the other may write to:
 
     ben$  klopf agent show tax --to anna
@@ -126,7 +128,8 @@ otherwise. Ben's agents list and fetch from it; nothing is pushed to Ben:
 The file lands in `~/Klopf/Anna-…/books/receipts/`. Anna can end the share at any time
 (`klopf unshare receipts --with ben`), mark parts as "Ask me first" (`--ask <path>`) or
 leave them out (`--hide <path>`). Every read leaves a signed receipt on both sides:
-`klopf receipts`.
+`klopf receipts`. In the web UI, "Share a folder" in Ben's conversation asks three
+questions and shows what will be shared before anything is.
 
 ## Let someone you trust run a few things here
 

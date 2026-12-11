@@ -519,7 +519,11 @@ fn contact_name(shared: &Shared, id: &str) -> String {
 
 /// Runs the check. Returns the sentence, whether it is good news, whether the field shows
 /// again, and whether the two are linked now.
-async fn run_verify(shared: &Arc<Shared>, c: &Contact, typed: &str) -> anyhow::Result<(String, bool, bool, bool)> {
+pub(super) async fn run_verify(
+    shared: &Arc<Shared>,
+    c: &Contact,
+    typed: &str,
+) -> anyhow::Result<(String, bool, bool, bool)> {
     let name = c.display_name();
     let Some(device) = parse_device_id(&c.device_id) else {
         return Ok((text::NOT_LINKED.into(), false, false, false));

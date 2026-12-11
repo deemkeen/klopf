@@ -11,6 +11,19 @@ pub fn invite_key(secret_hash: &str) -> String {
     secret_hash[..16.min(secret_hash.len())].to_owned()
 }
 
+/// Where an invite stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InviteState {
+    Open,
+    /// Used by this device: linked.
+    Used(String),
+    /// Three wrong PINs.
+    Failed,
+    /// A device too old for the PIN check tried it; its person's name.
+    Outdated(String),
+    Expired,
+}
+
 impl Store {
     /// Invites used at or after `since`, newest first: their key and who used them.
     pub fn invites_used_since(&self, since: &str) -> Result<Vec<(String, String)>> {
@@ -24,6 +37,36 @@ impl Store {
             .query_map([since], |r| Ok((invite_key(&r.get::<_, String>(0)?), r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Where the invite with this key stands, for the page that showed it. `None` if no
+    /// invite has the key.
+    pub fn invite_state(&self, key: &str, now: &str) -> Result<Option<InviteState>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT secret_hash, used_by, failed_at, expires_at, outdated_name FROM invites
+             WHERE substr(secret_hash, 1, 16) = ?1",
+        )?;
+        let rows = stmt
+            .query_map([key], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().find(|r| invite_key(&r.0) == key).map(|(_, used_by, failed, expires, outdated)| {
+            match (used_by, failed, outdated) {
+                (Some(device), _, _) => InviteState::Used(device),
+                (None, Some(_), _) => InviteState::Failed,
+                (None, None, Some(name)) => InviteState::Outdated(name),
+                (None, None, None) if expires.as_str() <= now => InviteState::Expired,
+                _ => InviteState::Open,
+            }
+        }))
     }
 
     pub fn add_invite(&self, secret_hash: &str, created_at: &str, expires_at: &str) -> Result<()> {

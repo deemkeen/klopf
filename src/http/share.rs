@@ -399,6 +399,8 @@ impl ShareForm {
 #[derive(Debug, Deserialize)]
 pub(super) struct ShareQuery {
     grant: Option<String>,
+    /// The full form instead of the three questions: no end date, hidden files.
+    advanced: Option<String>,
     /// From an incoming ask: the own agent asked, and the contact's agent that asked.
     agent: Option<String>,
     to: Option<String>,
@@ -422,6 +424,11 @@ pub(super) async fn share_get(
             Some(g) => shared.store.given_grant(g)?.filter(|g| g.contact == c.device_id),
             None => None,
         };
+        // A new share is three questions; changing one, or "More choices", is the full form.
+        if grant.is_none() && q.advanced.is_none() {
+            let agent = q.agent.filter(|a| shared.store.agents().is_ok_and(|l| l.iter().any(|x| &x.name == a)));
+            return super::share_guide::page(&shared, &c, &super::share_guide::Guide::fresh(agent, q.to));
+        }
         let mut form = ShareForm::fresh(&shared, grant)?;
         ask_peer_agents(&shared, &c, &mut form).await;
         // The narrowest choice first: the first agent the contact shows, else all of them.
@@ -456,6 +463,16 @@ pub(super) async fn share_post(State(shared): State<Arc<Shared>>, Path(id): Path
         let Some(c) = linked(&shared, &id)? else {
             return contact_page(&shared, &id, ContactView::default());
         };
+        if f.contains_key("guide") {
+            return match super::share_guide::step(&shared, &c, &f)? {
+                Ok(page) => Ok(page),
+                Err(done) => super::conversation::page(
+                    &shared,
+                    &c.device_id,
+                    super::conversation::View { done: Some(done), ..Default::default() },
+                ),
+            };
+        }
         let mut form = ShareForm::parse(&shared, &f)?;
         if form.peer_agents.is_none() {
             ask_peer_agents(&shared, &c, &mut form).await;
@@ -667,7 +684,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
     let change = form.grant.as_ref();
     let url = match change {
         Some(g) => format!("/contacts/{}/share?grant={}", c.device_id, g.id),
-        None => format!("/contacts/{}/share", c.device_id),
+        None => format!("/contacts/{}/share?advanced=1", c.device_id),
     };
     let title = match change {
         Some(g) => text::change_share_title(&g.label, &name),

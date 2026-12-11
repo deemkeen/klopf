@@ -41,7 +41,7 @@ pub use grants::{
     Exception, ExceptionMode, Grant, GrantDirection, GrantState, MAX_ACTIVE, MAX_EXCEPTIONS, NewGrant, Received,
     ReceivedGrant,
 };
-pub use invites::invite_key;
+pub use invites::{InviteState, invite_key};
 pub use klopf::{KlopfMessage, kind as klopf_kind};
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};

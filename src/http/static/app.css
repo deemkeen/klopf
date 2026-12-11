@@ -271,6 +271,45 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .stream .bubble a.pill { display: inline-flex; color: var(--ink); text-decoration: none; }
 .stream .bubble a.pill--primary { color: var(--on-fill); }
 .stream .foot-note { margin: 8px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+/* SPEC-UI 06 and 08: the guided flows. */
+.stream .bubble--wide { width: 100%; max-width: 560px; }
+.stream .bubble h3.done-mark { display: flex; align-items: center; gap: 10px; }
+.stream .bubble h3.done-mark::before { content: "✓"; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--fill); color: var(--on-fill);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
+.pill--accent { border-color: var(--lock); background: var(--lock); color: var(--on-accent); font-weight: 700; border-radius: var(--r-btn); }
+.pill--accent:hover { background: var(--lock); filter: brightness(0.95); }
+.waiting-line { margin: 0; display: flex; align-items: center; gap: 12px; padding: 0 4px; font-size: 15px; color: var(--muted); }
+.waiting-line .dots { display: inline-flex; gap: 5px; flex: none; }
+.waiting-line .dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--look); }
+.waiting-line .dots span:nth-child(2) { background: var(--change); }
+.waiting-line .dots span:nth-child(3) { background: var(--refused); }
+@media (prefers-reduced-motion: no-preference) {
+  .waiting-line .dots span { animation: klopf-wait 1.2s ease-in-out infinite; }
+  .waiting-line .dots span:nth-child(2) { animation-delay: .2s; }
+  .waiting-line .dots span:nth-child(3) { animation-delay: .4s; }
+}
+@keyframes klopf-wait { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+.stream .bubble form { display: flex; flex-direction: column; gap: 8px; }
+.stream .bubble form label { font-weight: 600; font-size: 15px; }
+.stream .bubble .field { min-height: 46px; padding: 0 14px; border-radius: var(--r-btn); border: 1.5px solid var(--line-strong); background: var(--panel);
+  color: var(--ink); font: inherit; font-family: var(--mono); font-size: 15px; }
+.stream .bubble .field--pin { max-width: 190px; font-size: 24px; letter-spacing: .1em; }
+.stream .bubble .picker-path { margin: 0; }
+.stream .bubble .picker-path code { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+.stream .bubble .picker-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 320px; overflow: auto; }
+.stream .bubble .picker-list .linklike { min-height: 40px; text-align: left; }
+.stream .bubble .ticks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 360px; overflow: auto; }
+.stream .bubble .ticks label { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 500; cursor: pointer; }
+.stream .bubble .ticks input { flex: none; width: 20px; height: 20px; accent-color: var(--fill); }
+.stream .bubble .ticks .path { font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; }
+.stream .folder-card { display: flex; flex-direction: column; gap: 2px; }
+.stream .folder-card__name { font-weight: 700; }
+.stream .folder-card__where { font-size: 13px; color: var(--on-fill-muted); overflow-wrap: anywhere; }
+.stream dl.share-summary { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 24px; }
+.stream dl.share-summary > div { display: contents; }
+.stream dl.share-summary dt { color: var(--muted); }
+.stream dl.share-summary dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.stream .foot-note a { color: var(--ink); font-weight: 600; }
 .stream .pin-digits { margin: 0; font-family: var(--mono); font-size: 40px; font-weight: 700; letter-spacing: .12em; }
 .stream .answer { align-self: flex-end; width: 100%; max-width: 460px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .stream .answer .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

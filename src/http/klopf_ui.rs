@@ -204,7 +204,7 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
         stream.push_str(&you_bubble(device));
         stream.push_str(&klopf_bubble(
             &format!(
-                r##"<p>{done}</p><div class="replies replies--left"><a class="pill pill--primary" href="/#link-card">{link}</a></div>"##,
+                r##"<p>{done}</p><div class="replies replies--left"><a class="pill pill--primary" href="/link">{link}</a></div>"##,
                 done = esc(text::SETUP_DONE),
                 link = esc(text::LINK_WITH_SOMEONE),
             ),
