@@ -355,11 +355,14 @@ pub struct Draft {
     /// A change of a running task: its new list, and `days` more if set.
     #[serde(default)]
     pub change: Option<TaskPart>,
+    /// Approved things to take away.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 impl Draft {
     pub fn is_empty(&self) -> bool {
-        self.tools.is_empty() && self.task.is_none() && self.change.is_none()
+        self.tools.is_empty() && self.remove.is_empty() && self.task.is_none() && self.change.is_none()
     }
 }
 
@@ -380,17 +383,19 @@ pub fn save_draft(shared: &Shared, contact: &str, d: &Draft) -> Result<()> {
     Ok(())
 }
 
-/// Sends the draft: new things and a new task as one proposal, a change as an amendment.
+/// Sends the draft: new things, things to take away and a new task as one proposal, a change
+/// as an amendment.
 /// The draft is emptied of what went out; what was refused here stays, with the reason.
 pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorError>> {
     let mut d = draft(shared, &c.device_id)?;
-    if !d.tools.is_empty() || d.task.is_some() {
-        let p = ToolsProposal { tools: d.tools.clone(), remove: vec![], task: d.task.clone() };
+    if !d.tools.is_empty() || !d.remove.is_empty() || d.task.is_some() {
+        let p = ToolsProposal { tools: d.tools.clone(), remove: d.remove.clone(), task: d.task.clone() };
         let text = proposal::propose_text(&p);
         if let Err(e) = super::tasks::propose_by(shared, By::Person, &c.device_id, &text)? {
             return Ok(Err(e));
         }
         d.tools.clear();
+        d.remove.clear();
         d.task = None;
         save_draft(shared, &c.device_id, &d)?;
     }

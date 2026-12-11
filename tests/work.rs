@@ -98,7 +98,7 @@ async fn the_person_proposes_does_changes_and_ends_a_task_without_an_agent() {
     assert!(ben.store.person_requests(&anna_id, "tasks").unwrap().is_empty());
 
     // The draft: a thing to do with a program, and a task. It survives until sent.
-    let draft = Draft { tools: vec![cert_expiry()], task: Some(task_part("proj-123")), change: None };
+    let draft = Draft { tools: vec![cert_expiry()], task: Some(task_part("proj-123")), change: None, remove: vec![] };
     work::save_draft(ben, &anna_id, &draft).unwrap();
     assert_eq!(work::draft(ben, &anna_id).unwrap(), draft);
     work::send_draft(ben, &anna).unwrap().unwrap();
@@ -298,12 +298,52 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     };
     assert!(eventually(15, fixed).await);
 
+    // A thing a running task uses cannot be taken away yet.
+    let html = page_with(&w, &work, "Your task proj-9 uses it").await;
+    assert!(!html.contains("Take away"), "{html}");
+
     // The end asks once more.
     let html = form(&w, &format!("{work}/end"), &[("task", "proj-9")]).await;
     assert!(html.contains("End proj-9 on Anna"), "{html}");
     form(&w, &format!("{work}/end"), &[("task", "proj-9"), ("step", "do")]).await;
     page_with(&w, &work, "proj-9 ended.").await;
     page_with(&w, &format!("/contacts/{anna_id}"), "You ended proj-9.").await;
+
+    // A thing Anna approved is changed from the form it was made with.
+    let html = form(&w, &format!("{new}/edit"), &[("tool", "cert_expiry")]).await;
+    assert!(html.contains("Change a thing you may do"), "{html}");
+    assert!(html.contains(r#"value="cert_expiry" maxlength="32""#) && html.contains(" readonly>"), "{html}");
+    assert!(html.contains(r#"value="cert-expiry.sh""#) && html.contains(r#"value="253""#), "{html}");
+    let changed = [
+        ("edit", "cert_expiry"),
+        ("label", "Read when the certificate of {domain} runs out"),
+        ("kind", "read"),
+        ("name", "cert_expiry"),
+        ("run", "/bin/sh\n{program}\n{domain}"),
+        ("folder", "tools"),
+        ("file", "cert-expiry.sh"),
+        ("kind-domain", "word"),
+        ("len-domain", "253"),
+    ];
+    let html = form(&w, &format!("{new}/thing"), &changed).await;
+    assert!(html.contains("A new version of a thing you may do"), "{html}");
+    form(&w, &format!("{new}/send"), &[]).await;
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    page_with(&w, &work, "Read when the certificate of ‹domain› runs out").await;
+
+    // And taken away.
+    let html = form(&w, &format!("{new}/away"), &[("tool", "cert_expiry")]).await;
+    assert!(html.contains("Take it away from what Anna approved for you"), "{html}");
+    form(&w, &format!("{new}/send"), &[]).await;
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    page_with(&w, &work, "approved nothing").await;
+    page_with(&w, &format!("/contacts/{anna_id}"), "You asked Anna to take away 1 thing you may do.").await;
+    let gone = || klopf::daemon::work::known_tools(w.ben.shared(), &anna_id).unwrap().is_empty();
+    assert!(eventually(15, gone).await);
 
     // None of it counts as new words from Anna.
     let (_, home) = page(&w.ben, "/").await;

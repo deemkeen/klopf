@@ -367,7 +367,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
         let asked = match &r.asked {
             Asked::Propose(p) => match &p.task {
                 Some(t) => (text::you_asked_task(&who, &t.name, t.days.unwrap_or(1)), Some(t.name.clone())),
-                None => (text::you_asked_things(&who, p.tools.len()), None),
+                None => (text::you_asked_things(&who, p.tools.len(), p.remove.len()), None),
             },
             Asked::Change(t) => (text::you_asked_change(&who, &t.name), Some(t.name.clone())),
             Asked::End(name) => (text::you_asked_end(name), None),
@@ -393,7 +393,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
                             &local(ends).map(|t| t.format("%-d %B").to_string()).unwrap_or_default(),
                         ),
                         _ => match &r.asked {
-                            Asked::Propose(p) => text::they_approved_things(&who, p.tools.len()),
+                            Asked::Propose(p) if !p.tools.is_empty() => text::they_approved_things(&who, p.tools.len()),
                             _ => text::they_approved(&who),
                         },
                     },

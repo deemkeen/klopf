@@ -61,7 +61,8 @@ the newest comes first. A release takes its text from its section here.
   Ben's computer" (`/contacts/<id>/work`): your tasks there, each thing a task may do with
   a field for each open value and "Do it", the output under "Ben's computer said", "Change
   the task" and "End the task"; the looks at any time Ben gave you; and what Ben approved
-  for you, with "Ask again". "New things to do" and "A new task" fill a draft
+  for you, with "Ask again", "Change" (the form it was made with, filled in) and "Take
+  away" for each thing. "New things to do" and "A new task" fill a draft
   (`/contacts/<id>/work/new`) that stays until "Send to Ben": a thing in one sentence with
   its values in braces, the command one part per line, your own program from a folder you
   share with Ben's computer for tasks, and the kind of each value. Nothing changes in the

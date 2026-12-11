@@ -2277,10 +2277,26 @@ pub fn send_to(who: &str) -> String {
 }
 pub const THROW_DRAFT_AWAY: &str = "Throw it away";
 pub const TAKE_OUT: &str = "Take out";
-pub fn draft_new_thing(program: Option<&str>) -> String {
+pub fn draft_thing(program: Option<&str>, changed: bool) -> String {
+    let what = if changed { "A new version of a thing you may do" } else { "New thing to do" };
     match program {
-        Some(p) => format!("New thing to do, runs your program {p}"),
-        None => "New thing to do".into(),
+        Some(p) => format!("{what}, runs your program {p}"),
+        None => what.into(),
+    }
+}
+pub fn draft_take_away(who: &str) -> String {
+    format!("Take it away from what {who} approved for you")
+}
+pub const CHANGE_IT: &str = "Change";
+pub const TAKE_AWAY: &str = "Take away";
+pub const CHANGE_A_THING: &str = "Change a thing you may do";
+pub fn thing_edit_hint(who: &str) -> String {
+    format!("The short name stays the same, so {who} sees it as a change of the old one.")
+}
+pub fn thing_used_by(tasks: &[&str]) -> String {
+    match tasks {
+        [one] => format!("Your task {one} uses it: change or end that task before you take it away."),
+        _ => format!("Your tasks {} use it: change or end them before you take it away.", tasks.join(", ")),
     }
 }
 pub fn draft_task(name: &str, days: u32) -> String {
@@ -2377,11 +2393,13 @@ pub fn you_asked_task(who: &str, name: &str, days: u32) -> String {
         format!("You asked to work on {who}'s computer for {days} days: {name}.")
     }
 }
-pub fn you_asked_things(who: &str, n: usize) -> String {
-    if n == 1 {
-        format!("You asked {who} for 1 new thing to do.")
-    } else {
-        format!("You asked {who} for {n} new things to do.")
+pub fn you_asked_things(who: &str, n: usize, away: usize) -> String {
+    let things = if n == 1 { "1 new thing to do".to_owned() } else { format!("{n} new things to do") };
+    let gone = if away == 1 { "1 thing".to_owned() } else { format!("{away} things") };
+    match (n, away) {
+        (_, 0) => format!("You asked {who} for {things}."),
+        (0, _) => format!("You asked {who} to take away {gone} you may do."),
+        _ => format!("You asked {who} for {things} and to take away {gone}."),
     }
 }
 pub fn you_asked_change(who: &str, name: &str) -> String {

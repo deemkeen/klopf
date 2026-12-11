@@ -191,7 +191,10 @@ thing it may do with a field for each value left open and "Do it". What the prog
 comes under "Ben's computer said", on the page and in the conversation. "Change the task"
 and "End the task" (asked once more) are under each task. "Look at any time" lists what Ben
 lets you look at without a task, and "What Ben approved for you" what Ben's computer
-last told, with "Ask again". "New things to do" and "A new task" open a draft that stays until
+last told, with "Ask again". Each thing there has "Change", which opens the form it was made
+with (the short name stays, so Ben sees a new version of it), and "Take away", which asks Ben
+to remove it; a thing a running task of yours uses can only be taken away once that task is
+changed or ended. "New things to do" and "A new task" open a draft that stays until
 "Send to Ben": a new thing is one sentence with each value in braces ("Read when the
 certificate of {domain} expires"), whether it looks, changes or deletes, a short name, the
 command one part per line, and, to bring a program of yours, a file in a folder you share

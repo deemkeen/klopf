@@ -245,11 +245,23 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         (Some(_), true) => format!(r#"<p class="quiet">{}</p>"#, esc(&text::approved_none(&who))),
         (told, false) => {
             let at = told.map(|(at, _)| at).unwrap_or_default();
+            let new = format!("{}/new", base(&c));
             let rows: String = tools
                 .values()
                 .map(|t| {
+                    let users: Vec<&str> = tasks
+                        .iter()
+                        .filter(|k| k.open() && k.ops.iter().any(|o| o.tool == t.name))
+                        .map(|k| k.name.as_str())
+                        .collect();
+                    let change = button(&format!("{new}/edit"), token, text::CHANGE_IT, "small", &[("tool", &t.name)]);
+                    let (away, used) = if users.is_empty() {
+                        (button(&format!("{new}/away"), token, text::TAKE_AWAY, "small", &[("tool", &t.name)]), String::new())
+                    } else {
+                        (String::new(), format!(r#"<p class="quiet">{}</p>"#, esc(&text::thing_used_by(&users))))
+                    };
                     format!(
-                        r#"<div class="sheet-row">{}<div class="grow"><span>{}{}</span></div></div>"#,
+                        r#"<div class="sheet-row">{}<div class="grow"><span>{}{}</span>{used}</div><div class="replies">{change}{away}</div></div>"#,
                         icon(t.kind),
                         sign(t.kind),
                         esc(&t.sentence(&Default::default()))
@@ -273,7 +285,10 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
 
     // 4. Ask for more.
     let draft = work::draft(shared, &c.device_id)?;
-    let parts = draft.tools.len() + usize::from(draft.task.is_some()) + usize::from(draft.change.is_some());
+    let parts = draft.tools.len()
+        + draft.remove.len()
+        + usize::from(draft.task.is_some())
+        + usize::from(draft.change.is_some());
     let waiting = if parts > 0 {
         format!(
             r#"<div class="sheet-row"><div class="grow"><h3>{}</h3></div><a class="pill pill--primary small" href="{}/new#draft">{}</a></div>"#,
@@ -704,6 +719,7 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
             Err(why) => (View::again("thing", why, f), "#thing"),
             Ok(tool) => {
                 d.tools.retain(|t| t.name != tool.name);
+                d.remove.retain(|n| *n != tool.name);
                 d.tools.push(tool);
                 work::save_draft(shared, &c.device_id, &d)?;
                 (View::said("draft", text::ADDED_TO_DRAFT, true), "#draft")
@@ -730,10 +746,41 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
                 }
             }
         }
+        "edit" => {
+            let name = f.get("tool").map(String::as_str).unwrap_or_default();
+            let tool = match d.tools.iter().find(|t| t.name == name) {
+                Some(t) => Some(t.clone()),
+                None => work::known_tools(shared, &c.device_id)?.remove(name),
+            };
+            match tool {
+                Some(t) => {
+                    let fields = fields_of(&t, &task_folders(shared, &c)?);
+                    (View { typed: Some(("thing", fields)), ..Default::default() }, "#thing")
+                }
+                None => (View::default(), ""),
+            }
+        }
+        "away" => {
+            let name = f.get("tool").cloned().unwrap_or_default();
+            if work::known_tools(shared, &c.device_id)?.contains_key(&name) {
+                d.tools.retain(|t| t.name != name);
+                if !d.remove.contains(&name) {
+                    d.remove.push(name);
+                }
+                work::save_draft(shared, &c.device_id, &d)?;
+                (View::said("draft", text::ADDED_TO_DRAFT, true), "#draft")
+            } else {
+                (View::default(), "#draft")
+            }
+        }
         "remove" => {
             match f.get("part").map(String::as_str).unwrap_or_default() {
                 "task" => d.task = None,
                 "change" => d.change = None,
+                part if part.starts_with("away:") => {
+                    let name = part.trim_start_matches("away:");
+                    d.remove.retain(|n| n != name);
+                }
                 part => {
                     let name = part.strip_prefix("tool:").unwrap_or_default();
                     d.tools.retain(|t| t.name != name);
@@ -758,6 +805,9 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
 /// The things a task may do: what the contact approved, and the new ones in the draft.
 fn available(shared: &Shared, c: &Contact, d: &Draft) -> anyhow::Result<BTreeMap<String, Tool>> {
     let mut tools = work::known_tools(shared, &c.device_id)?;
+    for name in &d.remove {
+        tools.remove(name);
+    }
     for t in &d.tools {
         tools.insert(t.name.clone(), t.clone());
     }
@@ -789,6 +839,7 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
 
     // What goes to Ben.
     let take_out = |part: &str| button(&format!("{new}/remove"), token, text::TAKE_OUT, "small", &[("part", part)]);
+    let known = work::known_tools(shared, &c.device_id)?;
     let mut rows = String::new();
     for t in &d.tools {
         let program = t.source.as_deref();
@@ -797,8 +848,22 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
             icon = icon(t.kind),
             sign = sign(t.kind),
             sentence = esc(&t.sentence(&Default::default())),
-            what = esc(&text::draft_new_thing(program)),
+            what = esc(&text::draft_thing(program, known.contains_key(&t.name))),
             out = take_out(&format!("tool:{}", t.name)),
+        ));
+    }
+    for name in &d.remove {
+        let (kind, sentence) = match known.get(name) {
+            Some(t) => (t.kind, t.sentence(&Default::default())),
+            None => (Kind::Read, name.clone()),
+        };
+        rows.push_str(&format!(
+            r#"<div class="sheet-row">{icon}<div class="grow"><h3>{sign}{sentence}</h3><p class="quiet">{what}</p></div>{out}</div>"#,
+            icon = icon(kind),
+            sign = sign(kind),
+            sentence = esc(&sentence),
+            what = esc(&text::draft_take_away(&who)),
+            out = take_out(&format!("away:{name}")),
         ));
     }
     let ops_list = |ops: &[OpSpec]| -> String {
@@ -1047,12 +1112,51 @@ fn thing_of(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow
     Ok(Ok(tool))
 }
 
+/// The form's fields for an approved thing, so that it can be changed.
+fn fields_of(t: &Tool, folders: &[String]) -> HashMap<String, String> {
+    let mut f = HashMap::new();
+    let mut put = |k: String, v: String| {
+        f.insert(k, v);
+    };
+    put("edit".into(), t.name.clone());
+    put("name".into(), t.name.clone());
+    put("label".into(), t.label.clone());
+    put("kind".into(), t.kind.as_str().into());
+    put("run".into(), t.run.join("\n"));
+    if let Some(source) = &t.source
+        && let Some(folder) = folders.iter().find(|l| source.starts_with(&format!("{l}/")))
+    {
+        put("folder".into(), folder.clone());
+        put("file".into(), source[folder.len() + 1..].to_owned());
+    }
+    for (s, p) in &t.params {
+        let (kind, extra): (&str, Vec<(&str, String)>) = match &p.ty {
+            ParamType::Int { min, max } => ("int", vec![("min", min.to_string()), ("max", max.to_string())]),
+            ParamType::Enum { values } => ("enum", vec![("values", values.join(", "))]),
+            ParamType::Date => ("date", vec![]),
+            ParamType::Ip => ("ip", vec![]),
+            ParamType::Cidr => ("cidr", vec![]),
+            ParamType::Text { max_len } => ("text", vec![("len", max_len.to_string())]),
+            ParamType::Word { max_len } => ("word", max_len.map(|n| vec![("len", n.to_string())]).unwrap_or_default()),
+        };
+        put(format!("kind-{s}"), kind.into());
+        for (k, v) in extra {
+            put(format!("{k}-{s}"), v);
+        }
+        if let Some(d) = &p.default {
+            put(format!("default-{s}"), shown(d));
+        }
+    }
+    f
+}
+
 fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View) -> anyhow::Result<String> {
     let who = c.display_name();
     let empty = HashMap::new();
     let f = view.typed("thing").unwrap_or(&empty);
     let get = |k: &str| f.get(k).cloned().unwrap_or_default();
     let kind = get("kind");
+    let edit = get("edit");
     let radio = |value: &str, label: &str, on: bool| {
         format!(
             r#"<label class="radio"><input type="radio" name="kind" value="{value}"{}> {}</label>"#,
@@ -1133,7 +1237,7 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
         r#"<label for="thing-label">{sentence}</label><input id="thing-label" name="label" value="{label}" maxlength="120" autocomplete="off" placeholder="Read when the certificate of {{domain}} expires">
 <p class="hint">{sentence_hint}</p>
 <fieldset><legend>{it}</legend><div class="radios">{read}{change}{delete}</div></fieldset>
-<label for="thing-name">{name_label}</label><input id="thing-name" name="name" value="{name}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="cert_expiry">
+<label for="thing-name">{name_label}</label><input id="thing-name" name="name" value="{name}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="cert_expiry"{readonly}>{edit_field}
 <p class="hint">{name_hint}</p>
 <label for="thing-run">{command}</label><textarea id="thing-run" name="run" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="/bin/sh&#10;{{program}}&#10;{{domain}}">{run}</textarea>
 <p class="hint">{command_hint}</p>
@@ -1147,7 +1251,9 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
         delete = radio("delete", text::KIND_DELETES, kind == "delete"),
         name_label = esc(text::THING_NAME),
         name = esc(&get("name")),
-        name_hint = esc(text::THING_NAME_HINT),
+        name_hint = esc(&if edit.is_empty() { text::THING_NAME_HINT.to_owned() } else { text::thing_edit_hint(&who) }),
+        readonly = if edit.is_empty() { "" } else { " readonly" },
+        edit_field = if edit.is_empty() { String::new() } else { hidden(&[("edit", &edit)]) },
         command = esc(text::THING_COMMAND),
         run = esc(&get("run")),
         command_hint = esc(text::THING_COMMAND_HINT),
@@ -1156,7 +1262,7 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
     );
     Ok(format!(
         r#"<section class="sheet-card work-form" id="thing"><h2 class="sheet-title">{}</h2>{}</section>"#,
-        esc(text::A_NEW_THING),
+        esc(if edit.is_empty() { text::A_NEW_THING } else { text::CHANGE_A_THING }),
         form(&format!("{new}/thing"), token, &body)
     ))
 }

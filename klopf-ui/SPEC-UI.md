@@ -481,11 +481,15 @@ notes.
 2. *Look at any time.* When Ben gave the person the look at any time: "See what you may
    look at" asks Ben's computer, then each look is a row with "Do it".
 3. *What Ben approved for you.* The sentences Ben approved, with their marks, as Ben's
-   computer last told them; "Ask again" asks it once more.
+   computer last told them; "Ask again" asks it once more. Each has "Change", which opens
+   the new-thing form filled in with it and the short name fixed, and "Take away", which
+   puts its removal in the draft. A thing an open task uses says so instead of "Take
+   away", since Ben's Klopf refuses that removal.
 4. *Ask for more.* "New things to do" and "A new task" open the draft.
 
 **The draft** (`/contacts/{id}/work/new`) collects what goes to Ben in one go: new things
-to do, a new task, or a change of a task. Each part is a form of its own; the draft shows
+to do or new versions of approved ones, things to take away, a new task, or a change of a
+task. Each part is a form of its own; the draft shows
 them as sentences, and "Send to Ben" sends them. It stays until sent or discarded, also
 after a restart.
 
