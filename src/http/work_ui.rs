@@ -1008,6 +1008,13 @@ fn thing_of(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow
     if run[0] != program && (!run[0].starts_with('/') || run[0].contains(['{', '}'])) {
         return Ok(Err(text::THING_FIRST_PART.into()));
     }
+    // "/bin/ls ../" on one line would be one program of that name, which does not exist.
+    if let Some((program, rest)) = run[0].split_once(char::is_whitespace)
+        && run[0] != program
+    {
+        let parts: Vec<&str> = std::iter::once(program).chain(rest.split_whitespace()).collect();
+        return Ok(Err(text::thing_one_part_per_line(&parts)));
+    }
     let (folder, file) = (get("folder"), get("file"));
     let uses_program = run.contains(&program);
     let source = if folder.is_empty() {

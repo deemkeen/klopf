@@ -2357,6 +2357,12 @@ pub const THING_BAD_VALUE_NAME: &str =
     "A value in braces is named with lowercase letters, digits and _, starting with a letter.";
 pub const THING_BAD_NAME: &str = "The short name: lowercase letters, digits and _, starting with a letter.";
 pub const THING_NEEDS_COMMAND: &str = "Give the command, one part per line.";
+pub fn thing_one_part_per_line(parts: &[&str]) -> String {
+    format!(
+        "Each part of the command goes on a line of its own, the program alone on the first: {}.",
+        parts.join(", then ")
+    )
+}
 pub const THING_FIRST_PART: &str = "The first line is a program such as /bin/sh, or {program}.";
 pub const THING_NEEDS_PROGRAM_LINE: &str = "Your program runs where {program} stands: put it on a line of the command.";
 pub const THING_PROGRAM_NOT_CHOSEN: &str = "{program} stands in the command, but no program of yours is chosen.";

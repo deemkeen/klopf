@@ -226,6 +226,9 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
         ("folder", "tools"),
         ("file", "cert-expiry.sh"),
     ];
+    let one_line = [("label", "Lists the folder above"), ("kind", "read"), ("name", "list_up"), ("run", "/bin/ls ../")];
+    let html = form(&w, &format!("{new}/thing"), &one_line).await;
+    assert!(html.contains("the program alone on the first: /bin/ls, then ../."), "{html}");
     let html = form(&w, &format!("{new}/thing"), &thing).await;
     assert!(html.contains("Say below what each value may be."), "{html}");
     assert!(html.contains(r#"name="kind-domain""#));
