@@ -62,6 +62,11 @@ the newest comes first. A release takes its text from its section here.
   script, Copy is gone and "Show it to copy by hand" offers the invite or address. A lock
   is told once in the conversation, also with a task open. "Show in folder" no longer
   leaves a finished process behind, and on Windows quotes the path for Explorer.
+- The side list builds each contact's last line from the newest item of each kind alone,
+  instead of the whole last week; a conversation reads only that week of a task's record,
+  and notes are counted in the database. A new note with a file counts once at the contact,
+  as in the tab title. Receipts of one second and task events with and without milliseconds
+  now keep their order in the conversation.
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

@@ -99,7 +99,7 @@ async fn the_person_writes_and_the_other_person_reads_it_in_the_conversation() {
     let conv = conv.split(r#"id="main""#).nth(1).unwrap().to_owned();
     let words = conv.find("Hi Ben, the &lt;b&gt;receipts&lt;/b&gt; are in.").expect("Ben reads it, escaped");
     let who = conv.find(&text::they_wrote("Anna")).expect("under Anna's name");
-    assert!(who < words, "the name first, then her words");
+    assert!(who < words, "the name first, then the words");
     assert!(!conv.contains("<b>receipts</b>"), "never as markup");
 
     // It is the person's, not an agent's: not in Activity, not unread, in no inbox.
@@ -176,6 +176,14 @@ async fn a_file_is_fetched_only_after_get_the_file() {
     assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
     let seq = received(&w.anna, &w.ben)[0].seq;
 
+    // Before the conversation is open, the new note with its file counts once: as the file
+    // that waits, in the side list and in the title count alike.
+    let (_, home) = page(&w.anna, "/").await;
+    let once = format!(r#"<span class="badge" aria-label="{}">1</span>"#, text::side_badge(1));
+    assert!(home.contains(&once), "{home}");
+    let (_, status) = api(&w.anna, Method::GET, "/status", None).await;
+    assert_eq!(status["notes"], 1, "{status}");
+
     let at = format!("/contacts/{}", w.ben.id());
     let (_, conv) = page(&w.anna, &at).await;
     assert!(conv.contains("estimate.pdf") && conv.contains(&text::decisions_wait_below(1)), "{conv}");
@@ -184,7 +192,7 @@ async fn a_file_is_fetched_only_after_get_the_file() {
     assert!(side.contains(&badge), "the side list counts the file that waits: {side}");
     let offer = conv.find(&klopf::http::html::esc(&text::file_offer("Ben", "estimate.pdf"))).expect("Klopf asks");
     let words = conv.find("Your tax estimate for 2026 is ready.").unwrap();
-    assert!(words < offer, "her words, then Klopf's question");
+    assert!(words < offer, "the words, then Klopf's question");
     assert!(w.anna.shared().store.fetches(None, 50).unwrap().is_empty(), "nothing fetched by itself");
 
     let token = w.anna.shared().token().to_owned();

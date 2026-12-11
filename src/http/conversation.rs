@@ -224,6 +224,12 @@ pub(super) fn day_line(day: NaiveDate, today: NaiveDate) -> String {
 
 /// The things that happened with a contact since a time, oldest first.
 fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item>> {
+    items(shared, c, since, false)
+}
+
+/// The conversation's items from `since`, oldest first. With `newest`, each source gives only
+/// its newest item, and a note only its line: enough for the side list's last line.
+fn items(shared: &Shared, c: &Contact, since: &str, newest: bool) -> anyhow::Result<Vec<Item>> {
     let who = c.display_name();
     let initial = super::side::initial(&who);
     let mut items: Vec<Item> = vec![];
@@ -232,7 +238,12 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
     agents.extend(tasks.iter().map(|t| t.agent.clone()));
 
     for agent in &agents {
-        for line in super::tasks_api::timeline(shared, agent, Some(&c.device_id))? {
+        let lines = if newest {
+            super::tasks_api::timeline_newest(shared, agent, &c.device_id, since)?.into_iter().collect()
+        } else {
+            super::tasks_api::timeline_since(shared, agent, &c.device_id, since)?
+        };
+        for line in lines {
             let e = &line.entry;
             if e.at.as_str() < since {
                 continue;
@@ -282,7 +293,13 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
         items.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
     }
 
-    for r in shared.store.receipts(ReceiptDirection::Issued, Some(&c.device_id), 500)? {
+    // Oldest first, so that receipts of one second keep their order.
+    for r in shared
+        .store
+        .receipts(ReceiptDirection::Issued, Some(&c.device_id), if newest { 1 } else { 500 })?
+        .into_iter()
+        .rev()
+    {
         if r.created_at.as_str() < since {
             continue;
         }
@@ -312,8 +329,16 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
         items.push(Item { at, line: None, html: klopf_bubble(&inner, "") });
     }
 
-    for n in super::notes::history(shared, c, since)? {
-        items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
+    if newest {
+        if let Some(m) = shared.store.last_person_note(&c.device_id, since)?
+            && let Some(at) = local(&m.created_at)
+        {
+            items.push(Item { at, html: String::new(), line: Some(m.text) });
+        }
+    } else {
+        for n in super::notes::history(shared, c, since)? {
+            items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
+        }
     }
 
     items.sort_by_key(|i| i.at);
@@ -324,17 +349,27 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
 pub fn last_line(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
     let since = (Local::now() - Duration::days(DAYS)).with_timezone(&chrono::Utc);
     let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let Some(last) = history(shared, c, &since)?.pop() else { return Ok(None) };
-    if last.line.is_some() {
-        return Ok(last.line);
+    let line = items(shared, c, &since, true)?.pop().and_then(line_of);
+    // The quick way must say what the whole conversation says; every test checks it.
+    #[cfg(debug_assertions)]
+    {
+        let full = history(shared, c, &since)?.pop().and_then(line_of);
+        debug_assert_eq!(line, full, "the side list's last line differs from the conversation's");
     }
-    // The sentence of the line, without its markup.
-    let text = last.html.split(r#"<span class="event__text">"#).nth(1).or_else(|| last.html.split("<strong>").nth(1));
-    Ok(text.map(|t| {
+    Ok(line)
+}
+
+/// An item's sentence, without its markup.
+fn line_of(item: Item) -> Option<String> {
+    if item.line.is_some() {
+        return item.line;
+    }
+    let text = item.html.split(r#"<span class="event__text">"#).nth(1).or_else(|| item.html.split("<strong>").nth(1));
+    text.map(|t| {
         let t = t.split("</span>").next().unwrap_or(t).split("</strong>").next().unwrap_or(t);
         let plain = t.split(r#". <a "#).next().unwrap_or(t);
         html_unescape(&strip_tags(plain))
-    }))
+    })
 }
 
 fn strip_tags(s: &str) -> String {

@@ -138,12 +138,8 @@ fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
     // A note's file waits for "Get the file" or "Not now"; a note not seen yet is new.
     let mut new_notes: HashMap<String, u64> = HashMap::new();
     for o in super::notes::open_notes(shared)? {
-        if o.file_waits {
-            *waiting.entry(o.contact.clone()).or_default() += 1;
-        }
-        if o.unseen {
-            *new_notes.entry(o.contact).or_default() += 1;
-        }
+        *waiting.entry(o.contact.clone()).or_default() += o.files;
+        new_notes.insert(o.contact, o.new);
     }
     let mut rows: Vec<Row> = store
         .contacts()?

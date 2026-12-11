@@ -180,29 +180,43 @@ pub(super) fn decisions(shared: &Shared, c: &Contact) -> anyhow::Result<(u64, St
 /// `notes_seen:{device}` → message seq.
 const SEEN_KEY: &str = "notes_seen:";
 
-/// One incoming note that still asks for the person: not seen yet, or its file waits for
-/// "Get the file" or "Not now".
+/// What still asks for the person in one contact's notes. A note counts once: as a file
+/// that waits for "Get the file" or "Not now", or else as new, not seen yet.
 pub(super) struct Open {
     pub contact: String,
-    pub unseen: bool,
-    pub file_waits: bool,
+    pub new: u64,
+    pub files: u64,
 }
 
-/// The notes that still ask for the person, of every contact.
+impl Open {
+    pub fn total(&self) -> u64 {
+        self.new + self.files
+    }
+}
+
+fn seen_of(shared: &Shared, c: &Contact) -> anyhow::Result<i64> {
+    Ok(shared.store.setting(&format!("{SEEN_KEY}{}", c.device_id))?.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0))
+}
+
+/// The notes that still ask for the person, per contact with any. Counted in the store; only
+/// notes with a file are looked at one by one.
 pub(super) fn open_notes(shared: &Shared) -> anyhow::Result<Vec<Open>> {
     let mut out = vec![];
     for c in shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted && !c.locked) {
-        let seen = shared
-            .store
-            .setting(&format!("{SEEN_KEY}{}", c.device_id))?
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(0);
-        for m in shared.store.person_notes(&c.device_id, &c.created_at)?.into_iter().filter(incoming) {
-            let unseen = m.seq > seen;
-            let file_waits = m.ref_path.is_some() && fetch_of(shared, &m)?.is_none() && !later(shared, &m)?;
-            if unseen || file_waits {
-                out.push(Open { contact: c.device_id.clone(), unseen, file_waits });
+        let seen = seen_of(shared, &c)?;
+        let (unseen, _) = shared.store.person_notes_after(&c.device_id, &c.created_at, seen)?;
+        let (mut files, mut unseen_files) = (0, 0);
+        for m in shared.store.person_file_notes(&c.device_id, &c.created_at)? {
+            if fetch_of(shared, &m)?.is_none() && !later(shared, &m)? {
+                files += 1;
+                if m.seq > seen {
+                    unseen_files += 1;
+                }
             }
+        }
+        let open = Open { contact: c.device_id.clone(), new: unseen - unseen_files, files };
+        if open.total() > 0 {
+            out.push(open);
         }
     }
     Ok(out)
@@ -211,10 +225,9 @@ pub(super) fn open_notes(shared: &Shared) -> anyhow::Result<Vec<Open>> {
 /// The conversation with `c` was shown: its notes so far are seen.
 pub(super) fn mark_seen(shared: &Shared, c: &Contact) -> anyhow::Result<()> {
     let key = format!("{SEEN_KEY}{}", c.device_id);
-    let seen = shared.store.setting(&key)?.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-    let last =
-        shared.store.person_notes(&c.device_id, &c.created_at)?.into_iter().filter(incoming).map(|m| m.seq).max();
-    if let Some(last) = last.filter(|l| *l > seen) {
+    let seen = seen_of(shared, c)?;
+    let (_, last) = shared.store.person_notes_after(&c.device_id, &c.created_at, seen)?;
+    if let Some(last) = last {
         shared.store.set_setting(&key, &last.to_string())?;
         shared.bump();
     }

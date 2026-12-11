@@ -672,6 +672,45 @@ impl Store {
         Ok(stmt.query_map(params![contact, since, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The newest note to or from the person in a conversation since `since`.
+    pub fn last_person_note(&self, contact: &str, since: &str) -> Result<Option<Message>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2
+                     UNION ALL
+                     SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
+                     ORDER BY seq DESC LIMIT 1"
+                ),
+                params![contact, since, super::PERSON],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// How many notes to the person from a contact since `since` came after the message
+    /// `seq`, and the newest one's seq.
+    pub fn person_notes_after(&self, contact: &str, since: &str, seq: i64) -> Result<(u64, Option<i64>)> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*), MAX(seq) FROM messages
+             WHERE direction = 'in' AND to_agent = ?2 AND contact = ?1 AND seq > ?3 AND created_at >= ?4",
+            params![contact, super::PERSON, seq, since],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)),
+        )?)
+    }
+
+    /// The notes to the person from a contact since `since` that point to a file, oldest first.
+    pub fn person_file_notes(&self, contact: &str, since: &str) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages
+             WHERE direction = 'in' AND to_agent = ?2 AND contact = ?1 AND created_at >= ?3 AND ref_path IS NOT NULL
+             ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map(params![contact, super::PERSON, since], from_row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     // ---------- conversation ----------
 
     /// The message `m` answers, by the rule of [`set_thread`].

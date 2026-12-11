@@ -792,17 +792,55 @@ impl Store {
     /// The timeline of an agent, oldest first, of one contact or of all: every call and every
     /// event.
     pub fn timeline(&self, agent: &str, contact: Option<&str>) -> Result<Vec<TimelineEntry>> {
+        self.timeline_since(agent, contact, None)
+    }
+
+    /// As [`Store::timeline`], from `since` on, compared as text as the conversation does.
+    pub fn timeline_since(
+        &self,
+        agent: &str,
+        contact: Option<&str>,
+        since: Option<&str>,
+    ) -> Result<Vec<TimelineEntry>> {
+        self.timeline_rows(agent, contact, since, false)
+    }
+
+    /// The newest entry from `since` that the conversation shows as a line: no call that waits,
+    /// no end of a task, no lock told by each task. `None` if there is none.
+    pub fn timeline_newest(&self, agent: &str, contact: &str, since: &str) -> Result<Option<TimelineEntry>> {
+        Ok(self.timeline_rows(agent, Some(contact), Some(since), true)?.pop())
+    }
+
+    fn timeline_rows(
+        &self,
+        agent: &str,
+        contact: Option<&str>,
+        since: Option<&str>,
+        newest: bool,
+    ) -> Result<Vec<TimelineEntry>> {
         let conn = self.conn();
+        let (call_extra, event_extra) = if newest {
+            (
+                // By time, not as text: some times carry milliseconds and some do not.
+                " AND state != 'waiting' ORDER BY julianday(coalesce(started_at, created_at)) DESC, rowid DESC LIMIT 1",
+                " AND kind NOT IN ('ended', 'contact_locked', 'contact_unlocked') ORDER BY julianday(at) DESC, rowid DESC LIMIT 1",
+            )
+        } else {
+            ("", "")
+        };
         let mut out: Vec<TimelineEntry> = {
             let mut stmt = conn.prepare(
                 // A call that ended without starting ran no program version.
-                "SELECT coalesce(started_at, created_at), contact, agent, op, params,
+                &("SELECT coalesce(started_at, created_at), contact, agent, op, params,
                         CASE WHEN state = 'done' AND started_at IS NULL THEN NULL ELSE sha256 END,
                         answer, state, request_id, tool,
                         approval IN (SELECT seq FROM approvals WHERE state = 'allowed') FROM task_calls
-                 WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
+                 WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)
+                   AND (?3 IS NULL OR coalesce(started_at, created_at) >= ?3)"
+                    .to_owned()
+                    + call_extra),
             )?;
-            stmt.query_map(params![agent, contact], |r| {
+            stmt.query_map(params![agent, contact, since], |r| {
                 Ok(TimelineEntry {
                     at: r.get(0)?,
                     contact: r.get(1)?,
@@ -821,9 +859,12 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?
         };
         let mut stmt = conn.prepare(
-            "SELECT at, contact, agent, kind, detail FROM task_events WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)",
+            &("SELECT at, contact, agent, kind, detail FROM task_events
+               WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2) AND (?3 IS NULL OR at >= ?3)"
+                .to_owned()
+                + event_extra),
         )?;
-        let events = stmt.query_map(params![agent, contact], |r| {
+        let events = stmt.query_map(params![agent, contact, since], |r| {
             Ok(TimelineEntry {
                 at: r.get(0)?,
                 contact: r.get(1)?,

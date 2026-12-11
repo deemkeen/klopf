@@ -114,7 +114,7 @@ async fn a_folder_is_shared_for_30_days_with_one_file_that_asks_first() {
     let grants = given(&ben);
     assert_eq!(grants.len(), 1);
     let g = &grants[0];
-    assert_eq!(g.peer_agent, "*", "with Anna: all her agents");
+    assert_eq!(g.peer_agent, "*", "with Anna: all of Anna's agents");
     let ex = g.exceptions.clone().unwrap();
     assert_eq!(ex.len(), 1);
     assert_eq!((ex[0].path.as_str(), ex[0].mode), ("private/bank-2026.pdf", ExceptionMode::Ask));

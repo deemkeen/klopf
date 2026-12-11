@@ -579,6 +579,30 @@ pub async fn get_task(
 
 /// The timeline of `agent` in sentences.
 pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::Result<Vec<TimelineLine>> {
+    lines_of(shared, agent, shared.store.timeline(agent, contact)?)
+}
+
+/// As [`timeline`], from `since` on.
+pub fn timeline_since(shared: &Shared, agent: &str, contact: &str, since: &str) -> anyhow::Result<Vec<TimelineLine>> {
+    lines_of(shared, agent, shared.store.timeline_since(agent, Some(contact), Some(since))?)
+}
+
+/// The newest line from `since` that a conversation shows, built alone.
+pub fn timeline_newest(
+    shared: &Shared,
+    agent: &str,
+    contact: &str,
+    since: &str,
+) -> anyhow::Result<Option<TimelineLine>> {
+    let entries: Vec<_> = shared.store.timeline_newest(agent, contact, since)?.into_iter().collect();
+    Ok(lines_of(shared, agent, entries)?.pop())
+}
+
+fn lines_of(
+    shared: &Shared,
+    agent: &str,
+    entries: Vec<crate::store::TimelineEntry>,
+) -> anyhow::Result<Vec<TimelineLine>> {
     let contacts = shared.store.contacts()?;
     let mut tools: std::collections::HashMap<String, Vec<Tool>> = Default::default();
     // A task's fixed values, for calls refused before their values were recorded.
@@ -591,7 +615,7 @@ pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::
             None => Default::default(),
         };
     let mut out = vec![];
-    for entry in shared.store.timeline(agent, contact)? {
+    for entry in entries {
         let who = contacts
             .iter()
             .find(|c| c.device_id == entry.contact)

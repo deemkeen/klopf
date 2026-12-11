@@ -90,7 +90,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         asks: store.open_asks()?.len() as u64,
         ending_grants: grants::ending(shared)?.len() as u64,
         paused_agents: store.paused_agents()?,
-        notes: super::notes::open_notes(shared)?.len() as u64,
+        notes: super::notes::open_notes(shared)?.iter().map(|o| o.total()).sum(),
         rev: shared.rev(),
         pid: std::process::id(),
         version: crate::VERSION.to_owned(),
