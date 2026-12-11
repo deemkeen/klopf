@@ -659,15 +659,34 @@ impl Store {
 
     // ---------- the person's notes ----------
 
+    /// What the person sent to `contact`'s agent `to_agent`, oldest first (SPEC-UI, U7).
+    pub fn person_requests(&self, contact: &str, to_agent: &str) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND to_agent = ?2 AND contact = ?1
+             ORDER BY seq"
+        ))?;
+        Ok(stmt.query_map(params![contact, to_agent, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// What the person sent to an agent of `contact` as `id`: a request of the person's own
+    /// work on that computer (SPEC-UI, U7).
+    pub fn person_work_request(&self, contact: &str, id: &str) -> Result<Option<Message>> {
+        Ok(self
+            .outgoing(id)?
+            .filter(|m| m.contact == contact && m.from_agent == super::PERSON && m.to_agent != super::PERSON))
+    }
+
     /// The person's notes with a contact since a time, oldest first (SPEC-UI, U6): what the
     /// person wrote, and what the contact's person or agents wrote to the person.
     pub fn person_notes(&self, contact: &str, since: &str) -> Result<Vec<Message>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
              UNION ALL
-             SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
-             ORDER BY seq"
+             SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND {NOT_WORK}
+             ORDER BY seq",
+            NOT_WORK = not_work("?3")
         ))?;
         Ok(stmt.query_map(params![contact, since, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)
     }
@@ -678,10 +697,11 @@ impl Store {
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2
+                    "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
                      UNION ALL
-                     SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
-                     ORDER BY seq DESC LIMIT 1"
+                     SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND {NOT_WORK}
+                     ORDER BY seq DESC LIMIT 1",
+                    NOT_WORK = not_work("?3")
                 ),
                 params![contact, since, super::PERSON],
                 from_row,
@@ -693,8 +713,11 @@ impl Store {
     /// `seq`, and the newest one's seq.
     pub fn person_notes_after(&self, contact: &str, since: &str, seq: i64) -> Result<(u64, Option<i64>)> {
         Ok(self.conn().query_row(
-            "SELECT COUNT(*), MAX(seq) FROM messages
-             WHERE direction = 'in' AND to_agent = ?2 AND contact = ?1 AND seq > ?3 AND created_at >= ?4",
+            &format!(
+                "SELECT COUNT(*), MAX(seq) FROM messages
+                 WHERE direction = 'in' AND to_agent = ?2 AND contact = ?1 AND seq > ?3 AND created_at >= ?4 AND {}",
+                not_work("?2")
+            ),
             params![contact, super::PERSON, seq, since],
             |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)),
         )?)
@@ -706,7 +729,9 @@ impl Store {
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLUMNS} FROM messages
              WHERE direction = 'in' AND to_agent = ?2 AND contact = ?1 AND created_at >= ?3 AND ref_path IS NOT NULL
-             ORDER BY seq"
+               AND {}
+             ORDER BY seq",
+            not_work("?2")
         ))?;
         Ok(stmt.query_map(params![contact, super::PERSON, since], from_row)?.collect::<rusqlite::Result<_>>()?)
     }
@@ -781,6 +806,16 @@ impl Direction {
             Direction::Out => "out",
         }
     }
+}
+
+/// A message to the person that answers the person's own work on a contact's computer
+/// (SPEC-UI, U7) is no note: it replies to something the person sent to an agent there.
+/// `p` is the SQL parameter that holds the person's mailbox.
+fn not_work(p: &str) -> String {
+    format!(
+        "(reply_to IS NULL OR reply_to NOT IN (SELECT w.id FROM messages w WHERE w.direction = 'out' \
+         AND w.contact = messages.contact AND w.from_agent = {p} AND w.to_agent != {p}))"
+    )
 }
 
 #[cfg(test)]

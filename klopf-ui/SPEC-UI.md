@@ -456,6 +456,63 @@ Further, from checking this spec against 0.4.1:
    feature `person` and is told before anything is sent: no note field, no share of the
    person's own.
 5. ~~Copying without the script.~~ Decided: the exception under "I invite someone".
+6. ~~The operator's side in the portal.~~ Decided: U7, everything an operator agent can.
+
+## U7 Working on a contact's computer
+
+Decided by the author on 11 December 2026: when a contact lets the person propose tasks,
+the person does everything an operator agent can, in the portal, with the same look and the
+same plain words. Nothing changes in the protocol: the person's mailbox (N4) sends what an
+agent sends, and the contact's Klopf checks it as it checks an agent's.
+
+**Who may.** Only the portal writes as the person; no agent, no API call and no CLI command
+can. The person sees "Work on Ben's computer" in the head of Ben's conversation when Ben's
+Klopf shows the person its `tasks` (Ben turned on "may propose tasks"), and Ben is checked
+with a PIN. A Klopf without the feature `person` is told before anything is sent, as for
+notes.
+
+**The page "On Ben's computer"** (`/contacts/{id}/work`), drawn like the sheet:
+
+1. *Your tasks there.* Each task Ben approved, with what it is for and its last day. Each
+   thing it may do is one row: its sentence with the mark, and "Do it". A thing with values
+   still open asks for them first, on a small form of its own, each value by its kind (a
+   number, one of a list, a date, an address, a word, a text). Below: "Change the task" and
+   "End the task", which asks once more.
+2. *Look at any time.* When Ben gave the person the look at any time: "See what you may
+   look at" asks Ben's computer, then each look is a row with "Do it".
+3. *What Ben approved for you.* The sentences Ben approved, with their marks, as Ben's
+   computer last told them; "Ask again" asks it once more.
+4. *Ask for more.* "New things to do" and "A new task" open the draft.
+
+**The draft** (`/contacts/{id}/work/new`) collects what goes to Ben in one go: new things
+to do, a new task, or a change of a task. Each part is a form of its own; the draft shows
+them as sentences, and "Send to Ben" sends them. It stays until sent or discarded, also
+after a restart.
+
+- *A new thing to do*: what it does in one sentence, with each value in braces ("Read when
+  the certificate of {domain} expires"); whether it looks, changes or deletes; a short
+  name; the command, one part per line, with `{program}` for the program; the program, a
+  file in a folder the person shares with Ben's Klopf for tasks. Then each value in braces
+  gets its kind. A text value goes to the program's standard input.
+- *A new task*: its name, what it is for, how many days, and which things it may do. For
+  each, a value may be fixed for good or left open.
+- *A change of a task*: the same form, filled in, and more days if wanted.
+
+**In the conversation**, the person's side of the work stands on the person's side, in the
+words of the customer's side turned around: "You asked to work on Ben's computer for 3
+days: proj-123.", "Ben approved proj-123 until 14 December.", "Ben declined …", "Ben's
+Klopf refused it: <reason>.", "You did on Ben's computer: <label>." with a waiting line
+until the answer, then "Done." or why not, and what the program printed under "Ben's
+computer said". None of it is a note: it never counts as new words from Ben.
+
+**Words.** As for the customer's side, the person never reads toolbox, diagnosis,
+amendment, operation, agent or proposal: "things you may do", "look at any time", "change
+the task", "do it".
+
+**Done when** two people checked with a PIN, one with "may propose tasks" for the other,
+go through the Tasks acceptance test from the operator's side in the portal alone: send a
+thing to do with a program and a task, see it approved, do something with a value, see
+the output, change the task, end it.
 
 ## Known limits
 

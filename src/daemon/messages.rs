@@ -258,10 +258,19 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             shared.bump();
             shared.inbox_seq.send_replace(seq);
             if to_person {
-                // A note for the person: no agent starts, the person hears of it.
+                // A note for the person: no agent starts, the person hears of it. An answer
+                // to the person's own work there (SPEC-UI, U7) is no note: the person hears
+                // of an answer to what they asked to do, and not of each call's.
                 let from = shared.store.contact(&device).ok().flatten().map(|c| c.display_name()).unwrap_or_default();
                 let file = args.file_ref.is_some();
-                super::notices::notify(shared, super::notices::Cause::Note { from, file });
+                let work = args.reply_to.as_deref().map(|r| shared.store.person_work_request(&device, r)).transpose();
+                match work {
+                    Ok(Some(Some(asked))) if asked.to_agent == crate::tasks::TASKS_AGENT => {
+                        super::notices::notify(shared, super::notices::Cause::WorkAnswer { from })
+                    }
+                    Ok(Some(Some(_))) => {}
+                    _ => super::notices::notify(shared, super::notices::Cause::Note { from, file }),
+                }
             } else {
                 super::on_message::arrived(shared, &device, &req.to, seq);
             }
@@ -392,6 +401,40 @@ pub fn send_as_person(
 ) -> Result<Result<Message, SendError>> {
     // The device ID finds exactly this contact, whatever it is called.
     send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, true, None, true)
+}
+
+/// Who sends a request of the operator's side (SPEC-TASKS; SPEC-UI, U7): an own agent, or
+/// the person through the portal. Only the portal builds `Person`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By<'a> {
+    Agent(&'a str),
+    Person,
+}
+
+impl By<'_> {
+    /// The mailbox it sends from, and its answers come back to.
+    pub fn mailbox(&self) -> &str {
+        match self {
+            By::Agent(a) => a,
+            By::Person => PERSON,
+        }
+    }
+}
+
+/// A request of the operator's side to `contact/agent`: a proposal, a call, a question for
+/// the toolbox. The person's own goes out at once: the person sends it in the portal, so
+/// "Ask me before anything is sent" does not hold it.
+pub(crate) fn send_by(
+    shared: &Shared,
+    by: By,
+    to: &str,
+    text: &str,
+    call_id: Option<&str>,
+    deadline: Option<Duration>,
+    may_hold: bool,
+) -> Result<Result<Message, SendError>> {
+    let person = by == By::Person;
+    send_message(shared, by.mailbox(), to, text, None, None, deadline, may_hold && !person, call_id, person)
 }
 
 #[allow(clippy::too_many_arguments)]

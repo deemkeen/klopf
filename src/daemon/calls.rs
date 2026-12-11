@@ -583,7 +583,20 @@ pub fn send_call(
     params: &serde_json::Map<String, serde_json::Value>,
     deadline_minutes: Option<i64>,
 ) -> Result<Result<CallSent, super::tasks::OperatorError>> {
+    send_call_by(shared, super::messages::By::Agent(from), to, op, params, deadline_minutes)
+}
+
+/// As [`send_call`], from an own agent or from the person in the portal (SPEC-UI, U7).
+pub fn send_call_by(
+    shared: &Shared,
+    by: super::messages::By,
+    to: &str,
+    op: &str,
+    params: &serde_json::Map<String, serde_json::Value>,
+    deadline_minutes: Option<i64>,
+) -> Result<Result<CallSent, super::tasks::OperatorError>> {
     use super::tasks::OperatorError;
+    let from = by.mailbox();
     let address_error = || {
         Ok(Err(OperatorError::Call(format!(
             "{to}: give <contact>/<agent>, such as anna/ben-proj-123 or anna/diagnose."
@@ -631,7 +644,7 @@ pub fn send_call(
         op: op.to_owned(),
     };
     shared.store.insert_operator_call(&record, &serde_json::Value::Object(params.clone()).to_string())?;
-    let m = match super::messages::send_call(shared, from, &address, &text, &id, deadline)? {
+    let m = match super::messages::send_by(shared, by, &address, &text, Some(&id), Some(deadline), true)? {
         Ok(m) => m,
         Err(super::messages::SendError::TooLong) => {
             return Ok(Err(OperatorError::Call(crate::http::text::CALL_TOO_LONG.into())));

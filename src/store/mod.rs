@@ -719,6 +719,11 @@ impl Store {
         Ok(())
     }
 
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     pub fn flag(&self, key: &str) -> Result<bool> {
         Ok(self.setting(key)?.as_deref() == Some("1"))
     }

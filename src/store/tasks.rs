@@ -901,6 +901,31 @@ impl Store {
         Ok(())
     }
 
+    /// The calls `from_agent` sent to `contact`, oldest first, with their values (JSON) and
+    /// when they were sent.
+    pub fn operator_calls_of(&self, contact: &str, from_agent: &str) -> Result<Vec<(OperatorCall, String, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, contact, agent, from_agent, op, params, sent_at FROM operator_calls
+             WHERE contact = ?1 AND from_agent = ?2 ORDER BY sent_at, rowid",
+        )?;
+        Ok(stmt
+            .query_map(params![contact, from_agent], |r| {
+                Ok((
+                    OperatorCall {
+                        id: r.get(0)?,
+                        contact: r.get(1)?,
+                        agent: r.get(2)?,
+                        from_agent: r.get(3)?,
+                        op: r.get(4)?,
+                    },
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn operator_call(&self, id: &str) -> Result<Option<OperatorCall>> {
         Ok(self
             .conn()

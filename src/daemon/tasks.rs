@@ -22,6 +22,7 @@ use iroh::EndpointId;
 use super::{
     Shared,
     documents::{self, DocError, Read, Target},
+    messages::By,
 };
 use crate::{
     proto::msg::{Request, new_id},
@@ -496,6 +497,12 @@ pub struct Sent {
 /// Checks a proposal here, fills in a missing `sha256` from the shared file (or checks the
 /// one given), and sends it from `from` to `<contact>/tasks`.
 pub fn propose(shared: &Shared, from: &str, contact: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
+    propose_by(shared, By::Agent(from), contact, text)
+}
+
+/// As [`propose`], from an own agent or from the person in the portal (SPEC-UI, U7).
+pub fn propose_by(shared: &Shared, by: By, contact: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
+    let from = by.mailbox();
     let mut v: serde_json::Value = match serde_json::from_str(text) {
         Ok(v @ serde_json::Value::Object(_)) => v,
         _ => return Ok(Err(OperatorError::Refused(code::NOT_JSON, "The proposal must be one JSON object.".into()))),
@@ -528,7 +535,7 @@ pub fn propose(shared: &Shared, from: &str, contact: &str, text: &str) -> Result
         }
     }
     match proposal::parse(&v.to_string()) {
-        Ok(Incoming::Propose(p)) => send(shared, from, &target, &proposal::propose_text(&p)),
+        Ok(Incoming::Propose(p)) => send(shared, by, &target, &proposal::propose_text(&p)),
         Ok(_) => unreachable!("the kind is set above"),
         Err(r) => Ok(Err(OperatorError::Refused(r.code, r.reason))),
     }
@@ -585,12 +592,12 @@ pub(crate) fn hidden_from(shared: &Shared, from: &str, contact: &Contact) -> Res
     })
 }
 
-fn send(shared: &Shared, from: &str, contact: &Contact, text: &str) -> Result<Result<Sent, OperatorError>> {
-    if let Some(e) = hidden_from(shared, from, contact)? {
+fn send(shared: &Shared, by: By, contact: &Contact, text: &str) -> Result<Result<Sent, OperatorError>> {
+    if let Some(e) = hidden_from(shared, by.mailbox(), contact)? {
         return Ok(Err(e));
     }
     let to = format!("{}/{TASKS_AGENT}", contact.device_id);
-    match super::messages::send(shared, from, &to, text, None, None)? {
+    match super::messages::send_by(shared, by, &to, text, None, None, true)? {
         Ok(m) => Ok(Ok(Sent { held: m.state == "held", id: m.id, contact: contact.device_id.clone() })),
         Err(super::messages::SendError::TooLong) => {
             Ok(Err(OperatorError::Refused(code::BAD_PROPOSAL, crate::http::text::PROPOSAL_TOO_LONG.into())))
@@ -601,6 +608,11 @@ fn send(shared: &Shared, from: &str, contact: &Contact, text: &str) -> Result<Re
 
 /// Sends an amendment of the task `<contact>/<name>`: `{"ops": [...], "days": n}`.
 pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
+    amend_by(shared, By::Agent(from), to, text)
+}
+
+/// As [`amend`], from an own agent or from the person in the portal.
+pub fn amend_by(shared: &Shared, by: By, to: &str, text: &str) -> Result<Result<Sent, OperatorError>> {
     let Some((contact, name)) = to.trim().rsplit_once('/') else {
         return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task name>, such as anna/proj-123."))));
     };
@@ -615,7 +627,7 @@ pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result
         Err(e) => return Ok(Err(e)),
     };
     match proposal::parse(&v.to_string()) {
-        Ok(Incoming::Amend(p)) => send(shared, from, &target, &proposal::amend_text(&p)),
+        Ok(Incoming::Amend(p)) => send(shared, by, &target, &proposal::amend_text(&p)),
         Ok(_) => unreachable!("the kind is set above"),
         Err(r) => Ok(Err(OperatorError::Refused(r.code, r.reason))),
     }
@@ -623,6 +635,11 @@ pub fn amend(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result
 
 /// Ends the task `<contact>/<name>` that `from` proposed.
 pub fn end_task(shared: &Shared, from: &str, to: &str) -> Result<Result<Sent, OperatorError>> {
+    end_task_by(shared, By::Agent(from), to)
+}
+
+/// As [`end_task`], from an own agent or from the person in the portal.
+pub fn end_task_by(shared: &Shared, by: By, to: &str) -> Result<Result<Sent, OperatorError>> {
     let Some((contact, name)) = to.trim().rsplit_once('/').filter(|(_, n)| proposal::valid_task_name(n)) else {
         return Ok(Err(OperatorError::Proposal(format!("{to}: give <contact>/<task name>, such as anna/proj-123."))));
     };
@@ -630,11 +647,17 @@ pub fn end_task(shared: &Shared, from: &str, to: &str) -> Result<Result<Sent, Op
         Ok(c) => c,
         Err(e) => return Ok(Err(e)),
     };
-    send(shared, from, &target, &serde_json::json!({ "kind": proposal::END, "name": name }).to_string())
+    send(shared, by, &target, &serde_json::json!({ "kind": proposal::END, "name": name }).to_string())
 }
 
 /// Asks a contact's Klopf for the toolbox it keeps for us.
 pub fn ask_tools(shared: &Shared, from: &str, contact: &str) -> Result<Result<Sent, OperatorError>> {
+    ask_tools_by(shared, By::Agent(from), contact)
+}
+
+/// As [`ask_tools`], from an own agent or from the person in the portal.
+pub fn ask_tools_by(shared: &Shared, by: By, contact: &str) -> Result<Result<Sent, OperatorError>> {
+    let from = by.mailbox();
     let target = match resolve_contact(shared, contact)? {
         Ok(c) => c,
         Err(e) => return Ok(Err(e)),
@@ -644,7 +667,7 @@ pub fn ask_tools(shared: &Shared, from: &str, contact: &str) -> Result<Result<Se
     }
     let to = format!("{}/{TASKS_AGENT}", target.device_id);
     let text = serde_json::json!({ "kind": proposal::TOOLS }).to_string();
-    match super::messages::send_unheld(shared, from, &to, &text)? {
+    match super::messages::send_by(shared, by, &to, &text, None, None, false)? {
         Ok(m) => Ok(Ok(Sent { held: false, id: m.id, contact: target.device_id.clone() })),
         Err(e) => Ok(Err(OperatorError::Send(e.to_string()))),
     }

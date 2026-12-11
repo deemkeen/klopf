@@ -1,0 +1,167 @@
+//! SPEC-UI, U7: the person works on a contact's computer without an agent. Ben has no
+//! agent; Anna lets Ben propose tasks. Ben sends a thing to do with a program and a task,
+//! Anna approves, Ben does it with a value and reads the output, changes the task, and
+//! ends it. None of it is a note, and no agent or API call can send as the person.
+
+mod common;
+
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+
+use common::*;
+use klopf::{
+    daemon::work::{self, CallOutcome, Draft, TaskState},
+    proto::msg::now,
+    store::GrantDirection,
+    tasks::{proposal::TaskPart, toolbox::Tool},
+};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+const CERT_EXPIRY: &str = "#!/bin/sh\necho \"$1 2027-03-01\"\n";
+
+pub struct World {
+    pub ben: TestDaemon,
+    pub anna: TestDaemon,
+    _base: tempfile::TempDir,
+    pub tools: PathBuf,
+}
+
+pub async fn world() -> World {
+    let (ben, anna, _lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Server");
+    link_by_invite(&ben, &anna).await;
+    let (ben_id, anna_id) = (ben.id().to_string(), anna.id().to_string());
+    anna.shared().store.set_verified(&ben_id, &now()).unwrap();
+    ben.shared().store.set_verified(&anna_id, &now()).unwrap();
+    let (status, body) =
+        api(&anna, Method::PATCH, &format!("/contacts/{ben_id}"), Some(json!({ "mayPropose": true }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let base = tempfile::Builder::new().prefix("klopf-work").tempdir().unwrap();
+    let tools = base.path().canonicalize().unwrap().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(tools.join("cert-expiry.sh"), CERT_EXPIRY).unwrap();
+    // Ben shares the folder in person, with Anna's Klopf for tasks.
+    let body = json!({
+        "contact": anna_id, "agent": "_person", "toAgent": "tasks", "label": "tools",
+        "path": tools.to_string_lossy(), "expires": null, "exceptions": [],
+    });
+    let (status, created) = api(&ben, Method::POST, "/grants", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let arrived = || !anna.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
+    assert!(eventually(5, arrived).await, "the grant did not arrive");
+    World { ben, anna, _base: base, tools }
+}
+
+pub fn cert_expiry() -> Tool {
+    serde_json::from_value(json!({
+        "name": "cert_expiry", "kind": "read", "label": "Read when the certificate of {domain} expires",
+        "source": "tools/cert-expiry.sh", "run": ["/bin/sh", "{program}", "{domain}"],
+        "params": { "domain": { "type": "word", "max_len": 253 } } }))
+    .unwrap()
+}
+
+pub fn task_part(name: &str) -> TaskPart {
+    serde_json::from_value(json!({
+        "name": name, "purpose": "PROJ-123: the certificate of shop.example.", "days": 3,
+        "ops": [{ "tool": "cert_expiry" }],
+    }))
+    .unwrap()
+}
+
+pub async fn waiting(d: &TestDaemon, kind: &str) -> Value {
+    for _ in 0..75 {
+        let (_, body) = api(d, Method::GET, "/approvals", None).await;
+        if let Some(a) = body.as_array().unwrap().iter().find(|a| a["kind"] == kind) {
+            return a.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("nothing of kind {kind} waits");
+}
+
+#[tokio::test]
+async fn the_person_proposes_does_changes_and_ends_a_task_without_an_agent() {
+    let w = world().await;
+    let ben = w.ben.shared();
+    let anna_id = w.anna.id().to_string();
+    let anna = ben.store.contact(&anna_id).unwrap().unwrap();
+
+    // No agent and no API call sends as the person.
+    let body = json!({ "from": "_person", "contact": "Anna", "proposal": { "tools": [cert_expiry()] } });
+    let (status, answer) = api(&w.ben, Method::POST, "/tasks/propose", Some(body)).await;
+    assert_ne!(status, StatusCode::OK, "{answer}");
+    let body = json!({ "from": "_person", "to": format!("{anna_id}/diagnose"), "op": "help", "params": {} });
+    let (status, answer) = api(&w.ben, Method::POST, "/tasks/call", Some(body)).await;
+    assert_ne!(status, StatusCode::OK, "{answer}");
+    assert!(ben.store.person_requests(&anna_id, "tasks").unwrap().is_empty());
+
+    // The draft: a thing to do with a program, and a task. It survives until sent.
+    let draft = Draft { tools: vec![cert_expiry()], task: Some(task_part("proj-123")), change: None };
+    work::save_draft(ben, &anna_id, &draft).unwrap();
+    assert_eq!(work::draft(ben, &anna_id).unwrap(), draft);
+    work::send_draft(ben, &anna).unwrap().unwrap();
+    assert!(work::draft(ben, &anna_id).unwrap().is_empty(), "what went out leaves the draft");
+    let asked = work::tasks(ben, &anna_id).unwrap();
+    assert_eq!((asked.len(), asked[0].state), (1, TaskState::Asked));
+
+    // Anna approves it as any task: the program came from Ben's own share.
+    let p = waiting(&w.anna, "proposal").await;
+    assert_eq!(p["text"], "Ben would like for 3 days:", "{p}");
+    let (status, body) =
+        api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({ "changes": "ask" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let running = || work::tasks(ben, &anna_id).unwrap().first().is_some_and(|t| t.state == TaskState::Running);
+    assert!(eventually(15, running).await, "{:?}", work::tasks(ben, &anna_id).unwrap());
+    let t = work::tasks(ben, &anna_id).unwrap().remove(0);
+    let agent = t.agent.clone().expect("the agent to call");
+    assert!(t.ends_at.is_some());
+    assert!(work::known_tools(ben, &anna_id).unwrap().contains_key("cert_expiry"));
+
+    // Ben does it with a value, and reads what the program printed.
+    let values = BTreeMap::from([("domain".to_owned(), json!("shop.example"))]);
+    work::call(ben, &anna, &agent, "cert_expiry", &values).unwrap().unwrap();
+    let answered = || work::calls(ben, &anna_id).unwrap().last().is_some_and(|c| c.outcome.is_some());
+    assert!(eventually(15, answered).await);
+    let c = work::calls(ben, &anna_id).unwrap().pop().unwrap();
+    let Some(CallOutcome::Answered(a)) = c.outcome else { panic!("{c:?}") };
+    assert!(a.ok, "{a:?}");
+    assert_eq!(a.output.as_deref().map(str::trim), Some("shop.example 2027-03-01"));
+    assert_eq!(c.values["domain"], "shop.example");
+
+    // The toolbox, asked again.
+    work::ask_toolbox(ben, &anna).unwrap().unwrap();
+    assert!(eventually(15, || work::toolbox(ben, &anna_id).unwrap().is_some()).await);
+    let (_, tools) = work::toolbox(ben, &anna_id).unwrap().unwrap();
+    assert_eq!(tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["cert_expiry"]);
+
+    // A change: the value fixed for good, and a day more.
+    let mut change = task_part("proj-123");
+    change.ops[0].fix.insert("domain".into(), json!("shop.example"));
+    change.days = Some(1);
+    change.purpose = String::new();
+    work::save_draft(ben, &anna_id, &Draft { change: Some(change), ..Default::default() }).unwrap();
+    work::send_draft(ben, &anna).unwrap().unwrap();
+    let p = waiting(&w.anna, "proposal").await;
+    assert_eq!(p["text"], "Ben would like to change the task proj-123, and 1 day more:", "{p}");
+    let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let fixed = || {
+        work::tasks(ben, &anna_id)
+            .unwrap()
+            .first()
+            .is_some_and(|t| t.ops[0].fix.get("domain") == Some(&json!("shop.example")))
+    };
+    assert!(eventually(15, fixed).await, "{:?}", work::tasks(ben, &anna_id).unwrap());
+    assert!(work::tasks(ben, &anna_id).unwrap()[0].ends_at > t.ends_at, "a day more");
+
+    // The end.
+    work::end(ben, &anna, "proj-123").unwrap().unwrap_or_else(|e| panic!("{e}"));
+    let ended = || work::tasks(ben, &anna_id).unwrap().first().is_some_and(|t| t.state == TaskState::Ended);
+    assert!(eventually(15, ended).await);
+
+    // None of it is a note: no new words from Anna, nothing counted.
+    assert!(ben.store.person_notes(&anna_id, "2000-01-01T00:00:00Z").unwrap().is_empty());
+    assert_eq!(ben.store.person_notes_after(&anna_id, "2000-01-01T00:00:00Z", 0).unwrap().0, 0);
+}

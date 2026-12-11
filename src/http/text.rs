@@ -1344,6 +1344,9 @@ pub fn notice_messages(agent: &str, count: u32) -> String {
 pub fn notice_note(from: &str, file: bool) -> String {
     if file { format!("{from} sent you a file.") } else { format!("{from} wrote to you.") }
 }
+pub fn notice_work_answer(from: &str) -> String {
+    format!("{from}'s computer answered what you asked to do there.")
+}
 pub fn notice_ask(from: &str) -> String {
     format!("{from} asks for a folder.")
 }
