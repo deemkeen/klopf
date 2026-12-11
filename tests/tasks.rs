@@ -127,12 +127,12 @@ async fn a_proposal_waits_is_approved_and_fills_the_toolbox() {
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["program"], HELLO);
 
-    // Home shows it with the program behind [Show]; the contact page has the switch.
-    let (_, home) = page(&w.anna, "/").await;
-    for part in
-        ["Ben would like these tools:", "🔍 Say hello", "new program, 2 lines", "echo hello", "Ben is responsible"]
+    // Ben's conversation shows it with the program behind "Show the program"; the sheet has
+    // the switch.
+    let (_, talk) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
+    for part in ["Ben would like these tools:", "Say hello", "new program, 2 lines", "echo hello", "Ben is responsible"]
     {
-        assert!(home.contains(part), "Home lacks {part}");
+        assert!(talk.contains(part), "Ben's conversation lacks {part}");
     }
     let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
     assert!(contact.contains("Ben may propose tasks"));

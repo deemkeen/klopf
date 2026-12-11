@@ -50,6 +50,7 @@ pub fn routes() -> Router<Arc<Shared>> {
     Router::new()
         .route("/", get(home))
         .route("/setup", post(setup))
+        .route("/klopf/{what}/{key}/{action}", post(super::klopf_ui::action))
         .route("/invite", post(invite))
         .route("/link", post(link))
         .route("/settings/invite-only", post(invite_only))
@@ -190,6 +191,20 @@ async fn setup(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
         return stale();
     }
     let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
+    // The first start asks one question per page and stores nothing before the second.
+    if get("step") == "name" {
+        let name = get("name").trim();
+        let page = if name.is_empty() {
+            let missing = settings::Invalid::NameMissing.to_string();
+            super::klopf_ui::first_start(shared.token(), None, Some(&missing), None)
+        } else if name.chars().count() > 64 {
+            let long = settings::Invalid::NameTooLong.to_string();
+            super::klopf_ui::first_start(shared.token(), None, Some(&long), None)
+        } else {
+            super::klopf_ui::first_start(shared.token(), Some(name), None, None)
+        };
+        return render(&shared, Ok(page));
+    }
     let next = match get("next") {
         "/i" => "/i",
         "/c" => "/c",
@@ -201,8 +216,23 @@ async fn setup(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
         ..Default::default()
     };
     match settings::apply(&shared, update) {
-        Ok(Ok(_)) if next == "/" => render(&shared, home_page(&shared, HomeView::default())),
+        Ok(Ok(_)) if next == "/" => {
+            let set_up = Some((get("name").trim().to_owned(), get("device_label").trim().to_owned()));
+            let klopf = super::klopf_ui::View { set_up, ..Default::default() };
+            render(&shared, home_page(&shared, HomeView { klopf, ..Default::default() }))
+        }
         Ok(Ok(_)) => render(&shared, Ok(landing_for(&shared, next).await)),
+        Ok(Err(invalid)) if next == "/" => {
+            // A name that does not fit asks the first question again.
+            let name = (invalid == settings::Invalid::LabelTooLong).then(|| get("name"));
+            let page = super::klopf_ui::first_start(
+                shared.token(),
+                name,
+                Some(&invalid.to_string()),
+                Some(get("device_label")),
+            );
+            render(&shared, Ok(page))
+        }
         Ok(Err(invalid)) => {
             let typed = Some((get("name"), get("device_label")));
             render(&shared, Ok(setup_page(shared.token(), next, Some(&invalid.to_string()), typed)))
@@ -226,6 +256,13 @@ struct HomeView {
     approval: Option<(String, bool)>,
     /// The device whose invite needs a PIN: the field shows under the link answer.
     pin_for: Option<String>,
+    /// What Klopf's conversation shows beyond its stream.
+    klopf: super::klopf_ui::View,
+}
+
+/// Klopf's conversation after one of its buttons.
+pub(super) fn home_with_klopf(shared: &Shared, klopf: super::klopf_ui::View) -> anyhow::Result<Page> {
+    home_page(shared, HomeView { klopf, ..Default::default() })
 }
 
 /// Home with an answer in "Waiting for you".
@@ -247,10 +284,11 @@ const RECENT_INVITE_MINUTES: i64 = 10;
 
 fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
     if !linking::is_set_up(shared)? {
-        return Ok(setup_page(shared.token(), "/", None, None));
+        return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
     }
     let token = shared.token();
     let id = shared.id();
+    let klopf = super::klopf_ui::conversation(shared, &view.klopf)?;
 
     // Invites used in the last minutes: who is linked now. The live reload shows this on
     // the inviter's Home page while it still shows the invite.
@@ -359,7 +397,7 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         live: true,
         top_bar: true,
         body: format!(
-            r#"{waiting}{runs_lines}<section class="card hero" id="invite-card">
+            r#"{klopf}{waiting}{runs_lines}<section class="card hero" id="invite-card">
 <h2>{invite_title}</h2>
 <p class="lead">{invite_lead}</p>
 {create}

@@ -14,6 +14,7 @@ mod conversation;
 pub mod files;
 mod files_ui;
 pub mod html;
+mod klopf_ui;
 pub mod receipts;
 mod run_ui;
 mod share;

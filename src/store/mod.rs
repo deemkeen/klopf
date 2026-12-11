@@ -8,6 +8,7 @@ mod documents;
 mod fetches;
 mod grants;
 mod invites;
+mod klopf;
 mod messages;
 mod pins;
 mod runs;
@@ -41,6 +42,7 @@ pub use grants::{
     ReceivedGrant,
 };
 pub use invites::invite_key;
+pub use klopf::{KlopfMessage, kind as klopf_kind};
 pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
@@ -603,9 +605,27 @@ ALTER TABLE contacts ADD COLUMN reached_at TEXT;
 ALTER TABLE contacts ADD COLUMN unreachable_since TEXT;
 "#;
 
+/// Version 17, SPEC-UI U2: Klopf's own conversation. What Klopf answered to a button
+/// (knocks, the PIN check after opening, shares that end) and the daily summary, at most
+/// one per local date.
+const SCHEMA_V17: &str = r#"
+CREATE TABLE klopf_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    contact TEXT,
+    label TEXT,
+    about TEXT,
+    body TEXT NOT NULL DEFAULT '',
+    day TEXT
+);
+CREATE UNIQUE INDEX klopf_messages_day ON klopf_messages(day) WHERE day IS NOT NULL;
+CREATE INDEX klopf_messages_contact ON klopf_messages(contact, at);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

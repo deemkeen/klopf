@@ -49,7 +49,7 @@ write programs into the folder `tools` that your user already shares with that c
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
   contact's toolbox; "run right away" or "ask me each time" for a task's changes;
-- run or refuse a call that waits (Home, the conversation with that contact, `klopf
+- run or refuse a call that waits (in the conversation with that contact, `klopf
   allow`/`deny` or `klopf watch`; never start `klopf watch` for your user, it needs them
   at the terminal); lock, unlock, end, export or remove a task, and the longest task a
   contact may propose;
@@ -759,8 +759,8 @@ Do not propose again and again after `declined`: the person said no. Never put a
 into a program that your user did not agree to, and never describe a tool as `read` when
 it changes something.
 
-On the other side, the person sees each proposal on Home, in their conversation with you
-and in `klopf approvals`, and
+On the other side, the person sees each proposal in their conversation with you and in
+`klopf approvals`, and
 decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`) or
 `klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved. These
 are the person's decisions, never yours.

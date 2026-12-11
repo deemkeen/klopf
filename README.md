@@ -138,7 +138,7 @@ output, and can lock or end it at any time. Nothing runs that you did not approv
 Anna's server, the customer's side, after a PIN check with Ben:
 
     anna$ klopf contact tasks ben on             # Ben may propose tools and tasks
-    anna$ klopf approvals                        # what waits; or the Home page, or klopf watch
+    anna$ klopf approvals                        # what waits; or the conversations in the web UI, or klopf watch
     anna$ klopf allow <n> --changes ask          # approve a task; ask me before each change. deny <n> declines
     anna$ klopf tasks                            # the tasks here
     anna$ klopf task show ben-proj-123           # every call, change and decision

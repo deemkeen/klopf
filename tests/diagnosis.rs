@@ -121,8 +121,8 @@ async fn steps_1_2_and_8_of_the_acceptance_test() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let seq = waiting.expect("the proposal waits")["seq"].as_i64().unwrap();
-    let (_, home) = page(&w.anna, "/").await;
-    assert!(home.contains("Lock everything from Ben"), "the emergency lock is on Home");
+    let (_, talk) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(talk.contains("Lock everything from Ben"), "the emergency lock is in Ben's conversation");
     let (status, decided) = api(&w.anna, Method::POST, &format!("/approvals/{seq}/allow"), Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{decided}");
     assert_eq!(answer(&w, sent["id"].as_str().unwrap()).await.state, "approved");

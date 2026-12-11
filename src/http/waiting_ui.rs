@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     daemon::{
-        Shared, approvals,
+        Shared,
         asks::{self, AskError},
         grants,
         messages::{self, contact_handle},
@@ -57,105 +57,8 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
     };
     let quote = |t: &str| format!(r#"<blockquote class="held-text">{}</blockquote>"#, esc(t));
 
-    for w in approvals::waiting(shared)? {
-        let seq = w.approval.seq;
-        rows.push_str(&row(
-            &format!("approval-{seq}"),
-            &w.sentence(),
-            "",
-            &ago(&w.approval.created_at),
-            button_form(&format!("/approvals/{seq}/allow"), token, text::ALLOW_ONCE, "", &[])
-                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[]),
-        ));
-    }
-    for w in crate::daemon::tasks::waiting(shared)? {
-        let seq = w.approval.seq;
-        let mut lines = String::new();
-        for o in &w.ops {
-            lines.push_str(&format!(r#"<li class="op-{}">{}</li>"#, esc(&o.change), esc(&o.sentence)));
-        }
-        for t in &w.tools {
-            let mut line = esc(&t.sentence);
-            if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
-                line.push_str(&format!(" · {}", esc(&p.summary)));
-                line.push_str(&program_details(shared, &w.proposal.contact, &t.name, &p.sha256)?);
-                if !p.uses.is_empty() {
-                    let words: Vec<String> = p.uses.iter().map(|u| format!("<code>{}</code>", esc(u))).collect();
-                    line.push_str(&format!(" · uses: {}", words.join(", ")));
-                }
-            }
-            if let Some(u) = &t.used_by {
-                line.push_str(&format!(" · {}", esc(u)));
-            }
-            if !t.run.is_empty() {
-                line.push_str(&format!(
-                    r#"<br><span class="muted small">{} <code>{}</code></span>"#,
-                    esc(text::RUNS),
-                    esc(&t.run.join(" "))
-                ));
-            }
-            for p in &t.params {
-                line.push_str(&format!(r#"<br><span class="muted small">{}</span>"#, esc(p)));
-            }
-            lines.push_str(&format!("<li>{line}</li>"));
-        }
-        let mut note = w.responsibility().map(|n| format!(r#"<p class="small">{}</p>"#, esc(&n))).unwrap_or_default();
-        if let Some(p) = w.purpose() {
-            note.push_str(&format!(r#"<p class="small"><em>{}</em></p>"#, esc(&text::their_words(&w.name, &p))));
-        }
-        let approve = if w.asks_changes() {
-            super::html::form(
-                &format!("/approvals/{seq}/allow"),
-                token,
-                &format!(
-                    r#"<fieldset class="changes"><legend>{legend}</legend><label><input type="radio" name="changes" value="now"> {now}</label> <label><input type="radio" name="changes" value="ask" checked> {ask}</label></fieldset><button>{approve}</button>"#,
-                    legend = esc(text::CHANGES),
-                    now = esc(text::CHANGES_NOW),
-                    ask = esc(text::CHANGES_ASK),
-                    approve = esc(text::APPROVE),
-                ),
-            )
-        } else {
-            button_form(&format!("/approvals/{seq}/allow"), token, text::APPROVE, "", &[])
-        };
-        rows.push_str(&format!(
-            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal">{lines}</ul>{note}<span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
-            heading = esc(&w.heading()),
-            when = esc(&ago(&w.approval.created_at)),
-            buttons = approve
-                + &button_form(&format!("/approvals/{seq}/decline"), token, text::DECLINE, "secondary", &[])
-                + &button_form(
-                    &format!("/contacts/{}/lock", w.proposal.contact),
-                    token,
-                    &text::lock_label(&name_of(&w.proposal.contact)),
-                    "danger",
-                    &[("page", "home")]
-                ),
-        ));
-    }
-    for c in crate::daemon::task_agents::waiting_call_views(shared)? {
-        let seq = c.call.approval;
-        let values: String = c
-            .values
-            .iter()
-            .map(|(k, v)| format!(r#"<li><code>{}</code>: <pre class="value">{}</pre></li>"#, esc(k), esc(v)))
-            .collect();
-        rows.push_str(&format!(
-            r#"<li class="row" id="approval-{seq}"><div class="grow"><strong>{heading}</strong><ul class="proposal"><li>{sentence}</li>{values}</ul><span class="muted small">{when}</span></div><div class="actions">{buttons}</div></li>"#,
-            heading = esc(&text::call_heading(&c.name, &c.task_name)),
-            sentence = esc(&c.op.sentence),
-            when = esc(&ago(&c.call.created_at)),
-            buttons = button_form(&format!("/approvals/{seq}/allow"), token, text::RUN, "", &[])
-                + &button_form(&format!("/approvals/{seq}/decline"), token, text::REFUSE, "secondary", &[])
-                + &button_form(
-                    &format!("/tasks/{}/lock", c.call.agent),
-                    token,
-                    &text::lock_task_label(&c.task_name),
-                    "danger",
-                    &[("page", "home")]
-                ),
-        ));
-    }
+    // Reads, proposals and waiting calls are decided in the contact's conversation, and a
+    // share that ends in Klopf's own (SPEC-UI, U1 and U2).
     for h in held_items(shared)? {
         let base = format!("/waiting/{}/{}", h.kind, h.seq);
         // An incoming message is passed on to the own agent, an outgoing one is sent.
@@ -189,18 +92,6 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
                 + &button_form(&format!("/waiting/incoming/{}/dismiss", a.seq), token, text::DISMISS, "secondary", &[]),
         ));
     }
-    for e in grants::ending(shared)? {
-        let id = &e.grant.id;
-        rows.push_str(&row(
-            &format!("ending-{id}"),
-            &text::share_ends_in(&e.grant.label, &e.name, e.days),
-            "",
-            &super::ui::date(e.grant.expires_at.as_deref().unwrap_or_default()),
-            button_form(&format!("/waiting/ending/{id}/extend"), token, text::EXTEND_30, "", &[])
-                + &button_form(&format!("/waiting/ending/{id}/let-end"), token, text::LET_IT_END, "secondary", &[]),
-        ));
-    }
-
     rows.push_str(&super::run_ui::paused_rows(shared)?);
 
     if rows.is_empty() && notice.is_none() {
@@ -216,17 +107,6 @@ pub(super) fn waiting_card(shared: &Shared, notice: Option<&(String, bool)>) -> 
         r#"<section class="card" id="waiting-card"><h2>{title}</h2>{notice}{list}</section>
 "#,
         title = esc(text::WAITING_FOR_YOU),
-    ))
-}
-
-/// [Show] for a delivered program: its text, or the difference to the approved version.
-pub(super) fn program_details(shared: &Shared, contact: &str, tool: &str, sha256: &str) -> anyhow::Result<String> {
-    let Some(body) = program_html(shared, contact, tool, sha256)? else {
-        return Ok(String::new());
-    };
-    Ok(format!(
-        r#" <details class="program"><summary>{}</summary><pre class="held-text">{body}</pre></details>"#,
-        esc(text::SHOW)
     ))
 }
 

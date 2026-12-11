@@ -14,6 +14,7 @@ use klopf::{
         fetches,
         peer::PeerError,
     },
+    http::{html::esc as esc_html, text},
     proto::msg::{ErrorCode, new_id},
     store::{FetchState, GrantDirection, ReceiptDirection},
 };
@@ -108,12 +109,15 @@ async fn an_ask_me_first_file_arrives_after_one_click() {
     assert!(eventually(5, || !w.ben.shared().notices.recorded().is_empty()).await);
     assert_eq!(w.ben.shared().notices.recorded()[0].last().unwrap(), "A read waits for your OK.");
 
-    // Home shows the card with its two buttons and the badge, and the tab title counts it.
+    // Anna's conversation shows the file card with its two buttons, the tab title counts it,
+    // and Klopf's own conversation says where it waits.
+    let (_, talk) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    assert!(talk.contains(&text::read_asks("Anna")), "{talk}");
+    assert!(talk.contains(r#"<span class="filecard__name">private/bank-2026.pdf</span>"#), "{talk}");
+    assert!(talk.contains(">Allow once<") && talk.contains(">Decline<"));
+    assert!(talk.contains(r#"id="badge-home""#) && talk.contains("<title>(1) Klopf</title>"), "{talk}");
     let (_, home) = page(&w.ben, "/").await;
-    assert!(home.contains("Waiting for you"), "{home}");
-    assert!(home.contains("Anna&#39;s agent tax wants to read private/bank-2026.pdf from receipts."), "{home}");
-    assert!(home.contains(">Allow once<") && home.contains(">Decline<"));
-    assert!(home.contains(r#"id="badge-home""#) && home.contains("<title>(1) Klopf</title>"), "{home}");
+    assert!(home.contains(&esc_html(&text::klopf_waits_in("Anna", 1))), "{home}");
 
     // One click.
     let seq = list[0]["seq"].as_i64().unwrap();
@@ -210,8 +214,8 @@ async fn an_ended_share_takes_its_approvals_off_home() {
     let (status, _) = api(&w.ben, Method::DELETE, &format!("/grants/{}", w.grant), None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(approvals(&w.ben).await.is_empty());
-    let (_, home) = page(&w.ben, "/").await;
-    assert!(!home.contains("Waiting for you"), "{home}");
+    let (_, talk) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    assert!(!talk.contains(&text::read_asks("Anna")) && talk.contains(text::NOTHING_WAITS), "{talk}");
     let (status, _) = api(&w.ben, Method::POST, &format!("/approvals/{seq}/allow"), Some(json!({}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

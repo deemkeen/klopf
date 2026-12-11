@@ -298,6 +298,17 @@ async fn steps_3_to_10_in_the_conversation_alone() {
     let html = w.conversation().await;
     assert!(html.contains(text::NOTHING_WAITS));
     assert_no_button_in_their_words(&html);
+
+    // The day as Klopf's daily summary counts it: one read and one change ran.
+    let days = klopf::daemon::summary::day(anna, chrono::Local::now().date_naive()).unwrap();
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!((days[0].0.as_str(), days[0].1.looked, days[0].1.changed), ("Ben", 1, 1), "{days:?}");
+    let body = klopf::daemon::summary::sentences("Anna", &days).join("\n");
+    assert!(anna.store.add_summary("2026-01-01", &body).unwrap());
+    let (_, home) = page(&w.anna, "/").await;
+    assert!(
+        home.contains("Good morning, Anna. Yesterday in short:") && home.contains("Ben looked at this computer once.")
+    );
 }
 
 #[tokio::test]

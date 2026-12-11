@@ -267,6 +267,15 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .foot-link { text-align: center; }
 .foot-link a { color: var(--ink); font-weight: 600; }
 
+.head__who > svg { flex: none; }
+.stream .bubble a.pill { display: inline-flex; color: var(--ink); text-decoration: none; }
+.stream .bubble a.pill--primary { color: var(--on-fill); }
+.stream .foot-note { margin: 8px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+.stream .pin-digits { margin: 0; font-family: var(--mono); font-size: 40px; font-weight: 700; letter-spacing: .12em; }
+.stream .answer { align-self: flex-end; width: 100%; max-width: 460px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.stream .answer .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stream .answer .field { flex: 1; min-width: 200px; min-height: 46px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line-strong);
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 16px; }
 @media (max-width: 640px) { .msg, .stream .bubble--you { max-width: 100%; } }
 
 /* ---------- the pages of before: they keep their content until their milestone ---------- */

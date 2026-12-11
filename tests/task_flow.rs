@@ -207,9 +207,10 @@ async fn steps_3_to_10_of_the_acceptance_test() {
             .iter()
             .all(|t| t["program"]["summary"].as_str().unwrap().starts_with("new program"))
     );
-    let (_, home) = page(&w.anna, "/").await;
-    assert!(home.contains("Ben would like for 3 days:"), "Home shows the task");
-    assert!(home.contains("ask me each time") && home.contains("PROJ-123: certificate"));
+    let talk = format!("/contacts/{}", w.ben.id());
+    let (_, html) = page(&w.anna, &talk).await;
+    assert!(html.contains("Ben would like to work on this computer for 3 days."), "Ben's conversation shows the task");
+    assert!(html.contains("PROJ-123: certificate"));
     let seq = p["seq"].as_i64().unwrap();
     let (status, body) = allow(&w, seq, json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "a task needs the choice: {body}");
@@ -233,8 +234,11 @@ async fn steps_3_to_10_of_the_acceptance_test() {
     let c = waiting(&w.anna, "call").await;
     assert_eq!(c["text"], "Ben would like to run, in the task proj-123:", "{c}");
     assert_eq!(c["ops"][0]["sentence"], "✏️ Renew the certificate of shop.example");
-    let (_, home) = page(&w.anna, "/").await;
-    assert!(home.contains(">Run<") && home.contains("Lock proj-123"), "Home has Run and the task lock");
+    let (_, html) = page(&w.anna, &talk).await;
+    assert!(
+        html.contains(">Run<") && html.contains("Lock everything from Ben"),
+        "Run and the lock, in Ben's conversation"
+    );
     assert_eq!(renewed(&w), "", "nothing ran before Run");
     let (status, body) = allow(&w, c["seq"].as_i64().unwrap(), json!({})).await;
     assert_eq!((status, body["state"].as_str()), (StatusCode::OK, Some("ran")), "{body}");

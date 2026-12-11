@@ -297,8 +297,8 @@ async fn a_share_that_ends_within_three_days_shows_on_home() {
     let (_, status) = api(&ben, Method::GET, "/status", None).await;
     assert_eq!(status["endingGrants"], 1);
     let (_, home) = page(&ben, "/").await;
-    assert!(home.contains("The folder receipts for Anna ends in 2 days."), "{home}");
-    assert!(home.contains(text::EXTEND_30) && home.contains(text::LET_IT_END));
+    assert!(home.contains(&text::share_ends_soon("Anna", "receipts", 2)), "{home}");
+    assert!(home.contains(&format!(">{}<", text::MORE_30_DAYS)) && home.contains(&format!(">{}<", text::LET_IT_END)));
 
     // Let it end: the reminder goes, the share stays until its date.
     assert!(grants::let_end(ben.shared(), &grant).unwrap());
@@ -322,8 +322,14 @@ async fn a_share_that_ends_within_three_days_shows_on_home() {
     let ending = grants::ending(ben.shared()).unwrap();
     assert_eq!(ending.len(), 1);
     let (_, home) = page(&ben, "/").await;
-    assert!(home.contains("The folder later for Anna ends in 1 day."));
-    grants::extend_30(ben.shared(), &ending[0].grant.id).unwrap().unwrap();
+    assert!(home.contains(&text::share_ends_soon("Anna", "later", 1)), "{home}");
+    // "30 more days", in Klopf's conversation: the answer stays there as Klopf's message.
+    let token = api_token(&ben);
+    let action = format!("/klopf/ending/{}/extend", ending[0].grant.id);
+    let (status, home) = post_form(&ben, &action, &[("token", &token), ("label", text::MORE_30_DAYS)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(home.contains(r#"<div class="bubble bubble--you">30 more days</div>"#), "{home}");
+    assert!(home.contains("Done. Anna can read it until "), "{home}");
     assert!(grants::ending(ben.shared()).unwrap().is_empty());
 }
 

@@ -63,7 +63,7 @@ pub(super) async fn conversation_get(
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// They looked or read: round, blue.
     Look,
     /// They changed something: square, orange.
@@ -79,7 +79,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn html(self) -> String {
+    pub(super) fn html(self) -> String {
         let (class, icon) = match self {
             Kind::Look => (
                 "kind",
@@ -111,11 +111,11 @@ struct Item {
     html: String,
 }
 
-fn local(t: &str) -> Option<DateTime<Local>> {
+pub(super) fn local(t: &str) -> Option<DateTime<Local>> {
     DateTime::parse_from_rfc3339(t).ok().map(|t| t.with_timezone(&Local))
 }
 
-fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str) -> String {
+pub(super) fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str) -> String {
     format!(
         r#"<div class="event">{kind}<span class="event__text">{sentence}</span><span class="time">{time}</span></div>{below}"#,
         kind = kind.html(),
@@ -133,12 +133,12 @@ fn their_bubble(who_line: &str, body: &str, initial: &str) -> String {
 }
 
 /// Klopf's bubble.
-fn klopf_bubble(inner: &str, extra_class: &str) -> String {
+pub(super) fn klopf_bubble(inner: &str, extra_class: &str) -> String {
     format!(r#"<div class="msg">{KLOPF_ICON}<div class="bubble{extra_class}">{inner}</div></div>"#)
 }
 
 /// The person's bubble: the label of the button they pressed.
-fn you_bubble(label: &str) -> String {
+pub(super) fn you_bubble(label: &str) -> String {
     format!(r#"<div class="bubble bubble--you">{}</div>"#, esc(label))
 }
 
@@ -163,7 +163,7 @@ fn output_bubble(who: &str, output: &str, initial: &str) -> String {
     their_bubble(&text::program_said(who), &format!(r#"<pre class="code">{}</pre>{rest}"#, esc(&shown)), initial)
 }
 
-fn day_line(day: NaiveDate, today: NaiveDate) -> String {
+pub(super) fn day_line(day: NaiveDate, today: NaiveDate) -> String {
     let words = if day == today {
         text::TODAY.to_owned()
     } else if Some(day) == today.pred_opt() {
@@ -300,7 +300,7 @@ fn html_unescape(s: &str) -> String {
 }
 
 /// A form with one button that sends its own label, so that the answer can show it.
-fn reply(action: &str, token: &str, label: &str, class: &str, back: &str, extra: &[(&str, &str)]) -> String {
+pub(super) fn reply(action: &str, token: &str, label: &str, class: &str, back: &str, extra: &[(&str, &str)]) -> String {
     let mut fields = format!(r#"<input type="hidden" name="back" value="{}">"#, esc(back));
     for (k, v) in extra {
         fields.push_str(&format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v)));
@@ -422,6 +422,11 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         ));
     }
     Ok((n, out))
+}
+
+/// How many decisions wait in a contact's conversation.
+pub(super) fn waiting_count(shared: &Shared, c: &Contact) -> anyhow::Result<u64> {
+    Ok(decisions(shared, c, &View::default())?.0)
 }
 
 /// One line with its mark: an operation of a task, or "New:" for a change.

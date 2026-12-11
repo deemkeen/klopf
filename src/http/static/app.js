@@ -75,10 +75,14 @@
       document.body.textContent = doc.body.textContent;
       return;
     }
-    document.getElementById('main').replaceWith(main);
     const bar = doc.getElementById('topbar');
     const side = doc.getElementById('side');
     const oldSide = document.getElementById('side');
+    const app = doc.querySelector('.app');
+    const oldApp = document.querySelector('.app');
+    // The frame changes (the first start has no side list): take the whole of it.
+    if (app && oldApp && !side !== !oldSide) oldApp.replaceWith(app);
+    else document.getElementById('main').replaceWith(main);
     if (side && oldSide) oldSide.replaceWith(side);
     const oldBar = document.getElementById('topbar');
     if (bar && oldBar) oldBar.replaceWith(bar);

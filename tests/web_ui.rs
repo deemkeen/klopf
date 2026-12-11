@@ -25,19 +25,26 @@ async fn first_run_then_an_invite_in_three_clicks() {
     let (ben, _anna, _l) = start_pair().await;
     let t = token(&ben);
 
-    // Fresh start: only the first-run form.
+    // Fresh start: Klopf says hello and asks for the name, nothing else.
     let (status, html) = page(&ben, "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(text::SETUP_NAME));
-    assert!(html.contains(text::SETUP_DEVICE));
-    assert!(!html.contains(r#"id="topbar""#), "nothing but the form on first run");
+    assert!(html.contains(text::SETUP_HELLO) && html.contains(text::SETUP_Q_NAME));
+    assert!(!html.contains(text::SETUP_Q_DEVICE), "one question at a time");
+    assert!(!html.contains(r#"id="topbar""#), "nothing but Klopf's questions on first run");
     assert!(!html.contains(text::INVITE_CREATE));
 
-    // Click 1: Start.
+    // The name: the second question, and nothing stored yet.
+    let (status, html) = post_form(&ben, "/setup", &[("token", &t), ("step", "name"), ("name", "Ben")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"<div class="bubble bubble--you">Ben</div>"#) && html.contains(text::SETUP_Q_DEVICE));
+    assert!(!klopf::daemon::linking::is_set_up(ben.shared()).unwrap(), "nothing is stored before the last answer");
+
+    // Click 1: the computer's name, and Klopf is set up.
     let (status, html) =
         post_form(&ben, "/setup", &[("token", &t), ("name", "Ben"), ("device_label", "Office Mac"), ("next", "/")])
             .await;
     assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(text::SETUP_DONE) && html.contains(r#"<div class="bubble bubble--you">Office Mac</div>"#));
     assert!(html.contains(text::INVITE_CREATE));
     assert!(html.contains(r#"<span class="me-name">Ben</span><span class="me-device">Office Mac</span>"#));
     // The colors switch is in the top bar; the script shows it.
@@ -138,7 +145,9 @@ async fn setup_rejects_an_empty_name() {
         post_form(&ben, "/setup", &[("token", &token(&ben)), ("name", "  "), ("device_label", "Mac"), ("next", "/")])
             .await;
     assert!(html.contains("Enter a name."));
-    assert!(html.contains(text::SETUP_NAME));
+    assert!(html.contains(text::SETUP_Q_NAME) && !html.contains(text::SETUP_Q_DEVICE), "the name is asked again");
+    let (_, html) = post_form(&ben, "/setup", &[("token", &token(&ben)), ("step", "name"), ("name", " ")]).await;
+    assert!(html.contains("Enter a name.") && html.contains(text::SETUP_Q_NAME));
 }
 
 #[tokio::test]

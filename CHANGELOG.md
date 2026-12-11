@@ -17,6 +17,13 @@ the newest comes first. A release takes its text from its section here.
   one decides. Ben's own words and what his programs printed stay in his bubble, never in
   Klopf's sentence. An ended task leaves "Open the record" (`/tasks/<agent>`) and "Export the
   record". The page with the switches moves to `/contacts/<id>/sheet` ("What Ben may do").
+- U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
+  door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
+  days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary
+  says how often each contact looked, changed something and fetched files yesterday. What
+  you answered stays as Klopf's message (database version 17). The first start asks your
+  name and this computer's name one question at a time. Reads, proposals and waiting calls
+  are no longer on that page: Klopf's conversation says whose conversation has them.
 - The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
   "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>" (was
   "Ben wants to: …", "You refused it." and "Refused: <code>.").

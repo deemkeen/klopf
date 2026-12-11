@@ -175,10 +175,13 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
     ));
 
     // Klopf's own row.
-    let ending = crate::daemon::grants::ending(shared)?.len() as u64;
-    let klopf_badge = status.pending_knocks + ending;
-    let klopf_last = if status.pending_knocks > 0 {
-        text::side_knocks(status.pending_knocks)
+    let waits = super::klopf_ui::waits(shared)?;
+    let (knocks, ending) = (waits.knocks.len() as u64, waits.ending.len() as u64);
+    let klopf_badge = waits.count();
+    let klopf_last = if knocks > 0 {
+        text::side_knocks(knocks)
+    } else if !waits.pin_offers.is_empty() {
+        text::check_really(&waits.pin_offers[0].display_name())
     } else if ending > 0 {
         text::side_ending(ending)
     } else {

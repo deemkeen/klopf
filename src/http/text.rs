@@ -11,7 +11,7 @@ pub const NAV_TASKS: &str = "Tasks";
 pub fn toolbox_title(name: &str) -> String {
     format!("{name}'s toolbox")
 }
-pub const NO_TOOLBOX: &str = "No contact has tools here yet. Turn on \"may propose tasks\" on a contact's page; what they propose waits for you on Home.";
+pub const NO_TOOLBOX: &str = "No contact has tools here yet. Turn on \"may propose tasks\" on a contact's sheet; what they propose waits for you in their conversation.";
 pub const EMPTY_TOOLBOX: &str = "No tools approved yet.";
 pub fn approved_on(day: &str) -> String {
     format!("approved {day}")
@@ -1260,7 +1260,9 @@ pub const PASSED_ON: &str = "Passed on.";
 /// Not in the spec: `klopf contact hold-incoming`.
 pub fn may_propose(name: &str, on: bool) -> String {
     if on {
-        format!("{name} may now propose tools and tasks. Each proposal waits for you on Home and in `klopf approvals`.")
+        format!(
+            "{name} may now propose tools and tasks. Each proposal waits for you in {name}'s conversation and in `klopf approvals`."
+        )
     } else {
         format!("{name} can no longer propose tools or tasks. The toolbox and the tasks stay as they are.")
     }
@@ -1665,6 +1667,119 @@ pub fn task_approved(who: &str, until: &str) -> String {
 
 pub fn back_to_conversation(who: &str) -> String {
     format!("Back to the conversation with {who}")
+}
+
+// Klopf's own conversation.
+
+pub const KLOPF_SUB: &str = "What belongs to no one else: knocks, reminders, the daily summary";
+pub const NO_FREE_TEXT: &str = "Klopf does not read free text. It asks, and you answer with a button.";
+pub const SUMMARY_NOBODY: &str = "Nobody worked on this computer yesterday.";
+pub const SUMMARY_DETAILS: &str = "The details are in each conversation.";
+pub const OPEN_THE_DOOR: &str = "Open the door";
+pub const CHECK_WITH_PIN: &str = "Check with a PIN";
+pub const LATER: &str = "Later";
+pub const MORE_30_DAYS: &str = "30 more days";
+pub const PIN_WORKS_10: &str = "It works for 10 minutes.";
+pub const KNOCK_BLOCKED: &str = "Blocked. Their computer gets no answer from yours anymore.";
+pub const KNOCK_WAITS: &str = "The knock waits for 14 days. After that it is gone.";
+pub const KNOCK_HEADING: &str = "Someone knocks.";
+pub const KNOCK_BEFORE: &str = "They call themselves";
+pub const KNOCK_AFTER: &str = ". Klopf cannot know yet whether that is true.";
+pub const KNOCK_GONE: &str = "That knock is no longer open.";
+pub const SETUP_YOUR_NAME: &str = "Your name";
+pub const SETUP_THIS_COMPUTER: &str = "This computer";
+pub const SETUP_HELLO: &str = "Hello. I am Klopf.";
+pub const SETUP_ABOUT: &str = "I link this computer with people you choose. Nothing happens here without your OK, and nothing is stored on a server.";
+pub const SETUP_Q_NAME: &str = "What is your name?";
+pub const SETUP_Q_NAME_WHY: &str = "People see it when you link with them.";
+pub const SETUP_Q_DEVICE: &str = "And what do you call this computer?";
+pub const SETUP_Q_DEVICE_WHY: &str = "So people can tell your computers apart.";
+pub const SETUP_DONE: &str =
+    "That is all. Klopf starts with this computer from now on. Next, link with the first person.";
+pub const LINK_WITH_SOMEONE: &str = "Link with someone";
+pub const NOT_SET_UP: &str = "This computer · not set up yet";
+
+pub fn summary_greeting(name: &str) -> String {
+    if name.trim().is_empty() {
+        "Good morning. Yesterday in short:".into()
+    } else {
+        format!("Good morning, {name}. Yesterday in short:")
+    }
+}
+pub fn summary_looked(who: &str, n: u32) -> String {
+    if n == 1 {
+        format!("{who} looked at this computer once.")
+    } else {
+        format!("{who} looked at this computer {n} times.")
+    }
+}
+pub fn summary_changed(who: &str, n: u32) -> String {
+    match n {
+        0 => format!("{who} changed nothing."),
+        1 => format!("{who} changed something once."),
+        n => format!("{who} changed something {n} times."),
+    }
+}
+pub fn summary_fetched(who: &str, n: u32, label: &str) -> String {
+    let files = if n == 1 { "1 file".to_owned() } else { format!("{n} files") };
+    format!("{who} fetched {files} from \u{201c}{label}\u{201d}.")
+}
+/// A knock, in Klopf's words: the name is theirs, so Klopf says it cannot know it yet.
+pub fn someone_knocks(name: &str, device: &str) -> String {
+    let who = if device.trim().is_empty() { name.to_owned() } else { format!("{name} · {device}") };
+    format!("{KNOCK_HEADING} {KNOCK_BEFORE} {who}{KNOCK_AFTER}")
+}
+pub fn check_really(name: &str) -> String {
+    format!("Is it really {name}? Call, and Klopf compares a PIN while you are on the phone.")
+}
+pub fn pin_later(name: &str) -> String {
+    format!("Fine. You can check {name} with a PIN later, on {name}'s sheet.")
+}
+pub fn did_you_expect(name: &str) -> String {
+    format!("Did you expect {name}?")
+}
+pub fn door_opened(name: &str) -> String {
+    format!(
+        "{name} is linked with you and sees nothing on this computer yet. Before you share anything, check that it is really {name}: call, and let Klopf compare a PIN."
+    )
+}
+pub fn tell_pin(name: &str) -> String {
+    format!("Tell {name} this PIN by phone. {name} types it in.")
+}
+pub fn pin_was_shown(name: &str) -> String {
+    format!("Klopf showed a PIN for {name}. It worked for 10 minutes.")
+}
+pub fn pin_checked(name: &str) -> String {
+    format!("{name} typed the PIN. Klopf compared it: this is {name}'s computer.")
+}
+pub fn share_ends_soon(name: &str, label: &str, days: i64) -> String {
+    match days {
+        d if d <= 0 => format!("{name} can read your folder \u{201c}{label}\u{201d} until the end of today."),
+        1 => format!("{name} can read your folder \u{201c}{label}\u{201d} for 1 more day."),
+        d => format!("{name} can read your folder \u{201c}{label}\u{201d} for {d} more days."),
+    }
+}
+pub fn share_ends_on(date: &str) -> String {
+    format!("It ends on {date}. You set that date when you shared it.")
+}
+pub fn share_extended(name: &str, date: &str) -> String {
+    format!("Done. {name} can read it until {date}.")
+}
+pub fn share_let_end(name: &str, date: &str) -> String {
+    format!("It ends on {date}. {name} can ask you for it again.")
+}
+pub fn you_answered(name: &str) -> String {
+    format!("Your name is {name}.")
+}
+pub fn klopf_waits_in(name: &str, n: u64) -> String {
+    if n == 1 {
+        format!("1 decision waits for you in {name}'s conversation.")
+    } else {
+        format!("{n} decisions wait for you in {name}'s conversation.")
+    }
+}
+pub fn open_conversation(name: &str) -> String {
+    format!("Open {name}'s conversation")
 }
 
 /// The link from a conversation to the contact's sheet.

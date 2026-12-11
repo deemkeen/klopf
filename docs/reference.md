@@ -125,7 +125,29 @@ tool descriptions carry the rules on data from others, so the skill is optional 
 still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens with `klopf setup` or in
-the web UI.
+the web UI, where Klopf asks the two questions one after the other and stores nothing before
+the second answer.
+
+## Klopf's conversation
+
+The web UI opens with Klopf's own conversation: what belongs to no contact. Each contact's
+decisions wait in their own conversation; Klopf's conversation names who has some.
+
+- **A knock.** "Someone knocks. They call themselves Dana · Studio laptop. Klopf cannot
+  know yet whether that is true." "Open the door" links (as `klopf accept`), "Not now"
+  leaves the knock as it is for its 14 days without asking again, "Block" blocks the
+  device (as `klopf block`).
+- **The PIN check after opening.** "Check with a PIN" shows a PIN for 10 minutes, once:
+  tell it by phone, and the other side types it in (`klopf verify` there). "Later" leaves
+  it for Dana's sheet. When it was typed, the conversation says so.
+- **A share that ends within 3 days.** "30 more days" extends it from today, "Let it end"
+  keeps its date and stops reminding.
+- **The daily summary,** made once a day from 6 in the morning: for yesterday, how often
+  each contact looked at this computer, how often it changed something, and how many files
+  it fetched from which folder.
+
+What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
+does not read free text there: it asks, and you answer with a button.
 
 ## The daemon
 
@@ -283,7 +305,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   it is at most 1 MiB and that it is text, and keeps it read-only under `tools/<sha256>` in
   the data directory. A wrong hash, a broken rule or a missing program refuses the proposal
   before you see it.
-- **It waits on Home, in Ben's conversation** and in `klopf approvals`, with each program as "new program, 84
+- **It waits in Ben's conversation** and in `klopf approvals`, with each program as "new program, 84
   lines" or "changed program, 6 lines changed", [Show] for the text or the difference, and
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
   `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
@@ -319,12 +341,12 @@ toolbox: the tools that contact may use here, each one approved by you.
   leaves "Open the record" and "Export the record" there.
 - **A task** is a proposal that also names a few operations, each a tool with some values
   fixed for good, for some days (at most the contact's maximum, 7 unless `klopf contact
-  max-days` says otherwise). Home shows "Ben would like for 3 days:", each operation as a
+  max-days` says otherwise). `klopf approvals` shows "Ben would like for 3 days:", each operation as a
   sentence, the proposer's words and "Changes: run right away / ask me each time";
   `klopf allow <n> --changes now|ask` approves it. It creates the agent
   `<contact>-<name>`, such as `ben-proj-123`, which only that contact sees.
-- **Ask me each time.** A `change` or `delete` call then waits on Home, in Ben's
-  conversation and in `klopf approvals` with its sentence and values until you choose Run (`klopf allow <n>`) or
+- **Ask me each time.** A `change` or `delete` call then waits in Ben's conversation and
+  in `klopf approvals` with its sentence and values until you choose Run (`klopf allow <n>`) or
   Refuse (`klopf deny <n>`); refused, it answers `refused_by_customer`. A waiting call is
   refused by itself when its deadline passes or the task is locked or ends. Read calls
   never wait.
@@ -342,19 +364,19 @@ toolbox: the tools that contact may use here, each one approved by you.
   end, answers with what it wrote so far; `watch` and the timeline say "Started, then
   ended: <code>.", since a change may be half done.
 - **In a console.** On a server without a screen, `klopf watch [--contact <contact>]`,
-  usually through SSH, shows the same proposals, amendments and waiting calls as Home, one
+  usually through SSH, shows the same proposals, amendments and waiting calls as the conversations, one
   at a time, oldest first. `y` approves or runs, `n` declines or refuses, then for a task
   `r` (run right away) or `e` (ask me each time); `s` shows a program, `d` the changed
   lines, `o` an output, through `$PAGER`; `l` locks everything from that contact at any
   prompt. Enter alone decides nothing. It refuses to start when its input is not a
-  terminal, and Ctrl-C leaves everything waiting. What Home or `klopf allow` decides
+  terminal, and Ctrl-C leaves everything waiting. What a conversation or `klopf allow` decides
   meanwhile, or an item whose deadline passed, shows as "Already decided elsewhere, or its
   deadline passed."
 - **The export**, on the Tasks page or `klopf task export <agent>`, is one JSON file with
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.
-- **Lock everything from Ben**, on Home beside a proposal, in the head of Ben's
-  conversation, on Ben's sheet or with
+- **Lock everything from Ben**, in the head of Ben's conversation, on Ben's sheet or
+  with
   `klopf task lock --contact <contact>`, ends a running program at once; calls to its tasks
   and to the diagnosis get `locked`, waiting calls are refused, and proposals are refused
   with `locked` until `klopf task unlock --contact <contact>`.
