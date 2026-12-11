@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klopf UI components</title>
+<link rel="stylesheet" href="portal.css">
+</head>
+<body>
+<!-- Every component of the conversation UI, built with classes from portal.css only.
+     No style attribute and no script: this is how the pages must be written under Klopf's CSP. -->
+<div class="app">
+<aside class="side">
+  <div class="side-head"><svg role="img" aria-label="Klopf" viewBox="227 166 1323 554" class="logo"><path d="M287,226H373V406L462,317H571L453,435L575,574H462L373,470V574H287Z" fill="#121722"/><path d="M591,226H677V574H591Z" fill="#121722"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#121722"/><path d="M1014,317H1100V660H1014ZM1177,313A126,132.5 0 1 1 1177,578A126,132.5 0 1 1 1177,313ZM1158,390A58,56 0 1 0 1158,502A58,56 0 1 0 1158,390Z" fill="#121722"/><path d="M1348,574V386H1313V322H1348V307A88,80 0 0 1 1436,227H1490V290H1437V322H1490V386H1434V574Z" fill="#121722"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg><span class="own-status">Anna · Office Mac · online</span></div>
+  <p class="caps">Who works with you</p>
+  <nav class="side-list" aria-label="People and computers">
+    <a class="side-row" href="#"><span class="avatar-wrap"><svg role="img" aria-label="Klopf" viewBox="665.5 264.5 360 360" width="44" height="44"><rect rx="80" x="665.5" y="264.5" width="360" height="360" fill="#121722"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg></span><span class="side-row__text"><span class="side-row__name">Klopf</span><span class="side-row__status">On this computer</span><span class="side-row__last">Someone knocks</span></span><span class="badge">2</span></a>
+    <a class="side-row" href="#" aria-current="page"><span class="avatar">B<span class="mark mark--reached" aria-hidden="true"></span></span><span class="side-row__text"><span class="side-row__name">Ben</span><span class="side-row__status">Office laptop · reached 10:05</span><span class="side-row__last">Wants to work for 3 days</span></span><span class="badge">1</span></a>
+    <a class="side-row" href="#"><span class="avatar avatar--pink">C<span class="mark mark--reached" aria-hidden="true"></span></span><span class="side-row__text"><span class="side-row__name">Carla</span><span class="side-row__status">Studio Mac · reached 09:15</span><span class="side-row__last">Fetched invoice-114.pdf</span></span></a>
+    <a class="side-row" href="#"><span class="avatar avatar--own"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg><span class="mark mark--unreachable" aria-hidden="true"></span></span><span class="side-row__text"><span class="side-row__name">Home server</span><span class="side-row__status">Your own computer · not reachable since 03:10</span><span class="side-row__last">1 message waits for it</span></span></a>
+    <a class="side-row" href="#"><span class="avatar avatar--locked"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><span class="side-row__text"><span class="side-row__name">Tom</span><span class="side-row__status">Studio PC · locked by you</span><span class="side-row__last">Nothing from Tom runs</span></span></a>
+  </nav>
+  <div class="legend"><span>filled mark: reached today</span><span>hollow mark: not reachable right now</span></div>
+  <a class="link-new" href="#">Link with someone new</a>
+</aside>
+<main class="main">
+  <header class="head">
+    <div class="head__top">
+      <div class="head__who"><span class="avatar">B</span><div><h1 class="head__name">Ben</h1><div class="head__sub">Office laptop · checked with a PIN · reached 10:05</div></div></div>
+      <form><button class="btn btn--lock"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Lock everything from Ben</button></form>
+    </div>
+    <div class="head__folders"><span class="quiet">Ben may read</span><span class="chip"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Reports · until 31 Jan</span><a class="btn" href="#">Share a folder</a></div>
+  </header>
+  <div class="waits">1 decision waits for you below</div>
+  <div class="day">Today</div>
+  <div class="event"><span class="kind"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><span class="event__text">Ben looked up when the certificate of shop.example expires. <strong>In 4 days.</strong></span><span class="time">09:42</span></div>
+  <div class="event"><span class="kind kind--change"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span><span class="event__text">Ben renewed the certificate of shop.example. <strong>Done in 12 seconds.</strong></span><span class="time">10:14</span></div>
+  <div class="event"><span class="kind kind--refused"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 9-6 6M9 9l6 6"/><circle cx="12" cy="12" r="9"/></svg></span><span class="event__text">Ben's agent tried another address. <strong>Klopf refused it.</strong></span><span class="time">10:20</span></div>
+  <div class="event"><span class="kind kind--you"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="event__text">You locked everything from Ben.</span><span class="time">10:21</span></div>
+  <div class="msg"><span class="avatar avatar--s">B</span><div class="bubble bubble--them"><div class="bubble__who">Ben wrote</div><p>Your certificate runs out in 4 days. I would like to renew it this week.</p></div></div>
+  <div class="msg"><svg role="img" aria-label="Klopf" viewBox="665.5 264.5 360 360" width="36" height="36"><rect rx="80" x="665.5" y="264.5" width="360" height="360" fill="#121722"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg><div class="bubble"><h3>Ben would like to work on this computer for 3 days.</h3><p>Renew the certificate of shop.example, then reload the web server.</p>
+    <div><span class="chip chip--change">Changes 2 things</span> <span class="chip">Brings 1 new program</span> <span class="chip">Ends Monday, 14 December</span></div>
+    <div class="new"><span class="kind kind--change"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span><div><strong>Renew the certificate of shop.example</strong><div class="quiet">Only this address. It uses a new program from Ben, 84 lines.</div></div></div>
+    <div class="filecard"><span class="filecard__icon"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span><div><div class="filecard__name">cert-renew.sh</div><div class="filecard__meta">84 lines · new program from Ben</div></div></div>
+    <code class="code">/usr/bin/systemctl reload nginx</code>
+    <dl class="kv"><dt>Until</dt><dd>Monday, 14 December</dd></dl>
+    <div class="pin" role="img" aria-label="PIN 482 916">482 916</div></div></div>
+  <form class="replies"><button class="pill pill--primary" name="step" value="more">Tell me more</button><button class="pill" name="decision" value="later">Not now</button></form>
+  <div class="bubble--you">Ask me each time</div>
+  <div class="msg"><svg role="img" aria-label="Klopf" viewBox="665.5 264.5 360 360" width="36" height="36"><rect rx="80" x="665.5" y="264.5" width="360" height="360" fill="#121722"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg><div class="bubble bubble--warn"><p>One thing before you decide. Klopf does not check what Ben's new program does. With your approval you say: <strong>I trust Ben with this.</strong></p></div></div>
+  <form class="replies"><button class="pill pill--primary">Approve for 3 days</button><button class="pill">Decline</button></form>
+  <div class="locked"><span class="kind"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><span><strong>Everything from Ben is locked.</strong> No call runs and no proposal is taken.</span></div>
+  <section class="sheet"><h2 class="caps">What Ben may do</h2>
+    <div class="sheet-row"><div class="sheet-row__main"><span class="kind kind--l"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><div class="sheet-row__title">Look at any time</div><div class="quiet">Each look shows up in the conversation.</div></div></div></div>
+    <div class="indent"><label class="check"><input type="checkbox" checked>Certificate dates</label><label class="check"><input type="checkbox">Running services</label></div>
+    <hr>
+    <div class="sheet-row"><div class="sheet-row__main"><span class="kind kind--l kind--change"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#121722" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span><div><div class="sheet-row__title">Change things</div><div class="quiet">Only inside a task you approved.</div></div></div><a class="btn" href="#">Open the records</a></div>
+  </section>
+  <section class="sheet sheet--ink"><h2 class="caps">If something feels wrong</h2>
+    <div class="sheet-row"><div class="sheet-row__main"><div><div class="sheet-row__title">End the link with Ben</div><div class="quiet">His computer gets no answer from yours anymore.</div></div></div><button class="btn btn--on-ink">End the link</button></div>
+  </section>
+  <div class="msg"><svg role="img" aria-label="Klopf" viewBox="665.5 264.5 360 360" width="36" height="36"><rect rx="80" x="665.5" y="264.5" width="360" height="360" fill="#121722"/><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg><div class="bubble"><h3>What is your name?</h3><div class="field"><label for="nm">Your name</label><input id="nm" type="text" placeholder="Anna"></div></div></div>
+  <form class="composer"><div class="composer__row"><label for="note" class="caps">Note</label><input id="note" type="text" placeholder="Write Ben a note"><button class="pill">Send</button></div><div class="quiet">A note goes to Ben as a message. Only the buttons above decide anything.</div></form>
+</main>
+</div>
+</body>
+</html>

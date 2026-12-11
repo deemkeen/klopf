@@ -1,0 +1,429 @@
+# Klopf UI: build spec
+
+Dec 11, 2026 · draft · written against Klopf 0.4.1, commit `b16876f`
+
+The local web UI becomes a conversation. Each contact is one row in a side list and one
+stream of messages; Klopf asks, and the person answers with a button. This spec changes how
+the existing functions look and where they sit. It changes no protocol message, no
+permission and no rule of what may run. The few things that go beyond a new look are listed
+under "What is new beyond the look", each one separable.
+
+The designs in this folder are the basis: `screens/` (plain HTML, one file per screen),
+`png/` (the same as pictures) and `reference/portal.css` with `reference/components.html`
+(every component, built with classes only).
+
+## The picture
+
+Three places, and nothing else on the surface:
+
+| Place | What it is | Design |
+| --- | --- | --- |
+| The side list | Everyone the person works with, one row each, Klopf's own row on top | every screen |
+| A conversation | Everything that happened with one contact, oldest first, with what waits at the end | 04, 05, 10, 11 |
+| The sheet of a contact | What that contact may do, and the switches. Opened from the head of the conversation | 09 |
+
+Klopf has a conversation of its own for what belongs to no contact: knocks, reminders, the
+daily summary, the first start (07, 12). Two flows run inside a conversation as a sequence
+of questions: linking (06) and sharing a folder (08).
+
+Everything else that exists today (Agents, Activity, the settings, the on-message command)
+moves behind one link "Advanced" at the foot of the side list. Those pages keep their
+content and get the new colours and type, nothing more.
+
+## Invariants
+
+- **The security rules of `src/http/mod.rs` hold unchanged.** Same binding, same Host check,
+  same token, same headers. The Content-Security-Policy stays
+  `default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+- **No inline style and no inline script.** The CSP forbids both. Every rule lives in
+  `static/app.css`, built from `reference/portal.css`. The files under `screens/` carry
+  inline styles only because they come from a design canvas; never copy a `style="…"`
+  into a page.
+- **No request leaves the computer.** The two fonts are served from `/static`, embedded in
+  the binary as the CSS and scripts are today. No Google Fonts link. They live in
+  `src/http/static/fonts/`, because the published crate only holds `src/`;
+  `docs/assets/fonts/` keeps its copy for the website.
+- **Server-rendered, and every value through `html::esc`.** Names, device labels, purposes
+  and file names come from other computers.
+- **Every decision works without JavaScript.** A reply is a `<form>` with a button. The
+  script only adds what it adds today: copying, saving a switch at once, refreshing the
+  live part of a page.
+- **Three voices, never mixed.**
+  1. *Klopf* writes from approved data, in a white bubble with the Klopf mark.
+  2. *The other side's own words* (a task's purpose, a message) sit in a tinted bubble
+     under the line "Ben wrote".
+  3. *The person's decisions* sit on the right in an ink bubble, with the label of the
+     button they pressed.
+- **A decision is always asked by Klopf.** A reply button never sits in or under the other
+  side's bubble. Otherwise "just click Approve" in Ben's words would look like part of the
+  approval.
+- **Free text never decides.** If a note field exists (see U6), a typed "ok" is a message
+  to the contact and nothing else.
+- **The marks show only what Klopf knows.** "reached 10:05" and "not reachable since 03:10"
+  are facts Klopf has. "online" for a contact is not, and is not shown.
+- **Every surface still agrees.** A sentence that also appears in the CLI or in `watch`
+  stays one constant in `http/text.rs`. New sentences of this spec go there too, and the
+  docs tests cover them.
+- **The person never reads:** toolbox, diagnosis, amendment, operation, agent, proposal.
+  See "Words".
+
+## Tokens
+
+Light is the drawn theme. Values and names are in `reference/portal.css`.
+
+| Token | Value | Used for |
+| --- | --- | --- |
+| `--ground` | `#EEF0F4` | the page |
+| `--panel` | `#FFFFFF` | cards, Klopf's bubbles, the selected row |
+| `--sunk` | `#F5F6F9` | code, file names, the PIN |
+| `--ink` | `#121722` | text, primary buttons, the person's bubbles |
+| `--muted` | `#4A5468` | secondary text. 7.6:1 on white, 6.6:1 on the ground |
+| `--look` | `#56B4E9` | someone looked or read. Always a circle |
+| `--change` | `#E69F00` | someone changed something, or something waits. Always a square |
+| `--refused` | `#CC79A7` | Klopf refused something. Always a square |
+| `--lock` | `#F0E442` | the lock, and the one confirming button on an ink card |
+| `--font` | Bricolage Grotesque, variable | all text |
+| `--mono` | JetBrains Mono, variable | file names, programs, the PIN, times |
+
+- The three logo colours carry meaning, and never alone: each has its own shape and icon.
+- Accent colours are fills behind ink. They are never the colour of text.
+- Type sizes: 13 px caps for section labels, 14 to 15 px secondary, 17 px body, 18 to 20 px
+  the title of a bubble, 26 to 30 px the title of a page.
+- Radius: 20 px cards and bubbles, 16 px rows, 12 px buttons, full for reply pills. A bubble
+  has one 6 px corner: bottom left for Klopf and the other side, bottom right for the person.
+- Nothing one can click is lower than 44 px. Reply pills are 46 px, primary buttons 48 px.
+- Focus is a 3 px ring in `--look`, on every control.
+
+The theme switch of today stays. Dark is not drawn; see "Verify first".
+
+## Components
+
+Each exists as a class in `reference/portal.css` and once in `reference/components.html`.
+
+| Component | Class | Notes |
+| --- | --- | --- |
+| Frame | `.app`, `.side`, `.main` | A wrapping flex row. Under about 800 px the side list goes on top |
+| Row of the side list | `.side-row` | A link. `aria-current="page"` marks the open one |
+| Avatar | `.avatar` | The first letter of the name. `.avatar--own` (square) for one of the person's own computers, `.avatar--locked` |
+| Reachability mark | `.mark--reached`, `.mark--unreachable` | Filled or hollow, with the words beside it |
+| Badge | `.badge` | How many decisions wait in that conversation |
+| Head of a conversation | `.head` | Name, one line of facts, the lock button, the shared folders |
+| Day line, waiting line | `.day`, `.waits` | |
+| Event line | `.event` with `.kind` | One line for something that only happened |
+| Klopf's bubble | `.msg` + `.bubble` | Title, text, chips, parts |
+| Their words | `.bubble--them` + `.bubble__who` | |
+| The person's bubble | `.bubble--you` | |
+| The sentence before an approval | `.bubble--warn` | Ink. Used only for that |
+| Replies | `.replies` + `.pill` | A form. One primary pill at most, three pills at most |
+| File card | `.filecard` | Name in mono, one line of facts |
+| Parts | `.chip`, `.new`, `.code`, `.kv`, `.pin`, `.field`, `.check` | |
+| Locked banner | `.locked` | |
+| Sheet | `.sheet`, `.sheet-row`, `.sheet--ink` | The contact sheet |
+
+## The side list
+
+- **Rows:** Klopf first, always. Then every accepted contact. A pending knock is not a row;
+  it is a message in Klopf's conversation.
+- **Order below Klopf:** contacts with something waiting first, then by the time of the
+  last event, newest first.
+- **First line:** the nickname, else the name from their card.
+- **Second line:** the device label from their card, then the mark's words. The designs
+  show a role here ("Your IT service", "Your own computer") and a square avatar for the
+  person's own computer. Klopf stores neither, so the build shows the device label and a
+  round avatar for everyone. Never guess "own computer" from a name: a stranger can pick
+  any name. See "Open decisions".
+- **Third line:** the last event in that conversation as one short sentence, cut with an
+  ellipsis.
+- **Badge:** the number of open approvals of that contact: reads, proposals, changes,
+  waiting calls. For Klopf's row: pending knocks plus shares ending within 3 days.
+- **The mark and its words:**
+
+  | Shown | When |
+  | --- | --- |
+  | filled, "reached 10:05" | the last exchange with that computer succeeded today |
+  | filled, "reached 9 Dec" | it succeeded on an earlier day and nothing waits |
+  | hollow, "not reachable since 03:10" | something of this computer is queued for them and the last try failed |
+  | no mark, "locked by you" | the contact is locked |
+
+- **Head of the list:** the logo, then "Anna · Office Mac · online" from the status Klopf
+  already has ("Online. Others can reach this computer." / "Offline. Messages wait in the
+  outbox.").
+- **Foot:** "Link with someone new", then "Advanced".
+
+## A conversation
+
+The stream of one contact shows, oldest first, with a day line where the day changes:
+
+| What happened | Shown as | Source today |
+| --- | --- | --- |
+| They ran a read tool, or fetched a file | event line, round blue | timeline of calls, receipts |
+| They ran a change, after it ran | event line, square orange; what the program said below it in their tinted bubble | timeline of calls |
+| Klopf refused a call | event line, square pink, with the reason in plain words | timeline of calls |
+| The person locked, unlocked, approved, ended | event line, round ink | timeline |
+| A read that needs the person's OK | Klopf's bubble with the file card, replies "Allow once", "Decline" | approvals |
+| A task is proposed | Klopf's bubble, then the guided approval below | approvals |
+| A change to a task is proposed | Klopf's bubble that shows only what is new, replies "Approve the change", "Decline" | approvals |
+| A call waits ("ask me each time") | Klopf's bubble, replies "Run", "Refuse" | waiting calls |
+| A task ended | Klopf's bubble with "Open the record" and "Export the record" | tasks |
+| Their own words | tinted bubble under "Ben wrote" | a task's purpose |
+
+Rules:
+
+- **What waits is at the end,** below everything that happened, and a pill at the top says
+  "1 decision waits for you below". With nothing open it says "Nothing waits for you".
+- **After a decision,** the replies are gone. In their place stand the person's bubble with
+  the label of the button, and Klopf's one sentence of confirmation.
+- **Old days fold.** The page shows today and the last 7 days. "Earlier" loads more.
+- **The live part** of the page refreshes as today (`data-live`, every 3 seconds). It must
+  not move the scroll position, and must not replace a step the person is in the middle of.
+
+### The guided approval of a task (04)
+
+Four steps, each a page load with a `step` in the query. Nothing is stored before the last
+one.
+
+1. Klopf: who, for how long, one sentence on what. Chips: how many things change, how many
+   programs come new, the end date. Replies: "Tell me more", "Not now".
+2. Klopf lists each thing the task may do, with its sign and, for a new program, its line
+   count and "Show the program". Then: "When Ben is ready to change something, what should
+   happen?" Replies: "Ask me each time", "Run right away".
+3. Klopf, in ink: "One thing before you decide. Klopf does not check what Ben's new
+   program does. With your approval you say: I trust Ben with this." Replies:
+   "Approve for 3 days", "Decline". A task that brings no program skips this sentence.
+4. The POST that exists today approves, with `changes` set to `ask` or `now`.
+
+"Not now" leaves the approval open; it expires as today.
+
+## The screens
+
+For each: what it is for, what it uses, and its states. `screens/all-states/` shows every
+state of a screen at once, each under a line that names it.
+
+### 04 A conversation with a provider
+
+The stream as above, with a proposed task at the end. Uses: approvals, the timeline, task
+export (`GET /tasks/{agent}/export`). The note field at the foot belongs to U6.
+
+### 05 Files in a conversation
+
+- The head shows the folders: "Carla may read" with one chip per share and its end date,
+  "You may read" with the folders shared with the person. "Share a folder" starts 08.
+- A read of a path marked `ask` is a decision with a file card.
+- A fetch by the other side is an event line that ends with "Receipt saved." The words link
+  to the receipt page that exists (`/receipts/{id}`).
+- The lower half (Carla's message with a file, "Get the file", the person's own file
+  pointer, the paper clip) belongs to U6.
+
+### 06 Link with someone new
+
+One question first: "Who has the invite: do you send one, or did someone send one to you?"
+
+- **"I invite someone":** step 1 the invite with one button "Copy the invite" (the full
+  string is never shown, as today's `copy_line`); step 2 the PIN in large mono digits with
+  the sentence why it is told by phone. Then a waiting line until the other side has typed
+  the PIN, then "You are linked with Dana · Studio laptop" and "Dana sees nothing on this
+  computer yet: you decide what to share."
+- **"I have an invite":** one field for the invite, one for the PIN, one button "Link".
+- The portal always creates the invite with a PIN. An invite without one stays in the CLI.
+- The dashed button "Demo: they typed the PIN" in the design is not part of the product.
+
+Uses: `POST /invite`, `POST /link`, the PIN actions under `/contacts/{id}/…`.
+
+### 07 Klopf's own conversation
+
+- **The daily summary,** once a day, from yesterday's timeline: how often each contact
+  looked, what was changed, how many files were fetched.
+- **A knock:** "Someone knocks. They call themselves Dana · Studio laptop. Klopf cannot
+  know yet whether that is true." Replies: "Open the door", "Not now", "Block". After
+  opening, Klopf offers the PIN check: "Check with a PIN", "Later".
+- **A share that ends within 3 days:** replies "30 more days", "Let it end".
+- No note field. Below the stream: "Klopf does not read free text. It asks, and you answer
+  with a button."
+
+### 08 Share a folder, guided
+
+Three questions, then a summary:
+
+1. "Which folder should Carla be able to read?" The folder chooser of today.
+2. "For how long?" 30 days, 90 days, until a date.
+3. "Should Carla ask you before she reads some of the files?" No, or a list to tick.
+4. Summary: folder, with whom, until when, what asks first. "Share", "Start over".
+
+The label for the other side is made from the folder's name by today's rule and shown in
+the summary. Sharing without an end date, and hiding files, stay on the Advanced page and
+in the CLI. Uses: `GET` and `POST /contacts/{id}/share`.
+
+### 09 The sheet of one contact
+
+Four cards:
+
+1. **What Ben may do.** "Look at any time": one tick box per read tool of the diagnosis.
+   "Change things": the switch "Ben may propose tasks" with the longest length in days.
+   "Read your folder": one row per share with "30 more days" and "Stop sharing".
+2. **Files from Ben.** Where they land, how much of the quota is used, and the three
+   accepted types.
+3. **The record.** How many tasks, and a link to their records.
+4. **If something feels wrong** (ink). "Lock everything from Ben" and "End the link with
+   Ben".
+
+The two hold switches ("Ask me before anything is sent to Ben", "Show me messages from Ben
+before my agents get them") appear on this sheet only when the person has an agent of
+their own.
+
+### 10 A run and a change to a task
+
+Two decisions in one stream: a waiting call with "Run" and "Refuse", and a change that
+shows only the new part under the word "New", with "Everything else stays as you approved
+it."
+
+### 11 A locked contact, and unlocking
+
+- A banner in ink under the head: "Everything from Tom is locked. No call runs and no
+  proposal is taken."
+- Unlocking takes two steps. Klopf first says what may run again: "Tom still has one task
+  you approved: 'Website', until 20 December. After unlocking, it may run again." Then
+  "Yes, unlock" or "No, keep it locked". With no open task the second step is skipped.
+
+### 12 The first start
+
+Klopf's conversation with nobody else in the list. Two questions (the person's name, the
+computer's name), then "That is all" and the way to 06. Uses `POST /setup`.
+
+## Words
+
+| Today | In the portal |
+| --- | --- |
+| a proposal, a task proposal | "Ben would like to work on this computer for 3 days." |
+| an amendment | "Ben would like to change the task …" |
+| the diagnosis, read tools | "Look at any time" |
+| a tool of kind read / change / delete | looks at / changes / deletes, with the round, square and warning mark |
+| an operation, a call | "Ben is ready to: <label>" before, "Ben ran: <label>" after (decided before U0) |
+| the toolbox | not named. Its tools appear where they are used |
+| an agent of the other side | not named. The contact acts |
+| contact locked | "Everything from Tom is locked." |
+
+Sentences that exist in `http/text.rs` are used as they are. New ones are the questions of
+the guided flows, the knock sentence, the daily summary and the confirmations; they are
+written out in the designs.
+
+## What is new beyond the look
+
+Each of these is more than a restyle. None changes the protocol.
+
+| | What | Why it is needed | Size |
+| --- | --- | --- | --- |
+| N1 | A time "last reached" per contact, set on every successful exchange, and the time the first try of what is queued for them failed | The words of the reachability mark. Klopf stores neither today: the outbox keeps tries and the next try, not when the first one failed | two columns, set in the outbox |
+| N2 | The daily summary as a stored message in Klopf's conversation | Klopf has no daily summary today, not even as a desktop notice | a query over yesterday's timeline, a daily trigger, and a table for Klopf's own messages |
+| N3 | Approvals in steps (`step` in the query) | The guided approval and the two-step unlock | pages only |
+| N4 | **The person's own mailbox** (U6) | Notes, "Get the file" and the paper clip need a sender. Every message and fetch in Klopf comes from an agent, and a person without agents has none | an agent Klopf creates at setup; see "Open decisions" |
+
+Not in this spec: a live online status of contacts, an export across all tasks of one
+contact, "Ask someone first", approving from a phone.
+
+## Milestones
+
+| | What | Done when |
+| --- | --- | --- |
+| U0 | Tokens, the two fonts under `/static`, the frame, the side list with marks and badges (N1) | Every page shows the side list. No request leaves the computer. No `style=` in any page |
+| U1 | The conversation: event lines, the five decisions, the guided approval (N3), the record link | The customer's side of steps 3 to 10 of the Tasks acceptance test is done in the conversation alone |
+| U2 | Klopf's own conversation: knocks, ending shares, the daily summary (N2). The first start | A new installation is set up and a knock is opened and checked without another page |
+| U3 | Linking (06) and sharing a folder (08) as guided flows | A folder is shared for 30 days with one file that asks first |
+| U4 | The contact sheet (09), the locked banner and the two-step unlock (11) | Everything the Contacts page can do today is on the sheet or in Advanced |
+| U5 | "Advanced": Agents, Activity and settings with the new tokens. The old Home and top bar are gone | No page of the old layout is left. The docs match |
+| U6 | Open: the person's mailbox (N4), the note field, files in a conversation (lower half of 05) | Decided by the author first |
+
+U0 to U5 need no decision. Build them in order, one commit each.
+
+## Tests
+
+- The security tests of today pass unchanged: Host, token, headers, CSP.
+- No rendered page contains `style="`, `<style` or an inline `<script>` body.
+- Every decision is reachable with a plain form POST, script off.
+- A name, device label, purpose and file name with `<`, `"` and a right-to-left mark are
+  shown escaped in the side list, the head, a bubble and the knock sentence.
+- The order of the side list: waiting first, then by last event.
+- The mark: each of the four rows of its table.
+- A reply button never appears inside an element of the other side's words.
+- The guided approval stores nothing before its last step: leave at step 2, the approval is
+  still open and unchanged.
+- The live refresh keeps the scroll position and an open step.
+- The docs tests cover every new sentence.
+
+## Acceptance
+
+A person who is not technical gets a computer with Klopf running and one linked provider.
+Without help and without the docs they:
+
+1. find what waits for them,
+2. approve a task with "Ask me each time" and say in their own words what they allowed,
+3. run one waiting call and refuse another,
+4. share a folder for 30 days with one file that asks first,
+5. lock the provider, and unlock again,
+6. open the record of the ended task and export it.
+
+Passed when they do all six, and when they can answer "who wrote this line: Klopf or the
+provider?" for three lines picked at random.
+
+## Verify first
+
+- [ ] The two variable fonts add about 600 KB to the binary. Acceptable, or subset them to
+      Latin first.
+- [ ] `default-src 'self'` covers fonts from `/static` in the browsers Klopf supports.
+- [ ] The live refresh can replace the end of the stream without moving the page.
+- [ ] A dark theme from these tokens: ground `#121722`, panel `#1A2130`, line `#2A3346`,
+      text `#EEF0F4`, muted `#A9B1BF`. Check every pair for contrast, and that the ink
+      bubbles still stand apart from the panel.
+- [ ] `watch` and the CLI show the kinds with the signs 🔍 ✏️ ⚠️. The portal draws its own
+      marks. The words beside them must be the same.
+
+## Decided before U0
+
+On 11 December 2026 the author decided, and these override the designs:
+
+- **Event lines use a fixed frame.** A tool's label is the proposer's free text, written as
+  a command ("Renew the certificate of {domain}"); Klopf cannot turn it into "Ben renewed
+  …". Before a run: "Ben is ready to: Renew the certificate of shop.example." After it:
+  "Ben ran: Renew the certificate of shop.example." A refusal: "Klopf refused: …, because
+  …". The Words table reads accordingly.
+- **A program's output is the other side's words.** The program came from Ben, so what it
+  prints is Ben's text. It never stands bold inside Klopf's sentence as drawn in 04 ("212
+  GB free."): it sits below the event line in a tinted bubble under "Ben's program said",
+  cut to a few lines, with a link to the whole output in the record.
+- **The dark theme comes in U0,** from the tokens under "Verify first", with every pair
+  checked for contrast.
+- **Places are named exactly.** No sentence says "Home" or "the Tasks page" after U5. The
+  CLI, `watch`, the skill, the reference, the API doc and the MCP descriptions name the
+  place: "in Ben's conversation", "on Ben's sheet", "in Klopf's conversation", "under
+  Advanced". A change to a CLI sentence or a place name updates the docs, the skill, the
+  API doc and the MCP descriptions in the same commit.
+
+Further, from checking this spec against 0.4.1:
+
+- Linking with an invite and its PIN in one form (06, "I have an invite") is new: today
+  the PIN is asked after the link answers that it needs one.
+- Ticking files that ask first (08, step 3) needs a listing of the chosen folder on this
+  computer; today such paths are typed. Typing stays for what the list does not reach.
+- "Let it end" (07) is remembered, so the share leaves Klopf's conversation; the share
+  itself is unchanged.
+- About 180 page requests in the tests read the old pages; each milestone moves the ones
+  it replaces.
+
+## Open decisions for the author
+
+1. **The person's mailbox (U6).** Without it the portal is complete for a customer who
+   only decides. With it the person can write a note and exchange files in the
+   conversation, which needs an agent that Klopf creates at setup and shows to verified
+   contacts. That is a new default with consequences: a contact can then write to the
+   person without any agent being set up. Build it or leave the note field out.
+2. ~~Dark theme in the same step, or after.~~ Decided: in U0.
+3. **A role per contact, and "this is my own computer".** The designs show both; Klopf
+   has neither. Either the device label stays, or the contact sheet gets one text field
+   for the role and one switch "This is one of my computers", both set by the person.
+
+## Known limits
+
+- **A chat invites typing.** Klopf does not answer free text and has no model on this side.
+  The designs say so once, in Klopf's own conversation.
+- **Three places are enough for one person and a few providers.** A person with forty
+  contacts needs a search, which is not here.
+- **The portal is this computer's.** A server without a screen keeps `klopf watch`.
