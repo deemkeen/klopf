@@ -209,36 +209,11 @@ code, kbd, pre, samp { font-family: var(--mono); }
 
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--ink);
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  text-decoration: none;
-}
-
-.knocker { width: 22px; height: 22px; flex: none; }
-.knocker .plate { fill: var(--plate); }
-.knocker .ring { fill: none; stroke: var(--brass); stroke-width: 2.6; transform-origin: 12px 7px; }
-.knocker.knock .ring { animation: knock 0.9s ease-in-out 1; }
-@keyframes knock {
-  0%, 100% { transform: rotate(0); }
-  18% { transform: rotate(-22deg) translateY(-1px); }
-  34% { transform: rotate(0); }
-  52% { transform: rotate(-16deg) translateY(-1px); }
-  68% { transform: rotate(0); }
-}
-
 .me {
   display: flex;
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-  padding-left: 12px;
-  border-left: 1px solid var(--line);
   white-space: nowrap;
 }
 .me-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
@@ -707,7 +682,6 @@ select {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .knocker.knock .ring { animation: none; }
   label.check input[type="checkbox"], label.check input[type="checkbox"]::after { transition: none; }
   button:active, .button:active { transform: none; }
 }

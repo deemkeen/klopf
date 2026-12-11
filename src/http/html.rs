@@ -127,9 +127,6 @@ pub fn direction(incoming: bool) -> &'static str {
     }
 }
 
-/// The door knocker: the Klopf mark.
-pub const KNOCKER: &str = r#"<svg class="knocker" id="knocker" viewBox="0 0 24 24" aria-hidden="true"><rect class="plate" x="8.5" y="1.5" width="7" height="6" rx="2"/><circle class="ring" cx="12" cy="14.5" r="6.2"/></svg>"#;
-
 /// A POST form carrying the page token, so a form works without the script.
 pub fn form(action: &str, token: &str, inner: &str) -> String {
     format!(
@@ -252,13 +249,10 @@ fn top_bar(status: &Status, nav: Nav) -> String {
     };
     format!(
         r#"<header id="topbar">
-<div class="who"><a class="brand" href="/" data-knocks="{knocks}">{knocker}{brand}</a> <span class="me">{me}</span> <span class="{dot_class}" id="dot" tabindex="0" role="img" aria-label="{dot_text}" data-online="{online}" data-text-online="{t_on}" data-text-offline="{t_off}"><span class="tip">{dot_text}</span></span></div>
+<div class="who"><span class="me">{me}</span> <span class="{dot_class}" id="dot" tabindex="0" role="img" aria-label="{dot_text}" data-online="{online}" data-text-online="{t_on}" data-text-offline="{t_off}"><span class="tip">{dot_text}</span></span></div>
 <div class="bar-end"><nav>{home} {contacts} {agents} {tasks} {activity}</nav> {theme}</div>
 </header>"#,
         theme = theme_button(),
-        brand = esc(text::BRAND),
-        knocker = KNOCKER,
-        knocks = status.pending_knocks,
         dot_text = esc(dot_text),
         online = status.online,
         t_on = esc(text::ONLINE),

@@ -103,17 +103,6 @@
   // ---------- live updates ----------
 
   let rev = null;
-  // Knocks waiting for an answer, as the page last saw them. A new one makes the knocker knock.
-  let knocks = null;
-
-  function knock() {
-    const k = document.getElementById('knocker');
-    if (!k) return;
-    k.classList.remove('knock');
-    void k.getBoundingClientRect();
-    k.classList.add('knock');
-  }
-
   function setDot(online) {
     const dot = document.getElementById('dot');
     if (!dot) return;
@@ -189,15 +178,6 @@
     }
     setDot(s.online);
     setBadge('badge-contacts', s.pendingKnocks);
-    if (knocks === null) {
-      // Knock once on the first look if someone is already waiting.
-      const seen = Number(sessionStorage.getItem('klopf-knocks') || 0);
-      if (s.pendingKnocks > seen) knock();
-    } else if (s.pendingKnocks > knocks) {
-      knock();
-    }
-    knocks = s.pendingKnocks;
-    sessionStorage.setItem('klopf-knocks', String(knocks));
     setBadge('badge-activity', s.unread);
     const waiting =
       (s.approvals || 0) + (s.held || 0) + (s.heldIn || 0) + (s.asks || 0) + (s.endingGrants || 0) + (s.pausedAgents || []).length;
