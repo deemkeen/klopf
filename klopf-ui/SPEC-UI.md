@@ -87,11 +87,18 @@ Light is the drawn theme. Values and names are in `reference/portal.css`.
 
 - The three logo colours carry meaning, and never alone: each has its own shape and icon.
 - Accent colours are fills behind ink. They are never the colour of text.
-- Type sizes: 13 px caps for section labels, 14 to 15 px secondary, 17 px body, 18 to 20 px
-  the title of a bubble, 26 to 30 px the title of a page.
-- Radius: 20 px cards and bubbles, 16 px rows, 12 px buttons, full for reply pills. A bubble
-  has one 6 px corner: bottom left for Klopf and the other side, bottom right for the person.
-- Nothing one can click is lower than 44 px. Reply pills are 46 px, primary buttons 48 px.
+- Compact, by the author's decision of 11 December 2026. Type sizes: 12 px caps for section
+  labels, 13 to 14 px secondary, 15 px body, 16 px the title of a bubble, 18 to 22 px the
+  title of a page.
+- Spacing comes from one scale: 4, 8, 12, 16, 20, 24 px. Items of a conversation and its
+  parts stand 12 px apart; panels have 16 by 20 px inside, 12 by 14 px on a phone. A label
+  sits 4 px above its field; the next label starts 12 px below.
+- Radius: 16 px cards and bubbles, 12 px rows, 10 px buttons and fields, full for reply
+  pills. A bubble has one 5 px corner: bottom left for Klopf and the other side, bottom right
+  for the person.
+- Buttons and fields are one height: 38 px with a mouse, 44 px on a touch screen
+  (`pointer: coarse`). Nothing one can click is lower than 36 px with a mouse or 44 px by
+  touch, apart from the small Copy and Save buttons next to a field.
 - Focus is a 3 px ring in `--look`, on every control.
 
 The theme switch of today stays. Dark is not drawn; see "Verify first".

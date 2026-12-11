@@ -62,6 +62,9 @@ the newest comes first. A release takes its text from its section here.
   script, Copy is gone and "Show it to copy by hand" offers the invite or address. A lock
   is told once in the conversation, also with a task open. "Show in folder" no longer
   leaves a finished process behind, and on Windows quotes the path for Explorer.
+- The web UI is more compact: 15 px body text, one spacing scale, and buttons and fields of
+  one height (38 px with a mouse, 44 px on a touch screen). A conversation's header, its
+  items and the note field no longer touch; fields look the same on every page.
 - The side list builds each contact's last line from the newest item of each kind alone,
   instead of the whole last week; a conversation reads only that week of a task's record,
   and notes are counted in the database. A new note with a file counts once at the contact,
