@@ -87,7 +87,7 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
             tasks.push_str(&task_card(shared, &t)?);
         }
         cards.push_str(&format!(
-            r#"<section class="card"><h2><a href="/contacts/{id}">{title}</a></h2>{list}{tasks}{runs}</section>"#,
+            r#"<section class="card" id="contact-{id}"><h2><a href="/contacts/{id}">{title}</a></h2>{list}{tasks}{runs}</section>"#,
             id = esc(&device_id),
             title = esc(&text::toolbox_title(&name)),
         ));

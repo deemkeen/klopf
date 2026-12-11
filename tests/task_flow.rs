@@ -409,7 +409,7 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     // The contact page sets it too.
     let ben_id = w.ben.id().to_string();
-    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
+    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
     assert!(html.contains("The longest task Ben may propose, in days:") && html.contains(r#"value="2""#), "{html}");
     let token = api_token(&w.anna);
     let (status, _) =

@@ -63,6 +63,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts", get(contacts))
         .route("/contacts/{id}", get(super::conversation::conversation_get))
         .route("/contacts/{id}/sheet", get(contact))
+        .route("/contacts/{id}/advanced", get(contact_advanced))
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
         .route("/contacts/{id}/{action}", post(contact_action))
@@ -928,12 +929,18 @@ async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> R
         grants::pull_soon(&shared, device);
         crate::daemon::agents::ask_soon(&shared, device);
     }
+    render(&shared, super::sheet::page(&shared, &id, Default::default()))
+}
+
+/// Everything the contact page could do before the sheet: nickname, agents, the folders
+/// they share, block.
+async fn contact_advanced(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
     render(&shared, contact_page(&shared, &id, ContactView::default()))
 }
 
 pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
     let token = shared.token();
-    let url = format!("/contacts/{id}/sheet");
+    let url = format!("/contacts/{id}/advanced");
     let Some(c) = shared.store.contact(id)? else {
         return Ok(Page {
             nav: Nav::Contacts,
@@ -1000,7 +1007,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
         live: true,
         top_bar: true,
         body: format!(
-            r#"<section class="card">
+            r#"{back}<section class="card">
 <div class="person">{avatar}<div><h1>{name}</h1>
 <p class="muted">{subtitle}</p></div></div>
 <p class="idline">{idline}</p>
@@ -1016,6 +1023,15 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
 <div class="actions">{block_button}{remove}</div>
 {ask}
 </section>"#,
+            back = if c.state == ContactState::Accepted {
+                format!(
+                    r#"<p class="back"><a href="/contacts/{}/sheet">{}</a></p>"#,
+                    esc(&c.device_id),
+                    esc(&text::back_to_sheet(&name))
+                )
+            } else {
+                String::new()
+            },
             avatar = avatar(&name, if c.state == ContactState::PendingIn { "large knocking" } else { "large" }),
             name = esc(&name),
             subtitle = esc(&subtitle),
@@ -1144,6 +1160,12 @@ async fn handle_contact_action(
     };
     let name = c.display_name();
     let notice = |s: Section, m: String, ok: bool| ContactsView { notice: Some((s, m, ok)), ..Default::default() };
+    if f.get("page").map(String::as_str) == Some("sheet")
+        && c.state == ContactState::Accepted
+        && let Some(page) = super::sheet::action(shared, &c, action, f).await?
+    {
+        return Ok(page);
+    }
     if let Some(page) = waiting_ui::contact_pin_action(shared, &c, action, f).await? {
         return Ok(page);
     }

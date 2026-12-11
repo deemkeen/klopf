@@ -140,7 +140,7 @@ async fn steps_1_2_and_8_of_the_acceptance_test() {
     let diagnose = w.anna.shared().store.agent("diagnose").unwrap().expect("the agent diagnose exists");
     assert!(diagnose.visible_to_contact(&ben_id));
     assert!(w.anna.shared().store.agents().unwrap().iter().all(|a| a.name != "diagnose"), "not her own agent");
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
     assert!(contact.contains("What may Ben read at any time"), "the contact page has the diagnosis");
     assert!(contact.contains(r#"name="tool-cert_expiry" checked"#));
     assert!(!contact.contains("tool-cert_renew"), "only read tools are offered");
@@ -210,7 +210,7 @@ async fn steps_1_2_and_8_of_the_acceptance_test() {
     assert_eq!(status, StatusCode::OK, "{sent}");
     let refused = answer(&w, sent["id"].as_str().unwrap()).await;
     assert_eq!((refused.state.as_str(), refused.error.as_deref()), ("refused", Some("locked")));
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
     assert!(contact.contains("Unlock Ben"));
 
     // Unlocked, the diagnosis answers again.

@@ -297,7 +297,7 @@ async fn contact_page_switches_and_what_they_show() {
     let anna_id = anna.id().to_string();
     agents::add(ben.shared(), "books", "").unwrap().unwrap();
 
-    let (_, html) = page(&ben, &format!("/contacts/{anna_id}/sheet")).await;
+    let (_, html) = page(&ben, &format!("/contacts/{anna_id}/advanced")).await;
     assert!(html.contains("What Anna sees"));
     assert!(html.contains("What Anna shows you"));
     assert!(

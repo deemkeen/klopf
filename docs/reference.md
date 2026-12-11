@@ -163,6 +163,23 @@ the last day, what asks first and the name the other side sees; nothing is store
 the first shares, and the summary names it. Sharing without an end date, hiding files and
 choosing the agents are under "More choices" and in `klopf share`.
 
+**A contact's sheet,** "What Ben may do" in the head of Ben's conversation
+(`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools he may
+run at any time, whether he may propose tasks and for how many days at most, and each
+folder you share with him, with "30 more days" and "Stop sharing" (which asks once). Under
+"Files from Ben" are the folder his files land in, how much of the quota they use, and the
+types you accept from him. "The record" leads to his tasks. "If something feels wrong"
+locks everything from him, or ends the link (asked once; as `klopf remove`). Until a PIN was
+checked, the sheet starts with "Show a PIN" and a field for the PIN Ben tells you. The
+nickname, his agents, the folders he shares with you and blocking are under "Advanced"
+(`/contacts/<id>/advanced`).
+
+**A locked contact** shows a dark line under the head of the conversation: everything from
+Ben is locked, no call runs and no proposal is taken. Klopf asks whether to let Ben work
+again. When a task you approved could run again, "Unlock Ben" first names it ("One thing
+first.") and unlocks only with "Yes, unlock"; without one it unlocks at once. "Keep it
+locked" changes nothing. A lock has no end date.
+
 ## The daemon
 
 `klopf daemon` starts the daemon as a process of its own and returns once it answers. It
@@ -390,8 +407,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   the task, its proposals, every version of its programs with who delivered it and when
   you approved it, and the timeline with the outputs.
 - **Lock everything from Ben**, in the head of Ben's conversation, on Ben's sheet or
-  with
-  `klopf task lock --contact <contact>`, ends a running program at once; calls to its tasks
+  with `klopf task lock --contact <contact>`, ends a running program at once; calls to its tasks
   and to the diagnosis get `locked`, waiting calls are refused, and proposals are refused
   with `locked` until `klopf task unlock --contact <contact>`.
 

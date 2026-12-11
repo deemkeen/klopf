@@ -253,10 +253,23 @@ async fn steps_3_to_10_in_the_conversation_alone() {
     assert_eq!(r["answer"]["error"], "locked", "{r}");
     w.shows("because everything from Ben is locked.").await;
 
-    // 9. Unlock, from the same place.
+    // 9. Locked: the banner, no lock button in the head, and unlocking in two steps,
+    // because the approved task may run again.
     let html = w.conversation().await;
-    let html = w.press(&html, &text::unlock_label("Ben")).await;
-    assert!(html.contains(&text::locked_sentence("Ben", false)));
+    assert!(html.contains(&text::locked_banner("Ben")), "{html}");
+    assert!(!html.contains(&format!(r#"value="{}">"#, text::lock_label("Ben"))), "no lock button while locked");
+    assert!(html.contains(&format!("{}?unlock=ask#unlock", w.path())), "Unlock Ben asks first: {html}");
+    let (_, asked) = page(&w.anna, &format!("{}?unlock=ask", w.path())).await;
+    assert!(asked.contains(text::ONE_THING_FIRST), "{asked}");
+    assert!(asked.contains("still has one task you approved"), "{asked}");
+    // Asking stored nothing: still locked.
+    let r = w.call("cert_expiry", json!({}), 20).await;
+    assert_eq!(r["answer"]["error"], "locked", "{r}");
+    let (_, kept) = page(&w.anna, &format!("{}?unlock=kept", w.path())).await;
+    assert!(kept.contains(&text::stays_locked("Ben")), "{kept}");
+    let html = w.press(&asked, text::YES_UNLOCK).await;
+    assert!(html.contains("You unlocked Ben. The task"), "{html}");
+    assert!(!html.contains(&text::locked_banner("Ben")), "the banner is gone");
 
     // An amendment shows only what is new.
     let (status, sent) = api(

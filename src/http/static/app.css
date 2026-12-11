@@ -271,6 +271,58 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .stream .bubble a.pill { display: inline-flex; color: var(--ink); text-decoration: none; }
 .stream .bubble a.pill--primary { color: var(--on-fill); }
 .stream .foot-note { margin: 8px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+/* SPEC-UI 09 and 11: the sheet of one contact, and a locked contact. */
+.sheet { display: flex; flex-direction: column; gap: 16px; }
+p.back { margin: 0; }
+p.back a { display: inline-flex; align-items: center; gap: 8px; min-height: var(--target); color: var(--ink); font-weight: 600; text-decoration: none; }
+p.back a::before { content: "←"; }
+.head--sheet { padding: 22px 24px; }
+.head--sheet .head__name { font-size: 30px; }
+.head--sheet .head__sub { font-size: 16px; }
+.head .avatar--l { width: 64px; height: 64px; font-size: 28px; }
+.sheet-card { background: var(--panel); border-radius: var(--r-card); padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.sheet-card h3 { margin: 0; font-size: 18px; font-weight: 700; }
+.sheet-card p { margin: 0; }
+.sheet-card form { display: contents; }
+.sheet-title { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.sheet-row { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; padding-top: 14px; border-top: 1px solid var(--line); }
+.sheet-title + .sheet-row, .sheet-card > .sheet-row:first-child { padding-top: 0; border-top: 0; }
+.sheet-row .grow { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+.sheet-row .replies { align-self: center; }
+.sheet-icon { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--sunk); position: relative; }
+.sheet-icon::after { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--on-accent); }
+.sheet-icon--look { border-radius: 50%; background: var(--look); }
+.sheet-icon--look::after { content: "◉"; }
+.sheet-icon--change { background: var(--change); }
+.sheet-icon--change::after { content: "✎"; }
+.sheet-icon--folder::after { content: "▭"; color: var(--ink); }
+.sheet-icon--file::after { content: "▯"; color: var(--ink); }
+.sheet-icon--done { border-radius: 50%; background: var(--fill); }
+.sheet-icon--done::after { content: "✓"; color: var(--on-fill); }
+.ticks-row { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: center; margin-top: 6px; }
+.ticks-row--label { padding-left: 56px; }
+.ticks-row--label > .quiet { display: inline-flex; align-items: center; min-height: var(--target); }
+.ticks-col { display: flex; flex-direction: column; gap: 4px; }
+label.tick { display: inline-flex; align-items: center; gap: 10px; min-height: var(--target); font-weight: 500; cursor: pointer; }
+label.tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--fill); }
+.sheet-card .inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sheet-card .field { min-height: 44px; padding: 0 12px; border-radius: var(--r-btn); border: 1.5px solid var(--line-strong); background: var(--panel); color: var(--ink); font: inherit; }
+.sheet-card .field--days { width: 90px; }
+.sheet-card .field--pin { width: 170px; font-family: var(--mono); font-size: 20px; letter-spacing: .1em; }
+.sheet-card .pin-digits { font-family: var(--mono); font-size: 40px; font-weight: 700; letter-spacing: .12em; }
+.sheet-card .quiet { color: var(--muted); }
+.sheet-card .ask-line { flex-basis: 100%; font-weight: 600; }
+.sheet-more { font-size: 15px; }
+.sheet-more a { color: var(--ink); font-weight: 600; }
+.sheet-card--ink { background: var(--fill); color: var(--on-fill); }
+.sheet-card--ink .sheet-title, .sheet-card--ink .quiet { color: var(--on-fill-muted); }
+.sheet-card--ink .sheet-row { border-top-color: var(--fill-line); }
+.sheet-card--ink .pill:not(.pill--lock) { background: transparent; color: var(--on-fill); border-color: var(--on-fill); }
+.sheet-card--ink .feedback { color: var(--on-fill); }
+.pill.small { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.locked-banner { margin: 0; display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-radius: var(--r-row); background: var(--fill); color: var(--on-fill); font-size: 16px; }
+.locked-banner__mark { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--lock); position: relative; }
+.locked-banner__mark::after { content: "🔒"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 15px; }
 /* SPEC-UI 06 and 08: the guided flows. */
 .stream .bubble--wide { width: 100%; max-width: 560px; }
 .stream .bubble h3.done-mark { display: flex; align-items: center; gap: 10px; }

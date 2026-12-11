@@ -39,6 +39,29 @@ pub struct View {
     pub step: Option<(i64, u8, Option<Changes>)>,
     /// The decision just made: the label of the button and Klopf's sentence.
     pub done: Option<(String, String)>,
+    /// A step of unlocking a locked contact.
+    pub unlock: Option<Unlock>,
+}
+
+/// The steps of unlocking (SPEC-UI 11), in the query: nothing is stored before "Yes, unlock".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unlock {
+    /// "Unlock Tom" with tasks that may run again: "One thing first."
+    Ask,
+    /// "Keep it locked".
+    Kept,
+}
+
+/// The tasks that may run again after unlocking: their names and last days.
+pub(super) fn open_tasks(shared: &Shared, c: &Contact) -> anyhow::Result<Vec<(String, String)>> {
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    Ok(shared
+        .store
+        .tasks(Some(&c.device_id))?
+        .into_iter()
+        .filter(|t| t.state == crate::store::TaskState::Active && t.ends_at > now)
+        .map(|t| (t.name.clone(), local(&t.ends_at).map(|d| d.format("%-d %B").to_string()).unwrap_or_default()))
+        .collect())
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -47,6 +70,7 @@ pub struct Params {
     approval: Option<i64>,
     step: Option<u8>,
     changes: Option<String>,
+    unlock: Option<String>,
 }
 
 pub(super) async fn conversation_get(
@@ -58,7 +82,12 @@ pub(super) async fn conversation_get(
         (Some(a), Some(s)) if (1..=3).contains(&s) => Some((a, s, q.changes.as_deref().and_then(Changes::parse))),
         _ => None,
     };
-    render(&shared, page(&shared, &id, View { days: q.days, step, done: None }))
+    let unlock = match q.unlock.as_deref() {
+        Some("ask") => Some(Unlock::Ask),
+        Some("kept") => Some(Unlock::Kept),
+        _ => None,
+    };
+    render(&shared, page(&shared, &id, View { days: q.days, step, done: None, unlock }))
 }
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
@@ -605,15 +634,9 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
         facts.push(esc(&words));
     }
     let token = shared.token();
+    // Locked: the banner under the head says so, and unlocking is asked in the stream.
     let lock = if c.locked {
-        reply(
-            &format!("/contacts/{}/unlock", c.device_id),
-            token,
-            &text::unlock_label(&who),
-            "pill--lock",
-            back,
-            &[("page", "conversation")],
-        )
+        String::new()
     } else {
         reply(
             &format!("/contacts/{}/lock", c.device_id),
@@ -671,6 +694,9 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         stream.push_str(&you_bubble(label));
         stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(sentence)), ""));
     }
+    if c.locked && view.done.is_none() {
+        stream.push_str(&unlock_steps(shared, &c, view.unlock)?);
+    }
     let (n, waiting) = decisions(shared, &c, &view)?;
     if n > 0 {
         stream.push_str(&format!(r#"<div id="waiting" class="waiting">{waiting}</div>"#));
@@ -680,8 +706,17 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     } else {
         format!(r#"<p class="waits waits--none">{}</p>"#, esc(text::NOTHING_WAITS))
     };
+    let banner = if c.locked {
+        format!(
+            r#"<p class="locked-banner" role="status"><span class="locked-banner__mark" aria-hidden="true"></span><span><strong>{}</strong> {}</span></p>"#,
+            esc(&text::locked_banner(&c.display_name())),
+            esc(text::LOCKED_BANNER_REST)
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        r#"{head}<div class="stream">{pill}{stream}</div><p class="foot-link"><a href="/tasks">{records}</a></p>"#,
+        r#"{head}{banner}<div class="stream">{pill}{stream}</div><p class="foot-link"><a href="/tasks">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
         records = esc(text::RECORD_OF_EACH_TASK),
     );
@@ -691,17 +726,82 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
             format!("{back}?approval={a}&step={s}{ch}")
         }
         (None, Some(d)) => format!("{back}?days={d}"),
-        (None, None) => back.clone(),
+        (None, None) => match view.unlock {
+            Some(Unlock::Ask) => format!("{back}?unlock=ask"),
+            Some(Unlock::Kept) => format!("{back}?unlock=kept"),
+            None => back.clone(),
+        },
     };
     Ok(Page {
         nav: Nav::Contacts,
         kind: "conversation",
         url,
-        // A step of the guided approval is not pulled from under the person.
-        live: view.step.is_none(),
+        // A step of the guided approval or of unlocking is not pulled from under the person.
+        live: view.step.is_none() && view.unlock.is_none(),
         top_bar: true,
         body,
     })
+}
+
+/// "Do you want to let Tom work again?" and its two steps. "Unlock Tom" asks first only when
+/// a task may run again.
+fn unlock_steps(shared: &Shared, c: &Contact, step: Option<Unlock>) -> anyhow::Result<String> {
+    let token = shared.token();
+    let name = c.display_name();
+    let back = format!("/contacts/{}", c.device_id);
+    let tasks = open_tasks(shared, c)?;
+    let unlock_label = text::unlock_label(&name);
+    let mut s = format!(
+        r#"<div id="unlock">{}</div>"#,
+        klopf_bubble(
+            &format!("<h3>{}</h3><p class=\"quiet\">{}</p>", esc(&text::let_work_again(&name)), esc(text::LOCK_NO_END)),
+            ""
+        )
+    );
+    let unlock_now = |label: &str| {
+        reply(
+            &format!("/contacts/{}/unlock", c.device_id),
+            token,
+            label,
+            "pill--primary",
+            &back,
+            &[("page", "conversation")],
+        )
+    };
+    match step {
+        Some(Unlock::Kept) => {
+            s.push_str(&you_bubble(text::KEEP_IT_LOCKED));
+            s.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::stays_locked(&name))), ""));
+        }
+        Some(Unlock::Ask) if !tasks.is_empty() => {
+            s.push_str(&you_bubble(&unlock_label));
+            s.push_str(&klopf_bubble(
+                &format!(
+                    "<h3>{}</h3><p>{}</p>",
+                    esc(text::ONE_THING_FIRST),
+                    esc(&text::still_has_tasks(&name, &tasks))
+                ),
+                " bubble--warn",
+            ));
+            s.push_str(&format!(
+                r##"<div class="replies">{}<a class="pill" href="{back}?unlock=kept#unlock">{}</a></div>"##,
+                unlock_now(text::YES_UNLOCK),
+                esc(text::NO_KEEP_LOCKED),
+            ));
+        }
+        _ => {
+            let first = if tasks.is_empty() {
+                unlock_now(&unlock_label)
+            } else {
+                format!(r##"<a class="pill pill--primary" href="{back}?unlock=ask#unlock">{}</a>"##, esc(&unlock_label))
+            };
+            s.push_str(&format!(
+                r##"<div class="replies">{first}<a class="pill" href="{back}?unlock=kept#unlock">{}</a></div>"##,
+                esc(text::KEEP_IT_LOCKED),
+            ));
+        }
+    }
+    Ok(s)
 }
 
 /// The confirmation after a decision in a conversation: Klopf's one sentence.

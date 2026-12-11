@@ -1,0 +1,474 @@
+//! The sheet of one contact (SPEC-UI 09): what the contact may do, files from them, the
+//! record, and "If something feels wrong". Everything else the contact page could do is
+//! under Advanced (`/contacts/{id}/advanced`).
+//!
+//! Every control is a plain form with `page=sheet`; the answer is the sheet again, with
+//! Klopf's one sentence under the card it changed.
+
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::Local;
+
+use super::{
+    conversation::local,
+    html::{Nav, Page, esc, form},
+    side::{Mark, initial},
+    text,
+    ui::home_with_notice,
+    waiting_ui::run_verify,
+};
+use crate::{
+    daemon::{Shared, diagnosis, grants, pin, settings, typecheck::Group},
+    store::{Contact, ContactState, GrantDirection, GrantState, TaskState},
+};
+
+/// What the sheet shows besides the contact's state.
+#[derive(Default)]
+pub(super) struct View {
+    /// Klopf's answer, the card it belongs to (`may`, `files`, `wrong`, `pin`), and whether
+    /// it is good news.
+    pub note: Option<(&'static str, String, bool)>,
+    /// "Stop sharing" asked for this share.
+    pub ask_stop: Option<String>,
+    /// "End the link" asked.
+    pub ask_end: bool,
+    /// The PIN just made, shown once.
+    pub pin: Option<String>,
+}
+
+fn note_for(view: &View, card: &str) -> String {
+    match &view.note {
+        Some((c, m, ok)) if *c == card => {
+            format!(r#"<p class="feedback {}" role="status">{}</p>"#, if *ok { "ok" } else { "bad" }, esc(m))
+        }
+        _ => String::new(),
+    }
+}
+
+fn hidden(fields: &[(&str, &str)]) -> String {
+    let mut out = String::from(r#"<input type="hidden" name="page" value="sheet">"#);
+    for (k, v) in fields {
+        out.push_str(&format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v)));
+    }
+    out
+}
+
+/// A button in a form of its own that posts `page=sheet` to a contact action.
+fn button(c: &Contact, token: &str, action: &str, label: &str, class: &str, fields: &[(&str, &str)]) -> String {
+    form(
+        &format!("/contacts/{}/{action}", c.device_id),
+        token,
+        &format!(r#"{}<button class="pill {class}">{}</button>"#, hidden(fields), esc(label)),
+    )
+}
+
+/// A tick box that saves itself; without the script, the Save button next to it.
+fn tick(name: &str, value: &str, label: &str, on: bool, disabled: bool) -> String {
+    format!(
+        r#"<label class="tick"><input type="checkbox" name="{name}" value="{value}"{checked}{dis} data-autosubmit> {label}</label>"#,
+        name = esc(name),
+        value = esc(value),
+        checked = if on { " checked" } else { "" },
+        dis = if disabled { " disabled" } else { "" },
+        label = esc(label),
+    )
+}
+
+fn save_button() -> String {
+    format!(r#"<button class="pill small nojs">{}</button>"#, esc(text::SAVE))
+}
+
+fn day(t: &str) -> String {
+    local(t).map(|t| t.format("%-d %B %Y").to_string()).unwrap_or_default()
+}
+
+pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
+    let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
+        return super::ui::contact_page(shared, id, Default::default());
+    };
+    let token = shared.token();
+    let name = c.display_name();
+    let back = format!("/contacts/{}", c.device_id);
+
+    // The head.
+    let reach = shared.store.reach()?.remove(&c.device_id).unwrap_or_default();
+    let mut facts: Vec<String> = vec![];
+    if let Some(l) = c.device_label.as_deref().filter(|l| !l.trim().is_empty()) {
+        facts.push(format!("<bdi>{}</bdi>", esc(l)));
+    }
+    facts.push(esc(&text::linked_on(&day(c.verified_at.as_deref().unwrap_or(&c.created_at)), c.verified)));
+    if let Some(words) = Mark::of(&c, &reach).words(Local::now().date_naive()) {
+        facts.push(esc(&words));
+    }
+    let head = format!(
+        r#"<header class="head head--sheet"><div class="head__top"><div class="head__who"><span class="avatar avatar--l" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div></div></header>"#,
+        initial = esc(&initial(&name)),
+        name = esc(&name),
+        facts = facts.join(" · "),
+    );
+
+    // Not checked yet: the PIN, before anything else.
+    let check = if c.verified {
+        note_for(&view, "pin")
+    } else {
+        let shown = view
+            .pin
+            .as_deref()
+            .map(|p| {
+                format!(
+                    r#"<p class="pin-digits">{}</p><p class="quiet">{} {}</p>"#,
+                    esc(&crate::proto::pin::spaced(p)),
+                    esc(&text::tell_pin(&name)),
+                    esc(text::PIN_WORKS_10)
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            r#"<section class="sheet-card" id="verify"><div class="sheet-row"><div class="grow"><h3>{title}</h3><p class="quiet">{why}</p></div>{show}</div>{shown}{typed}{note}</section>"#,
+            title = esc(&text::check_really_sheet(&name)),
+            why = esc(&text::check_really_sheet_why(&name)),
+            show = button(&c, token, "pin", text::SHOW_A_PIN, "", &[]),
+            typed = form(
+                &format!("/contacts/{}/verify", c.device_id),
+                token,
+                &format!(
+                    r#"{}<label for="sheet-pin">{}</label><div class="inline"><input class="field field--pin" id="sheet-pin" name="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{{6,7}}" maxlength="7" placeholder="000 000" required><button class="pill pill--primary">{}</button></div>"#,
+                    hidden(&[]),
+                    esc(&text::name_told_pin(&name)),
+                    esc(text::CHECK_PIN)
+                )
+            ),
+            note = note_for(&view, "pin"),
+        )
+    };
+
+    // 1. What they may do.
+    let reads: Vec<_> = shared
+        .store
+        .toolbox(&c.device_id)?
+        .into_iter()
+        .filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read)
+        .collect();
+    let chosen = shared.store.diagnosis(&c.device_id)?;
+    let look = if reads.is_empty() {
+        format!(r#"<p class="quiet">{}</p>"#, esc(&text::no_reads(&name)))
+    } else {
+        let boxes: String = reads
+            .iter()
+            .map(|t| {
+                tick(
+                    &format!("tool-{}", t.tool.name),
+                    "1",
+                    &t.tool.sentence(&Default::default()),
+                    chosen.contains(&t.tool.name),
+                    false,
+                )
+            })
+            .collect();
+        form(
+            &format!("/contacts/{}/diagnose", c.device_id),
+            token,
+            &format!(r#"{}<div class="ticks-row">{boxes}{}</div>"#, hidden(&[]), save_button()),
+        )
+    };
+    let tasks = shared.store.tasks(Some(&c.device_id))?;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let running = tasks.iter().filter(|t| t.state == TaskState::Active && t.ends_at > now).count();
+    let propose = form(
+        &format!("/contacts/{}/tasks", c.device_id),
+        token,
+        &format!(
+            r#"{}<div class="ticks-row">{}{}</div>"#,
+            hidden(&[]),
+            tick("visible", "1", &text::may_propose_up_to(&name), c.may_propose, !c.verified && !c.may_propose),
+            save_button()
+        ),
+    );
+    let days = if c.may_propose {
+        form(
+            &format!("/contacts/{}/max-days", c.device_id),
+            token,
+            &format!(
+                r#"{}<div class="inline"><label for="max-days">{}</label><input class="field field--days" type="number" id="max-days" name="days" min="1" max="{max}" value="{now}" required><button class="pill small">{}</button></div>"#,
+                hidden(&[]),
+                esc(text::UP_TO_DAYS),
+                esc(text::SAVE),
+                max = crate::tasks::proposal::MAX_DAYS,
+                now = c.max_days,
+            ),
+        )
+    } else if !c.verified {
+        format!(r#"<p class="quiet">{}</p>"#, esc(text::MAY_PROPOSE_NEEDS_PIN))
+    } else {
+        String::new()
+    };
+    let mut folders = String::new();
+    for g in shared.store.grants(GrantDirection::Given, Some(&c.device_id))? {
+        if g.state != GrantState::Active {
+            continue;
+        }
+        let until = match &g.expires_at {
+            Some(t) => text::folder_until(&day(t), &name),
+            None => text::folder_no_end(&name),
+        };
+        let actions = if view.ask_stop.as_deref() == Some(g.id.as_str()) {
+            format!(
+                r##"<p class="ask-line">{}</p><div class="replies">{}<a class="pill" href="/contacts/{}/sheet#may">{}</a></div>"##,
+                esc(&text::stop_sharing_ask(&g.label, &name)),
+                button(&c, token, "end-share", text::YES_STOP, "pill--primary", &[("grant", &g.id), ("step", "do")]),
+                esc(&c.device_id),
+                esc(text::NO_KEEP),
+            )
+        } else {
+            format!(
+                r#"<div class="replies">{}{}</div>"#,
+                if g.expires_at.is_some() {
+                    button(&c, token, "extend-share", text::MORE_30_DAYS, "", &[("grant", &g.id)])
+                } else {
+                    String::new()
+                },
+                button(&c, token, "end-share", text::STOP_SHARING, "", &[("grant", &g.id), ("step", "ask")]),
+            )
+        };
+        folders.push_str(&format!(
+            r#"<div class="sheet-row"><span class="sheet-icon sheet-icon--folder" aria-hidden="true"></span><div class="grow"><h3>{title}</h3><p class="quiet">{until}</p></div>{actions}</div>"#,
+            title = esc(&text::read_your_folder(&g.label)),
+            until = esc(&until),
+        ));
+    }
+    let may = format!(
+        r#"<section class="sheet-card" id="may"><h2 class="sheet-title">{title}</h2>
+<div class="sheet-row"><span class="sheet-icon sheet-icon--look" aria-hidden="true"></span><div class="grow"><h3>{look_t}</h3><p class="quiet">{look_why}</p>{look}</div></div>
+<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p></div><div>{propose}{days}</div></div>
+{folders}<p class="sheet-more"><a href="/contacts/{id}/share">{share}</a></p>{note}</section>"#,
+        title = esc(&text::sheet_may_do(&name)),
+        look_t = esc(text::LOOK_ANY_TIME),
+        look_why = esc(text::LOOK_ANY_TIME_WHY),
+        change_t = esc(text::CHANGE_THINGS),
+        change_why = esc(&text::change_things_why(running)),
+        id = esc(&c.device_id),
+        share = esc(text::SHARE_A_FOLDER),
+        note = note_for(&view, "may"),
+    );
+
+    // 2. Files from them.
+    let inbox_dir = settings::inbox_dir(&shared.store);
+    let folder_name = super::files_ui::contact_folder(shared, &c)?;
+    let shown = format!(
+        "{} / {}",
+        inbox_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        folder_name
+    );
+    let full = inbox_dir.join(&folder_name).to_string_lossy().into_owned();
+    let used = crate::daemon::inbox::usage(&inbox_dir, &folder_name).div_ceil(1024 * 1024);
+    let quota = crate::daemon::fetches::quota_bytes(shared) / (1024 * 1024);
+    let types = shared.store.contact_types(&c.device_id)?;
+    let type_forms: String = Group::ALL
+        .into_iter()
+        .map(|g| {
+            form(
+                &format!("/contacts/{}/types", c.device_id),
+                token,
+                &format!(
+                    "{}{}{}",
+                    hidden(&[("group", g.as_str())]),
+                    tick("visible", "1", group_label(g), types.iter().any(|t| t == g.as_str()), false),
+                    save_button()
+                ),
+            )
+        })
+        .collect();
+    let files = format!(
+        r#"<section class="sheet-card" id="files"><h2 class="sheet-title">{title}</h2>
+<div class="sheet-row"><span class="sheet-icon sheet-icon--file" aria-hidden="true"></span><div class="grow"><h3>{land}</h3><p class="quiet">{used}</p></div><button type="button" class="pill" data-copy="{full}" data-copied="{copied}">{copy}</button></div>
+<div class="ticks-row ticks-row--label"><span class="quiet">{accept}</span>{type_forms}</div>{note}</section>"#,
+        title = esc(&text::files_from_title(&name)),
+        land = esc(&text::they_land_in(&shown)),
+        used = esc(&text::used_checks(used, quota)),
+        full = esc(&full),
+        copied = esc(text::COPIED),
+        copy = esc(text::COPY_THE_PATH),
+        accept = esc(text::ACCEPT),
+        note = note_for(&view, "files"),
+    );
+
+    // 3. The record.
+    let record = format!(
+        r#"<section class="sheet-card" id="record"><h2 class="sheet-title">{title}</h2><div class="sheet-row"><span class="sheet-icon sheet-icon--done" aria-hidden="true"></span><div class="grow"><h3>{count}</h3><p class="quiet">{why}</p></div><a class="pill" href="/tasks#contact-{id}">{open}</a></div></section>"#,
+        title = esc(text::THE_RECORD),
+        count = esc(&text::tasks_count(tasks.len(), running)),
+        why = esc(text::EACH_TASK_RECORD),
+        id = esc(&c.device_id),
+        open = esc(text::OPEN_THE_RECORDS),
+    );
+
+    // 4. If something feels wrong.
+    let lock_row = if c.locked {
+        format!(
+            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3></div><a class="pill pill--lock" href="/contacts/{}?unlock=ask#unlock">{}</a></div>"#,
+            esc(&text::unlock_on_conversation(&name)),
+            esc(&c.device_id),
+            esc(&text::unlock_label(&name)),
+        )
+    } else {
+        format!(
+            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3><p class="quiet">{}</p></div>{}</div>"#,
+            esc(&text::lock_label(&name)),
+            esc(text::LOCK_WHY),
+            button(&c, token, "lock", text::LOCK, "pill--lock", &[]),
+        )
+    };
+    let end_row = if view.ask_end {
+        format!(
+            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3></div><div class="replies">{}<a class="pill" href="/contacts/{}/sheet#wrong">{}</a></div></div>"#,
+            esc(&text::end_link_ask(&name)),
+            button(&c, token, "remove", text::YES_END_IT, "pill--lock", &[("step", "do")]),
+            esc(&c.device_id),
+            esc(text::NO_KEEP),
+        )
+    } else {
+        format!(
+            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3><p class="quiet">{}</p></div>{}</div>"#,
+            esc(&text::end_link_title(&name)),
+            esc(&text::end_link_why(&name)),
+            button(&c, token, "remove", text::END_THE_LINK, "", &[("step", "ask")]),
+        )
+    };
+    let wrong = format!(
+        r#"<section class="sheet-card sheet-card--ink" id="wrong"><h2 class="sheet-title">{title}</h2>{lock_row}{end_row}{note}</section>"#,
+        title = esc(text::IF_WRONG),
+        note = note_for(&view, "wrong"),
+    );
+
+    // The two hold switches, only with an agent of one's own.
+    let holds = if shared.store.agents()?.is_empty() {
+        String::new()
+    } else {
+        let one = |action: &str, label: &str, on: bool| {
+            form(
+                &format!("/contacts/{}/{action}", c.device_id),
+                token,
+                &format!("{}{}{}", hidden(&[]), tick("visible", "1", label, on, false), save_button()),
+            )
+        };
+        format!(
+            r#"<section class="sheet-card" id="holds"><div class="ticks-col">{}{}</div>{}</section>"#,
+            one("hold", &text::hold_switch(&name), c.hold_outgoing),
+            one("hold-incoming", &text::hold_incoming_switch(&name), c.hold_incoming),
+            note_for(&view, "holds"),
+        )
+    };
+
+    Ok(Page {
+        nav: Nav::Contacts,
+        kind: "sheet",
+        url: format!("/contacts/{}/sheet", c.device_id),
+        live: view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end,
+        top_bar: true,
+        body: format!(
+            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
+            back_label = esc(text::BACK_TO_CONVERSATION),
+            id = esc(&c.device_id),
+            advanced = esc(text::ADVANCED_FOR_CONTACT),
+        ),
+    })
+}
+
+fn group_label(g: Group) -> &'static str {
+    match g {
+        Group::Documents => text::TYPES_DOCUMENTS,
+        Group::Images => text::TYPES_IMAGES,
+        Group::Code => text::TYPES_CODE,
+    }
+}
+
+/// A control of the sheet. `None`: not one of the sheet's, the caller handles it.
+pub(super) async fn action(
+    shared: &Arc<Shared>,
+    c: &Contact,
+    action: &str,
+    f: &HashMap<String, String>,
+) -> anyhow::Result<Option<anyhow::Result<Page>>> {
+    let id = c.device_id.as_str();
+    let name = c.display_name();
+    let step_do = f.get("step").map(String::as_str) == Some("do");
+    let saved = |card: &'static str| View { note: Some((card, text::SAVED.to_owned(), true)), ..Default::default() };
+    let refused = |card: &'static str, m: String| View { note: Some((card, m, false)), ..Default::default() };
+    let view = match action {
+        "diagnose" => {
+            let tools: Vec<String> = f.keys().filter_map(|k| k.strip_prefix("tool-")).map(str::to_owned).collect();
+            match diagnosis::set(shared, c, &tools)? {
+                Ok(_) => saved("may"),
+                Err(e) => refused("may", e.to_string()),
+            }
+        }
+        "tasks" => match crate::daemon::tasks::set_may_propose(shared, c, f.contains_key("visible"))? {
+            Ok(_) => saved("may"),
+            Err(e) => refused("may", e.to_string()),
+        },
+        "max-days" => match f.get("days").and_then(|d| d.trim().parse::<u32>().ok()) {
+            Some(days) if (1..=crate::tasks::proposal::MAX_DAYS).contains(&days) => {
+                shared.store.set_max_days(id, days)?;
+                shared.bump();
+                saved("may")
+            }
+            _ => refused("may", text::BAD_MAX_DAYS.into()),
+        },
+        "extend-share" | "end-share" => {
+            let grant = f.get("grant").map(String::as_str).unwrap_or_default();
+            let Some(g) = shared.store.given_grant(grant)?.filter(|g| g.contact == c.device_id) else {
+                return Ok(Some(page(shared, id, refused("may", grants::GrantError::NoSuchGrant.to_string()))));
+            };
+            match (action, step_do) {
+                ("end-share", false) => View { ask_stop: Some(g.id.clone()), ..Default::default() },
+                ("end-share", true) => match grants::end(shared, &g.id)? {
+                    Ok(g) => View { note: Some(("may", text::share_ended(&g.label), true)), ..Default::default() },
+                    Err(e) => refused("may", e.to_string()),
+                },
+                _ => match grants::extend_30(shared, &g.id)? {
+                    Ok(g) => {
+                        let until = g.expires_at.as_deref().map(day).unwrap_or_default();
+                        View { note: Some(("may", text::share_extended(&name, &until), true)), ..Default::default() }
+                    }
+                    Err(e) => refused("may", e.to_string()),
+                },
+            }
+        }
+        "types" => {
+            let group = f.get("group").map(String::as_str).unwrap_or_default();
+            super::files_ui::set_type(shared, c, group, f.contains_key("visible"))?;
+            saved("files")
+        }
+        "hold" | "hold-incoming" => {
+            let on = f.contains_key("visible");
+            if action == "hold" {
+                shared.store.set_hold_outgoing(id, on)?;
+            } else {
+                shared.store.set_hold_incoming(id, on)?;
+            }
+            shared.bump();
+            saved("holds")
+        }
+        "lock" => {
+            diagnosis::set_locked(shared, c, true)?;
+            View { note: Some(("wrong", text::locked_sentence(&name, true), true)), ..Default::default() }
+        }
+        "remove" if !step_do => View { ask_end: true, ..Default::default() },
+        "remove" => {
+            shared.store.delete_contact(id)?;
+            shared.bump();
+            return Ok(Some(home_with_notice(shared, (text::link_ended(&name), true))));
+        }
+        "pin" => {
+            let (digits, _) = pin::create_contact_pin(shared, id)?;
+            View { pin: Some(digits), ..Default::default() }
+        }
+        "verify" => {
+            let typed = f.get("pin").map(String::as_str).unwrap_or_default();
+            let (message, ok, _, _) = run_verify(shared, c, typed).await?;
+            View { note: Some(("pin", message, ok)), ..Default::default() }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(page(shared, id, view)))
+}

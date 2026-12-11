@@ -594,7 +594,7 @@ contact, and a blocked computer gets no answer at all.
 | `Ben does not share this folder with you.` / `Ben's share has ended. …` | A fetch was refused | Tell your user. Ask for a folder only if they want that |
 | `Ben declined.` | Ben did not allow an "Ask me first" read | Do not fetch the same file again unless your user asks |
 | `Your folder for files from Ben is full.` | The quota for this contact is used up | Tell your user. They free space or raise the quota in Klopf |
-| `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on that contact's sheet ("What Ben may do", in the head of Ben's conversation) |
+| `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on that contact's sheet, under "Files from Ben" ("What Ben may do", in the head of Ben's conversation) |
 | `The file arrived damaged, …` / `Your scanner rejected the file. …` | Nothing was kept | Report it. Do not try to get the file some other way |
 
 Every CLI command exits with 1 and prints one sentence on stderr when it fails, with

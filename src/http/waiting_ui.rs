@@ -482,17 +482,21 @@ pub(super) async fn contact_pin_action(
             }
         }
         "lock" | "unlock" => {
+            // What may run again, named before it can.
+            let tasks = super::conversation::open_tasks(shared, c)?;
             crate::daemon::diagnosis::set_locked(shared, c, action == "lock")?;
             if f.get("page").map(String::as_str) == Some("conversation") {
                 let name = c.display_name();
                 let label = f.get("label").cloned().unwrap_or_default();
+                let sentence = if action == "lock" {
+                    text::locked_sentence(&name, true)
+                } else {
+                    text::you_unlocked(&name, &tasks)
+                };
                 return Ok(Some(super::conversation::page(
                     shared,
                     id,
-                    super::conversation::View {
-                        done: Some((label, text::locked_sentence(&name, action == "lock"))),
-                        ..Default::default()
-                    },
+                    super::conversation::View { done: Some((label, sentence)), ..Default::default() },
                 )));
             }
             if f.get("page").map(String::as_str) == Some("home") {

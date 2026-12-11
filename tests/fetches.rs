@@ -522,7 +522,7 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     assert!(served.contains("anna/tax asked for something in receipts and got no."));
 
     // The contact page: where the files are, how much is used, and the switches.
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
     let folder = inbox(&w.anna).join(format!("scriptalertnamescript-{}", &ben_id[..8]));
     assert!(contact.contains(&esc_html(&format!("Files from {evil} are in"))), "{contact}");
     assert!(contact.contains(&format!("<code>{}</code>. 1 MiB of 500 MiB used.", esc_html(&folder.to_string_lossy()))));

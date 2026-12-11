@@ -23,6 +23,13 @@ the newest comes first. A release takes its text from its section here.
   now in the head of each conversation, asks which folder, for how long and which files
   ask first (ticked from the folder's files), then shows a summary; nothing is stored
   before "Share". The full share form stays under "More choices".
+- U4: a new sheet for each contact at `/contacts/<id>/sheet`: what Ben may do (the read
+  tools he may run at any time, whether he may propose tasks, each folder you share with
+  him with "30 more days" and "Stop sharing"), files from him and the types you accept, his
+  record, and "If something feels wrong" with Lock and End the link, each asked once. The
+  former contact page is under "Advanced" at `/contacts/<id>/advanced`. A locked contact's
+  conversation shows a dark line under its head, and "Unlock Ben" first names a task you
+  approved that may run again; it unlocks only with "Yes, unlock".
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

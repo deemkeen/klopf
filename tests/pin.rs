@@ -186,7 +186,7 @@ async fn a_pin_for_an_existing_contact_marks_both_sides_verified() {
 
     // The PIN is used up.
     assert_eq!(pin::verify(anna.shared(), ben.id(), &pin).await.unwrap(), Verify::NoPin);
-    let (_, page_html) = page(&anna, &format!("/contacts/{}/sheet", ben.id())).await;
+    let (_, page_html) = page(&anna, &format!("/contacts/{}/advanced", ben.id())).await;
     assert!(page_html.contains("Verified with a PIN on"));
 }
 

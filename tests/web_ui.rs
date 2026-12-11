@@ -264,7 +264,7 @@ async fn contacts_page_actions() {
     assert_eq!(state_of(&ben, &eve), Some(ContactState::Blocked));
 
     // Rename and remove Anna on her contact page.
-    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/sheet")).await;
+    let (status, html) = page(&ben, &format!("/contacts/{anna_id}/advanced")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Linked by address on"));
     let (_, html) =
@@ -310,6 +310,7 @@ async fn text_from_another_device_is_escaped_on_every_page() {
     let mut pages = vec![];
     pages.push(page(&ben, "/contacts").await.1);
     pages.push(page(&ben, &format!("/contacts/{mid}/sheet")).await.1);
+    pages.push(page(&ben, &format!("/contacts/{mid}/advanced")).await.1);
     pages.push(
         post_form(&ben, &format!("/contacts/{mid}/block"), &[("token", &t), ("step", "ask"), ("page", "contacts")])
             .await

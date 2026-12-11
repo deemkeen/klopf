@@ -1882,6 +1882,134 @@ pub const START_OVER: &str = "Start over";
 pub const MORE_CHOICES: &str = "More choices: no end date, hidden files";
 pub const LINK_EXPIRED: &str = "This invite has run out. Start again: Klopf makes a new one.";
 
+// ---------- the portal: the sheet of one contact (SPEC-UI 09) ----------
+
+pub const BACK_TO_CONVERSATION: &str = "Back to the conversation";
+pub fn linked_on(date: &str, checked: bool) -> String {
+    if checked { format!("linked and checked with a PIN on {date}") } else { format!("linked on {date}") }
+}
+pub fn sheet_may_do(name: &str) -> String {
+    format!("What {name} may do")
+}
+pub const LOOK_ANY_TIME: &str = "Look at any time";
+pub const LOOK_ANY_TIME_WHY: &str = "Each look shows up in the conversation.";
+pub const CHANGE_THINGS: &str = "Change things";
+pub fn change_things_why(tasks: usize) -> String {
+    match tasks {
+        0 => "Only inside a task you approved. Right now there is none.".to_owned(),
+        1 => "Only inside a task you approved. Right now there is one.".to_owned(),
+        n => format!("Only inside a task you approved. Right now there are {n}."),
+    }
+}
+pub fn may_propose_up_to(name: &str) -> String {
+    format!("{name} may propose tasks")
+}
+pub const UP_TO_DAYS: &str = "Longest task, in days";
+pub fn read_your_folder(label: &str) -> String {
+    format!("Read your folder \"{label}\"")
+}
+pub fn folder_until(date: &str, name: &str) -> String {
+    format!("Until {date}. {name} can never change or delete in it.")
+}
+pub fn folder_no_end(name: &str) -> String {
+    format!("No end date. {name} can never change or delete in it.")
+}
+pub const STOP_SHARING: &str = "Stop sharing";
+pub fn stop_sharing_ask(label: &str, name: &str) -> String {
+    format!("Stop sharing \"{label}\" with {name}? {name}'s Klopf learns of it at once.")
+}
+pub const YES_STOP: &str = "Yes, stop";
+pub const NO_KEEP: &str = "No, keep it";
+pub fn they_land_in(folder: &str) -> String {
+    format!("They land in {folder}")
+}
+pub fn used_checks(used_mb: u64, quota_mb: u64) -> String {
+    format!("{used_mb} MB of {quota_mb} MB used. Klopf checks each file and never opens it.")
+}
+pub const ACCEPT: &str = "Accept";
+pub const COPY_THE_PATH: &str = "Copy the path";
+pub const THE_RECORD: &str = "The record";
+pub fn tasks_count(total: usize, running: usize) -> String {
+    match (total, running) {
+        (0, _) => "No tasks yet".to_owned(),
+        (1, 0) => "1 task, ended".to_owned(),
+        (1, _) => "1 task, running".to_owned(),
+        (n, 0) => format!("{n} tasks, all ended"),
+        (n, r) => format!("{n} tasks, {r} running"),
+    }
+}
+pub const EACH_TASK_RECORD: &str = "Each has its own record with every step, approval and program.";
+pub const OPEN_THE_RECORDS: &str = "Open the records";
+pub const IF_WRONG: &str = "If something feels wrong";
+pub const LOCK_WHY: &str = "Stops what runs and refuses anything new. You can unlock later.";
+pub const LOCK: &str = "Lock";
+pub fn end_link_title(name: &str) -> String {
+    format!("End the link with {name}")
+}
+pub fn end_link_why(name: &str) -> String {
+    format!("{name}'s computer gets no answer from yours anymore. The records stay with you.")
+}
+pub const END_THE_LINK: &str = "End the link";
+pub fn end_link_ask(name: &str) -> String {
+    format!("End the link with {name}? You can link again later with a new invite.")
+}
+pub const YES_END_IT: &str = "Yes, end it";
+pub fn link_ended(name: &str) -> String {
+    format!("The link with {name} has ended.")
+}
+pub fn unlock_on_conversation(name: &str) -> String {
+    format!("Everything from {name} is locked. You unlock in the conversation.")
+}
+pub fn back_to_sheet(name: &str) -> String {
+    format!("Back to {name}'s sheet")
+}
+pub const ADVANCED_FOR_CONTACT: &str = "Advanced: nickname, agents, folders they share, block";
+pub fn check_really_sheet(name: &str) -> String {
+    format!("Check that it is really {name}")
+}
+pub fn check_really_sheet_why(name: &str) -> String {
+    format!("Call {name}. One of you shows a PIN, the other types it in.")
+}
+pub const SHOW_A_PIN: &str = "Show a PIN";
+pub fn name_told_pin(name: &str) -> String {
+    format!("{name} told you a PIN")
+}
+
+// ---------- the portal: a locked contact (SPEC-UI 11) ----------
+
+pub fn locked_banner(name: &str) -> String {
+    format!("Everything from {name} is locked.")
+}
+pub const LOCKED_BANNER_REST: &str = "No call runs and no proposal is taken.";
+pub fn let_work_again(name: &str) -> String {
+    format!("Do you want to let {name} work again?")
+}
+pub const LOCK_NO_END: &str = "Nothing changes until you say so. A lock has no end date.";
+pub const KEEP_IT_LOCKED: &str = "Keep it locked";
+pub const ONE_THING_FIRST: &str = "One thing first.";
+pub fn still_has_tasks(name: &str, tasks: &[(String, String)]) -> String {
+    let list: Vec<String> = tasks.iter().map(|(t, until)| format!("\"{t}\", until {until}")).collect();
+    match tasks.len() {
+        1 => format!("{name} still has one task you approved: {}. After unlocking, it may run again.", list[0]),
+        n => format!(
+            "{name} still has {n} tasks you approved: {}. After unlocking, they may run again.",
+            list.join("; ")
+        ),
+    }
+}
+pub const YES_UNLOCK: &str = "Yes, unlock";
+pub const NO_KEEP_LOCKED: &str = "No, keep it locked";
+pub fn you_unlocked(name: &str, tasks: &[(String, String)]) -> String {
+    match tasks {
+        [] => format!("You unlocked {name}."),
+        [(t, until)] => format!("You unlocked {name}. The task \"{t}\" may run again until {until}."),
+        _ => format!("You unlocked {name}. Their {} tasks may run again until they end.", tasks.len()),
+    }
+}
+pub fn stays_locked(name: &str) -> String {
+    format!("Nothing changed. Everything from {name} stays locked.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
