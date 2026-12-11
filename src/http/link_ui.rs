@@ -174,12 +174,13 @@ fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
                 key = esc(&i.key),
                 one = klopf_bubble(
                     &format!(
-                        r#"<h3>{}</h3><p class="quiet">{}</p><div class="replies replies--left"><button type="button" class="pill pill--accent" data-copy="{}" data-copied="{}">{}</button></div>"#,
+                        r#"<h3>{}</h3><p class="quiet">{}</p><div class="replies replies--left"><button type="button" class="pill pill--accent" data-copy="{}" data-copied="{}">{}</button></div>{}"#,
                         esc(text::LINK_STEP_1),
                         esc(text::LINK_STEP_1_HOW),
                         esc(&i.url),
                         esc(text::COPIED),
                         esc(text::COPY_THE_INVITE),
+                        super::html::by_hand(text::COPY_THE_INVITE, &i.url),
                     ),
                     ""
                 ),

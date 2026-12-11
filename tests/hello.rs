@@ -72,7 +72,7 @@ async fn two_daemons_see_each_others_features() {
     assert_eq!(a.shared().peer_features(b.id()), None, "nothing known before a hello");
 
     let peer = a.connect(b.id()).await.unwrap();
-    assert_eq!(peer.remote_hello().features, ["grants", "pin"]);
+    assert_eq!(peer.remote_hello().features, ["grants", "pin", "person"]);
     // The side that opened the connection read them from the answer ...
     assert_eq!(a.shared().peer_features(b.id()).unwrap(), feature::ALL);
     assert!(a.shared().peer_has(b.id(), feature::GRANTS));
@@ -94,7 +94,7 @@ async fn a_stage_1_peer_has_no_features() {
 
     // Hello as Stage 1 sends it: an empty list.
     let Some(Msg::Hello(answer)) = raw_exchange(&conn, &hello_with_features(&[])).await else { panic!() };
-    assert_eq!(answer.features, ["grants", "pin"], "the daemon still tells it its own");
+    assert_eq!(answer.features, ["grants", "pin", "person"], "the daemon still tells it its own");
     assert_eq!(a.shared().peer_features(ep.id()), Some(vec![]));
     assert!(!a.shared().peer_has(ep.id(), feature::GRANTS));
     assert!(!a.shared().peer_has(ep.id(), feature::PIN));

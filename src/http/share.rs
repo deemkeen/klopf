@@ -155,7 +155,8 @@ pub(super) fn received_section(shared: &Shared, c: &Contact, pulled: Option<Pull
         .iter()
         .map(|g| {
             let until = text::until(g.expires_at.as_deref().map(date).as_deref());
-            let line = text::received_share(&g.label, &g.peer_agent, &g.own_agent, &until);
+            let from = if g.peer_agent == crate::store::PERSON { name.clone() } else { g.peer_agent.clone() };
+            let line = text::received_share(&g.label, &from, &g.own_agent, &until);
             let asks = if g.asks_first {
                 format!(r#"<br><span class="muted">{}</span>"#, esc(&text::needs_ok(&name)))
             } else {
@@ -281,14 +282,14 @@ fn relative(folder: &str, inside: &str) -> Option<String> {
 
 impl ShareForm {
     /// A new form, or one for changing `grant`.
-    fn fresh(shared: &Shared, grant: Option<Grant>) -> anyhow::Result<ShareForm> {
-        let agents = shared.store.agents()?;
+    fn fresh(_shared: &Shared, grant: Option<Grant>) -> anyhow::Result<ShareForm> {
         let mut f = ShareForm {
             grant: None,
             folder: String::new(),
             label: String::new(),
             label_auto: true,
-            agent: agents.first().map(|a| a.name.clone()).unwrap_or_default(),
+            // The person shares, unless one of the own agents is picked.
+            agent: crate::store::PERSON.to_owned(),
             to: ALL_AGENTS.into(),
             until: "30".into(),
             date: String::new(),
@@ -727,10 +728,12 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
             through = esc(&text::through_for(&g.own_agent, &g.peer_agent, &name)),
         )
     } else {
-        let through = if agents.len() == 1 {
-            hidden("agent", &agents[0].name)
+        let through = if agents.is_empty() {
+            hidden("agent", crate::store::PERSON)
         } else {
-            let options: String = agents.iter().map(|a| option(&a.name, &a.name, a.name == form.agent)).collect();
+            let you = option(crate::store::PERSON, text::SHARER_YOU, form.agent == crate::store::PERSON);
+            let options: String =
+                you + &agents.iter().map(|a| option(&a.name, &a.name, a.name == form.agent)).collect::<String>();
             format!(
                 r#"<div><label for="share-agent">{label}</label><select id="share-agent" name="agent">{options}</select>{note}</div>"#,
                 label = esc(text::THROUGH),

@@ -53,9 +53,10 @@ user's OK in Klopf. For rejected, `error` is the code
 (`not_found`, `too_large`, `unknown_contact`, …) and `reason` the sentence for a person.
 
 `POST /messages` with `{"from": "tax", "to": "ben/books", "text": "…", "replyTo": null}`
-sends, like `klopf send`. `"to": "ben"`, the contact alone, writes to Ben himself, in his
-conversation in Klopf; his Klopf refuses it with `not_found` unless he checked you with a
-PIN. No agent can send as the person. To point to a file, add
+sends, like `klopf send`. `"to": "ben"`, the contact alone, writes to Ben in person, in the
+conversation in Klopf; Ben's Klopf refuses it with `not_found` unless Ben checked you with a
+PIN; a Klopf too old for notes is refused before sending, with 409 and `code`
+`needs_update`. No agent can send as the person. To point to a file, add
 `"ref": {"share": "results", "path": "report-2026.pdf"}`: `tax` must share a folder
 under that label with the receiving agent, or with all agents of the contact. For a
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):
@@ -77,7 +78,7 @@ set to `message`, `fetch` or `ask`, like `klopf request <id>`.
 
 | Call | Does |
 | --- | --- |
-| `GET /shares?agent=tax` | `received`: folders shared with `tax`, each with `from`, `share`, `expires`, `asksFirst`. `given`: folders `tax` shares, each with `to`, `share`, `folder`, `expires` |
+| `GET /shares?agent=tax` | `received`: folders shared with `tax`, each with `from` (`ben/books`, or `ben` for a folder Ben shares directly), `share`, `expires`, `asksFirst`. `given`: folders `tax` shares, each with `to`, `share`, `folder`, `expires` |
 | `POST /list` with `{"agent": "tax", "from": "ben/books", "share": "receipts", "path": "2026/11", "after": null}` | One page: `entries` (`name`, `kind`, `size`, `modified`, `ask`) and `next` for `after` |
 | `POST /fetches` with `{"agent": "tax", "from": "ben/books", "share": "receipts", "path": "2026/11/invoice-114.pdf"}` | Fetches one file, like `klopf fetch`. Waits up to 30 seconds |
 

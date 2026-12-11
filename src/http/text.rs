@@ -317,6 +317,10 @@ pub const ONLINE: &str = "Online. Others can reach this computer.";
 pub const OFFLINE: &str = "Offline. Messages wait in the outbox.";
 pub const PEOPLE_KNOCKING: &str = "people knocking";
 pub const UNREAD_MESSAGES: &str = "messages no agent has fetched";
+/// The badge at "Advanced": what it counts, on hover too.
+pub fn unread_of_agents(n: u64) -> String {
+    plural(n, "message to your agents not fetched yet", "messages to your agents not fetched yet")
+}
 
 // ---------- first run ----------
 
@@ -340,14 +344,15 @@ pub const LINK_BUTTON: &str = "Link";
 pub const ADDRESS_TITLE: &str = "Your address";
 pub const ADDRESS_LINK_LABEL: &str = "Address link";
 pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
-pub const ADDRESS_KNOCK: &str = "Anyone with this address can knock.";
+pub const ADDRESS_KNOCK: &str = "Anyone with this address can ask to link with you.";
 pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
-pub const INVITE_ONLY: &str = "Only accept invites";
+pub const INVITE_ONLY: &str = "Only link with people I invited";
 pub const INVITE_LEAD: &str =
     "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
 pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
+pub const COPY_BY_HAND: &str = "Show it to copy by hand";
 pub const SAVE: &str = "Save";
 pub const SAVED: &str = "Saved";
 
@@ -676,6 +681,7 @@ pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
 }
 /// "tax fetched invoice-114.pdf from ben/books, receipts".
 pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
+    let agent = if agent == crate::store::PERSON { "You" } else { agent };
     format!("{agent} fetched {file} from {from}, {label}")
 }
 /// "anna/tax read invoice-114.pdf from receipts".
@@ -738,8 +744,7 @@ pub const GAVE_UP_AT_DEADLINE: &str = "Gave up at its deadline";
 pub const FETCHED: &str = "Fetched";
 pub const NOT_FETCHED: &str = "Not fetched";
 pub const REF_FORM: &str = "Write --ref as label/path, for example results/report-2026.pdf.";
-pub const TARGET_FORM: &str =
-    "Write the folder as contact/agent/label/path, for example ben/books/receipts/2026/11/invoice-114.pdf.";
+pub const TARGET_FORM: &str = "Write the folder as contact/agent/label/path, for example ben/books/receipts/2026/11/invoice-114.pdf, or contact/label/path for a folder the person shares directly.";
 pub const BACK_TO_ACTIVITY: &str = "Back to Activity";
 pub const MESSAGE_GONE: &str = "This message does not exist.";
 pub const NO_SUCH_MESSAGE: &str = "There is no outgoing message with that ID.";
@@ -861,6 +866,13 @@ pub fn shared_by_none(name: &str) -> String {
 
 /// "through books, for tax", or "for all of Anna's agents".
 pub fn through_for(own: &str, peer: &str, name: &str) -> String {
+    if own == crate::store::PERSON {
+        return if peer == "*" {
+            format!("from you, for all of {name}'s agents")
+        } else {
+            format!("from you, for {peer}")
+        };
+    }
     if peer == "*" {
         format!("through {own}, for all of {name}'s agents")
     } else {
@@ -894,6 +906,9 @@ pub fn needs_ok(name: &str) -> String {
     format!("Some files need {name}'s OK.")
 }
 
+pub fn notes_need_update(name: &str) -> String {
+    format!("{name} needs to update Klopf before you can write notes here.")
+}
 pub fn needs_update(name: &str) -> String {
     format!("{name} needs to update Klopf.")
 }
@@ -1581,6 +1596,9 @@ pub fn decisions_wait_below(n: u64) -> String {
 pub fn they_wrote(who: &str) -> String {
     format!("{who} wrote")
 }
+pub fn your_agent_wrote(agent: &str) -> String {
+    format!("Your agent {agent} wrote")
+}
 
 /// The line above what their program printed: it is their text, not Klopf's.
 pub fn program_said(who: &str) -> String {
@@ -1888,6 +1906,12 @@ pub const SUMMARY_UNTIL: &str = "Until";
 pub const SUMMARY_ASKS_FIRST: &str = "Asks first";
 pub const SUMMARY_THEY_SEE: &str = "They see it as";
 pub const SUMMARY_THROUGH: &str = "Through your agent";
+pub fn who_shares(name: &str) -> String {
+    format!("Who shares it with {name}?")
+}
+pub const WHO_SHARES_WHY: &str =
+    "Their agents find what you share under your name alone, and what an agent shares under that agent's name.";
+pub const SHARER_YOU: &str = "You";
 pub const SUMMARY_NOTHING: &str = "Nothing";
 pub const EVERY_READ_RECEIPT: &str = "Every read leaves a receipt for both of you.";
 pub const START_OVER: &str = "Start over";

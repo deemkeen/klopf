@@ -29,7 +29,7 @@ use crate::{
     },
     store::{
         ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, Lookup, MAX_ACTIVE, MAX_EXCEPTIONS,
-        NewGrant, Received, ReceivedGrant, keys, valid_agent_name,
+        NewGrant, PERSON, Received, ReceivedGrant, keys, valid_agent_name,
     },
 };
 
@@ -221,6 +221,9 @@ pub enum GrantError {
     /// The setting `verified_only` is on and the contact is not verified.
     #[error("Verify {0} first.")]
     NotVerified(String),
+    /// A folder the person shares directly, to a Klopf from before U6.
+    #[error("{0} needs to update Klopf to get a folder you share yourself. Share it through one of your agents.")]
+    PersonNeedsUpdate(String),
 }
 
 impl GrantError {
@@ -294,9 +297,12 @@ pub fn own_agent(shared: &Shared, agent: Option<&str>) -> Result<Result<String, 
     let agents = shared.store.agents()?;
     Ok(match agent.map(str::trim).filter(|a| !a.is_empty()) {
         Some(name) if agents.iter().any(|a| a.name == name) => Ok(name.to_owned()),
+        // The person shares in person (SPEC-UI, U6): only the portal and the API name the mailbox.
+        Some(PERSON) => Ok(PERSON.to_owned()),
         Some(_) => Err(GrantError::NoSuchAgent),
         None if agents.len() == 1 => Ok(agents[0].name.clone()),
-        None if agents.is_empty() => Err(GrantError::NoSuchAgent),
+        // Without an agent, the person shares.
+        None if agents.is_empty() => Ok(PERSON.to_owned()),
         None => Err(GrantError::ChooseAgent),
     })
 }
@@ -363,6 +369,9 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
     if store.flag(crate::store::keys::VERIFIED_ONLY)? && !contact.verified {
         return Ok(Err(GrantError::NotVerified(contact.display_name())));
     }
+    if own == PERSON && shared.lacks_person(&contact.device_id) {
+        return Ok(Err(GrantError::PersonNeedsUpdate(contact.display_name())));
+    }
     let to = req.to_agent.trim();
     if to != ALL_AGENTS && !valid_agent_name(to) {
         return Ok(Err(GrantError::BadPeerAgent));
@@ -412,18 +421,21 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
     if !inserted {
         return Ok(Err(GrantError::LabelTaken));
     }
-    let agent = store.agent(&own)?.expect("checked above");
-    let made_visible = !agent.visible_to_contact(&contact.device_id);
-    if made_visible {
-        store.set_visible(&own, &contact.device_id, true)?;
-    }
+    // The person needs no visibility: the mailbox is there for every linked contact.
+    let made_visible = match store.agent(&own)? {
+        Some(agent) if !agent.visible_to_contact(&contact.device_id) => {
+            store.set_visible(&own, &contact.device_id, true)?;
+            true
+        }
+        _ => false,
+    };
     tracing::info!(peer = %crate::http::html::short(&contact.device_id), %label, "folder shared");
     // The share answers the contact's open asks from that agent to ours.
     store.answer_asks(&contact.device_id, &own, to)?;
     shared.bump();
     let grant = store.given_grant(&id)?.expect("just stored");
     push(shared, &grant);
-    if req.ask_in_return && to != ALL_AGENTS {
+    if req.ask_in_return && to != ALL_AGENTS && own != PERSON {
         let contact = store.contact(&contact.device_id)?.expect("linked");
         if let Err(e) = super::asks::ask_contact(shared, &own, &contact, to, super::asks::IN_RETURN_NOTE)? {
             tracing::info!("ask in return not sent: {e}");

@@ -203,7 +203,7 @@ impl FileWords {
     }
 
     fn handle(&self, device_id: &str, agent: &str) -> String {
-        format!("{}/{agent}", contact_handle(&self.contacts, device_id))
+        crate::daemon::messages::address(&contact_handle(&self.contacts, device_id), agent)
     }
 
     /// The row as HTML: the sentence, the label and its class, and a reason or a counter. A

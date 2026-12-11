@@ -332,7 +332,9 @@ async fn sharing_from_the_contact_page_takes_four_actions() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Share a folder with Anna"));
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "For lists Anna's agents: {html}");
-    assert!(html.contains("books is hidden from Anna. Sharing makes it visible to them."));
+    // The person shares unless an agent is picked.
+    assert!(html.contains(r#"<option value="_person" selected>You</option>"#), "{html}");
+    assert!(!html.contains("books is hidden from Anna."), "{html}");
 
     // 2. Choose, with the folder typed in, opens the picker there.
     let folder = folder_path(&w);
@@ -347,6 +349,7 @@ async fn sharing_from_the_contact_page_takes_four_actions() {
     let (_, html) = post_form(&w.ben, &share_url, &form(&fields)).await;
     assert!(html.contains("Use this folder"));
     assert!(html.contains(&format!(r#"value="open:{folder}/2026""#)), "sub-folders are buttons");
+    assert!(html.contains("books is hidden from Anna. Sharing makes it visible to them."), "{html}");
 
     // 3. Use this folder: the name comes from the folder, and the summary counts.
     fields = base("use");
@@ -471,4 +474,40 @@ async fn the_share_page_says_why_a_folder_cannot_be_shared() {
     // A form without the token is refused.
     let (status, _) = post_form(&w.ben, &url, &[("op", "share")]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_klopf_from_before_the_mailbox_is_told_before_anything_is_sent() {
+    let lookup = MemoryLookup::new();
+    let ben = start(&lookup).await;
+    set_up(&ben, "Ben", "Office Mac");
+    let (old, _seen) = stage_1_peer(&lookup).await;
+    let old_id = old.id().to_string();
+    ben.shared().store.start_knock(&old_id, LinkedVia::Address, None).unwrap();
+    ben.shared().store.accept(&old_id, None).unwrap();
+    ben.shared().store.set_verified(&old_id, &klopf::proto::msg::now()).unwrap();
+    // Until it said hello, Klopf does not know.
+    assert!(!ben.shared().lacks_person(&old_id));
+    let _ = ben.shared().connect(old.id()).await;
+    assert!(eventually(5, || ben.shared().peer_features(old.id()).is_some()).await, "never said hello");
+    assert!(ben.shared().lacks_person(&old_id));
+
+    // The note field says so; a note and a folder of the person's own are refused.
+    let (_, html) = page(&ben, &format!("/contacts/{old_id}")).await;
+    let name = ben.shared().store.contact(&old_id).unwrap().unwrap().display_name();
+    assert!(html.contains(&klopf::http::html::esc(&klopf::http::text::notes_need_update(&name))), "{html}");
+    let c = ben.shared().store.contact(&old_id).unwrap().unwrap();
+    let sent = klopf::daemon::messages::send_as_person(ben.shared(), &c, "Hi", None).unwrap();
+    assert!(matches!(sent, Err(klopf::daemon::messages::SendError::NeedsUpdate)), "{sent:?}");
+    let folder = tempfile::Builder::new().prefix("receipts").tempdir().unwrap();
+    let body = json!({ "contact": old_id, "toAgent": "*", "label": "receipts", "path": folder.path().canonicalize().unwrap() });
+    let (status, refused) = api(&ben, Method::POST, "/grants", Some(body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("needs to update Klopf"), "{refused}");
+
+    // An agent writing to the person there gets the code.
+    agents::add(ben.shared(), "books", "").unwrap().unwrap();
+    let body = json!({ "from": "books", "to": old_id[..8], "text": "Hi" });
+    let (status, refused) = api(&ben, Method::POST, "/messages", Some(body)).await;
+    assert_eq!((status, refused["code"].as_str()), (StatusCode::CONFLICT, Some("needs_update")), "{refused}");
 }

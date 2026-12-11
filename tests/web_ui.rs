@@ -63,9 +63,12 @@ async fn first_run_then_an_invite_in_three_clicks() {
     // Click 3 is Copy, in the browser. The copied link works:
     let link = html[start + 11..].split('"').next().unwrap();
     assert!(parse_target(link).is_some_and(|t| t.secret.is_some()));
-    // The full ID is only in the Copy buttons, never shown as text.
+    // The full ID is only in the Copy buttons and the fields for copying by hand without the
+    // script, never shown as text.
+    let outside: String =
+        html.split(r#"<details class="by-hand">"#).map(|p| p.split_once("</details>").map_or(p, |(_, r)| r)).collect();
     let shown: String =
-        html.split("data-copy=").map(|part| part.split_once('>').map_or("", |(_, rest)| rest)).collect();
+        outside.split("data-copy=").map(|part| part.split_once('>').map_or("", |(_, rest)| rest)).collect();
     assert!(!shown.contains(&ben.id().to_string()), "a full device ID is visible on the page");
     assert!(!shown.contains(&device_in_link(ben.id())), "a full device ID is visible on the page");
 }

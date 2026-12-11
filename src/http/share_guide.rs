@@ -26,7 +26,7 @@ use crate::{
         settings::home_dir,
     },
     proto::grant::ALL_AGENTS,
-    store::{Contact, Exception, ExceptionMode, MAX_EXCEPTIONS, valid_agent_name},
+    store::{Contact, Exception, ExceptionMode, MAX_EXCEPTIONS, PERSON, valid_agent_name},
 };
 
 /// The most files the list "Tick what needs your OK" shows; the rest is typed.
@@ -170,6 +170,7 @@ pub(super) fn step(
                 );
             }
         }
+        "agent" if arg == PERSON || shared.store.agent(arg)?.is_some() => g.agent = arg.to_owned(),
         "asks" if arg == "none" => g.asks = Some(vec![]),
         "asks" => g.picking = true,
         "picked" => {
@@ -196,12 +197,14 @@ fn share(shared: &Arc<Shared>, c: &Contact, g: &Guide) -> anyhow::Result<Result<
     let (Some(until), Some(asks)) = (g.until(), g.asks.clone()) else {
         return Ok(Ok(page(shared, c, g)?));
     };
-    let agent = sharing_agent(shared, g)?;
+    let Some(sharer) = sharer(shared, g)? else {
+        return Ok(Ok(page(shared, c, g)?));
+    };
     let label = super::share::label_from(&folder_name(&g.folder));
     let created = grants::create(
         shared,
         CreateGrant {
-            agent: agent.map(|a| a.name),
+            agent: Some(sharer),
             contact: c.device_id.clone(),
             to_agent: if g.to.is_empty() { ALL_AGENTS.into() } else { g.to.clone() },
             label,
@@ -221,10 +224,17 @@ fn share(shared: &Arc<Shared>, c: &Contact, g: &Guide) -> anyhow::Result<Result<
     }
 }
 
-/// The agent that shares: the one an incoming ask named, else the first, as on the full form.
-fn sharing_agent(shared: &Shared, g: &Guide) -> anyhow::Result<Option<crate::store::Agent>> {
+/// Who shares: the person or the agent chosen, or the one an incoming ask named. Without own
+/// agents, always the person. `None` while the person still has to choose.
+fn sharer(shared: &Shared, g: &Guide) -> anyhow::Result<Option<String>> {
     let agents = shared.store.agents()?;
-    Ok(agents.iter().find(|a| a.name == g.agent).or(agents.first()).cloned())
+    Ok(if g.agent == PERSON || agents.iter().any(|a| a.name == g.agent) {
+        Some(g.agent.clone())
+    } else if agents.is_empty() {
+        Some(PERSON.to_owned())
+    } else {
+        None
+    })
 }
 
 fn folder_name(path: &str) -> String {
@@ -468,6 +478,21 @@ pub(super) fn page(shared: &Shared, c: &Contact, g: &Guide) -> anyhow::Result<Pa
         s.push_str(&you_bubble(&text::files_ask_first(asks.len())));
     }
 
+    // 4. Who shares, when the person has agents too.
+    let Some(sharer) = sharer(shared, g)? else {
+        s.push_str(&klopf_says(&text::who_shares(&name), text::WHO_SHARES_WHY));
+        let mut choices = vec![(format!("agent:{PERSON}"), text::SHARER_YOU.to_owned(), true)];
+        for a in shared.store.agents()? {
+            choices.push((format!("agent:{}", a.name), a.name.clone(), false));
+        }
+        let refs: Vec<(&str, &str, bool)> = choices.iter().map(|(o, l, p)| (o.as_str(), l.as_str(), *p)).collect();
+        s.push_str(&replies(&action, token, g, &refs));
+        return Ok(frame(shared, c, &s));
+    };
+    if !shared.store.agents()?.is_empty() {
+        s.push_str(&you_bubble(if sharer == PERSON { text::SHARER_YOU } else { &sharer }));
+    }
+
     // The summary.
     let asks_html = if asks.is_empty() {
         esc(text::SUMMARY_NOTHING)
@@ -475,12 +500,11 @@ pub(super) fn page(shared: &Shared, c: &Contact, g: &Guide) -> anyhow::Result<Pa
         asks.iter().map(|a| format!("<bdi>{}</bdi>", esc(&a.replace('/', " / ")))).collect::<Vec<_>>().join("<br>")
     };
     let row = |k: &str, v: &str| format!("<div><dt>{}</dt><dd>{v}</dd></div>", esc(k));
-    // Through which agent, when there is more than one; and that sharing shows a hidden one.
-    let agent = sharing_agent(shared, g)?;
-    let several = shared.store.agents()?.len() > 1;
+    // Through which agent, when an agent shares; and that sharing shows a hidden one.
+    let agent = shared.store.agent(&sharer)?;
     let through = match &agent {
-        Some(a) if several => row(text::SUMMARY_THROUGH, &format!("<bdi>{}</bdi>", esc(&a.name))),
-        _ => String::new(),
+        Some(a) => row(text::SUMMARY_THROUGH, &format!("<bdi>{}</bdi>", esc(&a.name))),
+        None => String::new(),
     };
     let hidden = agent
         .filter(|a| !a.visible_to_contact(&c.device_id))

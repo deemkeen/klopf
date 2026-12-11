@@ -165,6 +165,13 @@ async fn a_held_message_leaves_only_after_send() {
     let (_, talk) = page(&anna, &format!("/contacts/{}", ben.id())).await;
     assert!(talk.contains(&text::held_out_waits("tax", "Ben")), "{talk}");
     assert!(talk.contains("Do you have the receipts?"));
+    // The own agent's words in its own bubble, never as the other side's.
+    let mine = format!(
+        r#"<div class="bubble bubble--agent"><span class="bubble__who">{}</span><p>Do you have the receipts?</p></div>"#,
+        text::your_agent_wrote("tax")
+    );
+    assert!(talk.contains(&mine), "{talk}");
+    assert!(!talk.contains(&format!(">{}<", text::they_wrote("tax"))), "{talk}");
     let (_, activity) = page(&anna, "/activity").await;
     assert!(activity.contains(text::WAITING_FOR_YOUR_OK));
 

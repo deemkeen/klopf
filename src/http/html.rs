@@ -37,12 +37,24 @@ pub fn abbreviate(value: &str) -> String {
 /// A shortened value with a Copy button that copies the whole value.
 pub fn copy_line(label: &str, value: &str) -> String {
     format!(
-        r#"<div class="copyline"><code title="{label}">{shown}</code> <button type="button" class="small secondary" data-copy="{full}" data-copied="{copied}" aria-label="{copy}: {label}">{copy}</button></div>"#,
+        r#"<div class="copyline"><code title="{label}">{shown}</code> <button type="button" class="small secondary" data-copy="{full}" data-copied="{copied}" aria-label="{copy}: {label}">{copy}</button></div>{by_hand}"#,
         label = esc(label),
         shown = esc(&abbreviate(value)),
         full = esc(value),
         copy = esc(text::COPY),
         copied = esc(text::COPIED),
+        by_hand = by_hand(label, value),
+    )
+}
+
+/// Without the script, Copy cannot work: a closed field shows the whole value to select and
+/// copy by hand. With the script it is hidden, and the value is never shown in full.
+pub fn by_hand(label: &str, value: &str) -> String {
+    format!(
+        r#"<details class="by-hand"><summary>{summary}</summary><textarea class="field" readonly rows="3" aria-label="{label}">{value}</textarea></details>"#,
+        summary = esc(text::COPY_BY_HAND),
+        label = esc(label),
+        value = esc(value),
     )
 }
 

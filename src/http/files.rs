@@ -117,7 +117,7 @@ pub async fn read_shares(shared: &Arc<Shared>, agent: &str) -> anyhow::Result<Sh
         .into_iter()
         .filter(|g| g.state == GrantState::Active && for_agent(&g.own_agent))
         .map(|g| ReceivedShare {
-            from: format!("{}/{}", contact_handle(&contacts, &g.contact), g.peer_agent),
+            from: crate::daemon::messages::address(&contact_handle(&contacts, &g.contact), &g.peer_agent),
             share: g.label,
             expires: g.expires_at,
             asks_first: g.asks_first,
@@ -129,7 +129,7 @@ pub async fn read_shares(shared: &Arc<Shared>, agent: &str) -> anyhow::Result<Sh
         .into_iter()
         .filter(|g| g.state == GrantState::Active && g.own_agent == agent)
         .map(|g| GivenShare {
-            to: format!("{}/{}", contact_handle(&contacts, &g.contact), g.peer_agent),
+            to: crate::daemon::messages::address(&contact_handle(&contacts, &g.contact), &g.peer_agent),
             share: g.label,
             folder: g.path.unwrap_or_default(),
             expires: g.expires_at,
@@ -283,7 +283,7 @@ pub fn fetch_view(shared: &Shared, f: &Fetch) -> anyhow::Result<FetchView> {
         kind: "fetch".into(),
         state: f.state.as_str().into(),
         path: f.local_path.clone().filter(|_| f.state == FetchState::Done),
-        from: format!("{}/{}", contact_handle(&contacts, &f.contact), peer_agent),
+        from: crate::daemon::messages::address(&contact_handle(&contacts, &f.contact), &peer_agent),
         share: label,
         file: f.path.clone(),
         size: f.size,

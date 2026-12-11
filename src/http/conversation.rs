@@ -171,6 +171,15 @@ pub(super) fn their_bubble(who_line: &str, body: &str, initial: &str) -> String 
     )
 }
 
+/// Words one of the person's own agents wants to send: on the person's side, but plain, so
+/// they never pass for the person's own words or the other side's.
+pub(super) fn own_agent_bubble(agent: &str, body: &str) -> String {
+    format!(
+        r#"<div class="bubble bubble--agent"><span class="bubble__who">{who}</span>{body}</div>"#,
+        who = esc(&text::your_agent_wrote(agent)),
+    )
+}
+
 /// Klopf's bubble.
 pub(super) fn klopf_bubble(inner: &str, extra_class: &str) -> String {
     format!(r#"<div class="msg">{KLOPF_ICON}<div class="bubble{extra_class}">{inner}</div></div>"#)
@@ -249,8 +258,9 @@ fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item
                     .unwrap_or_default();
                 items.push(Item { at, line: None, html: event(kind, &esc(rest), at, &output) });
             } else {
-                // The end of a task has a bubble of its own.
-                if e.kind == "ended" {
+                // The end of a task has a bubble of its own. A lock is told once, by the
+                // diagnosis line; each open task's record keeps its own copy.
+                if matches!(e.kind.as_str(), "ended" | "contact_locked" | "contact_unlocked") {
                     continue;
                 }
                 let kind = match e.kind.as_str() {
@@ -475,9 +485,12 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         let incoming = h.kind == "message_in";
         let own = if incoming { h.to.as_str() } else { h.from.as_str() };
         if !h.text.is_empty() {
-            let writer = if incoming { who.clone() } else { own.to_owned() };
-            let letter = if incoming { initial.clone() } else { super::side::initial(own) };
-            out.push_str(&their_bubble(&text::they_wrote(&writer), &format!("<p>{}</p>", esc(&h.text)), &letter));
+            let body = format!("<p>{}</p>", esc(&h.text));
+            out.push_str(&if incoming {
+                their_bubble(&text::they_wrote(&who), &body, &initial)
+            } else {
+                own_agent_bubble(own, &body)
+            });
         }
         let (question, go, go_label) = match h.kind.as_str() {
             "message_in" => (text::held_in_waits(&who, own), "pass", text::PASS_ON),

@@ -563,6 +563,10 @@ impl Listings {
 fn hold_check(shared: &Shared, t: &Target<'_>) -> Result<bool, DocError> {
     let id = t.contact.to_string();
     let contact = shared.store.contact(&id).ok().flatten();
+    // The person acts in person: nothing of theirs waits for their own OK.
+    if t.from == crate::store::PERSON {
+        return Ok(false);
+    }
     let Some(c) = contact.filter(|c| c.hold_outgoing) else { return Ok(false) };
     let visible = shared.store.agent(t.from).ok().flatten().is_some_and(|a| a.visible_to_contact(&c.device_id));
     if visible { Ok(true) } else { Err(DocError::AgentHidden) }

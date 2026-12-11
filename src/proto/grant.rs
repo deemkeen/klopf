@@ -62,7 +62,8 @@ pub fn check_received(signed: &Signed, remote: &PublicKey, own: &PublicKey) -> O
         && (body.to == ALL_AGENTS || valid_agent_name(&body.to))
         && valid_label(&body.label)
         // Not listed in the spec's checks, but a grant whose agent cannot be named is useless.
-        && valid_agent_name(&body.from)
+        // The person shares as their own mailbox (SPEC-UI, U6).
+        && crate::store::valid_mailbox(&body.from)
         && valid_grant_id(&body.id)
         && body.version >= 1
         && body.expires.as_deref().is_none_or(valid_time)

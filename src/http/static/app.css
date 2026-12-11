@@ -226,6 +226,9 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .stream .bubble p { margin: 0; }
 .stream .bubble--them { padding: 12px 18px; background: var(--tint-look); gap: 4px; }
 .bubble__who { font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+/* An own agent's words: on the person's side, outlined, never filled like the person's own. */
+.stream .bubble--agent { align-self: flex-end; max-width: 460px; padding: 12px 18px; gap: 4px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-card) var(--r-card) var(--r-tail) var(--r-card); }
 .stream .bubble--warn { background: var(--fill); color: var(--on-fill); }
 .stream .bubble--you { align-self: flex-end; max-width: 460px; padding: 12px 18px; border-radius: var(--r-card) var(--r-card) var(--r-tail) var(--r-card);
   background: var(--fill); color: var(--on-fill); font-weight: 600; }
@@ -367,7 +370,7 @@ label.tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-colo
 .stream .answer .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .stream .answer .field { flex: 1; min-width: 200px; min-height: 46px; padding: 0 18px; border-radius: 999px; border: 1.5px solid var(--line-strong);
   background: var(--panel); color: var(--ink); font: inherit; font-size: 16px; }
-@media (max-width: 640px) { .msg, .stream .bubble--you { max-width: 100%; } }
+@media (max-width: 640px) { .msg, .stream .bubble--you, .stream .bubble--agent { max-width: 100%; } }
 
 /* ---------- the pages under Advanced (SPEC-UI, U5) ---------- */
 
@@ -915,3 +918,10 @@ details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 .pick__row:hover { outline: 2px solid var(--ink); }
 .pick__icon { flex: none; width: 40px; text-align: center; }
 .pick__go { margin-left: auto; font-weight: 600; font-size: 14px; }
+
+/* Copy needs the script: without it the button goes, and a closed field offers the value. */
+html:not(.js) button[data-copy] { display: none; }
+.js .by-hand { display: none; }
+.by-hand { margin-top: 8px; }
+.by-hand summary { cursor: pointer; color: var(--muted); font-size: 15px; }
+.by-hand textarea { margin-top: 8px; width: 100%; font-family: var(--mono); font-size: 14px; resize: vertical; }

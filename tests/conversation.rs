@@ -249,6 +249,8 @@ async fn steps_3_to_10_in_the_conversation_alone() {
     let html = w.conversation().await;
     let html = w.press(&html, &text::lock_label("Ben")).await;
     assert!(html.contains(&text::locked_sentence("Ben", true)), "{html}");
+    let told = r#"<span class="event__text">You locked everything from Ben.</span>"#;
+    assert_eq!(html.matches(told).count(), 1, "the lock is told once, though a task is open: {html}");
     let r = w.call("cert_expiry", json!({}), 20).await;
     assert_eq!(r["answer"]["error"], "locked", "{r}");
     w.shows("because everything from Ben is locked.").await;

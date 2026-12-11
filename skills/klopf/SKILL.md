@@ -16,8 +16,9 @@ Words used below:
   sender of what you send and the owner of the inbox you read.
 - **Receiver:** `contact/agent`, for example `ben/books`. The contact part is the
   contact's nickname, their name (any case), or the first 8 or more characters of their
-  device ID. The contact alone, `ben`, is Ben himself: he reads it in his conversation
-  with your user in Klopf. His Klopf takes it only if he checked your user with a PIN.
+  device ID. The contact alone, `ben`, is Ben in person, who reads it in the conversation
+  with your user in Klopf. Ben's Klopf takes it only if Ben checked your user with a PIN;
+  an error with code `needs_update` means Ben's Klopf is too old for that.
 - **Knock:** a request to link that waits for the other person to open the door.
 
 ## Who decides what
@@ -350,6 +351,10 @@ klopf shares --agent tax
 klopf ls --agent tax ben/books/receipts/2026/11
 klopf fetch --agent tax ben/books/receipts/2026/11/invoice-114.pdf
 ```
+
+A folder the person shares directly, not through an agent, shows in `received` with
+`from` as the contact alone, `ben`. Pass that `from` to `klopf_list` and `klopf_fetch` as it
+is; on the command line, drop the agent: `klopf fetch --agent tax ben/receipts/invoice.pdf`.
 
 `klopf shares --agent` prints the same JSON as `klopf_shares`, on one line. `klopf ls`
 prints one JSON line per entry, all pages at once; `klopf fetch` prints the local path once the

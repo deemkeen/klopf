@@ -185,6 +185,8 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
     let to_person = req.to == PERSON;
     match shared.store.agent(&req.to) {
         _ if to_person && req.action == MESSAGE_SEND && may_note => {}
+        // A folder the person shares: the grant decides, as for an agent's.
+        _ if to_person && [DOCUMENTS_LIST, DOCUMENTS_READ].contains(&req.action.as_str()) => {}
         _ if to_person => return err(ErrorCode::NotFound),
         _ if tasks_here => {}
         Ok(Some(a)) if a.visible_to_contact(&device) => {}
@@ -309,6 +311,9 @@ pub enum SendError {
     NotShared,
     #[error("This agent is hidden from this contact. Your user can show it under Advanced, in Agents.")]
     AgentHidden,
+    /// A note to a contact whose Klopf is from before notes.
+    #[error("This contact needs to update Klopf to get notes.")]
+    NeedsUpdate,
     /// Only the person meets this: several own agents share a folder under this name with the
     /// contact, and the other side could fetch from the wrong one.
     #[error(
@@ -324,6 +329,7 @@ impl SendError {
             SendError::NoShare => Some("no_share"),
             SendError::BadPath => Some("bad_path"),
             SendError::AgentHidden => Some("agent_hidden"),
+            SendError::NeedsUpdate => Some("needs_update"),
             _ => None,
         }
     }
@@ -417,6 +423,10 @@ fn send_message(
         Lookup::NotFound => return Ok(Err(SendError::NoSuchContact)),
         Lookup::Ambiguous => return Ok(Err(SendError::Ambiguous)),
     };
+    // A Klopf from before the person's mailbox would refuse it on arrival.
+    if (from == PERSON || agent == PERSON) && shared.lacks_person(&contact.device_id) {
+        return Ok(Err(SendError::NeedsUpdate));
+    }
     if text.trim().is_empty() {
         return Ok(Err(SendError::Empty));
     }
@@ -458,7 +468,7 @@ fn send_message(
     }
     // With the hold switch on, the message waits for the person, and only an agent visible to
     // the contact may send to it.
-    // What the person wrote herself waits for nobody.
+    // What the person wrote in person waits for nobody.
     let held = if from == PERSON {
         false
     } else {

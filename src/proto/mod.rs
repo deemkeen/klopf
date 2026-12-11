@@ -22,8 +22,11 @@ pub mod feature {
     pub const GRANTS: &str = "grants";
     /// The PIN check.
     pub const PIN: &str = "pin";
+    /// The person's own mailbox: notes to the person, and folders the person shares without an
+    /// agent (SPEC-UI, U6).
+    pub const PERSON: &str = "person";
     /// What this build speaks.
-    pub const ALL: &[&str] = &[GRANTS, PIN];
+    pub const ALL: &[&str] = &[GRANTS, PIN, PERSON];
 }
 
 /// The `software` field of our `hello`.

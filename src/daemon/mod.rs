@@ -256,6 +256,14 @@ impl Shared {
         self.peer_features(remote).is_some_and(|f| f.contains(&feature))
     }
 
+    /// Whether a contact's Klopf is known to be too old for the person's mailbox: it said
+    /// hello without `person`. Unknown until it said hello since this daemon started.
+    pub fn lacks_person(&self, device_id: &str) -> bool {
+        crate::proto::link::parse_device_id(device_id)
+            .and_then(|d| self.peer_features(d))
+            .is_some_and(|f| !f.contains(&crate::proto::feature::PERSON))
+    }
+
     /// Asks a contact for the folders it shares with us, if the last time was over a minute
     /// ago. Runs in the background.
     pub(crate) fn pull_grants_soon(&self, remote: EndpointId) {

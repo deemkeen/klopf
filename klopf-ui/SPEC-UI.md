@@ -219,7 +219,8 @@ export (`GET /tasks/{agent}/export`). The note field at the foot belongs to U6.
 One question first: "Who has the invite: do you send one, or did someone send one to you?"
 
 - **"I invite someone":** step 1 the invite with one button "Copy the invite" (the full
-  string is never shown, as today's `copy_line`); step 2 the PIN in large mono digits with
+  string is never shown, as today's `copy_line`, except without the script: then Copy
+  cannot work, and a closed field "Show it to copy by hand" holds it); step 2 the PIN in large mono digits with
   the sentence why it is told by phone. Then a waiting line until the other side has typed
   the PIN, then "You are linked with Dana · Studio laptop" and "Dana sees nothing on this
   computer yet: you decide what to share."
@@ -440,6 +441,14 @@ Further, from checking this spec against 0.4.1:
 2. ~~Dark theme in the same step, or after.~~ Decided: in U0.
 3. ~~A role per contact, and "this is my own computer".~~ Decided: the device label
    stays. No role field, no switch; avatars stay round.
+4. ~~Sharing without an agent.~~ Decided: the person always has a mailbox, so the person
+   shares too. A folder shared from the portal is the person's unless one of the own
+   agents is picked; contacts' agents find it as `ben`, and a fetched file lands in
+   `Klopf/<Ben>/<label>/`. With own agents, the share guide asks "Who shares it with
+   Ben?", You first; without, it does not ask. A Klopf before U6 says hello without the
+   feature `person` and is told before anything is sent: no note field, no share of the
+   person's own.
+5. ~~Copying without the script.~~ Decided: the exception under "I invite someone".
 
 ## Known limits
 

@@ -277,9 +277,9 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         advanced = esc(text::ADVANCED),
         badge = if status.unread > 0 {
             format!(
-                r#" <span class="badge" aria-label="{n} {what}">{n}</span>"#,
+                r#" <span class="badge" aria-label="{what}" title="{what}">{n}</span>"#,
                 n = status.unread,
-                what = esc(text::UNREAD_MESSAGES)
+                what = esc(&text::unread_of_agents(status.unread))
             )
         } else {
             String::new()

@@ -66,6 +66,7 @@ Shared folders:
                                              # one at a time; needs a terminal, Ctrl-C ends it
     klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]     # list a shared folder
     klopf fetch --agent <name> <contact>/<agent>/<label>/<path>    # fetch one file
+                                             # a folder the person shares directly: <contact>/<label>[/<path>]
     klopf send --from <agent> --ref <label>/<path> <contact>/<agent> <text>   # point to a file
     klopf ask --from <agent> <contact>/<agent> <note>              # ask for a folder
     klopf held                               # items held for your OK
@@ -160,8 +161,16 @@ an ask for a folder held before it is sent, a message from them held before your
 it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an
 ask from them for a folder, with "Share a folder" and "Dismiss".
 
+**Who shares.** A folder you share from Klopf's page is yours, under your name alone: Ben's
+agents find it as `ben`, not `ben/<agent>`, and a file from it lands in
+`Klopf/<Ben>/<label>/`. If you have agents, the guide asks "Who shares it with Ben?", with
+You first; one of your agents shares it under that agent's name. Without agents, you share.
+`klopf share` without `--agent` and without agents shares as you, too. A Klopf before this
+version cannot take a folder you share yourself, nor notes: once it has connected, Klopf
+says that Ben needs to update Klopf instead of sending.
+
 **Notes.** At the foot of a contact's conversation you write to that person: a note goes
-to Ben himself, not to an agent, and Ben reads it in his conversation with you. Both sides
+to Ben in person, not to an agent, and Ben reads it in the conversation with you. Both sides
 must have checked each other with a PIN; until then the foot says so and links to the
 check. The paper clip points to a file in a folder you share with Ben: the file stays
 where it is until Ben fetches it. A note from Ben with a file comes with Klopf's question
@@ -274,7 +283,7 @@ next ones start nothing until you continue it: "Continue" on its page,
 `klopf continue <message-id>` with the ID of any of its messages, or
 `POST /api/conversations/{id}/continue`; each allows as many again. A change of the limit shows in Activity and gives a notice.
 
-The other settings have no CLI command. "Only accept invites" and "Tell me when something
+The other settings have no CLI command. "Only link with people I invited" and "Tell me when something
 waits for me" are under Advanced, in "This computer"; the folder for received files, its space per contact and
 sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`,
 `inboxQuotaMb`, `verifiedOnly`). All of them also go through `PUT /api/settings`.

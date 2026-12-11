@@ -212,7 +212,7 @@ enum Command {
         #[arg(long)]
         from: String,
         /// The receiver as contact/agent, for example ben/books, or the contact alone, ben, to
-        /// write to Ben himself.
+        /// write to Ben in person.
         to: String,
         /// The message. Several words are joined with spaces.
         #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
@@ -233,7 +233,8 @@ enum Command {
         /// Your agent the folder is shared with.
         #[arg(long)]
         agent: String,
-        /// contact/agent/label, then a path inside the folder if you like.
+        /// contact/agent/label, then a path inside the folder if you like. A folder the person
+        /// shares directly: contact/label.
         target: String,
     },
     /// Fetch one file from a folder a contact shares and print its local path.
@@ -241,7 +242,7 @@ enum Command {
         /// Your agent the folder is shared with.
         #[arg(long)]
         agent: String,
-        /// contact/agent/label/path.
+        /// contact/agent/label/path, or contact/label/path for a folder the person shares directly.
         target: String,
     },
     /// Print new messages for an agent as JSON lines.
@@ -906,9 +907,9 @@ async fn run(cli: Cli) -> Result<()> {
             send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref, deadline).await
         }
         Command::Ls { agent, target } => {
-            let (from, share, path) = split_target(&target, false)?;
-            let mut after = None;
             let client = client()?;
+            let (from, share, path) = source(&client, &target, false).await?;
+            let mut after = None;
             loop {
                 let body = ListBody {
                     agent: agent.clone(),
@@ -928,8 +929,9 @@ async fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Fetch { agent, target } => {
-            let (from, share, path) = split_target(&target, true)?;
-            fetch(&client()?, FetchBody { agent, from, share, path }).await
+            let client = client()?;
+            let (from, share, path) = source(&client, &target, true).await?;
+            fetch(&client, FetchBody { agent, from, share, path }).await
         }
         Command::Inbox { agent, wait } => {
             for item in client()?.inbox(&agent, wait).await? {
@@ -1447,7 +1449,7 @@ async fn shares(client: &Client, received: bool) -> Result<()> {
         let name = name_of(&contacts, &g.contact);
         let until = text::until(g.expires_at.as_deref().map(day).as_deref());
         if received {
-            let from = format!("{}/{}", name, g.peer_agent);
+            let from = klopf::daemon::messages::address(&name, &g.peer_agent);
             println!("  {}", text::received_share(&g.label, &from, &g.own_agent, &until));
         } else {
             let exceptions = g.exceptions.as_ref().map_or(0, Vec::len);
@@ -1481,6 +1483,23 @@ async fn find_share(client: &Client, label: &str, with: &str, agent: Option<&str
     }
     list.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
     list.pop().ok_or_else(|| ClientError::Api(text::NO_SUCH_SHARE.into()).into())
+}
+
+/// The source, label and path of a target. `ben/receipts/…` is a folder Ben shares directly
+/// when he shares one named `receipts` and no agent of his is called that; otherwise the
+/// target is `contact/agent/label[/path]`.
+async fn source(client: &Client, target: &str, needs_path: bool) -> Result<(String, String, String)> {
+    if let Some((contact, rest)) = target.split_once('/') {
+        let (label, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if let Ok(list) = client.grants(GrantDirection::Received, Some(contact)).await {
+            let person = list.iter().any(|g| g.peer_agent == klopf::store::PERSON && g.label == label);
+            let agent = list.iter().any(|g| g.peer_agent == label);
+            if person && !agent && !(needs_path && path.is_empty()) {
+                return Ok((contact.to_owned(), label.to_owned(), path.to_owned()));
+            }
+        }
+    }
+    split_target(target, needs_path)
 }
 
 /// `contact/agent/label[/path]` as the source `contact/agent`, the label and the path.

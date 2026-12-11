@@ -108,7 +108,7 @@ If `iroh` does not re-export `Signature`, add `iroh-base` as a direct dependency
 
 ## Wire protocol
 
-Stage 2 stays in protocol version 1 with ALPN `klopf/1`. A daemon that speaks Stage 2 lists two features in `hello`: `"features": ["grants", "pin"]`. It sends a Stage 2 message only to a peer that listed the feature. For any other peer the UI says "Anna needs to update Klopf."
+Stage 2 stays in protocol version 1 with ALPN `klopf/1`. A daemon that speaks Stage 2 lists two features in `hello`: `"features": ["grants", "pin"]`. It sends a Stage 2 message only to a peer that listed the feature. For any other peer the UI says "Anna needs to update Klopf." SPEC-UI (U6) adds a third, `"person"`: the person's own mailbox, for notes to the person and folders the person shares without an agent. A peer without it is told before a note or such a folder is sent.
 
 ### New messages
 

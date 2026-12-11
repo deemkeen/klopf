@@ -623,9 +623,16 @@ CREATE UNIQUE INDEX klopf_messages_day ON klopf_messages(day) WHERE day IS NOT N
 CREATE INDEX klopf_messages_contact ON klopf_messages(contact, at);
 "#;
 
+/// Version 18: the person's notes by contact, without reading every message of the contact
+/// (SPEC-UI, U6). The side list and `/status` ask for them often.
+const SCHEMA_V18: &str = r#"
+CREATE INDEX IF NOT EXISTS messages_from_contact ON messages (direction, from_agent, contact, seq);
+CREATE INDEX IF NOT EXISTS messages_to_contact ON messages (direction, to_agent, contact, seq);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

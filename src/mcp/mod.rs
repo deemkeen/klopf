@@ -87,8 +87,8 @@ pub struct KlopfMcp {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RequestArgs {
     /// The receiver as contact/agent, as klopf_contacts lists it, for example "ben/books". The contact
-    /// alone, "ben", writes to Ben himself: he reads it in his conversation with your user in Klopf,
-    /// if he has checked your user with a PIN.
+    /// alone, "ben", writes to Ben in person, who reads it in the conversation with your user in
+    /// Klopf, if Ben has checked your user with a PIN.
     pub to: String,
     /// The message text. At most 16,384 bytes.
     pub text: String,
@@ -164,7 +164,8 @@ pub struct TaskToolsArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ListArgs {
-    /// Who shares the folder, as contact/agent, from `received` in klopf_shares, for example "ben/books".
+    /// Who shares the folder, as `from` in `received` of klopf_shares: contact/agent, for example
+    /// "ben/books", or the contact alone, "ben", for a folder Ben shares directly.
     pub from: String,
     /// The `share` of the folder, for example "receipts".
     pub share: String,
@@ -178,7 +179,8 @@ pub struct ListArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FetchArgs {
-    /// Who shares the folder, as contact/agent, for example "ben/books".
+    /// Who shares the folder, as `from` in `received` of klopf_shares: contact/agent, for example
+    /// "ben/books", or the contact alone, "ben", for a folder Ben shares directly.
     pub from: String,
     /// The `share` of the folder, for example "receipts".
     pub share: String,

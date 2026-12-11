@@ -232,6 +232,9 @@ pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> String {
             esc(text::CHECK_WITH_PIN)
         );
     }
+    if shared.lacks_person(&c.device_id) {
+        return format!(r#"<p class="note-foot quiet">{}</p>"#, esc(&text::notes_need_update(&who)));
+    }
     let id = esc(&c.device_id);
     let attached = view.attach.as_deref().and_then(|a| a.split_once('/')).map(|(label, path)| {
         format!(
@@ -344,7 +347,7 @@ pub(super) async fn reveal_post(State(shared): State<Arc<Shared>>, Path(seq): Pa
         let path = fetch.as_ref().and_then(|f| f.local_path.clone());
         // Only a file Klopf placed in its own folder for fetched files.
         let inbox = settings::inbox_dir(&shared.store);
-        if let Some(p) = path.filter(|p| std::path::Path::new(p).starts_with(&inbox)) {
+        if let Some(p) = path.filter(|p| may_reveal(std::path::Path::new(p), &inbox)) {
             reveal(std::path::Path::new(&p));
         }
         let back = f.get("back").and_then(|b| b.strip_prefix("/contacts/")).unwrap_or_default().to_owned();
@@ -358,23 +361,85 @@ pub(super) async fn reveal_post(State(shared): State<Arc<Shared>>, Path(seq): Pa
     render(&shared, page)
 }
 
-/// Opens the file manager at a file, without waiting for it.
+/// Only a file Klopf placed in its own folder for fetched files, named without `..`.
+fn may_reveal(file: &std::path::Path, inbox: &std::path::Path) -> bool {
+    file.is_absolute()
+        && file.starts_with(inbox)
+        && !file.components().any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    MacOs,
+    Windows,
+    Other,
+}
+
+/// The program and its one argument that show `file` in the file manager. Explorer reads
+/// `/select,` itself and wants the path quoted after the comma, so on Windows the argument is
+/// passed as it is written here.
+fn reveal_command(os: Desktop, file: &std::path::Path) -> (&'static str, Vec<String>) {
+    match os {
+        Desktop::MacOs => ("open", vec!["-R".into(), file.display().to_string()]),
+        Desktop::Windows => ("explorer", vec![format!("/select,\"{}\"", file.display())]),
+        Desktop::Other => ("xdg-open", vec![file.parent().unwrap_or(file).display().to_string()]),
+    }
+}
+
+/// Opens the file manager at a file. A thread waits for the program, so nothing is left
+/// behind once it ends.
 fn reveal(file: &std::path::Path) {
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.arg("-R").arg(file);
-        c
+    let os = if cfg!(target_os = "macos") {
+        Desktop::MacOs
     } else if cfg!(windows) {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(format!("/select,{}", file.display()));
-        c
+        Desktop::Windows
     } else {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(file.parent().unwrap_or(file));
-        c
+        Desktop::Other
     };
-    if let Err(e) = cmd.stdin(std::process::Stdio::null()).spawn() {
-        tracing::warn!("showing a fetched file: {e}");
+    let (program, args) = reveal_command(os, file);
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        for a in &args {
+            cmd.raw_arg(a);
+        }
+    }
+    #[cfg(not(windows))]
+    cmd.args(&args);
+    match cmd.stdin(std::process::Stdio::null()).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => tracing::warn!("showing a fetched file: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn only_files_in_the_folder_for_fetched_files() {
+        let inbox = Path::new("/Users/ben/Klopf");
+        assert!(may_reveal(Path::new("/Users/ben/Klopf/Erik-9c3cd977/for-ben/a.pdf"), inbox));
+        assert!(!may_reveal(Path::new("/Users/ben/Klopf/../.ssh/id_ed25519"), inbox));
+        assert!(!may_reveal(Path::new("/Users/ben/Klopfer/a.pdf"), inbox));
+        assert!(!may_reveal(Path::new("Klopf/a.pdf"), Path::new("Klopf")));
+        assert!(!may_reveal(Path::new("/etc/hosts"), inbox));
+    }
+
+    #[test]
+    fn the_command_on_each_system() {
+        let f = Path::new("/Users/ben/Klopf/Erik/for ben/a b.pdf");
+        assert_eq!(reveal_command(Desktop::MacOs, f), ("open", vec!["-R".into(), f.display().to_string()]));
+        assert_eq!(reveal_command(Desktop::Other, f), ("xdg-open", vec!["/Users/ben/Klopf/Erik/for ben".into()]));
+        let w = Path::new(r"C:\Users\Ben\Klopf\Erik\for ben\a b.pdf");
+        assert_eq!(
+            reveal_command(Desktop::Windows, w),
+            ("explorer", vec![r#"/select,"C:\Users\Ben\Klopf\Erik\for ben\a b.pdf""#.into()])
+        );
     }
 }
 

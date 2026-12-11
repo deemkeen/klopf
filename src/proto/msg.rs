@@ -671,9 +671,9 @@ mod tests {
     #[test]
     fn hello_lists_the_stage_2_features() {
         let v: Value = serde_json::from_slice(&encode(&Msg::Hello(Hello::request()))).unwrap();
-        assert_eq!(v["features"], serde_json::json!(["grants", "pin"]));
+        assert_eq!(v["features"], serde_json::json!(["grants", "pin", "person"]));
         let Msg::Hello(h) = decode(&encode(&Msg::Hello(Hello::response()))).unwrap() else { panic!() };
-        assert_eq!(h.known_features(), ["grants", "pin"]);
+        assert_eq!(h.known_features(), ["grants", "pin", "person"]);
     }
 
     #[test]

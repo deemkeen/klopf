@@ -664,8 +664,9 @@ impl Store {
     pub fn person_notes(&self, contact: &str, since: &str) -> Result<Vec<Message>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM messages WHERE contact = ?1 AND created_at >= ?2
-               AND ((direction = 'out' AND from_agent = ?3) OR (direction = 'in' AND to_agent = ?3))
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2
+             UNION ALL
+             SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
              ORDER BY seq"
         ))?;
         Ok(stmt.query_map(params![contact, since, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)

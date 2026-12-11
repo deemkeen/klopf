@@ -7,7 +7,10 @@ mod common;
 
 use common::*;
 use klopf::{
-    daemon::linking::{self, LinkOutcome},
+    daemon::{
+        linking::{self, LinkOutcome},
+        summary,
+    },
     http::{html::esc, text},
     proto::link::{address_text, parse_target},
     store::ContactState,
@@ -176,4 +179,24 @@ async fn a_name_from_the_knocking_computer_is_escaped_in_the_knock() {
     assert!(stream.contains("<bdi>&lt;b&gt;&quot;Ben\u{202E}</bdi> · <bdi>&lt;i&gt;Lab&quot;</bdi>"), "{stream}");
     assert!(!stream.contains("<b>") && !stream.contains("<i>"));
     assert!(!html.contains(" style=") && !html.contains("<style"));
+}
+
+#[tokio::test]
+async fn the_daily_summary_comes_once_from_six_in_the_morning() {
+    use chrono::{Local, TimeZone};
+    let (anna, ben, _l) = start_pair().await;
+    set_up(&anna, "Anna", "Laptop");
+    set_up(&ben, "Ben", "Office Mac");
+    // Not before anyone is linked.
+    let today = Local::now().date_naive();
+    let at = |h: u32, m: u32| Local.from_local_datetime(&today.and_hms_opt(h, m, 0).unwrap()).earliest().unwrap();
+    assert!(!summary::make_due_at(anna.shared(), at(7, 0)).unwrap(), "nobody linked yet");
+    link_by_invite(&anna, &ben).await;
+    // Not before six; at six once, and not again that day.
+    assert!(!summary::make_due_at(anna.shared(), at(5, 59)).unwrap());
+    assert!(summary::make_due_at(anna.shared(), at(6, 0)).unwrap());
+    assert!(!summary::make_due_at(anna.shared(), at(6, 1)).unwrap());
+    assert!(!summary::make_due_at(anna.shared(), at(23, 59)).unwrap());
+    let (_, klopf) = page(&anna, "/").await;
+    assert_eq!(klopf.matches(&esc(&text::summary_greeting("Anna"))).count(), 1, "{klopf}");
 }

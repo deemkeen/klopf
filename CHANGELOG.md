@@ -47,8 +47,21 @@ the newest comes first. A release takes its text from its section here.
   folder" opens it. A new note counts at the contact in the side list and in the tab title
   until the conversation is open, and with the switch on a notice says "Ben wrote to you." A
   folder name two of your agents share with the same contact cannot be pointed to. Notes are
-  in no agent's inbox and not in Activity. An older Klopf on the
-  other side refuses notes; the conversation says so.
+  in no agent's inbox and not in Activity. An older Klopf on the other side says hello
+  without the feature `person`: once it has, the note field says it needs an update, and
+  `POST /messages` to its person answers 409 `needs_update`; a note sent before that is
+  refused there, and the conversation says so.
+- The person shares folders, too. A folder shared from the portal is yours unless you pick
+  one of your agents: if you have any, the guide asks "Who shares it with Ben?", with You
+  first. Ben's agents find it as `ben` (`klopf ls --agent tax ben/receipts`), and a fetched
+  file lands in `Klopf/<Ben>/<label>/`. `klopf share` without agents shares as you
+  (database version 18 adds two indexes for notes).
+- Words of your own agents that wait for your Send stand on your side, outlined, under
+  "Your agent books wrote". The badge at "Advanced" says what it counts on hover. "This
+  computer" says "ask to link with you" and "Only link with people I invited". Without the
+  script, Copy is gone and "Show it to copy by hand" offers the invite or address. A lock
+  is told once in the conversation, also with a task open. "Show in folder" no longer
+  leaves a finished process behind, and on Windows quotes the path for Explorer.
 - U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
   door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
   days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary

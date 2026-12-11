@@ -97,7 +97,11 @@ pub fn sentences(name: &str, days: &[(String, Day)]) -> Vec<String> {
 
 /// Makes the summary of yesterday, once, from 6 in the morning, if anyone is linked.
 pub fn make_due(shared: &Shared) -> Result<bool> {
-    let now = Local::now();
+    make_due_at(shared, Local::now())
+}
+
+/// As [`make_due`], at `now`: for a test that sets the clock.
+pub fn make_due_at(shared: &Shared, now: chrono::DateTime<Local>) -> Result<bool> {
     let today = now.date_naive();
     let key = today.format("%Y-%m-%d").to_string();
     if now.time() < NaiveTime::from_hms_opt(FROM_HOUR, 0, 0).unwrap_or(NaiveTime::MIN)

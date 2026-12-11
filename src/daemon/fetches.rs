@@ -34,9 +34,7 @@ use crate::{
         msg::{ErrorCode, Retry, new_id, now},
         path,
     },
-    store::{
-        Contact, ContactState, Fetch, FetchEnd, FetchState, Grant, GrantDirection, GrantState, Lookup, valid_agent_name,
-    },
+    store::{Contact, ContactState, Fetch, FetchEnd, FetchState, Grant, GrantDirection, GrantState, Lookup},
 };
 
 /// How long a fetch keeps trying.
@@ -129,12 +127,10 @@ pub fn find_share(shared: &Shared, agent: &str, from: &str, share: &str) -> Resu
     if shared.store.agent(agent)?.is_none() {
         return Ok(Err(StartError::NoSuchAgent));
     }
-    let Some((contact_ref, their_agent)) = from.trim().rsplit_once('/') else {
+    // `ben/books`, or `ben` for a folder Ben shares directly.
+    let Some((contact_ref, their_agent)) = super::messages::parse_target(from) else {
         return Ok(Err(StartError::BadSource));
     };
-    if !valid_agent_name(their_agent) || contact_ref.trim().is_empty() {
-        return Ok(Err(StartError::BadSource));
-    }
     let contact = match shared.store.find_contact(contact_ref.trim())? {
         Lookup::Found(c) if c.state == ContactState::Accepted => c,
         Lookup::Ambiguous => return Ok(Err(StartError::Ambiguous)),

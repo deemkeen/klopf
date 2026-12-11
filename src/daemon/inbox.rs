@@ -138,13 +138,16 @@ fn place_with(
 ) -> std::io::Result<PathBuf> {
     let refuse = || std::io::Error::other("a name breaks the path rules");
     let segs = path::segments(file).filter(|s| !s.is_empty()).ok_or_else(refuse)?;
-    if ![contact_folder, agent, label].iter().all(|s| path::valid_segment(s)) {
+    // A folder the person shares in person has no agent: it sits beside the agents' folders.
+    let parts: Vec<&str> =
+        if agent == crate::store::PERSON { vec![contact_folder, label] } else { vec![contact_folder, agent, label] };
+    if !parts.iter().all(|s| path::valid_segment(s)) {
         return Err(refuse());
     }
     let (name, dirs) = segs.split_last().expect("not empty");
     root(inbox)?;
     let mut dir = inbox.to_path_buf();
-    for seg in [contact_folder, agent, label].into_iter().chain(dirs.iter().copied()) {
+    for seg in parts.into_iter().chain(dirs.iter().copied()) {
         dir.push(seg);
         real_dir(&dir)?;
     }

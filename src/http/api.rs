@@ -715,6 +715,9 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
         Ok(Err(e @ (SendError::NotLinked | SendError::Ambiguous))) => {
             return error(StatusCode::CONFLICT, &e.to_string());
         }
+        Ok(Err(e @ SendError::NeedsUpdate)) => {
+            return error_with_code(StatusCode::CONFLICT, &e.to_string(), e.code());
+        }
         Ok(Err(e @ SendError::AgentHidden)) => {
             return error_with_code(StatusCode::FORBIDDEN, &e.to_string(), e.code());
         }

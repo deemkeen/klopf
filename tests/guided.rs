@@ -95,6 +95,11 @@ async fn a_folder_is_shared_for_30_days_with_one_file_that_asks_first() {
         .unwrap();
     let html = press(&ben, &html, "picked", &[(&format!("tick_{i}"), "private/bank-2026.pdf")]).await;
 
+    // 4. Who shares: Ben has an agent, so Ben is asked; "You" is the first choice.
+    assert!(html.contains(&esc(&text::who_shares("Anna"))), "{html}");
+    assert!(html.contains(&format!(r#"value="agent:_person">{}</button>"#, text::SHARER_YOU)), "{html}");
+    let html = press(&ben, &html, "agent:books", &[]).await;
+
     // The summary; nothing is stored before "Share".
     assert!(html.contains(text::READY_TO_SHARE), "{html}");
     assert!(html.contains("<bdi>private / bank-2026.pdf</bdi>") && html.contains(&esc(&last)), "{html}");
@@ -156,7 +161,7 @@ async fn start_over_and_a_date_that_has_passed() {
     let (_, html) = post_form(&ben, &url, &f).await;
     assert!(html.contains(text::NO_FILES_TO_TICK) && html.contains(text::TYPE_A_PATH), "{html}");
     let mut f = base.to_vec();
-    f.extend([("until", "90"), ("op", "picked"), ("typed", "/later/plan.pdf")]);
+    f.extend([("until", "90"), ("agent", "_person"), ("op", "picked"), ("typed", "/later/plan.pdf")]);
     let (_, html) = post_form(&ben, &url, &f).await;
     assert!(html.contains("<bdi>later / plan.pdf</bdi>"), "a typed path, without its leading slash: {html}");
     assert!(html.contains(&format!(r#"<a class="pill" href="{url}">{}</a>"#, text::START_OVER)));
@@ -164,16 +169,62 @@ async fn start_over_and_a_date_that_has_passed() {
     assert!(again.contains(text::CHOOSE_A_FOLDER) && !again.contains(text::READY_TO_SHARE));
     assert!(ben.shared().store.grants(GrantDirection::Given, None).unwrap().is_empty());
 
-    // With two agents, the first shares; the summary names it and that sharing shows it.
+    // With two agents, Ben picks one; the summary names it and that sharing shows it.
     agents::add(ben.shared(), "tax", "Tax").unwrap().unwrap();
     let mut f = base.to_vec();
     f.extend([("until", "90"), ("op", "asks:none")]);
     let (_, html) = post_form(&ben, &url, &f).await;
-    assert!(html.contains(text::SUMMARY_THROUGH) && html.contains(&esc(&text::agent_hidden_from("books", "Anna"))));
+    for op in ["agent:_person", "agent:books", "agent:tax"] {
+        assert!(html.contains(&format!(r#"value="{op}""#)), "{op}: {html}");
+    }
+    assert!(!html.contains(text::READY_TO_SHARE), "nothing to share before the choice");
+    let html = press(&ben, &html, "agent:tax", &[]).await;
+    assert!(html.contains(text::SUMMARY_THROUGH) && html.contains(&esc(&text::agent_hidden_from("tax", "Anna"))));
     let html = press(&ben, &html, "share", &[]).await;
     assert!(html.contains(&esc(&text::shared_folder("Anna"))), "{html}");
     let g = ben.shared().store.grants(GrantDirection::Given, None).unwrap().remove(0);
-    assert_eq!((g.own_agent.as_str(), g.peer_agent.as_str()), ("books", "*"));
+    assert_eq!((g.own_agent.as_str(), g.peer_agent.as_str()), ("tax", "*"));
+}
+
+#[tokio::test]
+async fn without_agents_the_person_shares_and_the_contact_fetches_directly() {
+    let (ben, anna, _l) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    agents::add(anna.shared(), "tax", "Tax return").unwrap().unwrap();
+    let folder = tempfile::Builder::new().prefix("Receipts").tempdir().unwrap();
+    std::fs::write(folder.path().join("a.pdf"), b"%PDF-1.4\n%%EOF\n").unwrap();
+    let path = folder.path().canonicalize().unwrap().to_string_lossy().into_owned();
+    let t = api_token(&ben);
+    let url = format!("/contacts/{}/share", anna.id());
+
+    // No question who shares: Ben has no agent, so Ben does.
+    let f = [("token", t.as_str()), ("guide", "1"), ("folder", path.as_str()), ("until", "30"), ("op", "asks:none")];
+    let (_, html) = post_form(&ben, &url, &f).await;
+    assert!(!html.contains(&esc(&text::who_shares("Anna"))), "{html}");
+    assert!(html.contains(text::READY_TO_SHARE) && !html.contains(text::SUMMARY_THROUGH), "{html}");
+    press(&ben, &html, "share", &[]).await;
+    let g = ben.shared().store.grants(GrantDirection::Given, None).unwrap().remove(0);
+    assert_eq!(g.own_agent, "_person");
+
+    // Anna's agent finds it under Ben's name alone, lists it and fetches the file.
+    let received = |d: &TestDaemon| d.shared().store.grants(GrantDirection::Received, None).unwrap();
+    assert!(eventually(5, || received(&anna).len() == 1).await, "Anna's Klopf learns of it");
+    let (status, shares) = api(&anna, reqwest::Method::GET, "/shares?agent=tax", None).await;
+    assert_eq!(status, StatusCode::OK, "{shares}");
+    assert_eq!(shares["received"][0]["from"], "ben", "{shares}");
+    let label = g.label.clone();
+    let body = serde_json::json!({"agent": "tax", "from": "ben", "share": label, "path": ""});
+    let (status, list) = api(&anna, reqwest::Method::POST, "/list", Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert!(list.to_string().contains("a.pdf"), "{list}");
+    let body = serde_json::json!({"agent": "tax", "from": "ben", "share": label, "path": "a.pdf"});
+    let (status, fetch) = api(&anna, reqwest::Method::POST, "/fetches", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{fetch}");
+    let local = fetch["path"].as_str().unwrap_or_else(|| panic!("{fetch}"));
+    assert!(local.ends_with(&format!("/{label}/a.pdf")) && !local.contains("_person"), "{local}");
+    assert!(std::path::Path::new(local).is_file());
 }
 
 #[tokio::test]
@@ -189,7 +240,18 @@ async fn an_invite_with_its_pin_links_two_computers_on_one_page_each() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(text::LINK_STEP_1) && html.contains(text::LINK_STEP_2) && html.contains(text::LINK_WAITING));
     let invite = between(&html, r#"data-copy=""#, r#"""#).replace("&amp;", "&");
-    assert!(!html.contains(&format!(">{invite}<")), "the invite itself is never shown");
+    // Shown only in the field for copying by hand, which the script hides.
+    let outside: String =
+        html.split(r#"<details class="by-hand">"#).map(|p| p.split_once("</details>").map_or(p, |(_, r)| r)).collect();
+    assert!(!outside.contains(&format!(">{invite}<")), "the invite itself is never shown");
+    assert!(
+        html.contains(&format!(
+            r#"readonly rows="3" aria-label="{}">{}</textarea>"#,
+            esc(text::COPY_THE_INVITE),
+            esc(&invite)
+        )),
+        "{html}"
+    );
     let pin: String = between(&html, r#"<p class="pin-digits">"#, "<").chars().filter(char::is_ascii_digit).collect();
     assert_eq!(pin.len(), 6);
     let key = between(&html, r#"data-url="/link?invite="#, r#"""#).to_owned();
