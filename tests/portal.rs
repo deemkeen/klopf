@@ -1,0 +1,169 @@
+//! SPEC-UI: the portal. Pages are fetched the way a browser would, without the script.
+
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+use klopf::{
+    daemon::{agents, messages},
+    http::text,
+    store::ALL,
+};
+use reqwest::StatusCode;
+
+/// Every page of the portal a linked person can open.
+fn pages(contact: &str) -> Vec<String> {
+    [
+        "/",
+        "/contacts",
+        "/agents",
+        "/tasks",
+        "/activity",
+        &format!("/contacts/{contact}"),
+        &format!("/contacts/{contact}/share"),
+        &format!("/contacts/{contact}/ask"),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// No inline style and no inline script: the Content-Security-Policy forbids both.
+fn assert_no_inline(path: &str, html: &str) {
+    assert!(!html.contains("style=\""), "{path}: an inline style");
+    assert!(!html.contains("style='"), "{path}: an inline style");
+    assert!(!html.contains("<style"), "{path}: a style element");
+    for part in html.split("<script").skip(1) {
+        let tag = part.split('>').next().unwrap_or("");
+        assert!(tag.contains("src=\"/static/"), "{path}: a script without a src: <script{tag}>");
+        assert!(part.split_once('>').is_some_and(|(_, rest)| rest.starts_with("</script>")), "{path}: a script body");
+    }
+}
+
+#[tokio::test]
+async fn every_page_shows_the_side_list_and_nothing_inline() {
+    let (ben, anna, _l) = start_pair().await;
+
+    // The first start is one column, without the side list, and nothing inline either.
+    let (status, html) = page(&ben, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains(r#"id="side""#));
+    assert_no_inline("/ (first start)", &html);
+
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    let anna_id = anna.id().to_string();
+    for path in pages(&anna_id) {
+        let (status, html) = page(&ben, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(html.contains(r#"<nav class="side" id="side""#), "{path}: no side list");
+        assert!(html.contains(text::SIDE_HEADING), "{path}");
+        assert_no_inline(&path, &html);
+        // Nothing is loaded from elsewhere.
+        assert!(!html.contains("https://") && !html.contains("http://fonts"), "{path}: an outside address");
+    }
+
+    // The open row is marked: Klopf on Home, Anna on her page.
+    let (_, home) = page(&ben, "/").await;
+    assert!(home.contains(r#"<a class="side-row" href="/" aria-current="page">"#));
+    let (_, hers) = page(&ben, &format!("/contacts/{anna_id}")).await;
+    assert!(hers.contains(&format!(r#"<a class="side-row" href="/contacts/{anna_id}" aria-current="page">"#)));
+    assert!(!hers.contains(r#"<a class="side-row" href="/" aria-current="page">"#));
+}
+
+#[tokio::test]
+async fn the_fonts_and_the_stylesheet_come_from_this_computer() {
+    let (ben, _anna, _l) = start_pair().await;
+    for (path, size) in
+        [("/static/fonts/BricolageGrotesque.ttf", 408_496), ("/static/fonts/JetBrainsMono.ttf", 187_208)]
+    {
+        let port = ben.http_port();
+        let r = klopf::client::local_http_client()
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header(reqwest::header::HOST, format!("klopf.localhost:{port}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        assert_eq!(r.headers()[reqwest::header::CONTENT_TYPE], "font/ttf");
+        assert_eq!(r.bytes().await.unwrap().len(), size, "{path}");
+    }
+    for path in ["/static/fonts/OFL-BricolageGrotesque.txt", "/static/fonts/OFL-JetBrainsMono.txt"] {
+        let (status, body) = page(&ben, path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("SIL Open Font License"), "{path}");
+    }
+    let (_, css) = page(&ben, "/static/app.css").await;
+    for url in css.split("url(").skip(1) {
+        let target = url.trim_start_matches(['"', '\'']);
+        assert!(target.starts_with("/static/"), "the stylesheet loads {target:.40}");
+    }
+    assert!(!css.contains("@import"));
+}
+
+#[tokio::test]
+async fn names_from_another_computer_are_escaped_in_the_side_list() {
+    let (ben, anna, _l) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "<b>\"Anna\u{202E}", "<i>Lab\"");
+    link_by_invite(&ben, &anna).await;
+
+    let (_, html) = page(&ben, "/").await;
+    let side = html.split(r#"id="side""#).nth(1).unwrap().split("</nav>").next().unwrap();
+    assert!(side.contains("<bdi>&lt;b&gt;&quot;Anna\u{202E}</bdi>"), "{side}");
+    assert!(side.contains("<bdi>&lt;i&gt;Lab&quot;</bdi>"), "{side}");
+    assert!(!side.contains("<b>") && !side.contains("<i>"));
+    // The avatar shows the first letter of the name as given, never a "<".
+    assert!(side.contains(r#"aria-hidden="true">B<span class="mark"#), "{side}");
+}
+
+#[tokio::test]
+async fn the_mark_follows_what_klopf_knows() {
+    let (ben, anna, lookup) = start_pair().await;
+    set_up(&ben, "Ben", "Office Mac");
+    set_up(&anna, "Anna", "Laptop");
+    link_by_invite(&ben, &anna).await;
+    agents::add(anna.shared(), "tax", "").unwrap().unwrap();
+    agents::set_visibility(anna.shared(), "tax", &[ALL.into()]).unwrap();
+    agents::add(ben.shared(), "books", "").unwrap().unwrap();
+    agents::set_visibility(ben.shared(), "books", &[ALL.into()]).unwrap();
+
+    // Linking was an exchange: Anna is reached today.
+    let (_, html) = page(&ben, "/").await;
+    let row = |html: &str| html.split(r#"href="/contacts/"#).nth(1).unwrap().split("</li>").next().unwrap().to_owned();
+    assert!(row(&html).contains(r#"<span class="mark mark--reached"></span>"#), "{}", row(&html));
+    assert!(row(&html).contains("· reached "), "{}", row(&html));
+
+    // Anna goes away and Ben's message waits for her: hollow, "not reachable since".
+    let anna_dir = stop(anna).await;
+    messages::send(ben.shared(), "books", "anna/tax", "Are you there?", None, None).unwrap().unwrap();
+    let since = home_until(&ben, 30, |h| row(h).contains("not reachable since")).await;
+    assert!(row(&since).contains(r#"<span class="mark mark--unreachable"></span>"#));
+    assert!(row(&since).contains(&text::side_queued(1)));
+
+    // She comes back: reached again, and nothing waits.
+    let anna = start_again(anna_dir, &lookup).await;
+    home_until(&ben, 45, |h| row(h).contains("mark--reached") && !row(h).contains(&text::side_queued(1))).await;
+
+    // Locked: no mark, "locked by you", and the lock instead of the letter.
+    ben.shared().store.set_locked(&anna.id().to_string(), true).unwrap();
+    let (_, locked) = page(&ben, "/").await;
+    assert!(row(&locked).contains(text::LOCKED_BY_YOU), "{}", row(&locked));
+    assert!(row(&locked).contains("avatar--locked"));
+    assert!(!row(&locked).contains("class=\"mark"));
+}
+
+/// Loads Home until `cond` holds, for at most `secs` seconds.
+async fn home_until(d: &TestDaemon, secs: u64, cond: impl Fn(&str) -> bool) -> String {
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let (_, html) = page(d, "/").await;
+        if cond(&html) {
+            return html;
+        }
+        assert!(std::time::Instant::now() < end, "not within {secs} s: {html}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}

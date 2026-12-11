@@ -206,9 +206,13 @@ The binary is `target/release/klopf`. Every command, the service, "When a messag
 arrives" and where data lives are in [docs/reference.md](docs/reference.md). The
 specification is in [SPEC.md](SPEC.md), [SPEC-STAGE2.md](SPEC-STAGE2.md),
 [SPEC-STAGE3.md](SPEC-STAGE3.md), [SPEC-RELEASE.md](SPEC-RELEASE.md) and
-[SPEC-TASKS.md](SPEC-TASKS.md); what was checked
-is in [CHECKS.md](CHECKS.md).
+[SPEC-TASKS.md](SPEC-TASKS.md), and the web UI in [klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md);
+what was checked is in [CHECKS.md](CHECKS.md).
 
 ## License
 
 MIT OR Apache-2.0
+
+The web UI uses two fonts under the SIL Open Font License 1.1, which ship inside the binary
+and are served only from this computer: Bricolage Grotesque and JetBrains Mono. Their
+licences are in `src/http/static/fonts/` and at `/static/fonts/` of the web UI.

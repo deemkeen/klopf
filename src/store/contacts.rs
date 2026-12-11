@@ -188,7 +188,83 @@ pub(super) fn upsert_accepted(
     Ok(())
 }
 
+/// What Klopf knows about reaching a contact: the times behind the mark in the side list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// The last time a connection with that computer succeeded.
+    pub reached_at: Option<String>,
+    /// When a connection to it first failed after the last success.
+    pub unreachable_since: Option<String>,
+    /// Messages and asks queued for that computer.
+    pub queued: u64,
+}
+
 impl Store {
+    /// A connection with a contact's computer succeeded. Returns whether it was unreachable
+    /// before, so that pages showing the mark can be refreshed.
+    pub fn note_reached(&self, device_id: &str) -> Result<bool> {
+        let conn = self.conn();
+        let was: Option<Option<String>> = conn
+            .query_row("SELECT unreachable_since FROM contacts WHERE device_id = ?1", [device_id], |r| r.get(0))
+            .optional()?;
+        conn.execute(
+            "UPDATE contacts SET reached_at = ?2, unreachable_since = NULL WHERE device_id = ?1",
+            params![device_id, now()],
+        )?;
+        Ok(matches!(was, Some(Some(_))))
+    }
+
+    /// A connection to a contact's computer failed. Keeps the time of the first failure.
+    /// Returns whether it was reachable before.
+    pub fn note_unreachable(&self, device_id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET unreachable_since = ?2 WHERE device_id = ?1 AND unreachable_since IS NULL",
+            params![device_id, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The reachability of every contact, by device ID.
+    pub fn reach(&self) -> Result<std::collections::HashMap<String, Reach>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT c.device_id, c.reached_at, c.unreachable_since,
+                    (SELECT count(*) FROM messages m WHERE m.direction = 'out' AND m.state = 'queued'
+                                                       AND m.contact = c.device_id)
+                  + (SELECT count(*) FROM asks a WHERE a.direction = 'out' AND a.state = 'queued'
+                                                   AND a.contact = c.device_id)
+             FROM contacts c",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                Reach { reached_at: r.get(1)?, unreachable_since: r.get(2)?, queued: r.get::<_, i64>(3)? as u64 },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The time of the last thing that happened with each contact: a message, a read, a
+    /// fetch, a call, a proposal, a decision or an event of a task. Only for the order of
+    /// the side list.
+    pub fn last_activity(&self) -> Result<std::collections::HashMap<String, String>> {
+        let conn = self.conn();
+        // Times are compared by their first 19 characters, as some carry milliseconds.
+        let mut stmt = conn.prepare(
+            "SELECT contact, max(substr(at, 1, 19)) FROM (
+                 SELECT contact, created_at AS at FROM messages
+                 UNION ALL SELECT contact, coalesce(decided_at, created_at) FROM approvals
+                 UNION ALL SELECT contact, created_at FROM receipts
+                 UNION ALL SELECT contact, created_at FROM fetches
+                 UNION ALL SELECT contact, coalesce(finished_at, started_at, created_at) FROM task_calls
+                 UNION ALL SELECT contact, at FROM task_events
+                 UNION ALL SELECT contact, created_at FROM asks
+             ) GROUP BY contact",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn contact(&self, device_id: &str) -> Result<Option<Contact>> {
         Ok(self
             .conn()

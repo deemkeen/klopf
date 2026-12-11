@@ -89,7 +89,11 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
             Msg::Hello(Hello::response())
         }
         Ok(Msg::Knock(knock)) => match linking::handle_knock(&shared, remote, knock) {
-            Some(reply) => reply,
+            Some(reply) => {
+                // The hello came before the knock made them a contact: note it now.
+                shared.reached(&remote.to_string());
+                reply
+            }
             None => {
                 // Blocked, or invite_only: close the stream without a frame.
                 let _ = send.finish();

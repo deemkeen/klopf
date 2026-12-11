@@ -252,6 +252,7 @@ async fn deliver(shared: &Shared, contact: &str, asks: Vec<Ask>) -> Result<()> {
     let peer = match tokio::time::timeout(SEND_TIMEOUT, shared.connect(device)).await {
         Ok(Ok(p)) => p,
         _ => {
+            shared.unreachable(contact);
             for a in &asks {
                 retry(a, backoff(a.tries + 1))?;
             }

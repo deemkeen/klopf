@@ -3,6 +3,14 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- The web UI becomes the portal (`klopf-ui/SPEC-UI.md`), in steps. U0: new colours and type,
+  a dark theme from the same tokens, and a side list on every page: Klopf first, then
+  everyone linked, those with a decision waiting first. Each row shows whether Klopf reached
+  that computer ("reached 10:05") or could not deliver to it ("not reachable since 03:10").
+  The two fonts ship inside the binary; no page loads anything from elsewhere.
+
 ## 0.4.1 - 2026-12-11
 
 - `klopf watch` reads a line only when a prompt asks for one. Before, it read the

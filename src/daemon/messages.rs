@@ -597,6 +597,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
             if let Ok(Err(e)) = other {
                 tracing::debug!(peer = %device.fmt_short(), "outbox: {e}");
             }
+            shared.unreachable(contact);
             retry_all(0)?;
             return Ok(());
         }

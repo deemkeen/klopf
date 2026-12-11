@@ -191,6 +191,7 @@ impl Shared {
 
     /// A contact just reached us, so it is online: try its queued messages now.
     pub(crate) fn contact_is_back(&self, device_id: &str) {
+        self.reached(device_id);
         if self.store.retry_now(Some(device_id)).unwrap_or(0) > 0 {
             self.outbox_wakeup.notify_one();
         }
@@ -199,9 +200,34 @@ impl Shared {
         }
     }
 
+    /// A connection with a contact's computer succeeded, either way: the mark in the side
+    /// list. Pages refresh only when it was unreachable before.
+    pub(crate) fn reached(&self, device_id: &str) {
+        if self.store.note_reached(device_id).unwrap_or(false) {
+            self.bump();
+        }
+    }
+
+    /// A connection to a contact's computer failed or did not answer in time. Only the
+    /// first failure after a success counts.
+    pub(crate) fn unreachable(&self, device_id: &str) {
+        if self.store.note_unreachable(device_id).unwrap_or(false) {
+            self.bump();
+        }
+    }
+
     /// Opens a connection to another device, exchanges `hello` and notes its features.
     pub async fn connect(&self, remote: EndpointId) -> Result<PeerConn, PeerError> {
-        let peer = PeerConn::open(&self.endpoint, remote).await?;
+        let peer = match PeerConn::open(&self.endpoint, remote).await {
+            Ok(peer) => peer,
+            Err(e) => {
+                if matches!(e, PeerError::Unreachable(_)) {
+                    self.unreachable(&remote.to_string());
+                }
+                return Err(e);
+            }
+        };
+        self.reached(&remote.to_string());
         self.note_features(remote, &peer.remote_hello().known_features());
         self.pull_grants_soon(remote);
         Ok(peer)

@@ -16,6 +16,7 @@ pub mod html;
 pub mod receipts;
 mod run_ui;
 mod share;
+mod side;
 pub mod tasks_api;
 mod tasks_ui;
 pub mod text;

@@ -1469,6 +1469,58 @@ pub fn ran_command(agent: &str) -> String {
     format!("{agent} ran its command.")
 }
 
+// ---------- the portal (SPEC-UI) ----------
+
+pub const SIDE_HEADING: &str = "Who works with you";
+pub const KLOPF_ROW: &str = "On this computer";
+pub const ONLINE_WORD: &str = "online";
+pub const OFFLINE_WORD: &str = "offline";
+pub const NOTHING_WAITS: &str = "Nothing waits for you.";
+pub const LOCKED_BY_YOU: &str = "locked by you";
+pub const LEGEND_REACHED: &str = "reached";
+pub const LEGEND_UNREACHABLE: &str = "not reachable right now";
+pub const LINK_NEW: &str = "Link with someone new";
+
+/// The words of a filled mark: "reached 10:05" today, "reached 9 Dec" before.
+pub fn reached(when: &str) -> String {
+    format!("reached {when}")
+}
+
+/// The words of a hollow mark: something waits for that computer and the last try failed.
+pub fn not_reachable_since(when: &str) -> String {
+    format!("not reachable since {when}")
+}
+
+/// The last line of Klopf's row when someone knocks.
+pub fn side_knocks(n: u64) -> String {
+    if n == 1 { "Someone knocks.".into() } else { format!("{n} people knock.") }
+}
+
+/// The last line of Klopf's row when shares end within three days.
+pub fn side_ending(n: u64) -> String {
+    if n == 1 { "A share ends soon.".into() } else { format!("{n} shares end soon.") }
+}
+
+/// The last line of a locked contact's row.
+pub fn side_locked(who: &str) -> String {
+    format!("Nothing from {who} runs.")
+}
+
+/// The last line of a row with decisions open.
+pub fn side_waits(n: u64) -> String {
+    if n == 1 { "1 decision waits for you.".into() } else { format!("{n} decisions wait for you.") }
+}
+
+/// The last line of a row with messages or asks in the outbox.
+pub fn side_queued(n: u64) -> String {
+    if n == 1 { "1 message waits to be sent.".into() } else { format!("{n} messages wait to be sent.") }
+}
+
+/// What a badge counts, for a screen reader.
+pub fn side_badge(n: u64) -> String {
+    plural(n, "decision waits", "decisions wait")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

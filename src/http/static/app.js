@@ -77,6 +77,9 @@
     }
     document.getElementById('main').replaceWith(main);
     const bar = doc.getElementById('topbar');
+    const side = doc.getElementById('side');
+    const oldSide = document.getElementById('side');
+    if (side && oldSide) oldSide.replaceWith(side);
     const oldBar = document.getElementById('topbar');
     if (bar && oldBar) oldBar.replaceWith(bar);
     else if (bar) document.body.prepend(bar);
@@ -154,12 +157,18 @@
     }
   }
 
+  // The side list follows every change; the main part only on a live page.
   async function refresh() {
     const main = document.getElementById('main');
-    if (!main || !main.hasAttribute('data-live')) return true;
-    if (busy(main)) return false;
+    const side = document.getElementById('side');
+    const live = main && main.hasAttribute('data-live');
+    if (!live && !side) return true;
+    if (live && busy(main)) return false;
     const r = await fetch(location.pathname + location.search);
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const freshSide = doc.getElementById('side');
+    if (side && freshSide) side.replaceWith(freshSide);
+    if (!live) return true;
     const fresh = doc.getElementById('main');
     if (!fresh || busy(main)) return false;
     keepAnswers(main, fresh);

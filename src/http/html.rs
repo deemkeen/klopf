@@ -175,7 +175,9 @@ pub struct Page {
     pub body: String,
 }
 
-pub fn layout(status: &Status, token: &str, page: &Page) -> String {
+/// A page of the portal. `side` is the side list; without it, as on the first-run form, the
+/// page is one column.
+pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> String {
     let badges = status.pending_knocks + status.unread + status.waiting();
     let title = if badges > 0 { format!("({badges}) {}", text::BRAND) } else { text::BRAND.to_owned() };
     let top = if page.top_bar { top_bar(status, page.nav) } else { String::new() };
@@ -187,15 +189,20 @@ pub fn layout(status: &Status, token: &str, page: &Page) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="klopf-token" content="{token}">
 <title>{title}</title>
+<link rel="preload" href="/static/fonts/BricolageGrotesque.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
+<div class="app{single}">
+{side}<div class="main">
 {top}
 <main id="main" data-page="{kind}" data-url="{url}"{live}>
 {body}
 </main>
+</div>
+</div>
 </body>
 </html>
 "#,
@@ -205,6 +212,10 @@ pub fn layout(status: &Status, token: &str, page: &Page) -> String {
         url = esc(&page.url),
         live = if page.live { " data-live" } else { "" },
         body = page.body,
+        single = if side.is_some() { "" } else { " app--single" },
+        side = side
+            .map(|s| format!(r#"<nav class="side" id="side" aria-label="{}">{s}</nav>"#, esc(text::SIDE_HEADING)))
+            .unwrap_or_default(),
     )
 }
 

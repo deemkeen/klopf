@@ -408,6 +408,7 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
         Ok(Ok(Msg::KnockReply(reply))) => match reply.state {
             KnockState::Accepted => {
                 store.accept(&id, reply.card.map(Card::sanitized).as_ref())?;
+                shared.reached(&id);
                 shared.pins.set_needed(&id, false);
                 shared.bump();
                 tracing::info!(peer = %device.fmt_short(), "linked");

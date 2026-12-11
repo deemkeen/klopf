@@ -31,7 +31,7 @@ pub use agents::{
 };
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
 pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};
-pub use contacts::{Contact, ContactState, LinkedVia, Lookup, find_in};
+pub use contacts::{Contact, ContactState, LinkedVia, Lookup, Reach, find_in};
 pub use documents::{
     ERROR_PREFIX, Event, EventKind, NewEvent, NewReceipt, RECEIPT_PREFIX, Receipt, ReceiptDirection, StoredRead,
 };
@@ -594,9 +594,18 @@ const SCHEMA_V15: &str = r#"
 ALTER TABLE task_calls ADD COLUMN tool TEXT;
 "#;
 
+/// Version 16: the reachability of a contact, for the mark in the side list (SPEC-UI, N1).
+///
+/// - `contacts.reached_at`: the last time a connection with that computer succeeded, either way.
+/// - `contacts.unreachable_since`: when a connection to it first failed after the last success.
+const SCHEMA_V16: &str = r#"
+ALTER TABLE contacts ADD COLUMN reached_at TEXT;
+ALTER TABLE contacts ADD COLUMN unreachable_since TEXT;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
