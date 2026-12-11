@@ -2214,8 +2214,9 @@ pub fn unknown_thing(who: &str) -> String {
 pub fn sent_at(time: &str, who: &str) -> String {
     format!("Sent at {time}. Waits for {who}'s computer.")
 }
-pub fn done_at(time: &str) -> String {
-    format!("Done at {time}.")
+/// "Done.", "Done; it printed nothing." as "Done at 22:24…".
+pub fn done_at(time: &str, done: &str) -> String {
+    done.replacen("Done", &format!("Done at {time}"), 1)
 }
 pub fn not_done_at(time: &str, why: &str) -> String {
     format!("Not done at {time}: {why}")
@@ -2310,8 +2311,7 @@ pub const KIND_DELETES: &str = "deletes something";
 pub const THING_NAME: &str = "A short name";
 pub const THING_NAME_HINT: &str = "Lowercase letters, digits and _, starting with a letter, such as cert_expiry.";
 pub const THING_COMMAND: &str = "The command, one part per line";
-pub const THING_COMMAND_HINT: &str =
-    "The first line is a program such as /bin/sh, or {program} for yours. A value goes in braces where it belongs.";
+pub const THING_COMMAND_HINT: &str = "The first line is a program such as /bin/sh, or {program} for yours. A value goes in braces where it belongs. It runs in an empty folder of its own there: give whole paths, such as /var/log.";
 pub const THING_PROGRAM: &str = "Your program";
 pub const NO_PROGRAM_OF_MINE: &str = "None of mine";
 pub const THING_FILE: &str = "The file in that folder";
@@ -2434,7 +2434,13 @@ pub fn work_refusal(code: &str, reason: Option<&str>, who: &str) -> String {
 pub fn work_call_result(a: &crate::tasks::call::CallAnswer, who: &str) -> String {
     use crate::tasks::call::code as c;
     if a.ok {
-        return if a.truncated == Some(true) { "Done; the output was cut.".into() } else { "Done.".into() };
+        return if a.output.as_deref().is_none_or(|o| o.trim().is_empty()) {
+            "Done; it printed nothing.".into()
+        } else if a.truncated == Some(true) {
+            "Done; the output was cut.".into()
+        } else {
+            "Done.".into()
+        };
     }
     match a.error.as_deref().unwrap_or_default() {
         c::FAILED => match a.exit {
@@ -2461,6 +2467,20 @@ pub fn work_call_result(a: &crate::tasks::call::CallAnswer, who: &str) -> String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_call_that_printed_nothing_says_so() {
+        let a = |output: &str| crate::tasks::call::CallAnswer {
+            ok: true,
+            output: Some(output.into()),
+            ..Default::default()
+        };
+        assert_eq!(super::work_call_result(&a(""), "Ben"), "Done; it printed nothing.");
+        assert_eq!(super::work_call_result(&a("\n"), "Ben"), "Done; it printed nothing.");
+        assert_eq!(super::work_call_result(&a("x\n"), "Ben"), "Done.");
+        assert_eq!(super::done_at("22:24", "Done; it printed nothing."), "Done at 22:24; it printed nothing.");
+        assert_eq!(super::done_at("22:24", "Done."), "Done at 22:24.");
+    }
+
     use super::*;
 
     #[test]

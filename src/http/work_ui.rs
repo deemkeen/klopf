@@ -541,7 +541,7 @@ fn last_call(who: &str, calls: &[work::Call], agent: &str, op: &str) -> String {
         Some(CallOutcome::Answered(a)) => {
             let at = time(call.answered_at.as_deref().unwrap_or(&call.sent_at));
             let said = text::work_call_result(a, who);
-            let line = if a.ok { text::done_at(&at) } else { text::not_done_at(&at, &said) };
+            let line = if a.ok { text::done_at(&at, &said) } else { text::not_done_at(&at, &said) };
             (line, a.output.as_deref().filter(|o| !o.trim().is_empty()))
         }
     };
@@ -1304,4 +1304,31 @@ fn task_form(
         esc(&title),
         form(&format!("{new}/{card}"), token, &body)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::call::CallAnswer;
+
+    /// What a program on the contact's computer printed is text, never markup.
+    #[test]
+    fn output_from_the_other_computer_is_escaped() {
+        let call = work::Call {
+            id: "01X".into(),
+            agent: "ben-proj-1".into(),
+            op: "list_files".into(),
+            values: Default::default(),
+            sent_at: "2026-12-11T21:00:00Z".into(),
+            outcome: Some(CallOutcome::Answered(CallAnswer {
+                ok: true,
+                output: Some("<script>alert(1)</script><img src=x onerror=alert(2)>".into()),
+                ..Default::default()
+            })),
+            answered_at: Some("2026-12-11T21:00:01Z".into()),
+        };
+        let html = last_call("Ben", &[call], "ben-proj-1", "list_files");
+        assert!(!html.contains("<script>") && !html.contains("<img"), "{html}");
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
+    }
 }
