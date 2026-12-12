@@ -1406,7 +1406,7 @@ fn task_form(
     };
     let min = if change.is_some() { 0 } else { 1 };
     let body = format!(
-        r#"{head}<div class="inline"><label for="{card}-days">{days_label}</label><input class="field field--days" type="number" id="{card}-days" name="days" min="{min}" max="{MAX_DAYS}" value="{days}"></div>{things}<div class="replies replies--left"><button class="pill pill--primary"{dis}>{submit}</button></div>{note}"#,
+        r#"{head}<label for="{card}-days">{days_label}</label><input class="field field--days" type="number" id="{card}-days" name="days" min="{min}" max="{MAX_DAYS}" value="{days}">{things}<div class="replies replies--left"><button class="pill pill--primary"{dis}>{submit}</button></div>{note}"#,
         days_label = esc(days_label),
         days = esc(&days),
         dis = if tools.is_empty() { " disabled" } else { "" },

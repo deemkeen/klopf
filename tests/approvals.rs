@@ -272,6 +272,11 @@ async fn an_exported_receipt_verifies_on_a_computer_with_only_the_file() {
     let (_, anna_page) = page(&w.anna, &format!("/receipts/{}", &receipt_id[..12])).await;
     assert!(anna_page.contains("Signed by Ben&#39;s computer"), "{anna_page}");
     let (_, activity) = page(&w.ben, "/activity?show=files").await;
+    // Each filter keeps its caption and its list in a block of their own, the caption first.
+    for (id, caption) in [("f-show", "Show"), ("f-agent", "Agent"), ("f-contact", "Contact")] {
+        let block = format!(r#"<div><label for="{id}">{caption}</label><select id="{id}""#);
+        assert!(activity.contains(&block), "{activity}");
+    }
     assert!(activity.contains(&format!(r#"href="/receipts/{receipt_id}""#)), "the row links to it: {activity}");
 
     let port = w.anna.http_port();

@@ -317,7 +317,6 @@ p.back a::before { content: "←"; }
 .ticks-row--label > .quiet { display: inline-flex; align-items: center; min-height: var(--target); }
 .ticks-col { display: flex; flex-direction: column; gap: 4px; }
 label.tick { display: inline-flex; align-items: center; gap: var(--s2); margin: 0; min-height: var(--target); font-weight: 500; cursor: pointer; }
-label.tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--fill); }
 .sheet-card .inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sheet-card .field--days { width: 80px; }
 .sheet-card .field--pin { width: 150px; font-family: var(--mono); font-size: 18px; letter-spacing: .1em; }
@@ -363,7 +362,6 @@ label.tick input { flex: none; width: 18px; height: 18px; margin: 0; accent-colo
 .stream .bubble .picker-list .linklike { min-height: var(--target); text-align: left; }
 .stream .bubble .ticks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 360px; overflow: auto; }
 .stream .bubble .ticks label { display: flex; align-items: center; gap: 10px; min-height: var(--target); margin: 0; font-weight: 500; cursor: pointer; }
-.stream .bubble .ticks input { flex: none; width: 18px; height: 18px; accent-color: var(--fill); }
 .stream .bubble .ticks .path { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
 .stream .folder-card { display: flex; flex-direction: column; gap: 2px; }
 .stream .folder-card__name { font-weight: 700; }
@@ -475,28 +473,78 @@ p { margin: 0 0 var(--s2); }
 
 /* ---------- controls ---------- */
 
-/* A label sits 4 px above its field; a field group starts 12 px below the one before. */
-label { display: block; margin: var(--s3) 0 var(--s1); font-weight: 600; font-size: 14px; }
-:is(h1, h2, h3, legend) + label, form > label:first-child, .card > label:first-child { margin-top: 0; }
+/* A label stands 6 px above its field, in ink; a field group starts 16 px below the one
+   before. Never beside it: the eye reads down the labels, then across. */
+label { display: block; margin: var(--s4) 0 6px; font-weight: 600; font-size: 14px; line-height: 1.35; }
+input[type="hidden"] + :is(label, .pair), :is(h1, h2, h3, legend) + label, form > label:first-child, .card > label:first-child, .pair label { margin-top: 0; }
+legend { margin: 0 0 6px; padding: 0; font-weight: 600; font-size: 14px; }
 
+.card > :is(h1, h2, h3) + form { margin-top: var(--s3); }
+
+/* A field is sunk into its card, with an edge one can see. */
 input:not([type]), input[type="text"], input[type="number"], input[type="date"], input[type="search"], textarea, select, .field:is(input, textarea, select) {
   min-height: var(--control);
   padding: 0 var(--s3);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-btn);
-  background: var(--panel);
+  background-color: var(--sunk);
   color: var(--ink);
   font: inherit;
   font-size: 15px;
 }
 input:not([type]), input[type="text"], input[type="search"] { width: 100%; }
 textarea { width: 100%; padding: var(--s2) var(--s3); line-height: 1.4; }
-:is(input, textarea, select):focus { border-color: var(--focus); }
+:is(input, textarea, select):not([type="checkbox"], [type="radio"]):hover:enabled { border-color: var(--dashed); }
+:is(input, textarea, select):not([type="checkbox"], [type="radio"]):focus { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 0; }
 ::placeholder { color: var(--muted); opacity: 0.8; }
+:is(input, textarea, select) + :is(.hint, .rule) { margin: 6px 0 0; font-size: 13px; }
+
+/* A choice from a list: its own arrow, with room around it and before the edge. The arrow is
+   two strokes, as the policy allows no picture in a style. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 100%;
+  padding: 0 38px 0 var(--s3);
+  text-overflow: ellipsis;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 41%, currentColor 41% 59%, transparent 59%),
+    linear-gradient(135deg, transparent 41%, currentColor 41% 59%, transparent 59%);
+  background-repeat: no-repeat;
+  background-size: 7px 7px;
+  background-position: right 20px center, right 14px center;
+}
+select option { background: var(--panel); color: var(--ink); }
+
+/* Boxes to tick and circles to pick, in the colours of the page. Switches are below. */
+input[type="radio"], input[type="checkbox"]:not(label.check > input) {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--dashed);
+  border-radius: 6px;
+  background: var(--sunk);
+  cursor: pointer;
+}
+input[type="radio"] { border-radius: 50%; }
+input[type="radio"]:checked, input[type="checkbox"]:checked:not(label.check > input) { border-color: var(--fill); background: var(--fill); }
+input[type="radio"]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--on-fill); }
+input[type="checkbox"]:checked:not(label.check > input)::after { content: ""; width: 10px; height: 5px; margin-top: -3px;
+  border: solid var(--on-fill); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+:is(input[type="radio"], input[type="checkbox"]):disabled { opacity: 0.5; cursor: default; }
 
 /* A field and its button in one row, the same height. */
 .inline { display: flex; gap: var(--s2); align-items: stretch; }
 .inline input { flex: 1; min-width: 0; }
+.inline input[type="number"] { flex: 0 1 120px; }
 .inline > button, .inline > .button { flex: none; }
 
 button, .button {
@@ -552,6 +600,8 @@ code {
 
 .hint, .muted { color: var(--muted); }
 .hint { margin: var(--s2) 0; font-size: 14px; }
+.hint a { color: var(--ink); font-weight: 600; }
+:is(input, textarea, select) + .hint + .hint { margin: 6px 0 0; font-size: 13px; }
 .big { font-size: 18px; margin: var(--s1) 0 var(--s2); }
 .empty {
   margin: var(--s4) 0;
@@ -580,7 +630,7 @@ label.check input[type="checkbox"] {
   border: 0;
   margin: 0;
   border-radius: 999px;
-  background: var(--line);
+  background: var(--dashed);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -680,10 +730,9 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 /* "When a message arrives": the command's fields show only with "Run a command". */
 .on-message { margin: var(--s4) 0 0; padding-top: var(--s3); border-top: 1px solid var(--line); }
 .on-message fieldset { margin: 0; padding: 0; border: none; }
-.on-message legend { margin: 0 0 var(--s1); padding: 0; font-weight: 600; font-size: 14px; }
+.on-message + :is(button, p), .on-message form > p:has(> button) { margin-top: var(--s4); }
 .on-message .levels { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .on-message label.check.level { margin-top: 4px; }
-.on-message input[type="radio"] { accent-color: var(--door); width: 18px; height: 18px; margin: 0; }
 .on-message:not(:has(input[name="level"][value="command"]:checked)) .command-fields { display: none; }
 .on-message .started-by { margin-top: var(--s3); }
 .on-message .unverified { color: var(--muted); padding: 6px 0; }
@@ -715,9 +764,10 @@ details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-t
 
 /* ---------- activity ---------- */
 
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) 10px; margin: 0 0 var(--s3); }
-.filters label { display: inline; margin: 0; color: var(--muted); font-weight: 500; }
-select { padding: 0 var(--s2); font-size: 14px; }
+.card > form.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)) auto; gap: var(--s3); align-items: end; margin: var(--s3) 0 var(--s4); }
+.filters label { margin: 0 0 6px; }
+.filters select { width: 100%; }
+@media (max-width: 560px) { .card > form.filters { grid-template-columns: 1fr; } }
 
 /* A message's direction: door blue going out, brass coming in. */
 .dir {
@@ -823,7 +873,6 @@ select { padding: 0 var(--s2); font-size: 14px; }
 .plain { margin: var(--s6) 2px; }
 .plain + .plain { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); }
 
-.filters label:not(:first-child) { margin-left: 8px; }
 .fields a { color: var(--door-text); }
 
 /* ---------- shared folders ---------- */
@@ -832,14 +881,13 @@ select { padding: 0 var(--s2); font-size: 14px; }
 .default-submit { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 
 .share fieldset { margin: var(--s4) 0 0; padding: 0; border: none; }
-.share legend { margin: 0 0 var(--s1); padding: 0; font-weight: 600; font-size: 14px; }
 .share .rows { margin-bottom: 6px; }
 .share .rows code { word-break: break-all; }
 .radios { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin: var(--s1) 0; }
-label.radio { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; cursor: pointer; }
-label.radio input { accent-color: var(--door); width: 16px; height: 16px; min-height: 0; margin: 0; }
-.pair { display: flex; flex-wrap: wrap; gap: 0 22px; }
-.pair select { min-width: 12em; }
+label.radio { display: inline-flex; align-items: center; gap: var(--s2); min-height: 28px; margin: 0; font-weight: 500; cursor: pointer; }
+.pair { display: flex; flex-wrap: wrap; gap: var(--s4); margin-top: var(--s4); }
+.pair > div { flex: 1 1 220px; max-width: 420px; }
+.pair :is(select, input) { width: 100%; }
 p.field, div.field { margin: var(--s3) 0 0; }
 .field-label { display: inline-block; min-width: 5em; font-weight: 600; font-size: 14px; }
 .field code, .path { word-break: break-all; }
@@ -931,18 +979,15 @@ html:not(.js) button[data-copy] { display: none; }
 /* ---------- U7: work on a contact's computer ---------- */
 .work .sheet-card > form { display: contents; }
 .work-form form { display: flex !important; flex-direction: column; }
-.work-form label:not(.radio):not(.tick):not(.work-value) { margin: var(--s3) 0 var(--s1); }
-.work-form .hint { margin: var(--s1) 0 0; }
-.work fieldset { margin: var(--s3) 0 0; padding: 0; border: none; }
-.work legend { margin: 0 0 var(--s1); padding: 0; font-weight: 600; font-size: 14px; }
+.work fieldset { margin: var(--s4) 0 0; padding: 0; border: none; }
 .work-form h3 { margin-top: var(--s4); }
 .work-form .replies { margin-top: var(--s4); }
 .work-op { align-items: flex-start; }
 .work-op > .grow { padding-top: 6px; }
-.work-do { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s2); }
+.work-do { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); }
 .work-op > form, .work-op > .work-last, .work-op > .work-do { flex-basis: 100%; }
 .work-op > form .work-do { padding-left: 46px; }
-label.work-value { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+label.work-value { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 label.work-value input, label.work-value select { min-width: 9em; width: auto; }
 label.work-value textarea { min-width: 18em; }
 .work-last { padding-left: 46px; }
@@ -968,7 +1013,7 @@ label.work-value textarea { min-width: 18em; }
 .work-slot:has(option[value="text"]:checked) .work-value--len { display: flex; }
 .work .inline { align-items: center; }
 .work .inline label { margin: 0; }
-.work .inline .field--days { flex: none; width: 90px; }
+.work .field--days { width: 110px; }
 
 /* ---------- U8: the folders window ---------- */
 body:has(.modal-backdrop) { overflow: hidden; }

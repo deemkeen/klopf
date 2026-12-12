@@ -1836,9 +1836,9 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
     }
     let filters = format!(
         r#"<form method="get" action="/activity" class="filters">
-<label for="f-show">{show_label}</label><select id="f-show" name="show" data-autosubmit>{show_options}</select>
-<label for="f-agent">{agent_label}</label><select id="f-agent" name="agent" data-autosubmit>{agent_options}</select>
-<label for="f-contact">{contact_label}</label><select id="f-contact" name="contact" data-autosubmit>{contact_options}</select>
+<div><label for="f-show">{show_label}</label><select id="f-show" name="show" data-autosubmit>{show_options}</select></div>
+<div><label for="f-agent">{agent_label}</label><select id="f-agent" name="agent" data-autosubmit>{agent_options}</select></div>
+<div><label for="f-contact">{contact_label}</label><select id="f-contact" name="contact" data-autosubmit>{contact_options}</select></div>
 <button class="small nojs">{filter}</button>
 </form>"#,
         show_label = esc(text::FILTER_SHOW),

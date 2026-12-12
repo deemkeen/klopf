@@ -109,6 +109,9 @@ the newest comes first. A release takes its text from its section here.
 - The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
   "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>" (was
   "Ben wants to: …", "You refused it." and "Refused: <code>.").
+- Forms read better: every caption stands above its field with the same gap, the filters of
+  Activity are three columns (one below the other on a phone), and fields, lists to choose
+  from, boxes, circles and switches look the same on every page, light and dark.
 
 ## 0.4.1 - 2026-12-11
 

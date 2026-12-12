@@ -92,7 +92,9 @@ Light is the drawn theme. Values and names are in `reference/portal.css`.
   title of a page.
 - Spacing comes from one scale: 4, 8, 12, 16, 20, 24 px. Items of a conversation and its
   parts stand 12 px apart; panels have 16 by 20 px inside, 12 by 14 px on a phone. A label
-  sits 4 px above its field; the next label starts 12 px below.
+  stands 6 px above its field, never beside it; the next label starts 16 px below. A field
+  is sunk into its card. A list to choose from draws its own arrow; boxes and circles to
+  tick are 20 px, in ink.
 - Radius: 16 px cards and bubbles, 12 px rows, 10 px buttons and fields, full for reply
   pills. A bubble has one 5 px corner: bottom left for Klopf and the other side, bottom right
   for the person.
