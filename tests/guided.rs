@@ -279,7 +279,11 @@ async fn an_invite_with_its_pin_links_two_computers_on_one_page_each() {
     assert!(eventually(5, ben_side).await);
     let (_, html) = page(&ben, &format!("/link?invite={key}")).await;
     assert!(html.contains(&esc(&text::you_are_linked_with("Anna · Laptop"))), "{html}");
-    assert!(html.contains(&format!(r#"href="/contacts/{}/share">{}</a>"#, anna.id(), text::SHARE_A_FOLDER)));
+    assert!(html.contains(&format!(
+        r#"href="/contacts/{}/folders?mode=share">{}</a>"#,
+        anna.id(),
+        text::SHARE_A_FOLDER
+    )));
     assert!(html.contains(text::DONE_FOR_NOW));
 
     // Not a link at all.

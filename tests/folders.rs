@@ -108,11 +108,25 @@ async fn the_folders_window_shows_both_sides_gets_a_file_and_stops_a_share() {
         ("file", "notes.md"),
         ("f", &format!("theirs:{}", theirs.id)),
     ];
-    let (status, _) = post_form(&w.ben, &format!("{url}/get"), &fields).await;
+    let anna = w.anna.shared();
+    let listings =
+        || anna.store.events(None, 100).unwrap().iter().filter(|e| e.kind == "list").map(|e| e.count).sum::<u64>();
+    page(&w.ben, &at).await;
+    let before = listings();
+    let (status, html) = post_form(&w.ben, &format!("{url}/get"), &fields).await;
     assert!(status.is_success());
+    // The window says at which state it was made, so the script sees what ends right after.
+    let made_at: u64 = html.split(r#"data-rev=""#).nth(1).and_then(|s| s.split('"').next()).unwrap().parse().unwrap();
     let done = || ben.store.fetches(Some(&anna_id), 10).unwrap().iter().any(|f| f.state == FetchState::Done);
     assert!(eventually(10, done).await, "the file did not arrive");
+    assert!(ben.rev() > made_at, "the end of the fetch reloads the window");
+    // Shown again by the script or after "Get", Anna's computer is not asked once more: her
+    // open window would reload and ask back, without an end.
+    let html = live_page(&w.ben, &at).await;
+    assert!(html.contains(text::FETCHED_HERE) && html.contains(text::SHOW_IN_FOLDER), "{html}");
+    assert_eq!(listings(), before);
     let (_, html) = page(&w.ben, &at).await;
+    assert_eq!(listings(), before + 1);
     assert!(html.contains(text::FETCHED_HERE) && html.contains(text::SHOW_IN_FOLDER), "{html}");
 
     // ✕ asks once, then the share ends and Anna's Klopf learns of it.
@@ -125,7 +139,6 @@ async fn the_folders_window_shows_both_sides_gets_a_file_and_stops_a_share() {
     assert!(html.contains(&esc(&text::share_ended("photos"))), "{html}");
     assert!(!html.contains("Stop sharing photos"), "{html}");
     assert_ne!(ben.store.given_grant(&mine.id).unwrap().unwrap().state, GrantState::Active);
-    let anna = w.anna.shared();
     let gone =
         || anna.store.grants(GrantDirection::Received, None).unwrap().iter().all(|g| g.state != GrantState::Active);
     assert!(eventually(5, gone).await, "Anna's Klopf still shows the share");
@@ -170,6 +183,33 @@ async fn a_folder_is_shared_from_the_window_without_a_chat() {
     assert!(given[0].expires_at.is_some());
     // The window opens at it.
     assert!(html.contains(&esc(&text::fm_they_see("Anna"))) && html.contains(">a.pdf<"), "{html}");
+}
+
+#[tokio::test]
+async fn the_paper_clip_shares_a_folder_and_comes_back_to_it() {
+    let w = world().await;
+    let anna_id = w.anna.id().to_string();
+    let url = format!("/contacts/{anna_id}/folders");
+    let (_, talk) = page(&w.ben, &format!("/contacts/{anna_id}")).await;
+    assert!(talk.contains(&format!(r#"class="note__clip" href="{url}?mode=point""#)), "{talk}");
+
+    let root = folder(w._base.path(), "Receipts", &[("a.pdf", "%PDF")]);
+    let pick = root.to_string_lossy().into_owned();
+    let (_, html) = page(&w.ben, &format!("{url}?mode=share&back=point&pick={pick}")).await;
+    assert!(html.contains(r#"name="back" value="point""#), "{html}");
+    let token = w.ben.shared().token().to_owned();
+    let fields = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "receipts"), ("back", "point")];
+    let (_, html) = post_form(&w.ben, &format!("{url}/share"), &fields).await;
+    assert!(html.contains(&esc(&text::point_title("Anna"))), "{html}");
+    assert!(html.contains("?attach=receipts/a.pdf#note"), "{html}");
+}
+
+#[tokio::test]
+async fn the_contacts_list_leads_to_everything_about_a_contact() {
+    let w = world().await;
+    let anna_id = w.anna.id().to_string();
+    let (_, html) = page(&w.ben, "/contacts").await;
+    assert!(html.contains(&format!(r#"href="/contacts/{anna_id}/advanced" aria-label="Manage Anna""#)), "{html}");
 }
 
 #[tokio::test]

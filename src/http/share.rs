@@ -121,7 +121,7 @@ pub(super) fn given_section(
     Ok(format!(
         r#"<section class="card" id="shares-given"><h2>{title}</h2>
 {answer}{list_html}
-<p class="actions"><a class="button" href="/contacts/{id}/share">{share}</a></p>
+<p class="actions"><a class="button" href="/contacts/{id}/folders?mode=share">{share}</a></p>
 </section>"#,
         title = esc(&text::shares_title(&name)),
         answer = answer.map(|(m, ok)| feedback(m, *ok)).unwrap_or_default(),

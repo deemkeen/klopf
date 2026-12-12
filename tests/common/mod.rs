@@ -190,6 +190,20 @@ pub async fn page(d: &TestDaemon, path: &str) -> (reqwest::StatusCode, String) {
     (r.status(), r.text().await.unwrap())
 }
 
+/// GET a page as the script does when it reloads a live page.
+#[allow(dead_code)]
+pub async fn live_page(d: &TestDaemon, path: &str) -> String {
+    let port = d.http_port();
+    let r = klopf::client::local_http_client()
+        .get(format!("http://127.0.0.1:{port}{path}"))
+        .header(reqwest::header::HOST, format!("klopf.localhost:{port}"))
+        .header("X-Klopf-Live", "1")
+        .send()
+        .await
+        .unwrap();
+    r.text().await.unwrap()
+}
+
 /// POST a form as a browser on klopf.localhost would.
 pub async fn post_form(d: &TestDaemon, path: &str, fields: &[(&str, &str)]) -> (reqwest::StatusCode, String) {
     let port = d.http_port();

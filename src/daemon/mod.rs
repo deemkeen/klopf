@@ -82,6 +82,8 @@ pub struct Shared {
     http_port: AtomicU64,
     online: AtomicBool,
     rev: AtomicU64,
+    /// The contacts' folders as the folders window listed them a moment ago.
+    pub(crate) listed: crate::http::folders_ui::Listed,
     knock_locks: linking::KnockLocks,
     knock_wakeup: tokio::sync::Notify,
     outbox_locks: linking::KnockLocks,
@@ -369,6 +371,7 @@ impl Daemon {
             http_port: AtomicU64::new(listeners.port() as u64),
             online: AtomicBool::new(false),
             rev: AtomicU64::new(start_ms),
+            listed: Default::default(),
             knock_locks: Default::default(),
             knock_wakeup: Default::default(),
             outbox_locks: Default::default(),

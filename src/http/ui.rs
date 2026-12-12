@@ -68,7 +68,6 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
         .route("/contacts/{id}/note", post(super::notes::note_post))
-        .route("/contacts/{id}/attach", get(super::notes::attach_get))
         .route("/contacts/{id}/notes/{seq}/{action}", post(super::notes::note_action))
         .route("/fetches/{seq}/reveal", post(super::notes::reveal_post))
         .route("/contacts/{id}/work", get(super::work_ui::work_get))
@@ -841,7 +840,9 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
         let via = text::linked_by_sentence(c.linked_via == Some(LinkedVia::Invite), &date(&c.created_at));
         let sees = capitalized(&text::sees_agents(shared.store.agents_visible_to(&c.device_id)?));
         linked.push_str(&format!(
-            r#"<li class="row"><a class="rowlink" href="/contacts/{id}">{avatar}<span class="rowtext"><strong>{name}</strong>{mark} <span class="muted">{label}</span><br><span class="muted">{via}. {sees}</span></span></a></li>"#,
+            r#"<li class="row"><a class="rowlink" href="/contacts/{id}">{avatar}<span class="rowtext"><strong>{name}</strong>{mark} <span class="muted">{label}</span><br><span class="muted">{via}. {sees}</span></span></a><div class="actions"><a class="button secondary small" href="/contacts/{id}/advanced" aria-label="{manage_who}">{manage}</a></div></li>"#,
+            manage = esc(text::MANAGE),
+            manage_who = esc(&text::manage_contact(&c.display_name())),
             id = esc(&c.device_id),
             avatar = avatar(&c.display_name(), ""),
             name = esc(&c.display_name()),

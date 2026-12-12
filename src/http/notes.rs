@@ -9,20 +9,20 @@ use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     Form,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     response::Response,
 };
 use chrono::{DateTime, Local};
 
 use super::{
     conversation::{self, View, klopf_bubble, local, reply, their_bubble, you_bubble},
-    html::{Nav, Page, esc, form},
+    html::{Page, esc, form},
     text,
     ui::{Fields, render, stale, token_ok},
 };
 use crate::{
-    daemon::{Shared, fetches, grants, messages, serve, settings},
-    store::{Contact, ContactState, Fetch, FetchState, GrantDirection, GrantState, Message, PERSON},
+    daemon::{Shared, fetches, messages, settings},
+    store::{Contact, ContactState, Fetch, FetchState, Message, PERSON},
 };
 
 /// The fetch started by "Get the file" under a note: `note_fetch:{message seq}` → fetch seq.
@@ -264,7 +264,7 @@ pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> String {
         .map(|n| format!(r#"<p class="notice-line" role="alert">{}</p>"#, esc(n)))
         .unwrap_or_default();
     let inner = format!(
-        r#"<a class="note__clip" href="/contacts/{id}/attach" aria-label="{clip}" title="{clip}">{CLIP_ICON}</a>{attached}<label class="visually-hidden" for="note-text">{write}</label><textarea class="note__text" id="note-text" name="text" rows="1" maxlength="{max}" placeholder="{write}">{draft}</textarea><button class="pill pill--primary">{send}</button>"#,
+        r#"<a class="note__clip" href="/contacts/{id}/folders?mode=point" aria-label="{clip}" title="{clip}">{CLIP_ICON}</a>{attached}<label class="visually-hidden" for="note-text">{write}</label><textarea class="note__text" id="note-text" name="text" rows="1" maxlength="{max}" placeholder="{write}">{draft}</textarea><button class="pill pill--primary">{send}</button>"#,
         clip = esc(&text::clip_label(&who)),
         attached = attached.unwrap_or_default(),
         write = esc(&text::write_note(&who)),
@@ -280,7 +280,7 @@ pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> String {
     )
 }
 
-fn contact_for_notes(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
+pub(super) fn contact_for_notes(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
     Ok(shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted && !c.locked))
 }
 
@@ -428,6 +428,18 @@ pub(super) fn reveal(file: &std::path::Path) {
     }
 }
 
+/// A value for a query string.
+pub(super) fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod reveal_tests {
     use super::*;
@@ -454,144 +466,4 @@ mod reveal_tests {
             ("explorer", vec![r#"/select,"C:\Users\Ben\Klopf\Erik\for ben\a b.pdf""#.into()])
         );
     }
-}
-
-#[derive(serde::Deserialize, Default)]
-pub(super) struct AttachQuery {
-    share: Option<String>,
-    dir: Option<String>,
-}
-
-/// The paper clip: the folders this computer shares with the contact, and their files.
-pub(super) async fn attach_get(
-    State(shared): State<Arc<Shared>>,
-    Path(id): Path<String>,
-    Query(q): Query<AttachQuery>,
-) -> Response {
-    render(&shared, attach_page(&shared, &id, &q))
-}
-
-fn attach_page(shared: &Shared, id: &str, q: &AttachQuery) -> anyhow::Result<Page> {
-    let Some(c) = contact_for_notes(shared, id)?.filter(|c| c.verified) else {
-        return conversation::page(shared, id, View::default());
-    };
-    let who = c.display_name();
-    let back = format!("/contacts/{}", c.device_id);
-    let shares: Vec<_> = shared
-        .store
-        .grants(GrantDirection::Given, Some(&c.device_id))?
-        .into_iter()
-        .filter(|g| g.state == GrantState::Active && grants::listed(g))
-        .collect();
-    // A name two own agents share under cannot be pointed to: the other side could fetch from
-    // the wrong folder. It is named once, with the way out.
-    let mut same: Vec<String> = shares
-        .iter()
-        .filter(|g| shares.iter().filter(|o| o.label == g.label).count() > 1)
-        .map(|g| g.label.clone())
-        .collect();
-    same.sort();
-    same.dedup();
-    let shares: Vec<_> = shares.into_iter().filter(|g| !same.contains(&g.label)).collect();
-    let mut list = String::new();
-    for label in &same {
-        list.push_str(&format!(r#"<p class="quiet">{}</p>"#, esc(&text::point_same_name(label))));
-    }
-    match q.share.as_deref().and_then(|s| shares.iter().find(|g| g.id == s)) {
-        None if shares.is_empty() && !same.is_empty() => {}
-        None if shares.is_empty() => list.push_str(&format!(
-            r#"<p>{}</p><p><a class="pill" href="/contacts/{}/share">{}</a></p>"#,
-            esc(&text::point_nothing(&who)),
-            esc(&c.device_id),
-            esc(text::SHARE_A_FOLDER)
-        )),
-        None => {
-            list.push_str(r#"<ul class="pick">"#);
-            for g in &shares {
-                list.push_str(&format!(
-                    r#"<li><a class="pick__row" href="/contacts/{}/attach?share={}"><span class="pick__icon" aria-hidden="true">📁</span><span>{}</span></a></li>"#,
-                    esc(&c.device_id),
-                    esc(&g.id),
-                    esc(&g.label)
-                ));
-            }
-            list.push_str("</ul>");
-        }
-        Some(g) => {
-            let dir = q.dir.as_deref().unwrap_or_default().trim_matches('/').to_owned();
-            let rules = serve::Rules::new(g.exceptions.as_deref().unwrap_or_default());
-            let found = g
-                .path
-                .as_deref()
-                .and_then(|root| serve::resolve(std::path::Path::new(root), &dir, &rules, serve::Want::Dir));
-            let segs: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-            let here = format!("/contacts/{}/attach?share={}", c.device_id, g.id);
-            list.push_str(&format!(
-                r#"<h2 class="pick__where">{}</h2><ul class="pick">"#,
-                esc(&if dir.is_empty() { g.label.clone() } else { format!("{} / {}", g.label, segs.join(" / ")) })
-            ));
-            if !segs.is_empty() {
-                let up = segs[..segs.len() - 1].join("/");
-                list.push_str(&format!(
-                    r#"<li><a class="pick__row" href="{}&amp;dir={}">{}</a></li>"#,
-                    esc(&here),
-                    esc(&up),
-                    esc(text::POINT_UP)
-                ));
-            }
-            let entries = match found {
-                Some(serve::Found::Dir(d)) => serve::page(&d, &segs, &rules, None, usize::MAX).0,
-                _ => vec![],
-            };
-            if entries.is_empty() {
-                list.push_str(&format!(r#"<li class="quiet">{}</li>"#, esc(text::POINT_EMPTY)));
-            }
-            for e in entries {
-                let path = if dir.is_empty() { e.name.clone() } else { format!("{dir}/{}", e.name) };
-                if e.kind == crate::proto::msg::EntryKind::Dir {
-                    list.push_str(&format!(
-                        r#"<li><a class="pick__row" href="{}&amp;dir={}"><span class="pick__icon" aria-hidden="true">📁</span><span>{}</span></a></li>"#,
-                        esc(&here),
-                        esc(&path),
-                        esc(&e.name)
-                    ));
-                } else {
-                    let asks = if e.ask {
-                        format!(r#" <span class="quiet">· {}</span>"#, esc(text::POINT_ASKS))
-                    } else {
-                        String::new()
-                    };
-                    list.push_str(&format!(
-                        r##"<li><a class="pick__row" href="{back}?attach={value}#note">{FILE_ICON}<span>{name}{asks}<br><span class="quiet">{size}</span></span><span class="pick__go">{point}</span></a></li>"##,
-                        back = esc(&back),
-                        value = esc(&urlencode(&format!("{}/{path}", g.label))),
-                        name = esc(&e.name),
-                        size = esc(&text::bytes(e.size.unwrap_or_default())),
-                        point = esc(text::POINT_TO),
-                    ));
-                }
-            }
-            list.push_str("</ul>");
-        }
-    }
-    let body = format!(
-        r#"<p class="back"><a href="{back}">{back_label}</a></p><h1>{title}</h1><p class="quiet">{intro}</p>{list}"#,
-        back = esc(&back),
-        back_label = esc(&text::back_to_conversation(&who)),
-        title = esc(&text::point_title(&who)),
-        intro = esc(&text::point_intro(&who)),
-    );
-    Ok(Page { nav: Nav::None, kind: "attach", url: format!("{back}/attach"), live: false, side: true, body })
-}
-
-/// A value for a query string.
-pub(super) fn urlencode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }

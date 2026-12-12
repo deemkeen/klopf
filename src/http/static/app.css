@@ -903,7 +903,7 @@ details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 .stream .bubble--them .filecard { margin-top: 6px; background: var(--panel); }
 .note-state { align-self: flex-end; margin: -6px 0 0; font-size: 13px; color: var(--muted); }
 .with-mark { display: flex; align-items: center; gap: var(--s2); }
-.done-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--fill); color: var(--on-fill); display: inline-flex; align-items: center; justify-content: center; }
+span.done-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--fill); color: var(--on-fill); display: inline-flex; align-items: center; justify-content: center; }
 .done-mark .icon { width: 14px; height: 14px; }
 .code-line { padding: var(--s2) 10px; border-radius: var(--r-inner); background: var(--sunk); overflow-wrap: anywhere; }
 .code-line code { font-family: var(--mono); font-size: 13px; }
@@ -920,12 +920,6 @@ details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 .note__hint { margin: 0; padding: 0 var(--s1); font-size: 13px; color: var(--muted); }
 .note-foot { text-align: center; }
 .note-foot a { color: var(--ink); font-weight: 600; }
-.pick { list-style: none; margin: var(--s3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s1); }
-.pick__where { margin: var(--s4) 0 0; font-size: 15px; }
-.pick__row { display: flex; align-items: center; gap: var(--s3); min-height: 44px; padding: 6px var(--s3); border-radius: var(--r-row); background: var(--panel); color: var(--ink); text-decoration: none; }
-.pick__row:hover { outline: 2px solid var(--ink); }
-.pick__icon { flex: none; width: 34px; text-align: center; }
-.pick__go { margin-left: auto; font-weight: 600; font-size: 13px; }
 
 /* Copy needs the script: without it the button goes, and a closed field offers the value. */
 html:not(.js) button[data-copy] { display: none; }
@@ -1000,7 +994,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .fm__folder > a { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); padding: var(--s2); border-radius: var(--r-row);
   color: var(--ink); text-decoration: none; }
 .fm__folder > a:hover { background: var(--panel); }
-.fm__folder.is-current > a { background: var(--panel); box-shadow: inset 3px 0 0 var(--look); }
+.fm__folder.is-current { background: var(--panel); }
 .fm__label { min-width: 0; display: flex; flex-direction: column; }
 .fm__label > span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fm__label small, .fm__name small { font-size: 12px; color: var(--muted); }
@@ -1018,7 +1012,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .fm__add:hover { background: var(--panel); }
 
 .fm__main { min-height: 0; overflow-y: auto; padding: var(--s3) var(--s4) var(--s4); }
-.fm__crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); font-size: 16px; font-weight: 700; }
+.fm__crumbs { margin-left: -4px; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); font-size: 16px; font-weight: 700; }
 .fm__crumbs a { color: var(--ink); text-decoration: none; border-radius: 6px; padding: 0 4px; }
 .fm__crumbs a:hover { background: var(--sunk); }
 .fm__crumbs [aria-hidden] { color: var(--muted); font-weight: 400; }
@@ -1050,7 +1044,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
   .fm__body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .fm__side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
 }
-.fm__add.is-current { background: var(--panel); box-shadow: inset 3px 0 0 var(--look); }
+.fm__add.is-current { background: var(--panel); }
 .fm__title { margin: 0 0 var(--s1); font-size: 16px; }
 .fm__here { display: flex; align-items: center; gap: var(--s3); justify-content: space-between; margin: 0 0 var(--s2);
   padding: var(--s2) var(--s3); border-radius: var(--r-row); background: var(--sunk); }

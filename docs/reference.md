@@ -172,8 +172,9 @@ says that Ben needs to update Klopf instead of sending.
 **Notes.** At the foot of a contact's conversation you write to that person: a note goes
 to Ben in person, not to an agent, and Ben reads it in the conversation with you. Both sides
 must have checked each other with a PIN; until then the foot says so and links to the
-check. The paper clip points to a file in a folder you share with Ben: the file stays
-where it is until Ben fetches it. A note from Ben with a file comes with Klopf's question
+check. The paper clip points to a file in a folder you share with Ben: it opens the folders
+window (below) with "Choose" at each file, and the file stays where it is until Ben fetches
+it. A note from Ben with a file comes with Klopf's question
 "Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
 Klopf's folder for fetched files, checked on arrival, with a receipt for both of you, and
 "Show in folder" opens it on this computer. A new note counts at the contact in the side list until
@@ -225,7 +226,8 @@ person is asked with words. On the right is
 what is in the chosen folder: one of yours shows what Ben sees in it, by the same rules as
 Ben's reads, and one of Ben's is listed from Ben's computer, with "Get" for each file and,
 once it is here, "Show in folder". Folders come first; a click on one goes into it, and the
-path above leads back. Escape or ✕ closes the window.
+path above leads back. While a file is on its way the row says "Getting it…" and changes by
+itself. Escape or ✕ closes the window.
 
 On Ben's sheet each folder you share opens the window at it, and "Share a folder" opens it
 ready to choose one. "Share a folder" on an ask from Ben's agent asks three questions: which

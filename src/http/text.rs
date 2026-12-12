@@ -395,6 +395,11 @@ pub const LANDING_NEEDS_SCRIPT: &str =
 // ---------- contacts ----------
 
 pub const CONTACTS_TITLE: &str = "Contacts";
+/// In a contact's row: nickname, agents, folders and the rest.
+pub const MANAGE: &str = "Manage";
+pub fn manage_contact(who: &str) -> String {
+    format!("Manage {who}")
+}
 pub const KNOCKING_TITLE: &str = "Knocking";
 pub const WAITING_TITLE: &str = "Waiting";
 pub const OPEN: &str = "Open";
@@ -2126,7 +2131,7 @@ pub const SHOWN_IN_FOLDER: &str = "The folder is open on this computer.";
 pub fn file_gone(who: &str) -> String {
     format!("{who} no longer shares this folder with you.")
 }
-/// The page of the paper clip.
+/// The paper clip: the folders window, to choose a file.
 pub fn point_title(who: &str) -> String {
     format!("Point to a file for {who}")
 }
@@ -2138,7 +2143,6 @@ pub fn point_intro(who: &str) -> String {
 pub fn point_nothing(who: &str) -> String {
     format!("You share no folder with {who} yet.")
 }
-pub const POINT_TO: &str = "Point to this file";
 pub const POINT_UP: &str = "Up one folder";
 pub const POINT_ASKS: &str = "asks you first";
 pub const POINT_EMPTY: &str = "Nothing here that you share.";

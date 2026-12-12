@@ -226,18 +226,21 @@ async fn not_now_leaves_the_file_where_it_is() {
 #[tokio::test]
 async fn the_paper_clip_lists_only_what_is_shared_with_the_contact() {
     let w = world(true).await;
-    let at = format!("/contacts/{}/attach", w.anna.id());
+    let at = format!("/contacts/{}/folders?mode=point", w.anna.id());
     let (_, none) = page(&w.ben, &at).await;
-    assert!(none.contains(&klopf::http::html::esc(&text::point_nothing("Anna"))), "{none}");
+    assert!(none.contains(&klopf::http::html::esc(&text::point_title("Anna"))), "{none}");
+    assert!(none.contains("folders?mode=share&amp;back=point"), "{none}");
 
     w.ben_shares().await;
     let grant = w.ben.shared().store.grants(GrantDirection::Given, None).unwrap().remove(0);
-    let (_, list) = page(&w.ben, &format!("{at}?share={}", grant.id)).await;
-    assert!(list.contains("estimate.pdf") && list.contains(text::POINT_TO), "{list}");
+    // The same window, at the first folder, each file to choose; nothing to stop or to ask for.
+    let (_, list) = page(&w.ben, &at).await;
+    assert!(list.contains("estimate.pdf") && list.contains("modal fm"), "{list}");
     assert!(list.contains("?attach=receipts/estimate.pdf#note"), "{list}");
-    // A path out of the folder finds nothing.
-    let (_, out) = page(&w.ben, &format!("{at}?share={}&dir=../..", grant.id)).await;
-    assert!(out.contains(text::POINT_EMPTY), "{out}");
+    assert!(!list.contains("fm__remove") && !list.contains("mode=ask"), "{list}");
+    // A path out of the folder stays at its top.
+    let (_, out) = page(&w.ben, &format!("{at}&f=mine:{}&dir=../..", grant.id)).await;
+    assert!(out.contains("estimate.pdf") && !out.contains("fm__entry--up"), "{out}");
 
     let (_, conv) = page(&w.ben, &format!("/contacts/{}?attach=receipts/estimate.pdf", w.anna.id())).await;
     assert!(conv.contains(r#"name="file" value="receipts/estimate.pdf""#), "{conv}");
@@ -273,9 +276,9 @@ async fn a_folder_name_two_agents_share_cannot_be_pointed_to() {
     assert!(refused.contains(&sentence), "{refused}");
     assert!(w.ben.shared().store.person_notes(&w.anna.id().to_string(), "").unwrap().is_empty(), "nothing left");
 
-    let (_, clip) = page(&w.ben, &format!("/contacts/{}/attach", w.anna.id())).await;
+    let (_, clip) = page(&w.ben, &format!("/contacts/{}/folders?mode=point", w.anna.id())).await;
     assert!(clip.contains(&klopf::http::html::esc(&text::point_same_name("receipts"))), "{clip}");
-    assert!(!clip.contains("?share="), "neither folder is offered: {clip}");
+    assert!(!clip.contains("f=mine:") && !clip.contains("?attach="), "neither folder is offered: {clip}");
 }
 
 #[tokio::test]

@@ -134,7 +134,7 @@ fn linked(c: &Contact, verified: bool) -> String {
     let name = c.display_name();
     let why = if verified { text::sees_nothing_yet(&name) } else { text::LINK_NO_PIN_ASKED.to_owned() };
     format!(
-        r#"{bubble}<div class="replies"><a class="pill pill--primary" href="/contacts/{id}/share">{share}</a><a class="pill" href="/contacts/{id}">{done}</a></div>"#,
+        r#"{bubble}<div class="replies"><a class="pill pill--primary" href="/contacts/{id}/folders?mode=share">{share}</a><a class="pill" href="/contacts/{id}">{done}</a></div>"#,
         bubble = klopf_bubble(
             &format!(
                 r#"<h3 class="done-mark">{}</h3><p class="quiet">{}</p>"#,

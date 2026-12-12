@@ -60,7 +60,9 @@ the newest comes first. A release takes its text from its section here.
   the folders you share with Ben (✕ stops sharing one; "＋ Share a folder" chooses one of
   this computer's folders right in the window, with its name and how long, no chat) and the
   folders Ben shares with you ("＋ Ask for a folder" writes Ben a note; the ask page did not
-  work without agents of your own and offered `_person`). On the right is the
+  work without agents of your own and offered `_person`). The paper clip opens the same
+  window to choose a file, "Share a folder" after linking opens it too, and the Contacts list
+  has "Manage" at each contact. On the right is the
   chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
   "Get" for each file. Nothing changes in the protocol.
 - U7: work on a contact's computer from the portal, without an agent. When Ben lets you

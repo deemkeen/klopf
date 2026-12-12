@@ -77,6 +77,7 @@
     }
     const side = doc.getElementById('side');
     const oldSide = document.getElementById('side');
+    const places = scrolled();
     const app = doc.querySelector('.app');
     const oldApp = document.querySelector('.app');
     // The frame changes (the first start has no side list): take the whole of it.
@@ -86,8 +87,11 @@
     document.title = doc.title;
     const url = main.dataset.url;
     if (url && url !== location.pathname + location.search) history.replaceState(null, '', url);
-    // The page is current now: take the next rev as the baseline instead of reloading.
-    rev = null;
+    scrollBack(places);
+    // The page is current now: take the rev it was made at, or else the next one, as the
+    // baseline instead of reloading.
+    rev = pageRev();
+    if (rev !== null) setTimeout(poll, 700);
     const answer = main.querySelector('.ask, .feedback, #invite-card [data-copy]');
     // A switch keeps the focus, so the keyboard can go on to the next one.
     const toggle = answer?.closest('form')?.querySelector('input[type="checkbox"]');
@@ -101,7 +105,14 @@
 
   // ---------- live updates ----------
 
-  let rev = null;
+  // A page that shows something under way says at which rev it was made, so that what
+  // finishes before the next poll is not missed.
+  function pageRev() {
+    const n = Number(document.querySelector('#main [data-rev]')?.dataset.rev);
+    return n > 0 ? n : null;
+  }
+
+  let rev = pageRev();
   // Online or not shows in the head of the side list: a change reloads it.
   let online = null;
 
@@ -112,9 +123,26 @@
     b.hidden = n === 0;
   }
 
+  // The lists in a window over the page stay where they were scrolled to, as long as they
+  // show the same place.
+  function scrolled() {
+    const at = document.getElementById('main')?.dataset.url;
+    return [...document.querySelectorAll('[data-scroll]')].map((x) => [x.dataset.scroll, x.scrollTop, at]);
+  }
+
+  function scrollBack(places) {
+    const now = document.getElementById('main')?.dataset.url;
+    for (const [name, top, at] of places) {
+      const x = document.querySelector(`[data-scroll="${name}"]`);
+      if (x && at === now) x.scrollTop = top;
+    }
+  }
+
   // Someone is typing or answering a question: do not pull the page from under them. A
   // changed "When a message arrives" counts until it is saved.
-  function busy(main) {
+  function busy(page) {
+    // Under a window, only the window counts.
+    const main = page.querySelector('.modal') || page;
     const a = document.activeElement;
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
     // Words in the note field stay, focused or not.
@@ -147,7 +175,7 @@
     const live = main && main.hasAttribute('data-live');
     if (!live && !side) return true;
     if (live && busy(main)) return false;
-    const r = await fetch(location.pathname + location.search);
+    const r = await fetch(location.pathname + location.search, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
     const freshSide = doc.getElementById('side');
     if (side && freshSide) {
@@ -158,7 +186,9 @@
     const fresh = doc.getElementById('main');
     if (!fresh || busy(main)) return false;
     keepAnswers(main, fresh);
+    const places = scrolled();
     main.replaceWith(fresh);
+    scrollBack(places);
     init();
     return true;
   }

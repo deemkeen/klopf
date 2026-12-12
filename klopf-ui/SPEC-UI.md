@@ -536,6 +536,12 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
   is this. A folder of the contact's has no ✕.
 - **The sheet** links each folder the person shares to the window at it, "Share a folder"
   to the chooser, and "All folders with Ben" to the window.
+- **The paper clip** under the note field opens the same window, `?mode=point`, titled
+  "Point to a file for Ben": on the left only the person's own folders and "＋ Share a
+  folder", which comes back here; on the right each file has "Choose". There is no second
+  folder chooser.
+- **Contacts,** under Advanced, has "Manage" at the right of each contact: nickname, agents,
+  folders, block, which were reached only from the foot of the sheet.
 - **Right:** the chosen folder, with the path above as links. One of the person's shows what
   the contact sees, read here through the same rules as the contact's reads (hidden paths
   left out, "asks you first" marked). One of the contact's is listed from the contact's
@@ -543,7 +549,10 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
   with "Show in folder", or why not with "Try again". Folders come first.
 - Nothing new travels: ending, sharing, asking, listing and fetching are what the sheet,
   the share page and the agents already do. The window follows changes like the
-  conversation, except while ✕ waits for an answer.
+  conversation, except while ✕ waits for an answer. It names the state it was made at, so a
+  file that arrives within the same second still changes its row; the lists keep their place.
+  A reload uses the contact's listing of the last minute instead of asking again: each
+  listing is an entry at the contact, and two open windows would reload each other.
 
 **Done when** two people checked with a PIN share a folder each way from the window, look
 into both, get a file, and stop sharing with ✕.
