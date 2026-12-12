@@ -91,6 +91,7 @@
     // The page is current now: take the rev it was made at, or else the next one, as the
     // baseline instead of reloading.
     rev = pageRev();
+    holdUntil = main.querySelector('.feedback, .notice-line') ? Date.now() + 5000 : 0;
     if (rev !== null) setTimeout(poll, 700);
     const answer = main.querySelector('.ask, .feedback, #invite-card [data-copy]');
     // A switch keeps the focus, so the keyboard can go on to the next one.
@@ -105,12 +106,15 @@
 
   // ---------- live updates ----------
 
-  // A page that shows something under way says at which rev it was made, so that what
-  // finishes before the next poll is not missed.
+  // A live page says at which rev it was made, so that what finishes before the next poll is
+  // not missed.
   function pageRev() {
-    const n = Number(document.querySelector('#main [data-rev]')?.dataset.rev);
+    const n = Number(document.getElementById('main')?.dataset.rev);
     return n > 0 ? n : null;
   }
+
+  // The answer to a form stays long enough to be read before a change reloads the page.
+  let holdUntil = 0;
 
   let rev = pageRev();
   // Online or not shows in the head of the side list: a change reloads it.
@@ -174,7 +178,7 @@
     const side = document.getElementById('side');
     const live = main && main.hasAttribute('data-live');
     if (!live && !side) return true;
-    if (live && busy(main)) return false;
+    if (live && (busy(main) || Date.now() < holdUntil)) return false;
     const r = await fetch(location.pathname + location.search, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
     const freshSide = doc.getElementById('side');

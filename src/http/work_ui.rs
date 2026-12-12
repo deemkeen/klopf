@@ -138,7 +138,7 @@ fn head(c: &Contact, sub: &str) -> String {
     )
 }
 
-fn shell(c: &Contact, url: String, live: bool, back: (&str, &str), body: String) -> Page {
+fn shell(c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
     Page {
         nav: Nav::None,
         kind: "sheet",
@@ -179,6 +179,7 @@ fn why_not(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
 // ---------- the page ----------
 
 pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let Some(c) = contact_of(shared, id)? else {
         return super::ui::contact_page(shared, id, Default::default());
     };
@@ -186,7 +187,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     let back = (format!("/contacts/{}", c.device_id), text::BACK_TO_CONVERSATION);
     if let Some(why) = why_not(shared, &c)? {
         let body = format!(r#"<section class="sheet-card"><p>{}</p></section>"#, esc(&why));
-        return Ok(shell(&c, base(&c), true, (&back.0, back.1), body));
+        return Ok(shell(&c, base(&c), Some(rev), (&back.0, back.1), body));
     }
     let token = shared.token();
     // The first visit asks what the person may do there, once.
@@ -309,7 +310,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         base = base(&c),
     );
 
-    let live = view.note.is_none() && view.ask_end.is_none() && view.typed.is_none();
+    let live = (view.note.is_none() && view.ask_end.is_none() && view.typed.is_none()).then_some(rev);
     Ok(shell(&c, base(&c), live, (&back.0, back.1), format!("{tasks_card}{looks_card}{approved_card}{more}")))
 }
 
@@ -922,7 +923,7 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
     let mut p = shell(
         &c,
         format!("{new}{anchor}"),
-        false,
+        None,
         (&base, text::BACK_TO_WORK),
         format!("{draft_card}{change_card}{thing_card}{task_card}"),
     );

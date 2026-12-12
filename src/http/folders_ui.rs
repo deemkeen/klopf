@@ -450,7 +450,7 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
         None => String::new(),
     };
     let window = format!(
-        r#"<div class="modal-backdrop" data-rev="{rev}"><section class="modal fm" role="dialog" aria-modal="true" aria-labelledby="fm-title"><header class="modal__head"><h2 id="fm-title">{title}</h2><a class="modal__close" href="/contacts/{id}" aria-label="{close}">✕</a></header>{note}<div class="fm__body">{side}<div class="fm__main" data-scroll="main">{main}</div></div></section></div>"#,
+        r#"<div class="modal-backdrop"><section class="modal fm" role="dialog" aria-modal="true" aria-labelledby="fm-title"><header class="modal__head"><h2 id="fm-title">{title}</h2><a class="modal__close" href="/contacts/{id}" aria-label="{close}">✕</a></header>{note}<div class="fm__body">{side}<div class="fm__main" data-scroll="main">{main}</div></div></section></div>"#,
         title = esc(&title),
         id = esc(&c.device_id),
         close = esc(text::CLOSE),
@@ -464,7 +464,7 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
         (None, None) => base(&c),
     };
     // A question asked in the window, or a form being filled in, stays until it is answered.
-    p.live = shown.ask_stop.is_none() && (mode.is_none() || point);
+    p.live = (shown.ask_stop.is_none() && (mode.is_none() || point)).then_some(rev);
     Ok(p)
 }
 

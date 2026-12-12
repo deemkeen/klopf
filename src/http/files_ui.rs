@@ -304,12 +304,13 @@ pub async fn receipt_page(State(shared): State<Arc<Shared>>, Path(id): Path<Stri
 }
 
 fn receipt_page_for(shared: &Shared, id: &str) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let back = format!(r#"<p class="back"><a href="/activity?show=files">{}</a></p>"#, esc(text::BACK_TO_ACTIVITY));
     let page = |body: String| Page {
         nav: Nav::Activity,
         kind: "receipt",
         url: format!("/receipts/{id}"),
-        live: true,
+        live: Some(rev),
         side: true,
         body,
     };

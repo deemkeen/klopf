@@ -173,7 +173,7 @@ fn setup_page(token: &str, next: &str, error: Option<&str>, typed: Option<(&str,
         nav: Nav::None,
         kind: "setup",
         url: next.to_owned(),
-        live: false,
+        live: None,
         side: false,
         body: format!(
             r#"<section class="card setup">
@@ -313,6 +313,7 @@ async fn computer(State(shared): State<Arc<Shared>>) -> Response {
 const RECENT_INVITE_MINUTES: i64 = 10;
 
 fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     if !linking::is_set_up(shared)? {
         return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
     }
@@ -325,13 +326,14 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         nav: Nav::None,
         kind: "home",
         url: "/".into(),
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!("{notice}{}", super::klopf_ui::conversation(shared, &view.klopf)?),
     })
 }
 
 fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     if !linking::is_set_up(shared)? {
         return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
     }
@@ -431,7 +433,7 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
         nav: Nav::Computer,
         kind: "computer",
         url: "/advanced".into(),
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!(
             r#"{runs_lines}<section class="card hero" id="invite-card">
@@ -719,7 +721,7 @@ fn landing_page(token: &str, path: &str, own_id: &str, others: &[running::Runnin
         nav: Nav::None,
         kind: "landing",
         url: path.to_owned(),
-        live: false,
+        live: None,
         side: true,
         body: format!(
             r#"<section class="card" id="landing" data-question="{q}" data-invite="{inv}" data-address="{addr}" data-working="{working}" data-choose="{choose}" data-error="{error}">
@@ -783,6 +785,7 @@ async fn contacts(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let token = shared.token();
     let all = shared.store.contacts()?;
     let notice_for = |s: Section| match &view.notice {
@@ -875,7 +878,7 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
     if knocking.is_empty() && waiting.is_empty() && linked.is_empty() {
         body.push_str(&format!(r#"<p class="empty">{}</p>"#, esc(text::NOBODY_YET)));
     }
-    Ok(Page { nav: Nav::Contacts, kind: "contacts", url: "/contacts".into(), live: true, side: true, body })
+    Ok(Page { nav: Nav::Contacts, kind: "contacts", url: "/contacts".into(), live: Some(rev), side: true, body })
 }
 
 /// "sees 1 of your agents" as the start of a sentence.
@@ -971,6 +974,7 @@ async fn contact_advanced(State(shared): State<Arc<Shared>>, Path(id): Path<Stri
 }
 
 pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let token = shared.token();
     let url = format!("/contacts/{id}/advanced");
     let Some(c) = shared.store.contact(id)? else {
@@ -978,7 +982,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             nav: Nav::Contacts,
             kind: "contact",
             url,
-            live: false,
+            live: None,
             side: true,
             body: format!(
                 r#"<section class="card"><p>{}</p><p><a href="/contacts">{}</a></p></section>"#,
@@ -1036,7 +1040,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
         nav: Nav::Contacts,
         kind: "contact",
         url,
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!(
             r#"{back}<section class="card">
@@ -1325,6 +1329,7 @@ fn linked_contacts(shared: &Shared) -> anyhow::Result<Vec<Contact>> {
 }
 
 pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let token = shared.token();
     let linked = linked_contacts(shared)?;
     let all = shared.store.agents()?;
@@ -1457,7 +1462,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         code = esc(text::AGENTS_HINT_CODE),
         after = esc(text::AGENTS_HINT_AFTER),
     ));
-    Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: true, side: true, body })
+    Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: Some(rev), side: true, body })
 }
 
 /// The commands that connect an agent to this daemon, as `klopf agent connect` prints them.
@@ -1754,6 +1759,7 @@ fn activity_items(
 }
 
 fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let filter = q.filter();
     let show = Show::parse(q.show.as_deref());
     let page = q.page();
@@ -1879,7 +1885,7 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
         nav: Nav::Activity,
         kind: "activity",
         url: activity_url(&filter, show, page),
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!(
             r#"<section class="card"><h1>{title}</h1>{filters}{content}{paging}</section>"#,
@@ -1909,6 +1915,7 @@ fn snippet(text: &str) -> String {
 }
 
 pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(String, bool)>) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let url = format!("/activity/{seq}");
     let back = format!(r#"<p class="back"><a href="/activity">{}</a></p>"#, esc(text::BACK_TO_ACTIVITY));
     let Some(m) = shared.store.message(seq)? else {
@@ -1916,7 +1923,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
             nav: Nav::Activity,
             kind: "message",
             url,
-            live: false,
+            live: None,
             side: true,
             body: format!(r#"<section class="card"><p>{}</p>{back}</section>"#, esc(text::MESSAGE_GONE)),
         });
@@ -1994,7 +2001,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
         nav: Nav::Activity,
         kind: "message",
         url,
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!(
             r#"<section class="card">

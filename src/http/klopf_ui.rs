@@ -498,7 +498,7 @@ pub fn first_start(token: &str, name: Option<&str>, error: Option<&str>, typed_d
         nav: super::html::Nav::None,
         kind: "setup",
         url: "/".to_owned(),
-        live: false,
+        live: None,
         side: false,
         body: format!(
             r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream">{stream}</div>"#,

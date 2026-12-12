@@ -82,7 +82,7 @@ async fn this_computer_says_who_used_the_invite() {
 
     let (_, html) = page(&ben, "/advanced").await;
     assert!(
-        html.contains(r#"data-page="computer" data-url="/advanced" data-live>"#),
+        html.contains(r#"data-page="computer" data-url="/advanced" data-live data-rev=""#),
         "it reloads when something changes"
     );
     assert!(html.contains(r#"<div id="invite-lines" data-keep data-used=""></div>"#));

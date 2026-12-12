@@ -83,6 +83,7 @@ fn day(t: &str) -> String {
 }
 
 pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
         return super::ui::contact_page(shared, id, Default::default());
     };
@@ -366,7 +367,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         nav: Nav::None,
         kind: "sheet",
         url: format!("/contacts/{}/sheet", c.device_id),
-        live: view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end,
+        live: (view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end).then_some(rev),
         side: true,
         body: format!(
             r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,

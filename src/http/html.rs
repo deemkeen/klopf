@@ -186,8 +186,10 @@ pub struct Page {
     pub kind: &'static str,
     /// The address this content belongs to. The script puts it in the address bar after a form.
     pub url: String,
-    /// Whether the script reloads the content when something changes.
-    pub live: bool,
+    /// Set when the script reloads the content on a change: the state (`Shared::rev`) the
+    /// content was read at, taken before reading it. The script compares with it, so a change
+    /// right after, like a small file that arrives at once, is not missed.
+    pub live: Option<u64>,
     /// Whether to show the side list. Not on the first start.
     pub side: bool,
     pub body: String,
@@ -227,7 +229,7 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
         title = esc(&title),
         kind = esc(page.kind),
         url = esc(&page.url),
-        live = if page.live { " data-live" } else { "" },
+        live = page.live.map(|rev| format!(r#" data-live data-rev="{rev}""#)).unwrap_or_default(),
         body = page.body,
         single = if side.is_some() { "" } else { " app--single" },
         side = side

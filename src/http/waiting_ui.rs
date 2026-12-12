@@ -530,7 +530,7 @@ fn ask_page(
         nav: Nav::None,
         kind: "ask",
         url: format!("/contacts/{}/ask", c.device_id),
-        live: false,
+        live: None,
         side: true,
         body: format!(
             r#"<section class="card"><h1>{}</h1>{}</section>"#,

@@ -584,7 +584,7 @@ fn frame(shared: &Shared, c: &Contact, stream: &str) -> Page {
         kind: "share-guide",
         url: format!("/contacts/{}/share", c.device_id),
         // A step of the flow is not pulled from under the person.
-        live: false,
+        live: None,
         side: true,
         body: format!(
             r#"{head}<div class="stream" id="share-guide">{stream}<p class="foot-note"><a href="/contacts/{id}/share?advanced=1">{more}</a></p></div>"#,

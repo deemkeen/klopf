@@ -25,6 +25,7 @@ pub(super) async fn tasks(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let mut cards = String::new();
     // Every contact, and a removed one whose tasks or diagnosis calls stay until removed.
     let mut whose: Vec<(String, String, bool)> =
@@ -99,7 +100,7 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
         nav: Nav::Tasks,
         kind: "tasks",
         url: "/tasks".into(),
-        live: true,
+        live: Some(rev),
         side: true,
         body: format!(r#"<h1>{}</h1>{cards}"#, esc(text::NAV_TASKS)),
     })
@@ -215,6 +216,7 @@ pub(super) async fn task_action(
 /// `GET /tasks/{agent}/export` from the page: the evidence as a JSON download.
 /// The record of one task: what it may do, every step, and the export.
 pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {
+    let rev = shared.rev();
     let page = (|| -> anyhow::Result<Page> {
         let Some(t) = shared.store.task(&agent)? else { return tasks_page(&shared) };
         let who = shared.store.contact(&t.contact)?.map(|c| c.display_name()).unwrap_or_default();
@@ -222,7 +224,7 @@ pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<
             nav: Nav::Tasks,
             kind: "record",
             url: format!("/tasks/{}", t.agent),
-            live: true,
+            live: Some(rev),
             side: true,
             body: format!(
                 r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,

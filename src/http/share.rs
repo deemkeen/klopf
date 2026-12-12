@@ -932,7 +932,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         nav: Nav::None,
         kind: "share",
         url,
-        live: false,
+        live: None,
         side: true,
         body: format!(
             r#"<section class="card share"><h1>{title}</h1>{form}</section>"#,

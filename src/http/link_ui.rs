@@ -150,10 +150,11 @@ fn linked(c: &Contact, verified: bool) -> String {
 }
 
 fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let token = shared.token();
     let mut s = klopf_bubble(&format!("<p>{}</p>", esc(text::LINK_WHO_HAS)), "");
     let mut url = "/link".to_owned();
-    let mut live = false;
+    let mut live = None;
     match path {
         Path::Ask => {
             s.push_str(&format!(
@@ -196,7 +197,7 @@ fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
             ));
             s.push_str(&waiting_line());
             url = format!("/link?invite={}", i.key);
-            live = true;
+            live = Some(rev);
         }
         Path::Waiting(key) => {
             s.push_str(&you_bubble(text::I_INVITE_SOMEONE));
@@ -212,7 +213,7 @@ fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
                 }
                 Some(InviteState::Open) => {
                     s.push_str(&waiting_line());
-                    live = true;
+                    live = Some(rev);
                 }
                 Some(InviteState::Failed) => s.push_str(&ended(text::PIN_FAILED_THREE_TIMES)),
                 Some(InviteState::Outdated(name)) => s.push_str(&ended(&text::needs_update(&name))),
@@ -248,7 +249,7 @@ fn page(shared: &Shared, path: Path) -> anyhow::Result<Page> {
     } else {
         format!(
             r#"<p class="foot-note">{} <a href="/link">{}</a></p>"#,
-            if live { esc(text::LINK_GONE) } else { String::new() },
+            if live.is_some() { esc(text::LINK_GONE) } else { String::new() },
             esc(text::START_AGAIN)
         )
     };

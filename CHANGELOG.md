@@ -65,6 +65,8 @@ the newest comes first. A release takes its text from its section here.
   has "Manage" at each contact. On the right is the
   chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
   "Get" for each file. Nothing changes in the protocol.
+- The web UI shows a file that arrives within a moment of "Get" or "Get the file" without a
+  reload by hand: every page that follows changes now names the state it was made at.
 - U7: work on a contact's computer from the portal, without an agent. When Ben lets you
   propose tasks and you checked each other with a PIN, Ben's conversation offers "Work on
   Ben's computer" (`/contacts/<id>/work`): your tasks there, each thing a task may do with

@@ -119,7 +119,8 @@ async fn the_folders_window_shows_both_sides_gets_a_file_and_stops_a_share() {
     let made_at: u64 = html.split(r#"data-rev=""#).nth(1).and_then(|s| s.split('"').next()).unwrap().parse().unwrap();
     let done = || ben.store.fetches(Some(&anna_id), 10).unwrap().iter().any(|f| f.state == FetchState::Done);
     assert!(eventually(10, done).await, "the file did not arrive");
-    assert!(ben.rev() > made_at, "the end of the fetch reloads the window");
+    let told = || html.contains(text::FETCHED_HERE) || ben.rev() > made_at;
+    assert!(eventually(5, told).await, "the end of the fetch reloads the window");
     // Shown again by the script or after "Get", Anna's computer is not asked once more: her
     // open window would reload and ask back, without an end.
     let html = live_page(&w.ben, &at).await;

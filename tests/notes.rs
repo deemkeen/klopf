@@ -196,10 +196,16 @@ async fn a_file_is_fetched_only_after_get_the_file() {
     assert!(w.anna.shared().store.fetches(None, 50).unwrap().is_empty(), "nothing fetched by itself");
 
     let token = w.anna.shared().token().to_owned();
-    let (status, _) = post_form(&w.anna, &format!("{at}/notes/{seq}/get"), &[("token", &token), ("back", &at)]).await;
+    let (status, html) =
+        post_form(&w.anna, &format!("{at}/notes/{seq}/get"), &[("token", &token), ("back", &at)]).await;
     assert_eq!(status, StatusCode::OK);
+    // The answer names the state it was made at, so the script sees a file that is here at once.
+    let made_at: u64 =
+        html.split(r#"data-live data-rev=""#).nth(1).and_then(|s| s.split('"').next()).unwrap().parse().unwrap();
     let done = || w.anna.shared().store.fetches(None, 50).unwrap().iter().any(|f| f.state == FetchState::Done);
     assert!(eventually(20, done).await, "the file arrived");
+    let told = || html.contains(text::FILE_HERE) || w.anna.shared().rev() > made_at;
+    assert!(eventually(5, told).await, "the end of the fetch reloads the conversation");
     let (_, conv) = page(&w.anna, &at).await;
     assert!(conv.contains(text::FILE_HERE) && conv.contains(text::SHOW_IN_FOLDER), "{conv}");
     assert!(conv.contains(&text::decisions_wait_below(0)) || conv.contains(text::NOTHING_WAITS));

@@ -939,6 +939,7 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
 
 /// The conversation with one contact.
 pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
+    let rev = shared.rev();
     let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
         return super::ui::contact_page(shared, id, Default::default());
     };
@@ -1023,7 +1024,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         kind: "conversation",
         url,
         // A step of the guided approval or of unlocking is not pulled from under the person.
-        live: view.step.is_none() && view.unlock.is_none(),
+        live: (view.step.is_none() && view.unlock.is_none()).then_some(rev),
         side: true,
         body,
     })
