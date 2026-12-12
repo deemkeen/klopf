@@ -632,6 +632,9 @@ pub fn fetch_reason(code: &str, name: &str) -> String {
         "quota" => format!("Your folder for files from {name} is full."),
         "corrupt" => "The file arrived damaged, or its receipt did not match. Nothing was kept.".into(),
         "type_blocked" => format!("You do not accept this type of file from {name}."),
+        "wrong_content" => {
+            "The file is not what its name says: what is in it is of another type. Nothing was kept.".into()
+        }
         "scanner" => "Your scanner rejected the file. Nothing was kept.".into(),
         "discarded" => "You discarded it.".into(),
         "bad_path" => "The path breaks the path rules.".into(),
@@ -645,6 +648,12 @@ pub fn fetch_reason(code: &str, name: &str) -> String {
         }
     }
 }
+
+/// A file of a type that no contact can send.
+pub const TYPE_NEVER: &str =
+    "Klopf does not take this type of file from anyone, only documents, text, images and code. Nothing was kept.";
+/// Under a file refused for its type: the way to "Files from Ben" on the sheet.
+pub const CHANGE_TYPES: &str = "Change what you accept";
 
 /// Why a message or an ask was rejected. `code` is a wire code or a local one (`discarded`,
 /// `needs_update`). Never text from the other device.

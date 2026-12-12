@@ -91,7 +91,7 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Resu
             if file.is_some() {
                 if let Some(f) = fetch_of(shared, &m)? {
                     html.push_str(&you_bubble(text::GET_THE_FILE));
-                    html.push_str(&fetch_bubble(&f, &who, token, &back));
+                    html.push_str(&fetch_bubble(&f, &who, token, &back, &action_url(c, &m, "get")));
                 } else if later(shared, &m)? {
                     html.push_str(&you_bubble(text::NOT_NOW));
                     html.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::file_later(&who))), ""));
@@ -126,7 +126,8 @@ fn action_url(c: &Contact, m: &Message, action: &str) -> String {
 }
 
 /// What Klopf knows of a fetch it started for a note.
-fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str) -> String {
+/// `again` is where "Try again" goes after a fetch that ended without the file.
+fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str, again: &str) -> String {
     let name = file_name(&f.path);
     match f.state {
         FetchState::Done => {
@@ -142,7 +143,18 @@ fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str) -> String {
             klopf_bubble(&inner, "")
         }
         FetchState::Working if f.tries == 0 => klopf_bubble(&format!("<p>{}</p>", esc(&text::fetching_file(name))), ""),
-        _ => klopf_bubble(&format!("<p>{}</p>", esc(&fetches::reason(f, who).unwrap_or_default())), ""),
+        _ => {
+            let why = klopf_bubble(&format!("<p>{}</p>", esc(&fetches::reason(f, who).unwrap_or_default())), "");
+            if !f.state.is_final() {
+                return why;
+            }
+            let types = if fetches::type_is_off(f) {
+                format!(r#"<a class="pill" href="{}/sheet#files">{}</a>"#, esc(back), esc(text::CHANGE_TYPES))
+            } else {
+                String::new()
+            };
+            format!(r#"{why}<div class="replies">{types}{}</div>"#, reply(again, token, text::TRY_AGAIN, "", back, &[]))
+        }
     }
 }
 
@@ -333,7 +345,9 @@ fn decide(shared: &Shared, id: &str, seq: i64, action: &str) -> anyhow::Result<P
     let (Some(c), Some(m)) = (contact_for_notes(shared, id)?, found) else {
         return conversation::page(shared, id, View::default());
     };
-    if fetch_of(shared, &m)?.is_some() {
+    // Once it is on its way or here, there is nothing to decide. After a fetch that ended
+    // without the file, "Try again" starts a new one.
+    if fetch_of(shared, &m)?.is_some_and(|f| !f.state.is_final() || f.state == FetchState::Done) {
         return conversation::page(shared, id, View::default());
     }
     match action {

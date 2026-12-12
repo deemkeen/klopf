@@ -78,17 +78,33 @@ fn is_text(bytes: &[u8]) -> bool {
         && infer::get(bytes).is_none_or(|t| t.matcher_type() == infer::MatcherType::Text)
 }
 
+/// Why a file is not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The person does not accept its type from this contact, or nobody can.
+    Type,
+    /// Its type is accepted, but its content is something else: a program named `.pdf`.
+    Content,
+}
+
+/// Whether files with this name are never kept, whatever the person accepts.
+pub fn never_accepted(name: &str) -> bool {
+    extension(name).as_deref().and_then(rule).is_none()
+}
+
 /// Whether a file named `name` with these bytes may be kept from a contact that accepts
 /// `groups`.
-pub fn allowed(name: &str, bytes: &[u8], groups: &[Group]) -> bool {
-    let Some((group, must)) = extension(name).as_deref().and_then(rule) else { return false };
-    if !groups.contains(&group) || infer::is_app(bytes) {
-        return false;
+pub fn check(name: &str, bytes: &[u8], groups: &[Group]) -> Result<(), Refusal> {
+    let (group, must) = extension(name).as_deref().and_then(rule).ok_or(Refusal::Type)?;
+    if !groups.contains(&group) {
+        return Err(Refusal::Type);
     }
-    match must {
-        Must::Infer(ext) => infer::get(bytes).is_some_and(|t| t.extension() == ext),
-        Must::Text => is_text(bytes),
-    }
+    let right = !infer::is_app(bytes)
+        && match must {
+            Must::Infer(ext) => infer::get(bytes).is_some_and(|t| t.extension() == ext),
+            Must::Text => is_text(bytes),
+        };
+    if right { Ok(()) } else { Err(Refusal::Content) }
 }
 
 #[cfg(test)]
@@ -96,6 +112,23 @@ mod tests {
     use super::*;
 
     const ALL: &[Group] = &[Group::Documents, Group::Images, Group::Code];
+
+    fn allowed(name: &str, bytes: &[u8], groups: &[Group]) -> bool {
+        check(name, bytes, groups).is_ok()
+    }
+
+    #[test]
+    fn a_refusal_says_whether_the_type_or_the_content_is_wrong() {
+        // Documents are accepted, but this is no PDF.
+        assert_eq!(check("r1.pdf", b"r\n", &DEFAULT_GROUPS), Err(Refusal::Content));
+        assert_eq!(check("a.pdf", &exe(), &DEFAULT_GROUPS), Err(Refusal::Content));
+        assert_eq!(check("a.rs", b"fn main() {}", &DEFAULT_GROUPS), Err(Refusal::Type));
+        assert!(!never_accepted("a.rs"));
+        for name in ["a.zip", "a.exe", "README"] {
+            assert_eq!(check(name, b"x", ALL), Err(Refusal::Type), "{name}");
+            assert!(never_accepted(name), "{name}");
+        }
+    }
 
     fn pdf() -> Vec<u8> {
         b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n".to_vec()

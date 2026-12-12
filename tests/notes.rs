@@ -214,6 +214,51 @@ async fn a_file_is_fetched_only_after_get_the_file() {
 }
 
 #[tokio::test]
+async fn a_refused_file_says_why_and_can_be_tried_again() {
+    let w = world(true).await;
+    w.ben_shares().await;
+    let root = w._base.path().canonicalize().unwrap().join("receipts");
+    std::fs::write(root.join("r1.pdf"), b"r\n").unwrap();
+    std::fs::write(root.join("sum.py"), b"print(1)\n").unwrap();
+    let at = format!("/contacts/{}", w.ben.id());
+    let token = w.anna.shared().token().to_owned();
+    let last = || w.anna.shared().store.fetches(None, 50).unwrap().into_iter().max_by_key(|f| f.seq);
+    let ended =
+        |n: usize| w.anna.shared().store.fetches(None, 50).unwrap().iter().filter(|f| f.state.is_final()).count() == n;
+    let get = async |seq: i64| {
+        let fields = [("token", token.as_str()), ("back", at.as_str())];
+        post_form(&w.anna, &format!("{at}/notes/{seq}/get"), &fields).await
+    };
+
+    // Called a PDF, but it is none: the sentence says so, not that PDFs are not accepted.
+    write(&w.ben, &w.anna, "The receipt.", Some("receipts/r1.pdf")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+    let seq = received(&w.anna, &w.ben)[0].seq;
+    get(seq).await;
+    assert!(eventually(20, || ended(1)).await);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains("The file is not what its name says") && conv.contains(text::TRY_AGAIN), "{conv}");
+    assert!(!conv.contains("You do not accept") && !conv.contains(text::CHANGE_TYPES), "{conv}");
+    // Ben puts the real one there, and "Try again" gets it. After that there is nothing to get.
+    std::fs::write(root.join("r1.pdf"), b"%PDF-1.4\n% r1\n%%EOF\n").unwrap();
+    get(seq).await;
+    assert!(eventually(20, || ended(2)).await);
+    assert_eq!(last().unwrap().state, FetchState::Done);
+    get(seq).await;
+    assert_eq!(w.anna.shared().store.fetches(None, 50).unwrap().len(), 2, "a file that is here is not fetched again");
+
+    // Code is off for a new contact: the way to switch it on is right there.
+    write(&w.ben, &w.anna, "The script.", Some("receipts/sum.py")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 2).await);
+    let seq = received(&w.anna, &w.ben).iter().map(|m| m.seq).max().unwrap();
+    get(seq).await;
+    assert!(eventually(20, || ended(3)).await);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains("You do not accept this type of file from Ben."), "{conv}");
+    assert!(conv.contains(&format!(r#"href="{at}/sheet#files">{}"#, text::CHANGE_TYPES)), "{conv}");
+}
+
+#[tokio::test]
 async fn not_now_leaves_the_file_where_it_is() {
     let w = world(true).await;
     w.ben_shares().await;

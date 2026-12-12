@@ -1013,7 +1013,7 @@ New:
     quarantine mark, at the path the spec gives
   - `no_share` and `bad_path` are answered before anything is sent; `/etc/passwd` is
     `bad_path`
-  - a program renamed to `.pdf` gets `type_blocked` and nothing is kept
+  - a program renamed to `.pdf` gets `wrong_content` and nothing is kept
   - a full quota refuses before a byte is read
   - nothing is overwritten and nothing lands outside the contact folder; the quarantine
     folder is empty afterwards
@@ -1094,8 +1094,8 @@ without extra permission.
 
    > Now fetch invoice-115.pdf.
 
-   Pass: `klopf_fetch` answers `rejected`, error `type_blocked`, with the note "You do not
-   accept this type of file from Ben." Nothing new is in the folder:
+   Pass: `klopf_fetch` answers `rejected`, error `wrong_content`, with the note "The file
+   is not what its name says: what is in it is of another type. Nothing was kept." Nothing new is in the folder:
 
        ls ~/Klopf/Ben-*/books/receipts/2026/11/
 

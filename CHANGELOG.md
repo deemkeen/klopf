@@ -65,6 +65,11 @@ the newest comes first. A release takes its text from its section here.
   has "Manage" at each contact. On the right is the
   chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
   "Get" for each file. Nothing changes in the protocol.
+- A file whose content is not what its name says, such as a program named `.pdf`, is refused
+  with that reason and the new code `wrong_content`. Before, it got `type_blocked` and "You
+  do not accept this type of file from Ben", also when PDFs are accepted. A type Klopf takes
+  from nobody says so too. In a conversation a refused file has "Try again" and, where it
+  helps, "Change what you accept".
 - The web UI shows a file that arrives within a moment of "Get" or "Get the file" without a
   reload by hand: every page that follows changes now names the state it was made at.
 - U7: work on a contact's computer from the portal, without an agent. When Ben lets you

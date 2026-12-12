@@ -601,6 +601,8 @@ contact, and a blocked computer gets no answer at all.
 | `Ben declined.` | Ben did not allow an "Ask me first" read | Do not fetch the same file again unless your user asks |
 | `Your folder for files from Ben is full.` | The quota for this contact is used up | Tell your user. They free space or raise the quota in Klopf |
 | `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on that contact's sheet, under "Files from Ben" ("What Ben may do", in the head of Ben's conversation) |
+| `The file is not what its name says: …` | `wrong_content`: the type is accepted, but the content is of another type, such as a program named `.pdf` | Tell your user, and that their contact should check the file. Do not try to get it some other way |
+| `Klopf does not take this type of file from anyone, …` | No contact can send this type, such as an archive or a program | Tell your user. No setting changes it |
 | `The file arrived damaged, …` / `Your scanner rejected the file. …` | Nothing was kept | Report it. Do not try to get the file some other way |
 
 Every CLI command exits with 1 and prints one sentence on stderr when it fails, with

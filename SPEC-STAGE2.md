@@ -433,7 +433,7 @@ The checks run in this order. A failure ends the fetch as `rejected` with a loca
 | 2 | Exactly `size` bytes arrive. A short stream is no rejection: the request is repeated with the same `id` |  |
 | 3 | The SHA-256 of the bytes equals `sha256` | `corrupt` |
 | 4 | The receipt's signature verifies against the contact's device ID, and its body names this request, grant, path, size and checksum, the contact as server and the own device as client | `corrupt` |
-| 5 | The type check passes | `type_blocked` |
+| 5 | The type check passes | `type_blocked` for a type that is not accepted, `wrong_content` for content of another type than the name says |
 | 6 | The scanner, if one is set, reports the file clean | `scanner` |
 
 After step 4 the daemon sends `receipt.ack`. It confirms that these bytes arrived, whatever the later checks say. After step 6 the file is moved into place and marked.
@@ -922,7 +922,8 @@ The reason for a fetch or a held item that ended without success comes from a fi
 | `changed` | The file changed while it was fetched. Try again. |
 | `quota` | Your folder for files from Ben is full. |
 | `corrupt` | The file arrived damaged, or its receipt did not match. Nothing was kept. |
-| `type_blocked` | You do not accept this type of file from Ben. |
+| `type_blocked` | You do not accept this type of file from Ben. For a type that is never accepted: Klopf does not take this type of file from anyone, only documents, text, images and code. Nothing was kept. |
+| `wrong_content` | The file is not what its name says: what is in it is of another type. Nothing was kept. |
 | `scanner` | Your scanner rejected the file. Nothing was kept. |
 | `discarded` | You discarded it. |
 

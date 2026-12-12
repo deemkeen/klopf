@@ -53,6 +53,7 @@ pub mod codes {
     pub const QUOTA: &str = "quota";
     pub const CORRUPT: &str = "corrupt";
     pub const TYPE_BLOCKED: &str = "type_blocked";
+    pub const WRONG_CONTENT: &str = "wrong_content";
     pub const SCANNER: &str = "scanner";
     pub const BAD_PATH: &str = "bad_path";
     /// The contact's Klopf does not list the feature `grants`.
@@ -445,8 +446,12 @@ async fn keep(
     let groups: Vec<typecheck::Group> =
         shared.store.contact_types(&f.contact)?.iter().filter_map(|g| typecheck::Group::parse(g)).collect();
     // 5.
-    if !typecheck::allowed(name, &bytes, &groups) {
-        return Ok(Outcome::Rejected(codes::TYPE_BLOCKED.into()));
+    if let Err(why) = typecheck::check(name, &bytes, &groups) {
+        let code = match why {
+            typecheck::Refusal::Type => codes::TYPE_BLOCKED,
+            typecheck::Refusal::Content => codes::WRONG_CONTENT,
+        };
+        return Ok(Outcome::Rejected(code.into()));
     }
     let size = bytes.len() as u64;
     let quarantined = match inbox::quarantine(inbox, &bytes) {
@@ -485,8 +490,16 @@ pub fn reason(f: &Fetch, name: &str) -> Option<String> {
         FetchState::NeedsApproval => text::waiting_for_ok(name),
         FetchState::Expired => text::GAVE_UP.into(),
         FetchState::Done => return None,
+        FetchState::Rejected if f.code() == Some(codes::TYPE_BLOCKED) && typecheck::never_accepted(&f.path) => {
+            text::TYPE_NEVER.into()
+        }
         FetchState::Rejected => text::fetch_reason(f.code().unwrap_or_default(), name),
     })
+}
+
+/// Whether the file was refused for its type, and the person can accept that type.
+pub fn type_is_off(f: &Fetch) -> bool {
+    f.state == FetchState::Rejected && f.code() == Some(codes::TYPE_BLOCKED) && !typecheck::never_accepted(&f.path)
 }
 
 #[cfg(test)]

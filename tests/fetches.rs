@@ -270,7 +270,7 @@ async fn local_checks_send_nothing() {
 async fn a_program_renamed_to_pdf_is_refused_and_nothing_is_kept() {
     let w = world().await;
     let (_, f) = fetch(&w.anna, "tax", "invoice.pdf").await;
-    assert_eq!((f["state"].as_str(), f["error"].as_str()), (Some("rejected"), Some("type_blocked")), "{f}");
+    assert_eq!((f["state"].as_str(), f["error"].as_str()), (Some("rejected"), Some("wrong_content")), "{f}");
     assert_eq!(f["path"], Value::Null);
     let kept: Vec<_> = files_below(&inbox(&w.anna));
     assert!(kept.is_empty(), "nothing is kept: {kept:?}");
@@ -490,7 +490,9 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     let (_, ok) = api(&w.anna, Method::POST, "/fetches", Some(body("2026/11/invoice-114.pdf"))).await;
     assert_eq!(ok["state"], "done", "{ok}");
     let (_, bad) = api(&w.anna, Method::POST, "/fetches", Some(body("invoice.pdf"))).await;
-    assert_eq!(bad["error"], "type_blocked");
+    assert_eq!(bad["error"], "wrong_content");
+    let (_, off) = api(&w.anna, Method::POST, "/fetches", Some(body("main.rs"))).await;
+    assert_eq!(off["error"], "type_blocked");
     let (_, missing) = api(&w.anna, Method::POST, "/fetches", Some(body("nope.pdf"))).await;
     assert_eq!(missing["error"], "not_found");
     let list = json!({ "agent": "tax", "from": format!("{from}/books"), "share": "receipts", "path": "2026/11" });
@@ -507,6 +509,7 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     assert!(files.contains(">Fetched<"));
     assert!(files.contains(">Not fetched<"));
     assert!(files.contains("There is no such file in the shared folder."));
+    assert!(files.contains("The file is not what its name says"));
     assert!(files.contains(&esc_html(&format!("You do not accept this type of file from {evil}."))));
     let (_, messages_only) = page(&w.anna, "/activity?show=messages").await;
     assert!(!messages_only.contains("fetched invoice-114.pdf"));

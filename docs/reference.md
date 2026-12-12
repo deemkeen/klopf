@@ -177,7 +177,10 @@ window (below) with "Choose" at each file, and the file stays where it is until 
 it. A note from Ben with a file comes with Klopf's question
 "Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
 Klopf's folder for fetched files, checked on arrival, with a receipt for both of you, and
-"Show in folder" opens it on this computer. A new note counts at the contact in the side list until
+"Show in folder" opens it on this computer. When a file is refused, the conversation says
+why: its type is not one you accept from Ben (with a link to change that), Klopf takes that
+type from nobody, or its content is not what its name says. "Try again" fetches it once
+more. A new note counts at the contact in the side list until
 you open the conversation, and with "Tell me when something waits for me" on, a notice
 says "Ben wrote to you." or "Ben sent you a file.", never the note's words. If two of your
 agents share folders under the same name with Ben, neither can be pointed to: stop sharing
