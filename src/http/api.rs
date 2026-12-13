@@ -70,6 +70,17 @@ pub struct Status {
     /// too. A daemon that does not say it is older and serves everyone.
     #[serde(default = "yes")]
     pub others_can_reach: bool,
+    /// Contacts that wanted to propose something in the last days and may not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried_to_propose: Vec<Tried>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Tried {
+    /// The contact as the CLI takes it, and its name.
+    pub contact: String,
+    pub who: String,
+    pub at: String,
 }
 
 fn yes() -> bool {
@@ -85,6 +96,17 @@ impl Status {
 
 pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
     let store = &shared.store;
+    let contacts = store.contacts()?;
+    let mut tried_to_propose = vec![];
+    for c in &contacts {
+        if let Some(at) = crate::daemon::tasks::tried_to_propose(shared, c)? {
+            tried_to_propose.push(Tried {
+                contact: contact_handle(&contacts, &c.device_id),
+                who: c.display_name(),
+                at,
+            });
+        }
+    }
     Ok(Status {
         device_id: shared.id().to_string(),
         name: store.setting(keys::NAME)?,
@@ -103,6 +125,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         pid: std::process::id(),
         version: crate::VERSION.to_owned(),
         others_can_reach: shared.others_can_reach,
+        tried_to_propose,
     })
 }
 
@@ -281,11 +304,8 @@ pub async fn block(State(shared): State<Arc<Shared>>, Path(reference): Path<Stri
 }
 
 fn set_state(shared: &Shared, contact: Contact, state: ContactState) -> Response {
-    match shared.store.set_state(&contact.device_id, state) {
-        Ok(_) => {
-            shared.bump();
-            contact_json(shared, &contact.device_id)
-        }
+    match linking::refuse_contact(shared, &contact.device_id, state) {
+        Ok(_) => contact_json(shared, &contact.device_id),
         Err(e) => internal(e),
     }
 }
@@ -432,11 +452,8 @@ pub async fn delete_contact(State(shared): State<Arc<Shared>>, Path(reference): 
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    match shared.store.delete_contact(&contact.device_id) {
-        Ok(_) => {
-            shared.bump();
-            StatusCode::NO_CONTENT.into_response()
-        }
+    match linking::remove_contact(&shared, &contact.device_id) {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal(e),
     }
 }

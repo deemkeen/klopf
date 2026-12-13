@@ -94,6 +94,9 @@ pub fn version_mismatch(daemon: &str, cli: &str, service: bool) -> Option<String
 
 /// How long a status or stop call waits for the daemon's answer.
 const QUICK: std::time::Duration = std::time::Duration::from_secs(5);
+/// How many seconds a proposal, an amendment or an end waits for an answer that comes by
+/// itself, such as a refusal.
+const ANSWER_WAIT: u64 = 10;
 
 pub struct Client {
     data_dir: std::path::PathBuf,
@@ -165,6 +168,9 @@ impl Client {
             }
         })?;
         note_version(&resp, &self.data_dir, self.port);
+        if resp.status() == reqwest::StatusCode::NO_CONTENT {
+            return serde_json::from_str("null").map_err(|e| ClientError::Other(e.into()));
+        }
         if resp.status().is_success() {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
@@ -267,6 +273,22 @@ impl Client {
         self.get(&path).await
     }
 
+    /// Takes a tool out of a contact's toolbox here.
+    pub async fn remove_tool(&self, contact: &str, tool: &str) -> Result<(), ClientError> {
+        let query = format!("contact={}&tool={}", percent_encode(contact), percent_encode(tool));
+        self.delete(&format!("/toolbox?{query}")).await
+    }
+
+    /// Removes an ended task here and its timeline.
+    pub async fn remove_task(&self, agent: &str) -> Result<(), ClientError> {
+        self.delete(&format!("/tasks/{}", percent_encode(agent))).await
+    }
+
+    /// Deletes an own agent.
+    pub async fn remove_agent(&self, name: &str) -> Result<(), ClientError> {
+        self.delete(&format!("/agents/{}", percent_encode(name))).await
+    }
+
     pub async fn propose(
         &self,
         from: &str,
@@ -275,7 +297,7 @@ impl Client {
     ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
         self.post_coded(
             "/tasks/propose",
-            &serde_json::json!({ "from": from, "contact": contact, "proposal": proposal }),
+            &serde_json::json!({ "from": from, "contact": contact, "proposal": proposal, "wait": ANSWER_WAIT }),
         )
         .await
     }
@@ -340,11 +362,12 @@ impl Client {
         to: &str,
         amendment: &serde_json::Value,
     ) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
-        self.post_coded("/tasks/amend", &serde_json::json!({ "from": from, "to": to, "amendment": amendment })).await
+        let body = serde_json::json!({ "from": from, "to": to, "amendment": amendment, "wait": ANSWER_WAIT });
+        self.post_coded("/tasks/amend", &body).await
     }
 
     pub async fn end_task(&self, from: &str, to: &str) -> Result<crate::http::tasks_api::ProposeAnswer, ClientError> {
-        self.post_coded("/tasks/end", &serde_json::json!({ "from": from, "to": to })).await
+        self.post_coded("/tasks/end", &serde_json::json!({ "from": from, "to": to, "wait": ANSWER_WAIT })).await
     }
 
     pub async fn set_diagnosis(&self, contact: &str, tools: &[String]) -> Result<Contact, ClientError> {

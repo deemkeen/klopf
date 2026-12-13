@@ -166,12 +166,36 @@ pub async fn get_toolbox(State(shared): State<Arc<Shared>>, Query(q): Query<Tool
 }
 
 #[derive(Debug, Deserialize)]
+pub struct RemoveToolQuery {
+    pub contact: String,
+    pub tool: String,
+}
+
+/// `DELETE /toolbox?contact=<c>&tool=<name>`: takes a tool out of the toolbox here.
+pub async fn remove_tool(State(shared): State<Arc<Shared>>, Query(q): Query<RemoveToolQuery>) -> Response {
+    use crate::daemon::task_agents::{self, RemoveToolError};
+    let contact = match lookup(&shared, &q.contact) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
+    match task_agents::remove_tool(&shared, &contact.device_id, &q.tool) {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e @ RemoveToolError::NoSuchTool)) => error(StatusCode::NOT_FOUND, &e.to_string()),
+        Ok(Err(e @ RemoveToolError::InUse { .. })) => error(StatusCode::CONFLICT, &e.to_string()),
+        Err(e) => internal(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ProposeBody {
     /// Your agent that sends; it shares the folder with the programs with `<contact>/tasks`.
     pub from: String,
     pub contact: String,
     /// The proposal: `tools` and `remove`.
     pub proposal: serde_json::Value,
+    /// Wait up to this many seconds for an answer that comes by itself, such as a refusal.
+    #[serde(default)]
+    pub wait: Option<u64>,
 }
 
 /// What a proposal was sent as.
@@ -184,6 +208,39 @@ pub struct ProposeAnswer {
     /// "Ask me before anything is sent" holds it until the person releases it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// The answer, if it came within `wait` seconds: above all a refusal, which comes at once.
+    /// It is in the inbox too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<crate::tasks::proposal::Answer>,
+}
+
+/// The longest wait for an answer to a proposal, an amendment or an end.
+const MAX_ANSWER_WAIT: u64 = 60;
+/// How long after the delivery an answer that comes by itself takes. What comes later waits
+/// for a person.
+const ANSWER_AFTER_DELIVERY: Duration = Duration::from_secs(3);
+
+/// What was sent, with its answer if one comes within `wait` seconds. Stops early when the
+/// message was delivered and no answer follows: then a person decides.
+async fn sent_answer(shared: &Shared, sent: tasks::Sent, to: String, message: String, wait: Option<u64>) -> Response {
+    let mut out = ProposeAnswer { id: sent.id.clone(), to, message, held: sent.held, answer: None };
+    let until = tokio::time::Instant::now() + Duration::from_secs(wait.unwrap_or(0).min(MAX_ANSWER_WAIT));
+    let mut delivered: Option<tokio::time::Instant> = None;
+    while !sent.held && out.answer.is_none() {
+        let now = tokio::time::Instant::now();
+        if now >= until || delivered.is_some_and(|d| now >= d + ANSWER_AFTER_DELIVERY) {
+            break;
+        }
+        let step = Duration::from_millis(250).min(until - now);
+        out.answer = match tasks::wait_answer(shared, &sent, step).await {
+            Ok(a) => a,
+            Err(e) => return internal(e),
+        };
+        if delivered.is_none() && matches!(shared.store.outgoing(&sent.id), Ok(Some(m)) if m.state == "done") {
+            delivered = Some(tokio::time::Instant::now());
+        }
+    }
+    Json(out).into_response()
 }
 
 /// Nothing was sent: no such contact or agent here, not linked, or the agent may not send.
@@ -209,7 +266,7 @@ pub async fn propose(State(shared): State<Arc<Shared>>, Json(b): Json<ProposeBod
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
             let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::proposal_sent(&to, &b.from) };
-            Json(ProposeAnswer { id: sent.id, to, message, held: sent.held }).into_response()
+            sent_answer(&shared, sent, to, message, b.wait).await
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),
@@ -378,6 +435,10 @@ pub struct TaskView {
     pub ops: Vec<String>,
     /// The sentence the Tasks page shows.
     pub sentence: String,
+    /// What it may do at most, and whether it asks: "⚠️ May delete, without asking you." Not for
+    /// an ended task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<String>,
     /// Everything from its contact is locked: no call of it runs, whatever its `state`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contact_locked: bool,
@@ -394,7 +455,10 @@ pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<T
     // No longer verified locks a task like "Lock everything" (task_agents::refusal).
     let unverified = contact.is_some_and(|c| !c.verified);
     let contact_locked = contact.is_some_and(|c| c.locked) || unverified;
-    let ops = crate::daemon::task_agents::ops_of(shared, t)?
+    let ops_of = crate::daemon::task_agents::ops_of(shared, t)?;
+    let rights = (t.state != crate::store::TaskState::Ended)
+        .then(|| text::task_rights(ops_of.iter().map(|o| o.tool.kind), t.ask_each_time));
+    let ops = ops_of
         .iter()
         .map(|o| match o.changed {
             true => text::op_changed(o.name()),
@@ -423,6 +487,7 @@ pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<T
         ended_at: t.ended_at.clone(),
         ended_by: t.ended_by.clone(),
         ops,
+        rights,
     })
 }
 
@@ -511,6 +576,9 @@ pub struct AmendBody {
     pub to: String,
     /// `ops`, and optionally `days` more.
     pub amendment: serde_json::Value,
+    /// Wait up to this many seconds for an answer that comes by itself, such as a refusal.
+    #[serde(default)]
+    pub wait: Option<u64>,
 }
 
 /// `POST /tasks/amend`: sends an amendment of a task we proposed.
@@ -519,7 +587,7 @@ pub async fn amend(State(shared): State<Arc<Shared>>, Json(b): Json<AmendBody>) 
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
             let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::proposal_sent(&to, &b.from) };
-            Json(ProposeAnswer { id: sent.id, message, to, held: sent.held }).into_response()
+            sent_answer(&shared, sent, to, message, b.wait).await
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),
@@ -530,6 +598,9 @@ pub async fn amend(State(shared): State<Arc<Shared>>, Json(b): Json<AmendBody>) 
 pub struct EndBody {
     pub from: String,
     pub to: String,
+    /// Wait up to this many seconds for an answer that comes by itself, such as a refusal.
+    #[serde(default)]
+    pub wait: Option<u64>,
 }
 
 /// `POST /tasks/end`: ends a task we proposed.
@@ -538,7 +609,7 @@ pub async fn end(State(shared): State<Arc<Shared>>, Json(b): Json<EndBody>) -> R
         Ok(Ok(sent)) => {
             let to = format!("{}/{TASKS_AGENT}", handle_of(&shared, &sent.contact));
             let message = if sent.held { text::proposal_held(&to, &b.from) } else { text::end_sent(&b.to, &b.from) };
-            Json(ProposeAnswer { id: sent.id, message, to, held: sent.held }).into_response()
+            sent_answer(&shared, sent, to, message, b.wait).await
         }
         Ok(Err(e)) => operator_error(&e),
         Err(e) => internal(e),

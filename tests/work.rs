@@ -368,6 +368,9 @@ async fn a_contact_who_does_not_let_the_person_propose_shows_no_work() {
         if html.contains("has not let you propose tasks") {
             let (_, talk) = page(&ben, &format!("/contacts/{anna_id}")).await;
             assert!(!talk.contains("Work on Anna"), "{talk}");
+            // The sheet says why.
+            let (_, sheet) = page(&ben, &format!("/contacts/{anna_id}/sheet")).await;
+            assert!(sheet.contains("has not let you propose tasks"), "{sheet}");
             // A form posted anyway sends nothing.
             let token = ben.shared().token().to_owned();
             post_form(&ben, &format!("{work}/toolbox"), &[("token", &token)]).await;

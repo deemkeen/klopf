@@ -15,6 +15,38 @@ the newest comes first. A release takes its text from its section here.
   `klopf status` says "Other accounts on this computer can reach this Klopf."
   (`othersCanReach` in `klopf status --json` and `GET /api/status`).
 
+**Fixed**
+
+- Removing or blocking a contact ends its tasks and empties its diagnosis at once. Until now
+  a background round did it within a minute: a contact removed and linked again before that
+  kept its running tasks and what it could run at any time.
+- Messages to a deleted agent no longer count as unread.
+
+**You can do it yourself**
+
+- `klopf toolbox <contact> <tool> --remove`, or "Remove" in the Records, takes a tool away
+  from a contact.
+- `klopf task remove <agent>` removes an ended task, `klopf agent remove <name>` deletes an
+  agent.
+- "Mark as read" in Activity, for the messages an agent has not read.
+- `klopf task propose --from <agent> <contact> --remove <tool>` takes a tool of yours back
+  without a JSON file.
+- `klopf contact diagnose <contact> --add <tool>` and `--remove <tool>` change one tool and
+  leave the others.
+
+**Klopf says why**
+
+- A contact's sheet says why you cannot work on that computer. "Work on Ben's computer" stays
+  in the conversation when Ben turns it off, and leads to the reason.
+- `klopf task propose`, `amend` and `end` wait up to 10 seconds for an answer that comes by
+  itself. Refused, they print the reason and exit with 1; until now they said "Sent". Over
+  MCP the answer is in `answer`.
+- If a contact that may not propose tasks tries to, its sheet and `klopf approvals` say so,
+  and how to allow it.
+- `klopf contacts` says for each contact whether a PIN was checked, whether it may propose
+  tasks and whether it is locked. `klopf tasks` says what each task may do, and whether it
+  asks you.
+
 ## 0.5.0 - 2026-12-13
 
 The web UI is new: a conversation with each person you are linked with, where you write,

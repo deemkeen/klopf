@@ -43,7 +43,7 @@ pub use grants::{
 };
 pub use invites::{InviteState, invite_key};
 pub use klopf::{KlopfMessage, kind as klopf_kind};
-pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored};
+pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored, Unread};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
 pub use task_rows::{TaskRow, TaskState, WaitingCall};

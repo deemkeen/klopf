@@ -424,7 +424,8 @@ impl KlopfMcp {
         contact's Klopf fetches each program from the folder you share with <contact>/tasks, checks it, and \
         shows the proposal to the person. The answer arrives later in klopf_inbox from <contact>/tasks, with \
         replyTo set to this id: a JSON text with kind task.answer and state approved, declined, refused (with \
-        error and reason) or expired. Klopf starts no program before the person approves."
+        error and reason) or expired. This tool waits up to 10 seconds for an answer that comes by itself, above \
+        all a refusal, and then has it in `answer` too. Klopf starts no program before the person approves."
     )]
     async fn klopf_task_propose(
         &self,
@@ -444,7 +445,8 @@ impl KlopfMcp {
         more. `to` is <contact>/<task name>; the task's agent works too. Returns the message `id`, and \
         `held` true if your user has to release it first. The person approves or declines it; until then \
         the task goes on as it was. The answer arrives later in klopf_inbox from <contact>/tasks with \
-        replyTo set to this id. Your own Klopf refuses it at once with bad_proposal: (no such address, or \
+        replyTo set to this id; one that comes at once, such as a refusal, is in `answer` too. Your own Klopf \
+        refuses it at once with bad_proposal: (no such address, or \
         longer than one message), not_json: or not_sent:.")]
     async fn klopf_task_amend(&self, Parameters(args): Parameters<TaskAmendArgs>) -> Result<CallToolResult, McpError> {
         let client = match self.client().await {
@@ -459,7 +461,7 @@ impl KlopfMcp {
 
     #[tool(description = "End a task you proposed, as <contact>/<task name>; the task's agent works too. \
         Returns the message `id`, and `held` true if your user has to release it first. The answer arrives \
-        in klopf_inbox from <contact>/tasks: once it says done, the task's calls are refused with `ended`; \
+        in klopf_inbox from <contact>/tasks, and in `answer` too if it comes at once: once it says done, the task's calls are refused with `ended`; \
         a refusal (not_allowed, not_verified, locked, bad_proposal) leaves the task as it was. Your own \
         Klopf refuses it at once with bad_proposal: (an address that is not <contact>/<task name>) or not_sent:.")]
     async fn klopf_task_end(&self, Parameters(args): Parameters<TaskEndArgs>) -> Result<CallToolResult, McpError> {

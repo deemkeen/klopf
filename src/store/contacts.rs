@@ -351,16 +351,26 @@ impl Store {
         Ok(())
     }
 
-    /// Returns false if there is no such contact.
-    pub fn set_state(&self, device_id: &str, state: ContactState) -> Result<bool> {
-        let n = self.conn().execute(
-            "UPDATE contacts SET state = ?2, updated_at = ?3, invite = NULL, next_knock_at = NULL WHERE device_id = ?1",
+    /// Declines or blocks a contact. It may propose nothing and look at nothing from now on,
+    /// also if it is linked again later. Returns false if there is no such contact.
+    pub fn refuse_contact(&self, device_id: &str, state: ContactState) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM diagnosis WHERE contact = ?1", [device_id])?;
+        tx.execute("DELETE FROM settings WHERE key = 'refused_proposal:' || ?1", [device_id])?;
+        tx.execute(
+            "DELETE FROM visibility WHERE contact = ?1 AND agent IN (SELECT name FROM agents WHERE kind = 'klopf')",
+            [device_id],
+        )?;
+        let n = tx.execute(
+            "UPDATE contacts SET state = ?2, updated_at = ?3, invite = NULL, next_knock_at = NULL, may_propose = 0
+             WHERE device_id = ?1",
             params![device_id, state.as_str(), now()],
         )?;
+        tx.commit()?;
         Ok(n == 1)
     }
 
-    /// The switch "Ask me before anything is sent to Anna".
     /// Own knocks that still carry an invite are due now. At start: whether an invite waits for
     /// a PIN is known only from its answer, and that is kept in memory.
     pub fn knock_with_invites_now(&self) -> Result<usize> {
@@ -370,6 +380,7 @@ impl Store {
         )?)
     }
 
+    /// The switch "Ask me before anything is sent to Anna".
     pub fn set_hold_outgoing(&self, device_id: &str, on: bool) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET hold_outgoing = ?2, updated_at = ?3 WHERE device_id = ?1",
@@ -440,6 +451,8 @@ impl Store {
         // Shared folders in both directions go with the contact: linking again starts over.
         tx.execute("DELETE FROM grants WHERE contact = ?1", [device_id])?;
         tx.execute("DELETE FROM pins WHERE device_id = ?1", [device_id])?;
+        tx.execute("DELETE FROM diagnosis WHERE contact = ?1", [device_id])?;
+        tx.execute("DELETE FROM settings WHERE key = 'refused_proposal:' || ?1", [device_id])?;
         let n = tx.execute("DELETE FROM contacts WHERE device_id = ?1", [device_id])?;
         tx.commit()?;
         Ok(n == 1)
@@ -576,7 +589,7 @@ mod tests {
             s.add_pending_in(id, &card(id)).unwrap();
         }
         s.accept("friend", None).unwrap();
-        s.set_state("no", ContactState::Declined).unwrap();
+        s.refuse_contact("no", ContactState::Declined).unwrap();
         s.conn()
             .execute("UPDATE contacts SET last_knock_at = '2026-01-01T00:00:00Z', updated_at = '2026-01-01T00:00:00Z' WHERE device_id != 'fresh'", [])
             .unwrap();
@@ -598,7 +611,7 @@ mod tests {
     fn blocked_cannot_be_knocked_at() {
         let (_d, s) = store();
         s.add_pending_in("cc", &card("Eve")).unwrap();
-        s.set_state("cc", ContactState::Blocked).unwrap();
+        s.refuse_contact("cc", ContactState::Blocked).unwrap();
         assert!(s.start_knock("cc", LinkedVia::Address, None).is_err());
     }
 

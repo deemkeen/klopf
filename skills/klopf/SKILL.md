@@ -97,7 +97,7 @@ its own.
 | `klopf_list` | `klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]` |
 | `klopf_fetch` | `klopf fetch --agent <name> <contact>/<agent>/<label>/<path>` |
 | `klopf_ask_share` | `klopf ask --from <agent> <contact>/<agent> <note>` |
-| `klopf_task_propose` | `klopf task propose --from <agent> <contact> <file>` |
+| `klopf_task_propose` | `klopf task propose --from <agent> <contact> <file>`; `--remove <tool>` without a file to take tools back |
 | `klopf_task_tools` | `klopf task tools --from <agent> <contact>` |
 | `klopf_task_call` | `klopf task call --from <agent> <contact>/<task agent> <op> [param=value …]` (`--deadline`, `--wait`, `--json`) |
 | `klopf_task_amend` | `klopf task amend --from <agent> <contact>/<task name> <file>` |
@@ -432,12 +432,13 @@ a daemon. Reading receipts is fine for you; they are how your user proves what w
 An agent is visible to nobody when it is added. A contact can only write to an agent
 that your user has shown to them, and a hidden agent looks exactly like one that does
 not exist. Klopf runs `tasks`, `diagnose` and each task's agent itself and sets who sees
-them; `klopf agent show`, `hide` and `set` refuse them.
+them; `klopf agent show`, `hide`, `set` and `remove` refuse them.
 
 ```bash
 klopf agent add books --description "Bookkeeping questions"
 klopf agent show books --to ben          # or --to-all
 klopf agent hide books --from ben        # or --from-all
+klopf agent remove books                 # only on your user's word: the folders it shares end too
 ```
 
 ```
@@ -638,15 +639,14 @@ The CLI does not cover these; the web UI at `http://klopf.localhost:7557/` does,
 does the local API described in `references/http-api.md`:
 
 - a nickname for a contact, removing a contact, cancelling an own knock
-- deleting an agent
 - the "invite only" switch, which drops knocks without a valid invite
 - the hold switch per contact ("Ask me before anything is sent") and the file types
   accepted from a contact
 - the folder for fetched files, its quota per contact, and "Share only with verified
   contacts"
 - incoming asks for a folder (answer one by sharing with `klopf share`)
-- the history of all messages (Activity) and each conversation
-- removing an ended task from its record (`DELETE /tasks/{agent}`)
+- the history of all messages (Activity), marking an agent's messages there as read, and each
+  conversation
 
 Point your user to the web UI for these unless they asked you to do it through the API.
 
@@ -665,7 +665,10 @@ task's agent, `<contact>/<agent>`. The proposal is
 `{"tools": [...], "remove": ["name", ...]}`. Klopf checks it here first and refuses it
 at once: the error starts with its code, `bad_proposal: …`, `bad_tool: …`, `bad_program: …`
 or `not_json: …`, over MCP
-and in the CLI alike. Otherwise it returns the message `id`. With "Ask me before anything
+and in the CLI alike. Otherwise it returns the message `id`, and waits up to 10 seconds for
+an answer that comes by itself: over MCP it is in `answer`, such as `state` `refused` with
+`error` `not_allowed` and the `reason`; the CLI prints the reason and exits with 1. The same
+goes for an amendment and an end. With "Ask me before anything
 is sent" on for that contact, the proposal (and an amendment, an end or a call) is `held`
 until your user releases it in `klopf held`; the answer says so, and a call answers
 `held: …` at once. Reading the toolbox is never held, like a folder list. The answer comes later into your inbox from `<contact>/tasks`, with
@@ -778,8 +781,11 @@ it changes something.
 On the other side, the person sees each proposal in their conversation with you and in
 `klopf approvals`, and
 decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`) or
-`klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved. These
-are the person's decisions, never yours.
+`klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved.
+`klopf toolbox <contact> <tool> --remove` takes a tool away from a contact, `klopf contact
+diagnose <contact> --add <tool>` or `--remove <tool>` changes what it may run at any time, and
+`klopf task remove <agent>` removes an ended task. These are the person's decisions, never
+yours.
 
 ## 12. Tasks: calling a task or the diagnosis
 

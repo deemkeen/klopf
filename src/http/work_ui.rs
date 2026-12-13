@@ -158,8 +158,8 @@ fn contact_of(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
     Ok(shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted))
 }
 
-/// Why the person may not work there, if not.
-fn why_not(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
+/// Why the person cannot work on the contact's computer, or `None` if they can.
+pub(super) fn why_not(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
     let who = c.display_name();
     Ok(if !c.verified {
         Some(text::work_not_checked(&who))

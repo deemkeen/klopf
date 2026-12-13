@@ -185,6 +185,9 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             save_button()
         ),
     );
+    let tried = crate::daemon::tasks::tried_to_propose(shared, &c)?
+        .map(|at| format!(r#"<p>{}</p>"#, esc(&text::tried_to_propose(&name, &day(&at)))))
+        .unwrap_or_default();
     let days = if c.may_propose {
         form(
             &format!("/contacts/{}/max-days", c.device_id),
@@ -242,7 +245,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     let may = format!(
         r#"<section class="sheet-card" id="may"><h2 class="sheet-title">{title}</h2>
 <div class="sheet-row"><span class="sheet-icon sheet-icon--look" aria-hidden="true"></span><div class="grow"><h3>{look_t}</h3><p class="quiet">{look_why}</p>{look}</div></div>
-<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p></div><div>{propose}{days}</div></div>
+<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p>{tried}</div><div>{propose}{days}</div></div>
 {folders}<p class="sheet-more"><a href="/contacts/{id}/folders?mode=share">{share}</a> · <a href="/contacts/{id}/folders">{all}</a></p>{note}</section>"#,
         title = esc(&text::sheet_may_do(&name)),
         look_t = esc(text::LOOK_ANY_TIME),
@@ -253,6 +256,18 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         share = esc(text::SHARE_A_FOLDER),
         all = esc(&text::all_folders_with(&name)),
         note = note_for(&view, "may"),
+    );
+
+    // The other way around: what the person may do there, or why not.
+    let there = match super::work_ui::why_not(shared, &c)? {
+        Some(why) => format!(r#"<p class="quiet">{}</p>"#, esc(&why)),
+        None => {
+            format!(r#"<a class="pill" href="/contacts/{}/work">{}</a>"#, esc(&c.device_id), esc(&text::work_on(&name)))
+        }
+    };
+    let work = format!(
+        r#"<section class="sheet-card" id="work"><h2 class="sheet-title">{}</h2>{there}</section>"#,
+        esc(&text::your_work_there(&name)),
     );
 
     // 2. Files from them.
@@ -370,7 +385,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         live: (view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end).then_some(rev),
         side: true,
         body: format!(
-            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
+            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{work}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
             back_label = esc(text::BACK_TO_CONVERSATION),
             id = esc(&c.device_id),
             advanced = esc(text::ADVANCED_FOR_CONTACT),
@@ -459,8 +474,7 @@ pub(super) async fn action(
         }
         "remove" if !step_do => View { ask_end: true, ..Default::default() },
         "remove" => {
-            shared.store.delete_contact(id)?;
-            shared.bump();
+            crate::daemon::linking::remove_contact(shared, id)?;
             return Ok(Some(home_with_notice(shared, (text::link_ended(&name), true))));
         }
         "pin" => {

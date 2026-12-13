@@ -345,7 +345,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show the tools a contact may use here; with a tool, its program.
+    /// Show the tools a contact may use here; with a tool, its program. With --remove, take the
+    /// tool away from the contact.
     Toolbox {
         /// Nickname, name, or the first 8 or more characters of the device ID.
         contact: String,
@@ -354,6 +355,10 @@ enum Command {
         /// Another version of the tool's program, by its sha256: print it and what changed.
         #[arg(long, value_name = "SHA256", requires = "tool")]
         version: Option<String>,
+        /// Take the tool out of the toolbox: the contact can no longer run it. A task that uses
+        /// it must end first. The contact can propose it again, and you decide again.
+        #[arg(long, requires = "tool", conflicts_with_all = ["version", "json"])]
+        remove: bool,
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -409,8 +414,12 @@ enum TaskCommand {
         from: String,
         /// Nickname, name, or the first 8 or more characters of the device ID.
         contact: String,
-        /// The proposal, a JSON file.
-        file: PathBuf,
+        /// The proposal, a JSON file. Not needed to only take tools away with --remove.
+        #[arg(required_unless_present = "remove")]
+        file: Option<PathBuf>,
+        /// Ask them to take this tool of yours away, by its name. Any number of times.
+        #[arg(long, value_name = "TOOL")]
+        remove: Vec<String>,
     },
     /// Read the toolbox a contact keeps for you, as JSON.
     Tools {
@@ -466,6 +475,12 @@ enum TaskCommand {
         /// <agent> here, or <contact>/<task name>, such as anna/proj-123.
         task: String,
     },
+    /// Remove an ended task here, with its timeline. `klopf task export` keeps a copy.
+    #[command(visible_alias = "delete")]
+    Remove {
+        /// The task's agent, as `klopf tasks` lists it.
+        agent: String,
+    },
     /// Write the evidence of a task as one JSON file: the task, every program version with who
     /// delivered and approved it, and the timeline with the outputs.
     Export {
@@ -519,13 +534,19 @@ enum ContactCommand {
         state: String,
     },
     /// Choose the read tools of a contact's toolbox it may run at any time, through the agent
-    /// diagnose. The list replaces the one before; --none empties it.
+    /// diagnose. A list replaces the one before; --add and --remove change it; --none empties it.
     Diagnose {
         /// Nickname, name, or the first 8 or more characters of the device ID.
         contact: String,
         /// Tool names from `klopf toolbox <contact>`; only read tools.
-        #[arg(required_unless_present = "none", conflicts_with = "none")]
+        #[arg(required_unless_present_any = ["none", "add", "remove"], conflicts_with_all = ["none", "add", "remove"])]
         tools: Vec<String>,
+        /// One more read tool; the others stay. Any number of times.
+        #[arg(long, value_name = "TOOL", conflicts_with = "none")]
+        add: Vec<String>,
+        /// One tool less; the others stay. Any number of times.
+        #[arg(long, value_name = "TOOL", conflicts_with = "none")]
+        remove: Vec<String>,
         /// No tool: the contact no longer sees diagnose.
         #[arg(long)]
         none: bool,
@@ -595,6 +616,10 @@ enum AgentCommand {
     },
     /// Resume an agent's command after the brake paused it.
     Resume { name: String },
+    /// Delete an agent. Your contacts no longer see or reach it, and the folders it shares are
+    /// no longer shared. Its messages stay in Activity.
+    #[command(visible_alias = "delete")]
+    Remove { name: String },
     /// Make an agent visible to a contact, or to all contacts.
     Show {
         name: String,
@@ -845,8 +870,19 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::may_propose(&c.display_name(), on));
             Ok(())
         }
-        Command::Contact { command: ContactCommand::Diagnose { contact, tools, none: _ } } => {
-            let c = client()?.set_diagnosis(&contact, &tools).await?;
+        Command::Contact { command: ContactCommand::Diagnose { contact, mut tools, add, remove, none: _ } } => {
+            let client = client()?;
+            if !add.is_empty() || !remove.is_empty() {
+                tools = client.toolbox(&contact).await?.diagnosis;
+                for r in remove.iter().map(|t| t.trim()) {
+                    let Some(i) = tools.iter().position(|t| t == r) else {
+                        return Err(ClientError::Api(text::not_in_diagnosis(r)).into());
+                    };
+                    tools.remove(i);
+                }
+                tools.extend(add);
+            }
+            let c = client.set_diagnosis(&contact, &tools).await?;
             // As Klopf stored it: trimmed, once each, sorted.
             let mut stored: Vec<String> = tools.iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect();
             stored.sort();
@@ -972,9 +1008,14 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Shares { received, agent: None } => shares(&client()?, received).await,
         Command::Approvals => {
-            let list = client()?.approvals().await?;
+            let client = client()?;
+            let list = client.approvals().await?;
             if list.is_empty() {
                 println!("{}", text::NO_APPROVALS);
+            }
+            for t in client.status().await?.tried_to_propose {
+                let who = terminal_safe(&t.who);
+                println!("{}", text::tried_to_propose_cli(&who, &short_time(&t.at), &terminal_safe(&t.contact)));
             }
             for a in list {
                 if a.kind != "proposal" {
@@ -1068,7 +1109,10 @@ async fn run(cli: Cli) -> Result<()> {
             }
             if !json {
                 for t in list {
-                    println!("{}  {}", t.agent, t.sentence);
+                    match &t.rights {
+                        Some(rights) => println!("{}  {} {rights}", t.agent, t.sentence),
+                        None => println!("{}  {}", t.agent, t.sentence),
+                    }
                 }
             }
             Ok(())
@@ -1097,7 +1141,13 @@ async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Toolbox { contact, tool: Some(tool), version, json } => {
+        Command::Toolbox { contact, tool: Some(tool), remove: true, .. } => {
+            let client = client()?;
+            client.remove_tool(&contact, &tool).await?;
+            println!("{}", text::tool_removed(&client.contact(&contact).await?.display_name(), &tool));
+            Ok(())
+        }
+        Command::Toolbox { contact, tool: Some(tool), version, json, remove: false } => {
             let d = client()?.tool(&contact, &tool, version.as_deref()).await?;
             if json {
                 println!("{}", serde_json::to_string(&d)?);
@@ -1124,18 +1174,19 @@ async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Task { command: TaskCommand::Propose { from, contact, file } } => {
-            let body = std::fs::read_to_string(&file)
-                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
-            let proposal: serde_json::Value = serde_json::from_str(&body).map_err(|e| ClientError::Coded {
-                code: "not_json".into(),
-                message: format!("{} is not JSON: {e}", file.display()),
-                id: None,
-            })?;
-            let a = client()?.propose(&from, &contact, &proposal).await?;
-            println!("{}", a.message);
-            println!("{}", a.id);
-            Ok(())
+        Command::Task { command: TaskCommand::Propose { from, contact, file, remove } } => {
+            let mut proposal = match &file {
+                Some(file) => json_file(file)?,
+                None => serde_json::json!({}),
+            };
+            // Beside what the file takes away. A file that is no proposal is refused as it is.
+            if !remove.is_empty()
+                && let Some(p) = proposal.as_object_mut()
+                && let Some(list) = p.entry("remove").or_insert_with(|| serde_json::json!([])).as_array_mut()
+            {
+                list.extend(remove.into_iter().map(Into::into));
+            }
+            print_sent(&client()?.propose(&from, &contact, &proposal).await?)
         }
         Command::Task { command: TaskCommand::Tools { from, contact } } => {
             let t = client()?.remote_toolbox(&from, &contact).await?;
@@ -1227,23 +1278,11 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Task { command: TaskCommand::Amend { from, to, file } } => {
-            let body = std::fs::read_to_string(&file)
-                .map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
-            let amendment: serde_json::Value = serde_json::from_str(&body).map_err(|e| ClientError::Coded {
-                code: "not_json".into(),
-                message: format!("{} is not JSON: {e}", file.display()),
-                id: None,
-            })?;
-            let a = client()?.amend(&from, &to, &amendment).await?;
-            println!("{}", a.message);
-            println!("{}", a.id);
-            Ok(())
+            let amendment = json_file(&file)?;
+            print_sent(&client()?.amend(&from, &to, &amendment).await?)
         }
         Command::Task { command: TaskCommand::End { from: Some(from), task } } => {
-            let a = client()?.end_task(&from, &task).await?;
-            println!("{}", a.message);
-            println!("{}", a.id);
-            Ok(())
+            print_sent(&client()?.end_task(&from, &task).await?)
         }
         Command::Task { command: TaskCommand::End { from: None, task } } => {
             if task.contains('/') {
@@ -1251,6 +1290,11 @@ async fn run(cli: Cli) -> Result<()> {
             }
             let t = client()?.task_action(&task, "end").await?;
             println!("{}", t.sentence);
+            Ok(())
+        }
+        Command::Task { command: TaskCommand::Remove { agent } } => {
+            client()?.remove_task(&agent).await?;
+            println!("{}", text::task_removed(&agent));
             Ok(())
         }
         Command::Task { command: TaskCommand::Export { agent, out } } => {
@@ -1711,6 +1755,11 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
             println!("{}", text::command_resumed(&a.name));
             return Ok(());
         }
+        AgentCommand::Remove { name } => {
+            client.remove_agent(&name).await?;
+            println!("{}", text::agent_deleted(&name));
+            return Ok(());
+        }
         AgentCommand::Show { ref name, .. } | AgentCommand::Hide { ref name, .. } => name.clone(),
     };
     let Some(agent) = client.agents().await?.into_iter().find(|a| a.name == name) else {
@@ -1733,7 +1782,8 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
         | AgentCommand::List { .. }
         | AgentCommand::Set { .. }
         | AgentCommand::Runs { .. }
-        | AgentCommand::Resume { .. } => unreachable!(),
+        | AgentCommand::Resume { .. }
+        | AgentCommand::Remove { .. } => unreachable!(),
         AgentCommand::Show { to_all: true, .. } => vec![ALL.into()],
         AgentCommand::Show { to, .. } => {
             let id = resolve(to.as_deref().unwrap_or_default())?;
@@ -1765,6 +1815,38 @@ fn visibility_sentence(agent: &Agent, contacts: &[Contact]) -> String {
         .map(Contact::display_name)
         .collect();
     text::visible_to(agent.visible_to_all(), &names)
+}
+
+/// A JSON file given on the command line.
+fn json_file(file: &std::path::Path) -> Result<serde_json::Value, ClientError> {
+    let body =
+        std::fs::read_to_string(file).map_err(|e| ClientError::Api(format!("Cannot read {}: {e}", file.display())))?;
+    serde_json::from_str(&body).map_err(|e| ClientError::Coded {
+        code: "not_json".into(),
+        message: format!("{} is not JSON: {e}", file.display()),
+        id: None,
+    })
+}
+
+/// A proposal, an amendment or an end that was sent, with the answer if it came at once. A
+/// refusal exits with 1.
+fn print_sent(a: &klopf::http::tasks_api::ProposeAnswer) -> Result<()> {
+    use klopf::tasks::proposal::state;
+    let Some(answer) = &a.answer else {
+        println!("{}", a.message);
+        println!("{}", a.id);
+        return Ok(());
+    };
+    if answer.state == state::REFUSED {
+        println!("{}", a.id);
+        let code = answer.error.clone().unwrap_or_else(|| state::REFUSED.into());
+        let reason = answer.reason.clone().unwrap_or_else(|| code.clone());
+        let message = text::refused_at_once(&a.to, &terminal_safe(&reason));
+        return Err(ClientError::Coded { code, message, id: None }.into());
+    }
+    println!("{}", text::answered_at_once(&a.to, &terminal_safe(&answer.state)));
+    println!("{}", a.id);
+    Ok(())
 }
 
 async fn contacts(client: &Client, json: bool) -> Result<()> {
@@ -1806,7 +1888,11 @@ async fn contacts(client: &Client, json: bool) -> Result<()> {
         println!("{}", text::CONTACTS_TITLE);
         for c in linked {
             let via = if c.linked_via == Some(LinkedVia::Invite) { "invite" } else { "address" };
-            println!("  {}{}  {}  linked by {via}", c.display_name(), label(c), short(&c.device_id));
+            let pin = if c.verified { text::CHECKED_WITH_PIN } else { text::NOT_CHECKED_WITH_PIN };
+            let mut facts = vec![format!("linked by {via}"), pin.to_owned()];
+            facts.extend(c.may_propose.then(|| text::MAY_PROPOSE_SHORT.to_owned()));
+            facts.extend(c.locked.then(|| text::LOCKED_SHORT.to_owned()));
+            println!("  {}{}  {}  {}", c.display_name(), label(c), short(&c.device_id), facts.join(", "));
         }
     }
     Ok(())

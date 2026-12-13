@@ -119,7 +119,7 @@ async fn link_by_address_after_open() {
 async fn declined_knock_stops_the_knocker() {
     let (ben, anna, _l) = pair("Ben", "Anna").await;
     linking::link(anna.shared(), address(&ben)).await.unwrap();
-    assert!(ben.shared().store.set_state(&anna.id().to_string(), ContactState::Declined).unwrap());
+    assert!(ben.shared().store.refuse_contact(&anna.id().to_string(), ContactState::Declined).unwrap());
 
     // Anna's next retry, about a second later, gets `declined` and she stops.
     assert!(eventually(15, || state_of(&anna, &ben).is_none()).await, "Anna still knocks");
@@ -139,7 +139,7 @@ async fn declined_knock_stops_the_knocker() {
 async fn blocked_device_gets_no_answer() {
     let (ben, anna, _l) = pair("Ben", "Anna").await;
     linking::link(anna.shared(), address(&ben)).await.unwrap();
-    ben.shared().store.set_state(&anna.id().to_string(), ContactState::Blocked).unwrap();
+    ben.shared().store.refuse_contact(&anna.id().to_string(), ContactState::Blocked).unwrap();
 
     // Anna keeps knocking and hears nothing; she cannot tell a block from being offline.
     let tries_before = contact_of(&anna, &ben).unwrap().knock_tries;

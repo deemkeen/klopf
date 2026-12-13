@@ -16,7 +16,8 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf settings           # the limit; --limit <n> changes it, from 1 to 1,000; --json
     klopf invite [--pin] [--json]   # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
-    klopf contacts [--json]  # contacts and pending knocks
+    klopf contacts [--json]  # contacts and pending knocks; for each contact whether a PIN was
+                             # checked, whether it may propose tasks, and whether it is locked
     klopf agents <contact>   # the agents a contact shows you, as JSON lines
     klopf accept <contact>   # open the door for someone who knocked
     klopf decline <contact>  # decline a knock
@@ -35,8 +36,9 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf continue <message-id>                     # a conversation past the limit may start it again
     klopf agent show <name> --to <contact>          # or --to-all
     klopf agent hide <name> --from <contact>        # or --from-all
-                                                    # show, hide and set refuse tasks, diagnose and
-                                                    # task agents: Klopf runs them itself
+    klopf agent remove <name>                       # delete an agent; the folders it shares end too
+                                                    # show, hide, set and remove refuse tasks, diagnose
+                                                    # and task agents: Klopf runs them itself
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
                                                          # <contact> alone: to the person, if they
                                                          # checked you with a PIN
@@ -87,15 +89,19 @@ Tasks (see [Tasks](#tasks) below):
     klopf toolbox <contact> [--json]         # the tools they may use here
     klopf toolbox <contact> <tool>           # one tool and its approved program
                                              # --version <sha256>: another version, and what changed
+                                             # --remove: take the tool away from them
     klopf contact max-days <contact> <n>      # the longest task they may propose, 1 to 365; default 7
     klopf contact diagnose <contact> <tool>…  # read tools they may run at any time; --none: no more
-    klopf tasks [--json]                      # the tasks here, newest first
+                                              # --add <tool>, --remove <tool>: one more or one less
+    klopf tasks [--json]                      # the tasks here, newest first: what each may do, and if it asks
     klopf task show <agent> [--contact <c>]   # a task, or diagnose (of one contact with --contact), with every call and change; --json
     klopf task lock <agent>                   # pause a task; task unlock <agent> again
     klopf task lock --contact <contact>       # lock everything from them; task unlock --contact again
     klopf task end <agent>                    # end a task here, for good
+    klopf task remove <agent>                 # remove an ended task here, with its timeline
     klopf task export <agent> [--out <file>]  # the task, every program version and the timeline, as JSON
     klopf task propose --from <agent> <contact> <file>   # propose tools or a task from a JSON file
+                                              # --remove <tool>, without a file: ask them to take it away
     klopf task amend --from <agent> <contact>/<task name> <file>   # new operations and more days
     klopf task end --from <agent> <contact>/<task name>  # end a task you proposed
     klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
@@ -219,7 +225,10 @@ command can.
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
 (creating an invite with or without a PIN, pasting a link, your address and "Only accept
 invites", and "Tell me when something waits for me"), Contacts, Agents, Records (each
-task's record and the toolbox) and Activity (every message, file and run).
+task's record and the toolbox) and Activity (every message, file and run). Activity names
+each agent of yours with messages it has not read yet; "Mark as read" there counts them as
+read, and the agent does not get them in its inbox any more. The messages of a deleted agent
+stay in Activity and do not count as unread.
 
 **Link with someone new,** at the foot of the side list, asks who has the invite. "I invite
 someone" makes an invite with a PIN (`klopf invite --pin`): a button copies the invite, the
@@ -440,11 +449,14 @@ toolbox: the tools that contact may use here, each one approved by you.
   `refused` or `expired`; an end is answered with `done`.
 - **The toolbox** is under Advanced, in Records, and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
-  stored program that changed on this computer is not run.
+  stored program that changed on this computer is not run. "Remove" beside a tool there, or
+  `klopf toolbox <contact> <tool> --remove`, takes it out of the toolbox and the diagnosis;
+  while a task uses it, end that task first. Ben can propose it again, and you decide again.
 - **The diagnosis.** On Ben's sheet, or `klopf contact diagnose <contact> <tool>…`,
   you choose which read tools of that contact's toolbox it may run at any time, without
   asking you. The contact then sees your agent `diagnose`; `--none` takes every tool out
-  and hides it again. A new version of a tool stays in the diagnosis only if it is still a
+  and hides it again. The list you give replaces the one before; `--add <tool>` and
+  `--remove <tool>` change only that one. A new version of a tool stays in the diagnosis only if it is still a
   read tool.
 - **A call** runs a tool's command directly, never through a shell, in
   `tasks/<agent>/` of the data directory, with an environment of only `PATH`, `LANG`,
@@ -482,8 +494,10 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **Lock, end, remove.** In the task's record (under Advanced, in Records), or `klopf task lock <agent>` and `klopf task
   unlock <agent>`: a pause, which changes nothing approved; a running program of it ends. `klopf task end <agent>`, the
   proposer's end or the days running out end a task for good: its calls get `ended`. The
-  timeline says who ended it. An ended task stays until you remove it in its record.
-  A contact that is removed or blocked ends all its tasks; they and its diagnosis calls
+  timeline says who ended it. An ended task stays until you remove it in its record
+  or with `klopf task remove <agent>`.
+  A contact that is removed or blocked ends all its tasks at once, also when you link again
+  right away; they and its diagnosis calls
   stay under Advanced, in Records, under "a removed contact (…)". A contact no longer verified
   locks its tasks until a new PIN check.
 - **A program ended while it ran**, by its time limit, the daemon stopping, a lock or an
@@ -509,7 +523,12 @@ toolbox: the tools that contact may use here, each one approved by you.
 The operator's side: `klopf task propose --from <agent> <contact> <file>` sends a proposal
 from your agent, which shares the folder with the programs with `<contact>/tasks`. Klopf
 fills in a missing `sha256` from the file, or checks the one given. The answer arrives in
-that agent's inbox. `klopf task tools --from <agent> <contact>` reads the toolbox the
+that agent's inbox. `propose`, `amend` and `end` wait up to 10 seconds for an answer that
+comes by itself: if the other Klopf refuses, they print the reason and exit with 1. On the
+other side the sheet and `klopf approvals` say for 7 days that you wanted to propose
+something, if "may propose tasks" is off there. `klopf task propose --from <agent>
+<contact> --remove <tool>` needs no file. Your contact's sheet says under "What you may do on
+Ben's computer" why you cannot work there yourself, if so. `klopf task tools --from <agent> <contact>` reads the toolbox the
 contact keeps for you. `klopf task call --from <agent> <contact>/<task agent> <op>
 [param=value …]`, such as `anna/ben-proj-123` or `anna/diagnose`, calls an operation and
 prints its output; `help` lists the operations. A value the task fixed cannot be sent.

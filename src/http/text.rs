@@ -19,10 +19,29 @@ pub fn approved_on(day: &str) -> String {
 pub fn proposal_sent(to: &str, from: &str) -> String {
     format!("Sent to {to}. The answer arrives in the inbox of {from}.")
 }
+/// The other Klopf answered a proposal, an amendment or an end at once.
+pub fn refused_at_once(to: &str, reason: &str) -> String {
+    format!("{to} did not accept it: {reason}")
+}
+pub fn answered_at_once(to: &str, state: &str) -> String {
+    format!("{to} answered: {state}.")
+}
 pub fn no_toolbox_answer(contact: &str) -> String {
     format!("{contact}'s Klopf did not answer within 30 seconds. The computer may be offline; try again later.")
 }
 pub const NO_SUCH_TOOL: &str = "This contact has no such tool here.";
+pub fn tool_in_use(tool: &str, agent: &str) -> String {
+    format!("The task {agent} uses {tool}. End the task first: `klopf task end {agent}`.")
+}
+pub fn ask_remove_tool(who: &str, tool: &str) -> String {
+    format!("Remove {tool}? {who} can no longer run it here. To have it again, {who} must propose it again.")
+}
+pub fn tool_removed(who: &str, tool: &str) -> String {
+    format!("Removed {tool}. {who} can no longer run it here.")
+}
+pub fn task_removed(agent: &str) -> String {
+    format!("Removed {agent} and its timeline.")
+}
 pub const NO_SUCH_TASK: &str = "No such task here.";
 pub fn max_days_label(who: &str) -> String {
     format!("The longest task {who} may propose, in days:")
@@ -101,6 +120,31 @@ pub fn call_answer_held(to: &str, from: &str, id: &str) -> String {
 pub fn end_sent(task: &str, from: &str) -> String {
     format!("The end of {task} is on its way. The answer arrives in the inbox of {from}.")
 }
+/// What a task may do at most, and whether it asks first.
+pub fn task_rights(kinds: impl Iterator<Item = crate::tasks::toolbox::Kind>, ask: bool) -> String {
+    use crate::tasks::toolbox::Kind;
+    let kinds: Vec<Kind> = kinds.collect();
+    let (kind, may) = if kinds.contains(&Kind::Delete) {
+        (Kind::Delete, "May delete")
+    } else if kinds.contains(&Kind::Change) {
+        (Kind::Change, "May change things")
+    } else {
+        return format!("{} Only looks.", Kind::Read.sign());
+    };
+    format!("{} {may}, {}.", kind.sign(), if ask { "asking you each time" } else { "without asking you" })
+}
+/// A contact wanted to propose something, and may not: on the sheet.
+pub fn tried_to_propose(who: &str, when: &str) -> String {
+    format!("{who} wanted to propose something on {when}. Klopf refused it, because this is off.")
+}
+/// The same in `klopf approvals`.
+pub fn tried_to_propose_cli(who: &str, when: &str, contact: &str) -> String {
+    format!(
+        "{who} wanted to propose something on {when}, but may not. To allow it: `klopf contact tasks {contact} on`. Then {who} has to send it again."
+    )
+}
+pub const MAY_PROPOSE_SHORT: &str = "may propose tasks";
+pub const LOCKED_SHORT: &str = "locked";
 pub fn task_sentence(who: &str, name: &str, state: &str, ends: &str, contact_locked: bool, unverified: bool) -> String {
     match state {
         "ended" => format!("{name} from {who}: ended."),
@@ -135,6 +179,9 @@ pub fn diagnosis_set(who: &str, tools: &[String]) -> String {
     } else {
         format!("{who} may run at any time: {}.", tools.join(", "))
     }
+}
+pub fn not_in_diagnosis(tool: &str) -> String {
+    format!("{tool} is not among the tools they may run at any time.")
 }
 pub const DIAGNOSIS: &str = "Diagnosis";
 pub const SEE_TIMELINE: &str = "See every call under Advanced, in Records";
@@ -285,6 +332,7 @@ pub fn timeline_event(who: &str, agent: &str, kind: &str, detail: &str) -> Strin
     match kind {
         "diagnosis" if detail.is_empty() => format!("You took every tool out of {who}'s diagnosis."),
         "diagnosis" => format!("You let {who} run at any time: {}.", detail.replace(' ', ", ")),
+        "tool_removed" => format!("You removed {who}'s tool {detail}."),
         "locked" if task => "You locked the task.".into(),
         "unlocked" if task => "You unlocked the task.".into(),
         "locked" => format!("You locked everything from {who}."),
@@ -819,8 +867,19 @@ pub fn waiting_offline(name: &str) -> String {
 pub fn waiting_for_agent(agent: &str) -> String {
     format!("Waiting for {agent} to read it")
 }
-pub fn read_by(agent: &str) -> String {
-    format!("Read by {agent}")
+/// Fetched by its agent, or marked as read by the person.
+pub const READ: &str = "Read";
+pub fn deleted_before_reading(agent: &str) -> String {
+    format!("{agent} was deleted before it read this")
+}
+/// Above the list in Activity, with [`MARK_AS_READ`] beside it.
+pub fn not_read_yet(agent: &str, n: u64) -> String {
+    let wait = if n == 1 { "waits" } else { "wait" };
+    format!("{} {wait} for {agent} to read.", plural(n, "message", "messages"))
+}
+pub const MARK_AS_READ: &str = "Mark as read";
+pub fn marked_as_read(agent: &str) -> String {
+    format!("Marked as read. {agent} will not get them as new messages anymore.")
 }
 
 // ---------- errors ----------
@@ -2195,6 +2254,9 @@ pub fn work_on(who: &str) -> String {
 }
 pub fn on_computer(who: &str) -> String {
     format!("On {who}'s computer")
+}
+pub fn your_work_there(who: &str) -> String {
+    format!("What you may do on {who}'s computer")
 }
 pub fn work_sub(who: &str) -> String {
     format!("{who} decides what you may do there, and can stop it at any time.")

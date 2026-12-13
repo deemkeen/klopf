@@ -67,6 +67,12 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
     let answer = |a: &Answer, d: chrono::Duration| queue_answer(shared, &device, &req.from, &req.id, a, d);
     if let Err(r) = allowed(shared, &contact)? {
         tracing::info!(peer = %remote.fmt_short(), code = r.code, "proposal refused");
+        // The person sees that something was wanted; only asking for the toolbox is nothing.
+        if r.code == code::NOT_ALLOWED && matches!(proposal::parse(text), Ok(Incoming::Propose(_) | Incoming::Amend(_)))
+        {
+            shared.store.note_refused_proposal(&device)?;
+            shared.bump();
+        }
         return answer(&Answer::refused(&r), ANSWER_DEADLINE);
     }
     match proposal::parse(text) {
@@ -456,12 +462,25 @@ pub fn set_may_propose(shared: &Shared, contact: &Contact, on: bool) -> Result<R
         }
     }
     shared.store.set_may_propose(&contact.device_id, on)?;
+    shared.store.forget_refused_proposal(&contact.device_id)?;
     if shared.store.is_klopf_agent(TASKS_AGENT)? {
         shared.store.set_visible(TASKS_AGENT, &contact.device_id, on)?;
     }
     tracing::info!(contact = %crate::http::html::short(&contact.device_id), on, "may propose tasks");
     shared.bump();
     Ok(Ok(()))
+}
+
+/// How long Klopf says that a contact wanted to propose something and may not.
+const TRIED_DAYS: i64 = 7;
+
+/// When a contact that may not propose tried to, within the last days.
+pub fn tried_to_propose(shared: &Shared, contact: &Contact) -> Result<Option<String>> {
+    if contact.may_propose || contact.state != ContactState::Accepted {
+        return Ok(None);
+    }
+    let since = after(-chrono::Duration::days(TRIED_DAYS));
+    Ok(shared.store.refused_proposal(&contact.device_id)?.filter(|at| *at >= since))
 }
 
 // ---------- the operator's side ----------

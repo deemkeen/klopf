@@ -99,7 +99,34 @@ pub fn check(shared: &Shared, contact: &Contact, body: &mut ToolsProposal, amend
     Ok(Ok(()))
 }
 
-/// Whether a proposal of a task with this name waits already.
+/// Why a tool could not be taken out of a toolbox here.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RemoveToolError {
+    #[error("{}", crate::http::text::NO_SUCH_TOOL)]
+    NoSuchTool,
+    #[error("{}", crate::http::text::tool_in_use(tool, agent))]
+    InUse { tool: String, agent: String },
+}
+
+/// Takes one tool out of a contact's toolbox here, and out of its diagnosis. The contact can
+/// propose it again, and the person decides again. A tool of a running task stays until that
+/// task ends.
+pub fn remove_tool(shared: &Shared, contact: &str, name: &str) -> Result<Result<(), RemoveToolError>> {
+    for t in shared.store.tasks(Some(contact))? {
+        if t.state != TaskState::Ended && t.ops.iter().any(|o| o.tool == name) {
+            return Ok(Err(RemoveToolError::InUse { tool: name.to_owned(), agent: t.agent }));
+        }
+    }
+    if !shared.store.remove_tool(contact, name)? {
+        return Ok(Err(RemoveToolError::NoSuchTool));
+    }
+    super::diagnosis::refresh(shared, contact)?;
+    shared.store.record_task_event(contact, crate::tasks::DIAGNOSE_AGENT, "tool_removed", name)?;
+    tracing::info!(contact = %crate::http::html::short(contact), tool = name, "tool removed");
+    shared.bump();
+    Ok(Ok(()))
+}
+
 /// Checked again when the person approves: what arrived may no longer fit since. A tool to
 /// remove that a task now uses, an amendment's days past the maximum, an operation whose
 /// tool left the toolbox.
@@ -297,6 +324,14 @@ pub fn refuse_waiting(shared: &Shared, agent: Option<&str>, contact: Option<&str
             &c.request_id,
             &CallAnswer::of_op(&c.op, code),
         )?;
+    }
+    Ok(())
+}
+
+/// Ends the tasks of a contact that is removed or blocked.
+pub fn end_of_contact(shared: &Shared, contact: &str) -> Result<()> {
+    for t in shared.store.tasks(Some(contact))?.into_iter().filter(|t| t.state != TaskState::Ended) {
+        end(shared, &t.agent, "contact")?;
     }
     Ok(())
 }

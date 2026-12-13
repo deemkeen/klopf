@@ -404,7 +404,7 @@ fn ended(shared: &Shared, device_id: &str) -> Result<()> {
     shared.pins.set_tries(device_id, 0);
     shared.pins.set_needed(device_id, false);
     if shared.store.contact(device_id)?.is_some_and(|c| c.state == ContactState::PendingOut) {
-        shared.store.delete_contact(device_id)?;
+        linking::remove_contact(shared, device_id)?;
     }
     shared.bump();
     Ok(())

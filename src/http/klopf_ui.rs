@@ -375,7 +375,7 @@ async fn act(shared: &Arc<Shared>, what: &str, key: &str, action: &str) -> anyho
                     shared.bump();
                 }
                 "block" => {
-                    store.set_state(&c.device_id, ContactState::Blocked)?;
+                    linking::refuse_contact(shared, &c.device_id, ContactState::Blocked)?;
                     store.add_klopf_message(
                         kind::BLOCKED,
                         Some(&c.device_id),

@@ -340,7 +340,7 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
             // ours: wait for their answer like for any knock.
             tracing::info!(peer = %device.fmt_short(), "the other side does not know us anymore");
             // A fresh row: the old link date must not count toward the 14 days of knocking.
-            shared.store.delete_contact(&id)?;
+            remove_contact(shared, &id)?;
             shared.store.start_knock(&id, via, None)?;
             shared.store.reschedule_knock(&id, &after(backoff(1)), 1, true)?;
             shared.bump();
@@ -350,7 +350,7 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
         }
         KnockState::Pin => {
             // They removed us, and the invite needs a PIN: knock with it, wait for the digits.
-            shared.store.delete_contact(&id)?;
+            remove_contact(shared, &id)?;
             let secret = target.secret.as_ref().map(Secret::as_str);
             shared.store.start_knock(&id, via, secret.as_deref())?;
             shared.store.reschedule_knock(&id, &after(super::pin::RESERVATION), 1, false)?;
@@ -359,7 +359,7 @@ async fn recheck(shared: &Arc<Shared>, target: Target, via: LinkedVia) -> Result
             result(shared, &id, LinkOutcome::PinNeeded)
         }
         KnockState::Declined => {
-            shared.store.delete_contact(&id)?;
+            remove_contact(shared, &id)?;
             shared.bump();
             result(shared, &id, LinkOutcome::Declined)
         }
@@ -387,7 +387,7 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
         _ => return Ok(Attempt::NoAnswer),
     }
     if older_than(&contact.created_at, KNOCK_WINDOW) {
-        store.delete_contact(&id)?;
+        remove_contact(shared, &id)?;
         shared.bump();
         tracing::info!(peer = %device.fmt_short(), "gave up knocking after 14 days");
         return Ok(Attempt::NoAnswer);
@@ -428,7 +428,7 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
                 Ok(Attempt::Pending { invite_refused: contact.invite.is_some() })
             }
             KnockState::Declined => {
-                store.delete_contact(&id)?;
+                remove_contact(shared, &id)?;
                 shared.bump();
                 tracing::info!(peer = %device.fmt_short(), "knock declined");
                 Ok(Attempt::Declined)
@@ -448,6 +448,26 @@ async fn knock_locked(shared: &Arc<Shared>, device: EndpointId) -> Result<Attemp
             Ok(Attempt::NoAnswer)
         }
     }
+}
+
+/// Removes a contact. What was approved for it ends first, so nothing holds on when it links
+/// again at once. Returns false if there was no such contact.
+pub fn remove_contact(shared: &Shared, device_id: &str) -> Result<bool> {
+    super::task_agents::end_of_contact(shared, device_id)?;
+    let gone = shared.store.delete_contact(device_id)?;
+    // A program of the diagnosis that runs now ends too.
+    shared.lock_seq.send_modify(|n| *n += 1);
+    shared.bump();
+    Ok(gone)
+}
+
+/// Declines or blocks a contact: its tasks end, as when it is removed.
+pub fn refuse_contact(shared: &Shared, device_id: &str, state: ContactState) -> Result<bool> {
+    super::task_agents::end_of_contact(shared, device_id)?;
+    let found = shared.store.refuse_contact(device_id, state)?;
+    shared.lock_seq.send_modify(|n| *n += 1);
+    shared.bump();
+    Ok(found)
 }
 
 /// How often the knocks waiting here are checked for ones nobody repeats any more.
@@ -483,7 +503,7 @@ pub fn spawn_knocker(shared: Arc<Shared>) {
                 Ok(due) => {
                     for contact in due {
                         let Some(device) = parse_device_id(&contact.device_id) else {
-                            let _ = shared.store.delete_contact(&contact.device_id);
+                            let _ = remove_contact(&shared, &contact.device_id);
                             continue;
                         };
                         // Skip devices that a link or open is knocking at right now.

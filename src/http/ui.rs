@@ -84,10 +84,12 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/resume", post(run_ui::resume))
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/tasks", get(super::tasks_ui::tasks))
+        .route("/toolbox/remove", post(super::tasks_ui::remove_tool))
         .route("/tasks/{agent}", get(super::tasks_ui::record))
         .route("/tasks/{agent}/{action}", post(super::tasks_ui::task_action))
         .route("/tasks/{agent}/export", get(super::tasks_ui::export))
         .route("/activity", get(activity))
+        .route("/activity/read", post(mark_read))
         .route("/activity/{seq}", get(activity_item))
         .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
         .route("/approvals/{seq}/{decision}", post(approval_action))
@@ -1222,13 +1224,11 @@ async fn handle_contact_action(
             contacts_page(shared, view)
         }
         "decline" if c.state == ContactState::PendingIn => {
-            store.set_state(id, ContactState::Declined)?;
-            shared.bump();
+            linking::refuse_contact(shared, id, ContactState::Declined)?;
             contacts_page(shared, notice(Section::Knocking, text::declined_knock(&name), true))
         }
         "cancel" if c.state == ContactState::PendingOut => {
-            store.delete_contact(id)?;
-            shared.bump();
+            linking::remove_contact(shared, id)?;
             contacts_page(shared, notice(Section::Waiting, text::cancelled_knock(&name), true))
         }
         "block" if !step_do => {
@@ -1239,15 +1239,13 @@ async fn handle_contact_action(
             }
         }
         "block" => {
-            store.set_state(id, ContactState::Blocked)?;
-            shared.bump();
+            linking::refuse_contact(shared, id, ContactState::Blocked)?;
             let section = if c.state == ContactState::Accepted { Section::Linked } else { Section::Knocking };
             contacts_page(shared, notice(section, text::blocked(&name), true))
         }
         "remove" if !step_do => contact_page(shared, id, ContactView { ask: Some(Ask::Remove), ..Default::default() }),
         "remove" => {
-            store.delete_contact(id)?;
-            shared.bump();
+            linking::remove_contact(shared, id)?;
             contacts_page(shared, notice(Section::Linked, text::removed(&name), true))
         }
         "refresh" if c.state == ContactState::Accepted => {
@@ -1672,9 +1670,13 @@ impl MessageWords {
             }
             let cursor = shared.store.inbox_cursor(&m.to_agent)?;
             return Ok(if m.inbox_pos.is_some_and(|pos| pos > cursor) {
-                (text::waiting_for_agent(&m.to_agent), "waiting", None)
+                if shared.store.agent(&m.to_agent)?.is_none() {
+                    (text::deleted_before_reading(&m.to_agent), "done", None)
+                } else {
+                    (text::waiting_for_agent(&m.to_agent), "waiting", None)
+                }
             } else {
-                (text::read_by(&m.to_agent), "done", None)
+                (text::READ.into(), "done", None)
             });
         }
         Ok(match m.state.as_str() {
@@ -1697,7 +1699,29 @@ pub(super) fn when(timestamp: &str) -> String {
 }
 
 async fn activity(State(shared): State<Arc<Shared>>, Query(q): Query<ActivityQuery>) -> Response {
-    render(&shared, activity_page(&shared, &q))
+    render(&shared, activity_page(&shared, &q, None))
+}
+
+/// "Mark as read": what an agent had not fetched when the page was made counts as read. What
+/// arrived since stays new.
+async fn mark_read(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let page = (|| -> anyhow::Result<Page> {
+        let agent = f.get("agent").map(String::as_str).unwrap_or_default();
+        let upto = f.get("upto").and_then(|v| v.parse::<i64>().ok()).unwrap_or_default();
+        let unread = shared.store.unread_by_agent()?.into_iter().find(|u| u.agent == agent);
+        let done = match unread {
+            Some(u) if upto > 0 => shared.store.advance_inbox_cursor(agent, upto.min(u.upto))?,
+            _ => false,
+        };
+        if done {
+            shared.bump();
+        }
+        activity_page(&shared, &ActivityQuery::default(), done.then(|| text::marked_as_read(agent)))
+    })();
+    render(&shared, page)
 }
 
 /// One row of Activity: a conversation, a file row, a run, or a changed or paused command.
@@ -1758,7 +1782,7 @@ fn activity_items(
     Ok((items, more))
 }
 
-fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
+fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> anyhow::Result<Page> {
     let rev = shared.rev();
     let filter = q.filter();
     let show = Show::parse(q.show.as_deref());
@@ -1879,6 +1903,29 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
         ));
     }
     let paging = if paging.is_empty() { String::new() } else { format!(r#"<nav class="paging">{paging}</nav>"#) };
+    let mut unread = note.map(|n| feedback(&n, true)).unwrap_or_default();
+    let waiting: String = shared
+        .store
+        .unread_by_agent()?
+        .iter()
+        .filter(|u| show.messages() && filter.agent.as_ref().is_none_or(|a| *a == u.agent))
+        .map(|u| {
+            format!(
+                r#"<li class="row row--unread"><span class="rowtext">{}</span>{}</li>"#,
+                esc(&text::not_read_yet(&u.agent, u.count)),
+                button_form(
+                    "/activity/read",
+                    shared.token(),
+                    text::MARK_AS_READ,
+                    "small secondary",
+                    &[("agent", &u.agent), ("upto", &u.upto.to_string())]
+                )
+            )
+        })
+        .collect();
+    if !waiting.is_empty() {
+        unread.push_str(&format!(r#"<ul class="rows">{waiting}</ul>"#));
+    }
     let show_filters = filtered || shared.store.count_messages()? > 0 || !list.is_empty();
 
     Ok(Page {
@@ -1888,7 +1935,7 @@ fn activity_page(shared: &Shared, q: &ActivityQuery) -> anyhow::Result<Page> {
         live: Some(rev),
         side: true,
         body: format!(
-            r#"<section class="card"><h1>{title}</h1>{filters}{content}{paging}</section>"#,
+            r#"<section class="card"><h1>{title}</h1>{unread}{filters}{content}{paging}</section>"#,
             title = esc(text::ACTIVITY_TITLE),
             filters = if show_filters { filters } else { String::new() },
         ),

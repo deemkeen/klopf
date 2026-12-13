@@ -131,6 +131,10 @@ fn version_row(r: &Row<'_>) -> rusqlite::Result<ToolVersion> {
     })
 }
 
+fn refused_key(device_id: &str) -> String {
+    format!("refused_proposal:{device_id}")
+}
+
 const VERSION_COLUMNS: &str = "contact, sha256, program, delivered_by, delivered_at, approved_at, approval";
 
 /// How an approval of a proposal ended.
@@ -179,6 +183,20 @@ impl Store {
             .optional()?
             .as_deref()
             == Some("klopf"))
+    }
+
+    /// Remembers that a contact tried to propose something and may not.
+    pub fn note_refused_proposal(&self, device_id: &str) -> Result<()> {
+        self.set_setting(&refused_key(device_id), &now())
+    }
+
+    pub fn forget_refused_proposal(&self, device_id: &str) -> Result<()> {
+        self.delete_setting(&refused_key(device_id))
+    }
+
+    /// When a contact that may not propose last tried to.
+    pub fn refused_proposal(&self, device_id: &str) -> Result<Option<String>> {
+        self.setting(&refused_key(device_id))
     }
 
     // ---------- proposals ----------
@@ -707,6 +725,17 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare("SELECT tool FROM diagnosis WHERE contact = ?1 ORDER BY tool")?;
         Ok(stmt.query_map([contact], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes one tool out of a contact's toolbox and its diagnosis. The delivered programs
+    /// stay, as the evidence of what ran. Returns false if it has no such tool.
+    pub fn remove_tool(&self, contact: &str, name: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute("DELETE FROM toolbox WHERE contact = ?1 AND name = ?2", params![contact, name])?;
+        tx.execute("DELETE FROM diagnosis WHERE contact = ?1 AND tool = ?2", params![contact, name])?;
+        tx.commit()?;
+        Ok(n == 1)
     }
 
     /// Clears the diagnosis and "may propose tasks" of contacts that are gone or no longer

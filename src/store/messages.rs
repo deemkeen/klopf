@@ -175,6 +175,15 @@ pub struct ActivityRow {
     pub count: u32,
 }
 
+/// The messages an agent has not fetched yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub agent: String,
+    pub count: u64,
+    /// The `inbox_pos` of the newest.
+    pub upto: i64,
+}
+
 fn cursor_key(agent: &str) -> String {
     format!("inbox_cursor:{agent}")
 }
@@ -617,15 +626,24 @@ impl Store {
         Ok(true)
     }
 
-    /// Incoming messages no agent has fetched yet.
+    /// Incoming messages no agent has fetched yet. Those to an agent that was deleted do not
+    /// count: nobody can fetch them.
     pub fn unread(&self) -> Result<u64> {
-        let n: i64 = self.conn().query_row(
-            "SELECT COUNT(*) FROM messages m WHERE m.direction = 'in' AND m.to_agent != '_person' AND m.inbox_pos > coalesce(
-                (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'inbox_cursor:' || m.to_agent), 0)",
-            [],
-            |r| r.get(0),
+        Ok(self.unread_by_agent()?.iter().map(|u| u.count).sum())
+    }
+
+    /// The agents with messages they have not fetched yet, by name.
+    pub fn unread_by_agent(&self) -> Result<Vec<Unread>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT m.to_agent, COUNT(*), MAX(m.inbox_pos) FROM messages m JOIN agents a ON a.name = m.to_agent
+             WHERE m.direction = 'in' AND m.inbox_pos > coalesce(
+                (SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'inbox_cursor:' || m.to_agent), 0)
+             GROUP BY m.to_agent ORDER BY m.to_agent",
         )?;
-        Ok(n as u64)
+        let rows = stmt
+            .query_map([], |r| Ok(Unread { agent: r.get(0)?, count: r.get::<_, i64>(1)? as u64, upto: r.get(2)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ---------- activity ----------
@@ -667,6 +685,15 @@ impl Store {
              ORDER BY seq"
         ))?;
         Ok(stmt.query_map(params![contact, to_agent, super::PERSON], from_row)?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether the person or an own agent ever wrote to an agent of `contact`.
+    pub fn wrote_to(&self, contact: &str, to_agent: &str) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE direction = 'out' AND contact = ?1 AND to_agent = ?2)",
+            params![contact, to_agent],
+            |r| r.get(0),
+        )?)
     }
 
     /// What the person sent to an agent of `contact` as `id`: a request of the person's own
@@ -880,7 +907,12 @@ mod tests {
         for (i, agent) in ["books", "books", "tax"].iter().enumerate() {
             s.store_incoming("anna", &format!("id{i}"), "x", agent, "t", None, "2099-01-01T00:00:00Z").unwrap();
         }
+        assert_eq!(s.unread().unwrap(), 0, "nobody can fetch what went to an agent that is gone");
+        s.add_agent("books", "").unwrap();
+        s.add_agent("tax", "").unwrap();
         assert_eq!(s.unread().unwrap(), 3);
+        let of: Vec<(String, u64)> = s.unread_by_agent().unwrap().into_iter().map(|u| (u.agent, u.count)).collect();
+        assert_eq!(of, [("books".to_owned(), 2), ("tax".to_owned(), 1)]);
         let books = s.inbox("books", s.inbox_cursor("books").unwrap(), 100).unwrap();
         assert_eq!(books.len(), 2);
         assert!(s.advance_inbox_cursor("books", books.last().unwrap().inbox_pos.unwrap()).unwrap());
@@ -895,6 +927,7 @@ mod tests {
     fn a_message_that_enters_the_inbox_later_is_not_skipped() {
         let (_d, s) = store();
         let far = "2099-01-01T00:00:00Z";
+        s.add_agent("books", "").unwrap();
         s.store_incoming("anna", "late", "x", "books", "held first", None, far).unwrap();
         s.store_incoming("anna", "next", "x", "books", "then this", None, far).unwrap();
         // As if "late" had been held: out of the inbox until now.

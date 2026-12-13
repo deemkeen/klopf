@@ -925,8 +925,11 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
             &[("page", "conversation")],
         )
     };
-    // The person's own work there (SPEC-UI, U7), once the contact lets the person propose.
-    let work = if !c.locked && crate::daemon::work::may_work(shared, c)? {
+    // The person's own work there (SPEC-UI, U7), once the contact lets the person propose. Who
+    // proposed there before keeps the way in: the page says why it does not work now.
+    let way_in =
+        crate::daemon::work::may_work(shared, c)? || shared.store.wrote_to(&c.device_id, crate::tasks::TASKS_AGENT)?;
+    let work = if !c.locked && way_in {
         format!(r#"<a class="pill" href="/contacts/{}/work">{}</a>"#, esc(&c.device_id), esc(&text::work_on(&who)))
     } else {
         String::new()

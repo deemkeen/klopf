@@ -10,7 +10,11 @@ mod common;
 use std::{path::PathBuf, time::Duration};
 
 use common::*;
-use klopf::{proto::msg::now, store::GrantDirection, tasks::proposal::Answer};
+use klopf::{
+    proto::msg::now,
+    store::{GrantDirection, TaskState},
+    tasks::proposal::Answer,
+};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -685,6 +689,53 @@ async fn a_removed_contacts_tasks_stay_on_the_tasks_page() {
     assert!(html.contains("proj-8") && html.contains(&format!("a removed contact ({short})")), "{html}");
     let (_, v) = api(&w.anna, Method::GET, "/tasks/ben-proj-8", None).await;
     assert!(v["task"]["who"].as_str().unwrap().starts_with("a removed contact"), "{v}");
+}
+
+/// A task that runs and one tool in the diagnosis, then the contact goes. Nothing here waits
+/// for Klopf's round in the background: that must not be what ends them.
+async fn nothing_is_left_after(block: bool) -> World {
+    let w = world().await;
+    let mut t = task("proj-8");
+    t["tools"] = json!([web_reload(), cert_expiry()]);
+    t["ops"] = json!([{ "tool": "web_reload" }]);
+    t["days"] = json!(1);
+    let id = proposed(&w, t).await;
+    let p = waiting(&w.anna, "proposal").await;
+    allow(&w, p["seq"].as_i64().unwrap(), json!({ "changes": "now" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+    let ben = w.ben.id().to_string();
+    let contact = format!("/contacts/{ben}");
+    let (status, _) = api(&w.anna, Method::PATCH, &contact, Some(json!({ "diagnose": ["cert_expiry"] }))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = match block {
+        true => api(&w.anna, Method::POST, &format!("{contact}/block"), None).await,
+        false => api(&w.anna, Method::DELETE, &contact, None).await,
+    };
+    assert!(status.is_success(), "{status}");
+    let store = &w.anna.shared().store;
+    let task = store.task("ben-proj-8").unwrap().unwrap();
+    assert_eq!((task.state, task.ended_by.as_deref()), (TaskState::Ended, Some("contact")));
+    assert!(store.diagnosis(&ben).unwrap().is_empty());
+    assert!(!store.may_propose(&ben).unwrap());
+    w
+}
+
+#[tokio::test]
+async fn a_blocked_contact_keeps_no_task_and_no_diagnosis() {
+    nothing_is_left_after(true).await;
+}
+
+#[tokio::test]
+async fn a_contact_removed_and_linked_again_at_once_keeps_no_task_and_no_diagnosis() {
+    let w = nothing_is_left_after(false).await;
+    link_by_invite(&w.ben, &w.anna).await;
+    let ben = w.ben.id().to_string();
+    w.anna.shared().store.set_verified(&ben, &now()).unwrap();
+    let (_, r) = call(&w, "Anna/ben-proj-8", "web_reload", json!({}), 20).await;
+    assert!(r["answer"]["ok"] != true, "{r}");
+    let (_, agents) = api(&w.ben, Method::GET, &format!("/contacts/{}/agents", w.anna.id()), None).await;
+    assert_eq!(agents, json!([]), "Ben sees neither the task nor diagnose nor tasks");
 }
 
 #[tokio::test]

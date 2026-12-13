@@ -475,7 +475,9 @@ agent sends, and the contact's Klopf checks it as it checks an agent's.
 **Who may.** Only the portal writes as the person; no agent, no API call and no CLI command
 can. The person sees "Work on Ben's computer" in the head of Ben's conversation when Ben's
 Klopf shows the person its `tasks` (Ben turned on "may propose tasks"), and Ben is checked
-with a PIN. A Klopf without the feature `person` is told before anything is sent, as for
+with a PIN. Once the person or an agent of theirs has proposed something there, "Work on Ben's
+computer" stays when Ben turns it off, and the page says why it does not work now; Ben's sheet
+says it in any case, under "What you may do on Ben's computer". A Klopf without the feature `person` is told before anything is sent, as for
 notes.
 
 **The page "On Ben's computer"** (`/contacts/{id}/work`), drawn like the sheet:

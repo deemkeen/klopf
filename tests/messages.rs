@@ -430,13 +430,60 @@ async fn activity_page() {
     // Read by the agent.
     api(&ben, Method::GET, "/inbox?agent=books", None).await;
     let (_, html) = page(&ben, "/activity").await;
-    assert!(html.contains("Read by books"));
+    assert!(html.contains(&format!(">{}<", text::READ)));
+    assert!(!html.contains(text::MARK_AS_READ), "nothing waits");
 
     // Filters.
     let (_, html) = page(&anna, "/activity?agent=nobody").await;
     assert!(html.contains(text::NO_MATCHING_MESSAGES));
     let (_, html) = page(&anna, &format!("/activity?contact={}", ben.id())).await;
     assert!(html.contains("ben/books"));
+}
+
+#[tokio::test]
+async fn the_person_marks_what_waits_for_an_agent_as_read() {
+    let (ben, anna, _l) = setup().await;
+    let inbox = || ben.shared().store.inbox("books", 0, 10).unwrap();
+    let token = api_token(&ben);
+    let unread = || ben.shared().store.unread().unwrap();
+    for (i, t) in ["one", "two", "three"].iter().enumerate() {
+        send(&anna, "tax", "ben/books", t);
+        assert!(eventually(10, || inbox().len() == i + 1).await);
+    }
+    let (_, html) = page(&ben, "/activity").await;
+    assert!(html.contains(&text::not_read_yet("books", 3)), "{html}");
+    let (_, html) = page(&ben, "/activity?agent=other").await;
+    assert!(!html.contains(text::MARK_AS_READ), "only the agent asked for");
+
+    // The page showed two: the third came later and stays new.
+    let upto = inbox()[1].inbox_pos.unwrap().to_string();
+    let (status, html) =
+        post_form(&ben, "/activity/read", &[("token", &token), ("agent", "books"), ("upto", &upto)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(&text::marked_as_read("books")) && html.contains(&text::not_read_yet("books", 1)), "{html}");
+    assert_eq!(unread(), 1);
+    let (_, items) = api(&ben, Method::GET, "/inbox?agent=books", None).await;
+    assert_eq!(items.as_array().unwrap().len(), 1, "the agent gets the third only");
+
+    // No token, an agent that does not exist, no number: nothing happens.
+    send(&anna, "tax", "ben/books", "four");
+    assert!(eventually(10, || unread() == 1).await);
+    let (status, _) = post_form(&ben, "/activity/read", &[("agent", "books"), ("upto", "999999")]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    post_form(&ben, "/activity/read", &[("token", &token), ("agent", "nobody"), ("upto", "9")]).await;
+    post_form(&ben, "/activity/read", &[("token", &token), ("agent", "books"), ("upto", "x")]).await;
+    assert_eq!(unread(), 1);
+    post_form(&ben, "/activity/read", &[("token", &token), ("agent", "books"), ("upto", "999999")]).await;
+    assert_eq!(unread(), 0);
+    send(&anna, "tax", "ben/books", "five");
+    assert!(eventually(10, || unread() == 1).await, "a number too high does not hide what comes next");
+
+    // Deleted before it read: the count goes, and Activity says why.
+    let (status, _) = api(&ben, Method::DELETE, "/agents/books", None).await;
+    assert!(status.is_success());
+    assert_eq!(unread(), 0);
+    let (_, html) = page(&ben, "/activity").await;
+    assert!(html.contains(&text::deleted_before_reading("books")) && !html.contains(text::MARK_AS_READ), "{html}");
 }
 
 #[tokio::test]

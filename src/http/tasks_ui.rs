@@ -24,7 +24,42 @@ pub(super) async fn tasks(State(shared): State<Arc<Shared>>) -> Response {
     render(&shared, tasks_page(&shared))
 }
 
+/// What the page says about one contact's toolbox after a click.
+#[derive(Default)]
+struct View {
+    contact: String,
+    /// The tool to remove, asked once more.
+    ask: Option<String>,
+    note: Option<(String, bool)>,
+}
+
+/// `POST /toolbox/remove`: takes a tool out of a contact's toolbox, asked once more.
+pub(super) async fn remove_tool(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !super::ui::token_ok(&shared, &f) {
+        return super::ui::stale();
+    }
+    let page = (|| -> anyhow::Result<Page> {
+        let get = |k: &str| f.get(k).cloned().unwrap_or_default();
+        let (contact, tool) = (get("contact"), get("tool"));
+        if get("step") != "do" {
+            return tasks_page_with(&shared, View { contact, ask: Some(tool), note: None });
+        }
+        let who = shared.store.contact(&contact)?.map(|c| c.display_name());
+        let who = who.unwrap_or_else(|| text::removed_contact(super::html::short(&contact)));
+        let note = match crate::daemon::task_agents::remove_tool(&shared, &contact, &tool)? {
+            Ok(()) => (text::tool_removed(&who, &tool), true),
+            Err(e) => (e.to_string(), false),
+        };
+        tasks_page_with(&shared, View { contact, ask: None, note: Some(note) })
+    })();
+    render(&shared, page)
+}
+
 fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
+    tasks_page_with(shared, View::default())
+}
+
+fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
     let rev = shared.rev();
     let mut cards = String::new();
     // Every contact, and a removed one whose tasks or diagnosis calls stay until removed.
@@ -54,8 +89,22 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
                     .as_deref()
                     .map(|s| format!(r#" · <code title="{s}">{}</code>"#, esc(&s[..12.min(s.len())])))
                     .unwrap_or_default();
+                let remove = |step: &'static str, class: &str| {
+                    let fields = [("contact", device_id.as_str()), ("tool", t.tool.name.as_str()), ("step", step)];
+                    button_form("/toolbox/remove", shared.token(), text::REMOVE, class, &fields)
+                };
+                let ask = if view.contact == device_id && view.ask.as_deref() == Some(&t.tool.name) {
+                    format!(
+                        r#"<div class="ask" role="alert"><p>{}</p><div class="actions">{} <a class="button secondary" href="/tasks">{}</a></div></div>"#,
+                        esc(&text::ask_remove_tool(&name, &t.tool.name)),
+                        remove("do", "danger"),
+                        esc(text::CANCEL)
+                    )
+                } else {
+                    format!(r#"<div class="actions">{}</div>"#, remove("ask", "small secondary"))
+                };
                 format!(
-                    r#"<li class="row" id="tool-{id}-{name}"><div class="grow">{sign} {label}<br><span class="muted small"><code>{tool}</code> · <code>{run}</code>{program} · {approved}</span></div></li>"#,
+                    r#"<li class="row" id="tool-{id}-{name}"><div class="grow">{sign} {label}<br><span class="muted small"><code>{tool}</code> · <code>{run}</code>{program} · {approved}</span></div>{ask}</li>"#,
                     id = esc(&device_id[..8.min(device_id.len())]),
                     name = esc(&t.tool.name),
                     sign = t.tool.kind.sign(),
@@ -87,8 +136,12 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
         for t in shared.store.tasks(Some(&device_id))? {
             tasks.push_str(&task_card(shared, &t)?);
         }
+        let note = match &view.note {
+            Some((said, ok)) if view.contact == device_id => super::html::feedback(said, *ok),
+            _ => String::new(),
+        };
         cards.push_str(&format!(
-            r#"<section class="card" id="contact-{id}"><h2><a href="/contacts/{id}">{title}</a></h2>{list}{tasks}{runs}</section>"#,
+            r#"<section class="card" id="contact-{id}"><h2><a href="/contacts/{id}">{title}</a></h2>{note}{list}{tasks}{runs}</section>"#,
             id = esc(&device_id),
             title = esc(&text::toolbox_title(&name)),
         ));

@@ -83,6 +83,48 @@ async fn answer(w: &World, id: &str) -> Answer {
     Answer::of(&store.answer_to(&anna_id, id).unwrap().unwrap().text).expect("an answer")
 }
 
+/// Runs `klopf` against a daemon: whether it worked, its output, and its errors.
+async fn cli(d: &TestDaemon, args: &[&str]) -> (bool, String, String) {
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_klopf"))
+        .arg("--data-dir")
+        .arg(d.dir.path())
+        .arg("--port")
+        .arg(d.http_port().to_string())
+        .env("HOME", d.dir.path())
+        .env_remove("KLOPF_DATA_DIR")
+        .env_remove("KLOPF_PORT")
+        .args(args)
+        .output()
+        .await
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    (out.status.success(), text(&out.stdout), text(&out.stderr))
+}
+
+async fn works(d: &TestDaemon, args: &[&str]) -> String {
+    let (ok, out, err) = cli(d, args).await;
+    assert!(ok, "{args:?}: {out}{err}");
+    out
+}
+
+async fn fails(d: &TestDaemon, args: &[&str]) -> String {
+    let (ok, out, err) = cli(d, args).await;
+    assert!(!ok, "{args:?} worked: {out}");
+    err
+}
+
+/// Ben proposes, Anna approves.
+async fn approved(w: &World, proposal: Value) {
+    let (status, sent) = propose(w, proposal).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let a = waiting_proposal(w).await;
+    let seq = a["seq"].as_i64().unwrap();
+    let how = if a["needsChanges"] == true { json!({ "changes": "ask" }) } else { json!({}) };
+    let (status, decided) = api(&w.anna, Method::POST, &format!("/approvals/{seq}/allow"), Some(how)).await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    assert_eq!(answer(w, sent["id"].as_str().unwrap()).await.state, "approved");
+}
+
 async fn waiting_proposal(w: &World) -> Value {
     let mut found = None;
     for _ in 0..50 {
@@ -262,4 +304,142 @@ async fn without_the_switch_a_proposal_is_refused() {
         assert_eq!(e, klopf::daemon::agents::AddError::Reserved);
     }
     assert!(!w.anna.shared().store.delete_agent("tasks").unwrap());
+}
+
+#[tokio::test]
+async fn both_sides_learn_why_a_proposal_did_not_arrive() {
+    let w = world().await;
+    let ben_id = w.ben.id().to_string();
+    let sheet = format!("/contacts/{ben_id}/sheet");
+    assert!(works(&w.anna, &["contacts"]).await.contains("checked with a PIN, may propose tasks"));
+    works(&w.anna, &["contact", "tasks", "Ben", "off"]).await;
+    let contacts = works(&w.anna, &["contacts"]).await;
+    assert!(!contacts.contains("may propose tasks"), "{contacts}");
+    assert!(!works(&w.anna, &["approvals"]).await.contains("wanted to propose"));
+
+    let file = w.tools.join("proposal.json");
+    std::fs::write(&file, json!({ "tools": [hello_tool()] }).to_string()).unwrap();
+    let file = file.to_string_lossy().into_owned();
+    // Ben sees the reason at once.
+    let err = fails(&w.ben, &["task", "propose", "--from", "dev", "Anna", &file]).await;
+    assert!(err.contains("Anna has not allowed you to propose tasks."), "{err}");
+
+    // Anna sees that Ben tried, and how to allow it.
+    let out = works(&w.anna, &["approvals"]).await;
+    assert!(out.contains("Ben wanted to propose something on"), "{out}");
+    assert!(out.contains("`klopf contact tasks ben on`"), "{out}");
+    assert!(page(&w.anna, &sheet).await.1.contains("Ben wanted to propose something on"));
+
+    // Allowed, nothing is said any more, and the next proposal waits for Anna.
+    works(&w.anna, &["contact", "tasks", "Ben", "on"]).await;
+    works(&w.anna, &["contact", "tasks", "Ben", "off"]).await;
+    assert!(!works(&w.anna, &["approvals"]).await.contains("wanted to propose"));
+    assert!(!page(&w.anna, &sheet).await.1.contains("wanted to propose"));
+    works(&w.anna, &["contact", "tasks", "Ben", "on"]).await;
+    let out = works(&w.ben, &["task", "propose", "--from", "dev", "Anna", &file]).await;
+    assert!(out.contains("The answer arrives in the inbox of dev."), "{out}");
+    waiting_proposal(&w).await;
+}
+
+#[tokio::test]
+async fn the_diagnosis_takes_one_tool_more_or_less() {
+    let w = world().await;
+    let mut second = hello_tool();
+    second["name"] = json!("hi");
+    approved(&w, json!({ "tools": [hello_tool(), second] })).await;
+    let ben_id = w.ben.id().to_string();
+    let diagnosis = || w.anna.shared().store.diagnosis(&ben_id).unwrap();
+
+    works(&w.anna, &["contact", "diagnose", "Ben", "--add", "hi"]).await;
+    works(&w.anna, &["contact", "diagnose", "Ben", "--add", "hello"]).await;
+    assert_eq!(diagnosis(), ["hello", "hi"]);
+    let out = works(&w.anna, &["contact", "diagnose", "Ben", "--remove", "hi"]).await;
+    assert!(out.contains("hello") && !out.contains("hi,"), "{out}");
+    assert_eq!(diagnosis(), ["hello"]);
+    let err = fails(&w.anna, &["contact", "diagnose", "Ben", "--remove", "hi"]).await;
+    assert!(err.contains("hi is not among the tools"), "{err}");
+    fails(&w.anna, &["contact", "diagnose", "Ben", "--add", "nothing"]).await;
+    fails(&w.anna, &["contact", "diagnose", "Ben", "hi", "--add", "hello"]).await;
+    assert_eq!(diagnosis(), ["hello"]);
+    // The last one out: Ben no longer sees diagnose.
+    works(&w.anna, &["contact", "diagnose", "Ben", "--remove", "hello"]).await;
+    assert!(!w.anna.shared().store.agent("diagnose").unwrap().unwrap().visible_to_contact(&ben_id));
+}
+
+#[tokio::test]
+async fn tools_tasks_and_agents_are_removed_from_the_cli_and_the_page() {
+    let w = world().await;
+    let ben_id = w.ben.id().to_string();
+    let mut second = hello_tool();
+    second["name"] = json!("hi");
+    approved(
+        &w,
+        json!({ "tools": [hello_tool(), second], "name": "greet", "purpose": "Say hello", "days": 1,
+                "ops": [{ "tool": "hello" }] }),
+    )
+    .await;
+    works(&w.anna, &["contact", "diagnose", "Ben", "hello", "hi"]).await;
+    let names = || -> Vec<String> {
+        w.anna.shared().store.toolbox(&ben_id).unwrap().into_iter().map(|t| t.tool.name).collect()
+    };
+
+    let tasks = works(&w.anna, &["tasks"]).await;
+    assert!(tasks.contains("🔍 Only looks."), "{tasks}");
+    // The task uses it, so it stays; and the task stays until it has ended.
+    let err = fails(&w.anna, &["toolbox", "Ben", "hello", "--remove"]).await;
+    assert!(err.contains("klopf task end ben-greet"), "{err}");
+    fails(&w.anna, &["task", "remove", "ben-greet"]).await;
+    assert_eq!(names(), ["hello", "hi"]);
+
+    // On the page it asks once more.
+    let token = api_token(&w.anna);
+    let fields = [("token", token.as_str()), ("contact", ben_id.as_str()), ("tool", "hi")];
+    let (_, html) = post_form(&w.anna, "/toolbox/remove", &fields).await;
+    assert!(html.contains("Remove hi?"), "{html}");
+    assert_eq!(names(), ["hello", "hi"]);
+    let (_, html) = post_form(&w.anna, "/toolbox/remove", &[&fields[..], &[("step", "do")]].concat()).await;
+    assert!(html.contains("Removed hi."), "{html}");
+    assert_eq!(names(), ["hello"]);
+    assert_eq!(w.anna.shared().store.diagnosis(&ben_id).unwrap(), ["hello"]);
+    let (_, html) = post_form(&w.anna, "/toolbox/remove", &[("token", "wrong"), fields[1], ("tool", "hello")]).await;
+    assert!(!html.contains("Remove hello?"));
+
+    works(&w.anna, &["task", "end", "ben-greet"]).await;
+    assert!(!works(&w.anna, &["tasks"]).await.contains("Only looks"));
+    assert!(works(&w.anna, &["task", "remove", "ben-greet"]).await.contains("Removed ben-greet"));
+    assert!(w.anna.shared().store.tasks(None).unwrap().is_empty());
+    let out = works(&w.anna, &["toolbox", "Ben", "hello", "--remove"]).await;
+    assert!(out.contains("Ben can no longer run it here"), "{out}");
+    assert!(names().is_empty());
+    assert!(w.anna.shared().store.diagnosis(&ben_id).unwrap().is_empty());
+    assert!(!w.anna.shared().store.agent("diagnose").unwrap().unwrap().visible_to_contact(&ben_id));
+    let err = fails(&w.anna, &["toolbox", "Ben", "hello", "--remove"]).await;
+    assert!(err.contains("no such tool"), "{err}");
+
+    // An agent of one's own; Klopf's agents stay.
+    fails(&w.anna, &["agent", "remove", "tasks"]).await;
+    works(&w.ben, &["agent", "remove", "dev"]).await;
+    assert!(w.ben.shared().store.agents().unwrap().is_empty());
+    assert!(
+        eventually(5, || w
+            .ben
+            .shared()
+            .store
+            .grants(GrantDirection::Given, None)
+            .unwrap()
+            .iter()
+            .all(|g| g.state != klopf::store::GrantState::Active))
+        .await
+    );
+}
+
+#[tokio::test]
+async fn a_tool_is_taken_back_without_a_file() {
+    let w = world().await;
+    approved(&w, json!({ "tools": [hello_tool()] })).await;
+    works(&w.ben, &["task", "propose", "--from", "dev", "Anna", "--remove", "hello"]).await;
+    let seq = waiting_proposal(&w).await["seq"].as_i64().unwrap();
+    works(&w.anna, &["allow", &seq.to_string()]).await;
+    assert!(w.anna.shared().store.toolbox(&w.ben.id().to_string()).unwrap().is_empty());
+    fails(&w.ben, &["task", "propose", "--from", "dev", "Anna"]).await;
 }

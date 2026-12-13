@@ -3922,3 +3922,25 @@ Not checked yet:
   10,000 sockets (`SOCKETS=10000 cargo test --release --lib -- --ignored --nocapture how_long`).
 - root as the other account: only the unit tests have it, the script uses `nobody`.
 - `ssh -L` from another machine.
+
+## Your own things: removing, changing one, and saying why
+
+On 13 December 2026, on branch `own-things`: the twelve points of the list that came out of
+setting up tasks between two computers.
+
+- Removed and linked again at once, a contact kept its running tasks and its diagnosis until
+  the background round: the new test failed before the fix (`(Active, None)` instead of
+  `(Ended, Some("contact"))`) and passes after it. The same for blocking.
+- `cargo test --locked`: 598 tests in 39 suites pass; `cargo clippy --all-targets -D warnings`
+  too. New tests run the real `klopf` against two linked daemons: a proposal refused at once
+  with its reason and exit code 1, what the other side says about it, one diagnosis tool more
+  or less, removing a tool (refused while a task uses it), an ended task and an agent, and
+  taking a tool back without a file.
+- By hand, two daemons on ports 7671 and 7672 with homes and data of their own, linked and
+  checked with a PIN: the same commands, then in the built-in browser "Remove" in the Records
+  with its question, "Mark as read" in Activity, the sheet with "What you may do on Ben's
+  computer" and with the refused try, and the way in on Ben's side that leads to the reason. No
+  error in the console. Dark theme only.
+
+Not checked: the light theme and a phone's width for the new rows, an older Klopf on the other
+side, and `klopf watch`, which did not change and does not say that a contact tried to propose.

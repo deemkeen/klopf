@@ -162,7 +162,7 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/fetches", post(files::post_fetch))
         .route("/requests/{id}", get(files::get_request))
         .route("/events", get(files::events))
-        .route("/toolbox", get(tasks_api::get_toolbox))
+        .route("/toolbox", get(tasks_api::get_toolbox).delete(tasks_api::remove_tool))
         .route("/tasks/propose", post(tasks_api::propose))
         .route("/tasks/tools", post(tasks_api::tools))
         .route("/tasks/call", post(tasks_api::call))
