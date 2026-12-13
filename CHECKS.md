@@ -3942,5 +3942,30 @@ setting up tasks between two computers.
   computer" and with the refused try, and the way in on Ben's side that leads to the reason. No
   error in the console. Dark theme only.
 
-Not checked: the light theme and a phone's width for the new rows, an older Klopf on the other
-side, and `klopf watch`, which did not change and does not say that a contact tried to propose.
+The light theme and 375 pixels, seen through `klopf open`: the question before "Remove" and the
+sheet fit, nothing scrolls sideways.
+
+Not checked: an older Klopf on the other side, and `klopf watch`, which did not change and does
+not say that a contact tried to propose.
+
+## `klopf open`: the web UI of another computer
+
+On 13 December 2026, on branch `own-things`. `ssh` forwards a Unix socket in a directory with
+mode 0700, not a local port: a port of `ssh` would answer every account here. The browser's
+port is a small server of `klopf open` with the peer check of the daemon, its own Host check,
+and the Host `127.0.0.1:<port>` towards the other Klopf.
+
+- `tests/open.rs`, four tests: a page, a static file, a form and an API call through it; a
+  foreign Host gets 421 and another account 403; the command with a stand-in for `ssh` opens
+  it, and after SIGTERM `ssh` and the socket are gone; the messages when SSH fails, when
+  nothing listens, and when the connection ends.
+- macOS 27.2, OpenSSH 10.5p1, with a real `sshd` of the author's own account on 127.0.0.1:2299
+  and a test daemon on 7672: opened as `dabox` from an SSH config with `ControlMaster auto`,
+  seen in the built-in browser at `http://dabox.localhost:7570/`, a form sent, no error in the
+  console. A wrong `--remote-port` says so. After SIGINT no `ssh` and no directory is left.
+- The same in a terminal of its own (a pty), with an unknown host key and a key with a
+  passphrase: `ssh` asks for both there, then the address appears, and Ctrl-C ends it at once
+  with exit code 0.
+
+Not checked: another computer, Linux as either side beyond the tests, Safari and Firefox with
+`dabox.localhost`.

@@ -11,6 +11,7 @@ pub mod connect;
 pub mod daemon;
 pub mod http;
 pub mod mcp;
+pub mod open;
 pub mod proto;
 pub mod store;
 pub mod tasks;

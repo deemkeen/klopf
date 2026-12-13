@@ -37,13 +37,18 @@ pub enum ClientError {
 
 /// An HTTP client for 127.0.0.1, without proxies.
 pub fn local_http_client() -> reqwest::Client {
+    local_http().build().expect("building an HTTP client")
+}
+
+/// The same client before it is built.
+pub(crate) fn local_http() -> reqwest::ClientBuilder {
     // iroh builds reqwest with rustls but without a crypto provider, and reqwest wants one
     // when a client is built, even for plain HTTP. ring is the provider iroh itself uses.
     // It is deprecated in this rustls release for lacking post-quantum algorithms, which
     // does not matter here: this client never speaks TLS.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder().no_proxy().build().expect("building an HTTP client")
+    reqwest::Client::builder().no_proxy()
 }
 
 /// An invite as the API returns it.

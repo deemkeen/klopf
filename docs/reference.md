@@ -12,6 +12,10 @@ what happens when a message arrives, and where files and data go. The skill in
                                          # -n is short for --lines
     klopf status [--json]    # own device ID, whether others can reach this computer, the PID,
                              # and a line when other accounts here can reach this Klopf
+    klopf open <computer>    # the web UI of your Klopf on another computer, through your SSH, until Ctrl-C
+                             # --remote-port <n>: Klopf's port there, if not 7557
+                             # --local-port <n>: the port here; --no-browser: only print the address
+                             # (see "Your Klopf on another computer" below)
     klopf version [--json]   # the version of this Klopf and of the running daemon
     klopf settings           # the limit; --limit <n> changes it, from 1 to 1,000; --json
     klopf invite [--pin] [--json]   # create an invite: a link and a text line, with --pin also a PIN
@@ -293,6 +297,22 @@ The web UI and the API answer only to the account the daemon runs as. Another ac
 computer, root included, gets 403 and "This Klopf belongs to another account on this
 computer."; run `klopf` without `sudo`. Where the system cannot tell who connects, Klopf
 serves every account, and the log and `klopf status` say so.
+
+**Your Klopf on another computer,** such as a server without a screen: `klopf open dabox`
+opens its web UI in the browser here, at an address of its own such as
+`http://dabox.localhost:7570/`, beside the Klopf of this computer. `dabox` is what you type
+after `ssh`: a name from `~/.ssh/config` or `<account>@<computer>`. You need an SSH sign-in
+there with the account Klopf runs as; that computer needs no change, and no Klopf has to run
+here. `ssh` asks for a password in the terminal if it needs one. The page works until Ctrl-C
+or until the connection ends, and the command says which.
+
+Everything on that page belongs to the other computer: its contacts, its folders and paths,
+"Show in folder", and what you allow. Whoever can sign in there can do the same with `klopf`,
+so this gives nobody anything new. While it is open, the address answers only to your account
+on this computer, like Klopf itself, but programs of your account reach that Klopf too; close
+it when you are done. The port is the first free one from 7570, or `--local-port`. If `ssh`
+gets through and Klopf does not answer, the command says whether nothing runs on that port
+(`--remote-port`), something else does, or Klopf belongs to another account there.
 
 `klopf setup --name <your name> --device <this computer>` does the first-run setup without
 the web UI: it installs the service, starts the daemon, stores the two names and prints

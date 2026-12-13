@@ -85,6 +85,21 @@ enum Command {
         #[arg(short = 'f', long)]
         follow: bool,
     },
+    /// Open the web UI of your own Klopf on another computer, such as a server without a
+    /// screen, in the browser here. The way there is your SSH; it stays open until Ctrl-C.
+    Open {
+        /// The computer as ssh takes it: a name from ~/.ssh/config, or <account>@<computer>.
+        computer: String,
+        /// The port Klopf uses there.
+        #[arg(long, value_name = "PORT", default_value_t = DEFAULT_PORT)]
+        remote_port: u16,
+        /// The port for the browser here. Without it, the first free one from 7570.
+        #[arg(long, value_name = "PORT")]
+        local_port: Option<u16>,
+        /// Only print the address.
+        #[arg(long)]
+        no_browser: bool,
+    },
     /// Show the limit, or change it with --limit. The limit counts the starts of a command
     /// in an hour, the messages of a conversation that can start it, and the calls of each
     /// task (and of a contact's diagnosis) in an hour.
@@ -760,6 +775,9 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Stop => service::stop(&data_dir, cli.port).await,
         Command::Logs { lines, follow } => service::logs(&data_dir, lines, follow).await,
         Command::Status { json } => status(data_dir.clone(), cli.port, json).await,
+        Command::Open { computer, remote_port, local_port, no_browser } => {
+            klopf::open::run(klopf::open::Options { computer, remote_port, local_port, browser: !no_browser }).await
+        }
         Command::Version { json } => version(&data_dir, cli.port, json).await,
         Command::Continue { message_id } => {
             let answer: serde_json::Value =

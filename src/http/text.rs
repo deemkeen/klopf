@@ -533,6 +533,41 @@ pub const OTHER_ACCOUNT: &str = "This Klopf belongs to another account on this c
 pub const ACCOUNT_UNKNOWN: &str = "Klopf could not tell which account connects. Try again.";
 /// `klopf status` and the log when the system cannot tell who connects.
 pub const OTHERS_CAN_REACH: &str = "Other accounts on this computer can reach this Klopf.";
+// ---------- klopf open ----------
+
+pub fn open_ready(computer: &str, url: &str) -> String {
+    format!("Klopf on {computer}: {url}\nPress Ctrl-C to close it.")
+}
+pub fn open_no_way(computer: &str) -> String {
+    format!("SSH did not reach {computer}. Try it alone first: `ssh {computer}`.")
+}
+pub fn open_nothing(computer: &str, port: u16) -> String {
+    format!(
+        "No Klopf answers on port {port} of {computer}. Start it there with `klopf daemon`, or give the port it uses with --remote-port."
+    )
+}
+pub fn open_foreign(computer: &str, port: u16) -> String {
+    format!("Something else than Klopf answers on port {port} of {computer}. Give Klopf's port with --remote-port.")
+}
+pub fn open_other_account(computer: &str) -> String {
+    format!(
+        "Klopf on {computer} runs under another account than the one you sign in with. Use that one: `klopf open <account>@<computer>`."
+    )
+}
+pub fn open_ended(computer: &str) -> String {
+    format!("The connection to {computer} ended. Run the command again to open it.")
+}
+/// On the page itself, once the connection is gone.
+pub fn remote_gone(computer: &str) -> String {
+    format!("{computer} does not answer. Look at the terminal where `klopf open` runs.")
+}
+pub fn open_no_port(first: u16, last: u16) -> String {
+    format!("No port from {first} to {last} is free here. Choose one with --local-port.")
+}
+pub const OPEN_BAD_NAME: &str = "Give the computer as ssh takes it, such as dabox or anna@dabox.";
+pub const OPEN_NO_SSH: &str = "This needs the program ssh, and it is not installed here.";
+pub const OPEN_OTHERS_CAN_REACH: &str = "The system here does not tell which account connects, so other accounts could use the Klopf you open. Klopf does not open it.";
+
 /// `klopf version` when no daemon answers.
 pub const VERSION_NO_DAEMON: &str = "not running. Start it with `klopf daemon`.";
 pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";
@@ -2273,7 +2308,7 @@ pub fn work_not_allowed(who: &str) -> String {
     )
 }
 pub fn work_asking(who: &str) -> String {
-    format!("Klopf asks {who}'s computer what you may do there…")
+    format!("Klopf asks {who}'s computer what you may do there. The answer comes once that computer is on.")
 }
 pub const YOUR_TASKS_THERE: &str = "Your tasks there";
 pub fn no_task_yet(who: &str) -> String {

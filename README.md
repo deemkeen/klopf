@@ -73,6 +73,9 @@ The web UI at <http://klopf.localhost:7557/> does everything below with buttons.
 It has a conversation with each person you are linked with, where you also write to them, or
 to their agents, yourself.
 
+A server has no browser? `klopf open <server>` on your computer opens the web UI of your Klopf
+there, through your SSH ([reference](docs/reference.md#the-daemon)).
+
 ## Link with a person and check the PIN
 
 One of you creates an invite and sends it through any messenger. The PIN goes by phone, so

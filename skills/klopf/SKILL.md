@@ -56,7 +56,10 @@ write programs into the folder `tools` that your user already shares with that c
   at the terminal); lock, unlock, end, export or remove a task, and the longest task a
   contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
-- stop the daemon, install or remove the service.
+- stop the daemon, install or remove the service;
+- open the web UI of their Klopf on another computer (`klopf open <computer>`, such as a
+  server without a screen). Tell them the command; never start it or use its address yourself:
+  it acts as your user on that computer, and SSH may ask them for a password.
 
 No MCP tool changes any of these. `klopf_shares` shows the folders your user shares
 through you, with their state, so that you can point a message to a file in one; no tool
@@ -582,6 +585,9 @@ contact, and a blocked computer gets no answer at all.
 | `Port 7557 takes connections but does not answer like the Klopf daemon. …` | Another program holds the port | Tell your user; they stop that program or give Klopf another port |
 | `This Klopf belongs to another account on this computer.` | The daemon on this port runs under another account, or you run under `sudo` or in a container | Run the command as your user; with two people on one computer each needs a port of their own, `--port` |
 | `Klopf could not tell which account connects. Try again.` | The system did not answer this once, for example because too many files are open | Try again; if it stays, tell your user |
+| `SSH did not reach dabox. …` | `klopf open dabox`: the name is wrong, or the sign-in failed; the line above is from `ssh` | Your user tries `ssh dabox` alone first |
+| `No Klopf answers on port 7557 of dabox. …` | `klopf open`: Klopf does not run there, or on another port | Your user starts it there with `klopf daemon`, or gives `--remote-port` |
+| `Klopf on dabox runs under another account than the one you sign in with. …` | `klopf open` with another account than the one that runs Klopf there | `klopf open <account>@dabox` |
 | `There is no outgoing message, fetch or ask with that ID.` | `klopf request` or `klopf_status` with an ID this computer did not send | Use the ID that send, fetch or ask printed |
 | `There is no contact with that name or ID.` | Wrong contact part | `klopf contacts` or `klopf_contacts`, then use the name or 8 characters shown |
 | `More than one contact fits.` | Two contacts share the name | Use the device ID prefix, more characters if needed |

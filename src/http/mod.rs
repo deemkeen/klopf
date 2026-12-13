@@ -21,6 +21,7 @@ mod link_ui;
 mod notes;
 pub mod peer;
 pub mod receipts;
+pub mod remote;
 mod run_ui;
 mod share;
 mod share_guide;
@@ -107,7 +108,11 @@ impl Server {
 }
 
 pub fn serve(listeners: Listeners, shared: Arc<Shared>) -> Server {
-    let app = router(shared);
+    serve_app(listeners, router(shared))
+}
+
+/// Serves `app` on every listener. Its outermost layer is [`peer::require_same_account`].
+fn serve_app(listeners: Listeners, app: Router) -> Server {
     let (stop, rx) = watch::channel(false);
     let mut tasks = vec![];
     for listener in listeners.all {

@@ -15,6 +15,13 @@ the newest comes first. A release takes its text from its section here.
   `klopf status` says "Other accounts on this computer can reach this Klopf."
   (`othersCanReach` in `klopf status --json` and `GET /api/status`).
 
+**Your Klopf on a server**
+
+- `klopf open <computer>` opens the web UI of your Klopf on another computer in the browser
+  here, through your SSH, beside the Klopf of this computer. Nothing changes on the other
+  computer, and 0.5.0 there is enough. It stays open until Ctrl-C and answers only to your
+  account.
+
 **Fixed**
 
 - Removing or blocking a contact ends its tasks and empties its diagnosis at once. Until now
