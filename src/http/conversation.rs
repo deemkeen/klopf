@@ -226,14 +226,15 @@ pub(super) fn day_line(day: NaiveDate, today: NaiveDate) -> String {
     format!(r#"<h2 class="day">{}</h2>"#, esc(&words))
 }
 
-/// The things that happened with a contact since a time, oldest first.
-fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<Item>> {
-    items(shared, c, since, false)
+/// The things that happened with a contact since a time, oldest first. `to` is the agent the
+/// note field writes to.
+fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str>) -> anyhow::Result<Vec<Item>> {
+    items(shared, c, since, false, to)
 }
 
 /// The conversation's items from `since`, oldest first. With `newest`, each source gives only
 /// its newest item, and a note only its line: enough for the side list's last line.
-fn items(shared: &Shared, c: &Contact, since: &str, newest: bool) -> anyhow::Result<Vec<Item>> {
+fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&str>) -> anyhow::Result<Vec<Item>> {
     let who = c.display_name();
     let initial = super::side::initial(&who);
     let mut items: Vec<Item> = vec![];
@@ -349,7 +350,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool) -> anyhow::Res
             items.push(Item { at, html: String::new(), line: Some(m.text) });
         }
     } else {
-        for n in super::notes::history(shared, c, since)? {
+        for n in super::notes::history(shared, c, since, to)? {
             items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
         }
     }
@@ -517,11 +518,11 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
 pub fn last_line(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
     let since = (Local::now() - Duration::days(DAYS)).with_timezone(&chrono::Utc);
     let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let line = items(shared, c, &since, true)?.pop().and_then(line_of);
+    let line = items(shared, c, &since, true, None)?.pop().and_then(line_of);
     // The quick way must say what the whole conversation says; every test checks it.
     #[cfg(debug_assertions)]
     {
-        let full = history(shared, c, &since)?.pop().and_then(line_of);
+        let full = history(shared, c, &since, None)?.pop().and_then(line_of);
         debug_assert_eq!(line, full, "the side list's last line differs from the conversation's");
     }
     Ok(line)
@@ -968,7 +969,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         ));
     }
     let mut last_day: Option<NaiveDate> = None;
-    for item in history(shared, &c, &since)? {
+    for item in history(shared, &c, &since, view.to.as_deref())? {
         let day = item.at.date_naive();
         if last_day != Some(day) {
             stream.push_str(&day_line(day, today));

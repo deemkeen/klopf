@@ -92,14 +92,15 @@ pub(super) struct NoteItem {
 }
 
 /// The notes with a contact since a time, oldest first, each with what followed its file.
-pub(super) fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Result<Vec<NoteItem>> {
+pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str>) -> anyhow::Result<Vec<NoteItem>> {
     let who = c.display_name();
     let initial = super::side::initial(&who);
     let token = shared.token();
     let back = format!("/contacts/{}", c.device_id);
     let mut out = vec![];
     let notes = shared.store.person_notes(&c.device_id, since)?;
-    // Under the last words of each agent: the way to answer it.
+    // Under the last words of each agent: the way to answer it, unless the field writes to it
+    // already.
     let last_of = |agent: &str| notes.iter().rfind(|m| other_agent(m) == Some(agent)).map(|m| m.seq);
     for m in &notes {
         let Some(at) = local(&m.created_at) else { continue };
@@ -122,10 +123,13 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Resu
                     ));
                 }
             }
-            if let Some(agent) = other_agent(m).filter(|a| c.verified && !c.locked && last_of(a) == Some(m.seq)) {
+            if let Some(agent) =
+                other_agent(m).filter(|a| c.verified && !c.locked && last_of(a) == Some(m.seq) && to != Some(*a))
+            {
                 html.push_str(&format!(
-                    r#"<div class="replies replies--left note-answer"><a class="pill small" href="{}#note">{}</a></div>"#,
+                    r#"<div class="replies replies--left note-answer"><a class="pill small" href="{}#note" data-answer="{}">{}</a></div>"#,
                     esc(&field_url(&back, None, Some(agent))),
+                    esc(agent),
                     esc(&text::answer_agent(agent)),
                 ));
             }

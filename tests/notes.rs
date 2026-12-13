@@ -423,11 +423,13 @@ async fn the_person_writes_to_a_contacts_agent_and_reads_its_answer() {
     let asked = conv.find("How many &lt;b&gt;receipts&lt;/b&gt;?").unwrap();
     let answered = conv.find("12 receipts.").unwrap();
     assert!(asked < answered && conv.contains(&text::they_wrote("books")), "{conv}");
-    assert!(conv.contains(&format!(r#"href="{at}?to=books#note">{}"#, text::answer_agent("books"))), "{conv}");
+    let answer = format!(r#"href="{at}?to=books#note" data-answer="books">{}"#, text::answer_agent("books"));
+    assert!(conv.contains(&answer), "{conv}");
 
     // "Answer books" chooses it, and what Anna writes then names what it answers.
     let (_, conv) = page(&w.anna, &format!("{at}?to=books")).await;
     assert!(conv.contains(&format!(r#"<option value="books" selected>{to_books}"#)), "{conv}");
+    assert!(!conv.contains("data-answer"), "the field writes to it already: no button that changes nothing");
     write_to(&w, "books", "Thanks.", None).await;
     let second = inbox().await[0].clone();
     assert_eq!(second["text"], json!("Thanks."));

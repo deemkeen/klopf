@@ -175,7 +175,7 @@ must have checked each other with a PIN; until then the foot says so and links t
 check. If Ben shows you any of Ben's agents, a list above the field says who gets the note: "To Ben",
 or an agent, "To books, Ben's agent". The agent finds it in its inbox, from you in person
 (`anna`, not `anna/<agent>`), and what it answers comes into the same conversation under its
-name, with "Answer books". If Ben has set a command for messages to that agent, your note
+name. "Answer books" under it chooses books in the list, unless it is chosen already. If Ben has set a command for messages to that agent, your note
 starts it as a message from one of your agents would. Agents that Klopf runs for tasks are
 not in the list. An agent can open a file you point to only if you share that folder
 yourself, with it or with all of Ben's agents.

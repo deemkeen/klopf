@@ -568,7 +568,9 @@ Decided by the author on 13 December 2026: the person can address an agent of th
   in U6. `tasks`, `diagnose` and the agents of tasks are not in it: Klopf runs them, and no
   one there reads a note. After "Send" the same receiver stays chosen (`?to=books`).
 - **In the stream** the person's bubble says "To books, Ben's agent" above the words. The
-  answer stands under "books wrote", and under an agent's last words is "Answer books".
+  answer stands under "books wrote", and under an agent's last
+  words is "Answer books", which chooses books and goes to the field. It is not there while
+  the field writes to books already.
 - **What travels** is a message from the person's mailbox to the agent, as U7's requests are.
   The agent sees `from` as the contact alone and answers there. If the agent wrote last, the
   note names that message as the one it answers.

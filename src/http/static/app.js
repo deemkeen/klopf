@@ -104,6 +104,33 @@
     init();
   }
 
+  // ---------- who gets a note ----------
+
+  // The address names the receiver, so a reload of the page keeps it.
+  function nameReceiver(agent) {
+    const q = new URLSearchParams(location.search);
+    if (agent) q.set('to', agent);
+    else q.delete('to');
+    history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+  }
+
+  document.addEventListener('change', (e) => {
+    if (e.target.matches?.('.note__to')) nameReceiver(e.target.value);
+  });
+
+  // "Answer books" chooses books and goes to the field; words already written stay.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-answer]');
+    const to = document.querySelector('.note__to');
+    const field = document.getElementById('note-text');
+    if (!a || !to || !field || ![...to.options].some((o) => o.value === a.dataset.answer)) return;
+    e.preventDefault();
+    to.value = a.dataset.answer;
+    nameReceiver(to.value);
+    a.parentElement.remove();
+    field.focus();
+  });
+
   // ---------- live updates ----------
 
   // A live page says at which rev it was made, so that what finishes before the next poll is
@@ -151,10 +178,7 @@
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
     // Words in the note field stay, focused or not.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
-    // So does another receiver than the page came with.
-    const to = main.querySelector('.note__to');
-    const chosen = to && [...to.options].some((o) => o.selected !== o.defaultSelected);
-    return typing || note || chosen || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
+    return typing || note || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
 
   document.addEventListener('input', (e) => {
@@ -182,7 +206,8 @@
     const live = main && main.hasAttribute('data-live');
     if (!live && !side) return true;
     if (live && (busy(main) || Date.now() < holdUntil)) return false;
-    const r = await fetch(location.pathname + location.search, { headers: { 'X-Klopf-Live': '1' } });
+    const at = location.pathname + location.search;
+    const r = await fetch(at, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
     const freshSide = doc.getElementById('side');
     if (side && freshSide) {
@@ -191,7 +216,8 @@
     }
     if (!live) return true;
     const fresh = doc.getElementById('main');
-    if (!fresh || busy(main)) return false;
+    // Another receiver chosen meanwhile: this answer still has the old one.
+    if (!fresh || busy(main) || at !== location.pathname + location.search) return false;
     keepAnswers(main, fresh);
     const places = scrolled();
     main.replaceWith(fresh);
