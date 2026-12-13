@@ -117,6 +117,9 @@ the newest comes first. A release takes its text from its section here.
 - Forms read better: every caption stands above its field with the same gap, the filters of
   Activity are three columns (one below the other on a phone), and fields, lists to choose
   from, boxes, circles and switches look the same on every page, light and dark.
+- `docs/howto-agents.md` shows how to write an agent that does something when a message
+  arrives, with two scripts to copy in `examples/agents`: one that sends a message back, and
+  one that asks Claude Code.
 
 ## 0.4.1 - 2026-12-11
 

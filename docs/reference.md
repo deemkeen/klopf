@@ -311,6 +311,9 @@ different: it saves the receipt as a JSON file in the current folder and says wh
 
 ## When a message arrives
 
+[How to write an agent that does something](howto-agents.md) goes through this step by step,
+with scripts to copy.
+
 Each agent has a choice under Advanced, in Agents: nothing happens, you get a notice, or Klopf
 runs a command. The command is a program and its arguments, one per line; no shell reads
 it. It learns only two things from Klopf: `KLOPF_AGENT`, the agent's name, and
