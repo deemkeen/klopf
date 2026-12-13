@@ -3865,3 +3865,14 @@ and new to new; the database went from version 15 to 18. While Ben still ran 0.4
 conversation said "Ben needs to update Klopf before you can write notes here."; after the
 update Ben's agent could write to Anna in person. 0.4.1 started on Anna's updated data ends
 with "This data was written by a newer Klopf (database version 18, this Klopf knows 15)."
+
+## Released 0.5.0
+
+On 13 December 2026: CI run 49048911542 on 33dda03 passed on Linux and macOS, then the
+annotated tag `v0.5.0` on 33dda03 was pushed. In release run 49049930702 every job passed
+the first time. Before the approval in the environment `release`, the draft was checked: its
+text is the changelog's section, the four archives match SHA256SUMS and have attestations,
+and the macOS arm64 binary says `klopf 0.5.0 (33dda03d548a)`. The approval was given with
+the author's go-ahead. The GitHub release v0.5.0 is the latest and no pre-release;
+crates.io has 0.5.0 as the newest version. `install.sh` from main, run with a throwaway
+HOME, installed `klopf 0.5.0 (33dda03d548a)`. The Linux binaries ran only in CI.
