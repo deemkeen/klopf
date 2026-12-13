@@ -366,3 +366,135 @@ async fn a_new_note_is_told_and_counted_until_the_conversation_is_open() {
     let (_, status) = api(&w.anna, Method::GET, "/status", None).await;
     assert_eq!(status["notes"], 0, "{status}");
 }
+
+/// Ben's agent `books`, shown to Anna, and Anna's Klopf knowing so.
+async fn ben_shows_books(w: &World) {
+    klopf::daemon::agents::add(w.ben.shared(), "books", "Receipts").unwrap().unwrap();
+    w.ben.shared().store.set_visible("books", &w.anna.id().to_string(), true).unwrap();
+    klopf::daemon::agents::fetch(w.anna.shared(), w.ben.id()).await.unwrap();
+}
+
+/// Writes a note to Ben's agent `to`, as the browser does.
+async fn write_to(w: &World, to: &str, words: &str, file: Option<&str>) -> String {
+    let token = w.anna.shared().token().to_owned();
+    let mut fields = vec![("token", token.as_str()), ("text", words), ("to", to)];
+    if let Some(f) = file {
+        fields.push(("file", f));
+    }
+    let (status, body) = post_form(&w.anna, &format!("/contacts/{}/note", w.ben.id()), &fields).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+#[tokio::test]
+async fn the_person_writes_to_a_contacts_agent_and_reads_its_answer() {
+    let w = world(true).await;
+    let at = format!("/contacts/{}", w.ben.id());
+    // Ben shows Anna no agent: the field is for Ben alone.
+    klopf::daemon::agents::fetch(w.anna.shared(), w.ben.id()).await.unwrap();
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(!conv.contains(r#"name="to""#) && conv.contains(&text::write_note("Ben")), "{conv}");
+
+    ben_shows_books(&w).await;
+    let (_, conv) = page(&w.anna, &at).await;
+    let to_books = klopf::http::html::esc(&text::to_agent_of("books", "Ben")).to_string();
+    assert!(conv.contains(r#"<option value="" selected>To Ben</option>"#), "Ben first: {conv}");
+    assert!(conv.contains(&format!(r#"<option value="books">{to_books}</option>"#)), "{conv}");
+
+    let sent = write_to(&w, "books", "How many <b>receipts</b>?", None).await;
+    assert!(sent.contains(&format!(r#"<p class="note-to">{to_books}</p>"#)), "{sent}");
+    assert!(sent.contains(&format!(r#"<option value="books" selected>{to_books}"#)), "the next one goes there too");
+
+    // It is in the agent's inbox, from the contact alone, and in no note of Ben's.
+    let inbox = async || api(&w.ben, Method::GET, "/inbox?agent=books&wait=15", None).await.1;
+    let first = inbox().await[0].clone();
+    assert_eq!((&first["from"], &first["text"]), (&json!("anna"), &json!("How many <b>receipts</b>?")), "{first}");
+    assert_eq!(first["replyTo"], json!(null));
+    assert!(received(&w.ben, &w.anna).is_empty());
+
+    // The agent answers as its skill says: to `from`, with the ID as the reply.
+    let id = first["id"].as_str().unwrap();
+    messages::send(w.ben.shared(), "books", "anna", "12 receipts.", Some(id), None).unwrap().unwrap();
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await, "an answer is a note, not work");
+    let (_, status) = api(&w.anna, Method::GET, "/status", None).await;
+    assert_eq!(status["notes"], 1, "it counts until Anna opens the conversation: {status}");
+    let (_, conv) = page(&w.anna, &at).await;
+    let conv = conv.split(r#"id="main""#).nth(1).unwrap().to_owned();
+    let asked = conv.find("How many &lt;b&gt;receipts&lt;/b&gt;?").unwrap();
+    let answered = conv.find("12 receipts.").unwrap();
+    assert!(asked < answered && conv.contains(&text::they_wrote("books")), "{conv}");
+    assert!(conv.contains(&format!(r#"href="{at}?to=books#note">{}"#, text::answer_agent("books"))), "{conv}");
+
+    // "Answer books" chooses it, and what Anna writes then names what it answers.
+    let (_, conv) = page(&w.anna, &format!("{at}?to=books")).await;
+    assert!(conv.contains(&format!(r#"<option value="books" selected>{to_books}"#)), "{conv}");
+    write_to(&w, "books", "Thanks.", None).await;
+    let second = inbox().await[0].clone();
+    assert_eq!(second["text"], json!("Thanks."));
+    assert_eq!(second["replyTo"], json!(received(&w.anna, &w.ben)[0].id), "{second}");
+}
+
+#[tokio::test]
+async fn a_note_reaches_only_an_agent_the_contact_shows() {
+    let w = world(true).await;
+    ben_shows_books(&w).await;
+    // Hidden again: Ben's Klopf refuses it, and the conversation says why.
+    w.ben.shared().store.set_visible("books", &w.anna.id().to_string(), false).unwrap();
+    write_to(&w, "books", "Still there?", None).await;
+    assert!(eventually(15, || sent_state(&w.anna, &w.ben).as_deref() == Some("rejected")).await);
+    let (_, conv) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    let why = klopf::http::html::esc(&text::note_to_agent_refused("Ben", "books", "not_found")).to_string();
+    assert!(conv.contains(&why), "{conv}");
+
+    // Klopf's own agents and what is no agent name take no notes; the words stay.
+    let before = w.anna.shared().store.count_messages().unwrap();
+    for to in ["tasks", "diagnose", "_person", "No Agent", "a/b"] {
+        let back = write_to(&w, to, "Keep these words", None).await;
+        assert!(back.contains(text::NOTE_NOT_SENT) && back.contains("Keep these words"), "{to}: {back}");
+    }
+    assert_eq!(w.anna.shared().store.count_messages().unwrap(), before);
+    // Ben lets Anna propose tasks: his `tasks` is shown to her, and still no receiver.
+    w.ben.shared().store.set_visible("books", &w.anna.id().to_string(), true).unwrap();
+    let anna = w.ben.shared().store.contact(&w.anna.id().to_string()).unwrap().unwrap();
+    klopf::daemon::tasks::set_may_propose(w.ben.shared(), &anna, true).unwrap().unwrap();
+    let list = klopf::daemon::agents::fetch(w.anna.shared(), w.ben.id()).await.unwrap();
+    assert!(list.iter().any(|a| a.name == "tasks"), "{list:?}");
+    let (_, conv) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(conv.contains(r#"<option value="books""#) && !conv.contains(r#"<option value="tasks""#), "{conv}");
+}
+
+#[tokio::test]
+async fn an_agent_is_pointed_only_to_a_file_it_can_open() {
+    let w = world(true).await;
+    ben_shows_books(&w).await;
+    let root = w._base.path().canonicalize().unwrap().join("plans");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("plan.pdf"), b"%PDF-1.4\n% plan\n%%EOF\n").unwrap();
+    klopf::daemon::agents::add(w.anna.shared(), "tax", "").unwrap().unwrap();
+    let share = async |agent: &str, label: &str| {
+        let body = json!({
+            "contact": w.ben.id().to_string(), "agent": agent, "toAgent": "*", "label": label,
+            "path": root.to_string_lossy(), "expires": null,
+        });
+        let (status, created) = api(&w.anna, Method::POST, "/grants", Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+    };
+    // Shared through Anna's agent: `books` would look for it at `anna` and find nothing.
+    share("tax", "taxes").await;
+    let refused = write_to(&w, "books", "Look at this", Some("taxes/plan.pdf")).await;
+    let why = klopf::http::html::esc(&SendError::NotForAgent.to_string()).to_string();
+    assert!(refused.contains(&why) && refused.contains("Look at this"), "{refused}");
+
+    // Shared by Anna in person: the agent gets the note, and the file through what it names.
+    share(PERSON, "plans").await;
+    let known = || !w.ben.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
+    assert!(eventually(10, known).await);
+    write_to(&w, "books", "Look at this", Some("plans/plan.pdf")).await;
+    let (_, inbox) = api(&w.ben, Method::GET, "/inbox?agent=books&wait=15", None).await;
+    let to_file = &inbox[0]["ref"];
+    assert_eq!(to_file, &json!({ "from": "anna", "share": "plans", "path": "plan.pdf" }), "{inbox}");
+    let body = json!({ "agent": "books", "from": to_file["from"], "share": "plans", "path": "plan.pdf" });
+    let (status, fetch) = api(&w.ben, Method::POST, "/fetches", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{fetch}");
+    assert!(std::path::Path::new(fetch["path"].as_str().unwrap()).is_file(), "{fetch}");
+}

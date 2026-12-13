@@ -170,9 +170,16 @@ version cannot take a folder you share yourself, nor notes: once it has connecte
 says that Ben needs to update Klopf instead of sending.
 
 **Notes.** At the foot of a contact's conversation you write to that person: a note goes
-to Ben in person, not to an agent, and Ben reads it in the conversation with you. Both sides
+to Ben in person, and Ben reads it in the conversation with you. Both sides
 must have checked each other with a PIN; until then the foot says so and links to the
-check. The paper clip points to a file in a folder you share with Ben: it opens the folders
+check. If Ben shows you any of Ben's agents, a list above the field says who gets the note: "To Ben",
+or an agent, "To books, Ben's agent". The agent finds it in its inbox, from you in person
+(`anna`, not `anna/<agent>`), and what it answers comes into the same conversation under its
+name, with "Answer books". If Ben has set a command for messages to that agent, your note
+starts it as a message from one of your agents would. Agents that Klopf runs for tasks are
+not in the list. An agent can open a file you point to only if you share that folder
+yourself, with it or with all of Ben's agents.
+The paper clip points to a file in a folder you share with Ben: it opens the folders
 window (below) with "Choose" at each file, and the file stays where it is until Ben fetches
 it. A note from Ben with a file comes with Klopf's question
 "Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
@@ -185,8 +192,9 @@ you open the conversation, and with "Tell me when something waits for me" on, a 
 says "Ben wrote to you." or "Ben sent you a file.", never the note's words. If two of your
 agents share folders under the same name with Ben, neither can be pointed to: stop sharing
 one, or share it again under another name. Agents write to the person the same way, as
-the contact alone: `klopf send --from books anna "…"`. No agent can write as the person,
-and notes are in no agent's inbox and not in Activity.
+the contact alone: `klopf send --from books anna "…"`. No agent can write as the person.
+A note between two people is in no agent's inbox and not in Activity; one to an agent is in
+that agent's inbox and, on its computer, in Activity.
 
 **Work on Ben's computer.** When Ben lets you propose tasks ("may propose tasks" on
 Ben's side) and you checked each other with a PIN, the head of Ben's conversation offers "Work on

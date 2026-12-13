@@ -57,8 +57,8 @@ content and get the new colours and type, nothing more.
 - **A decision is always asked by Klopf.** A reply button never sits in or under the other
   side's bubble. Otherwise "just click Approve" in Ben's words would look like part of the
   approval.
-- **Free text never decides.** The note field (U6) sends a message to the contact's person
-  and nothing else: a typed "ok" approves nothing.
+- **Free text never decides.** The note field (U6, U9) sends a message to the contact's person
+  or one of their agents and nothing else: a typed "ok" approves nothing.
 - **The marks show only what Klopf knows.** "reached 10:05" and "not reachable since 03:10"
   are facts Klopf has. "online" for a contact is not, and is not shown.
 - **Every surface still agrees.** A sentence that also appears in the CLI or in `watch`
@@ -309,7 +309,7 @@ computer's name), then "That is all" and the way to 06. Uses `POST /setup`.
 | a tool of kind read / change / delete | looks at / changes / deletes, with the round, square and warning mark |
 | an operation, a call | "Ben is ready to: <label>" before, "Ben ran: <label>" after (decided before U0) |
 | the toolbox | not named. Its tools appear where they are used |
-| an agent of the other side | not named. The contact acts |
+| an agent of the other side | not named, the contact acts; except in notes to and from it (U9) |
 | contact locked | "Everything from Tom is locked." |
 
 Sentences that exist in `http/text.rs` are used as they are. New ones are the questions of
@@ -558,6 +558,30 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
 
 **Done when** two people checked with a PIN share a folder each way from the window, look
 into both, get a file, and stop sharing with ✕.
+
+## U9 Writing to a contact's agent
+
+Decided by the author on 13 December 2026: the person can address an agent of the contact.
+
+- **The note field** has a list above it once the contact shows this computer an agent: "To
+  Ben" first and chosen, then "To books, Ben's agent" for each. Without one, the field is as
+  in U6. `tasks`, `diagnose` and the agents of tasks are not in it: Klopf runs them, and no
+  one there reads a note. After "Send" the same receiver stays chosen (`?to=books`).
+- **In the stream** the person's bubble says "To books, Ben's agent" above the words. The
+  answer stands under "books wrote", and under an agent's last words is "Answer books".
+- **What travels** is a message from the person's mailbox to the agent, as U7's requests are.
+  The agent sees `from` as the contact alone and answers there. If the agent wrote last, the
+  note names that message as the one it answers.
+- **Who may.** Only the portal writes as the person. The field needs the check with a PIN, as
+  for notes. The contact's switches decide the rest: which agents it shows, holding messages
+  before its agents get them, and whether a message starts a command.
+- **A file** goes to an agent only from a folder the person shares in person with that agent
+  or all of them, since the agent looks for it at the contact alone.
+
+This is the one place besides Advanced where the other side's agents are named.
+
+**Done when** the person asks an agent of the contact something from the conversation and
+reads its answer there.
 
 ## Known limits
 

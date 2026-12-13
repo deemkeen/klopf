@@ -21,7 +21,7 @@ use super::{
     ui::{Fields, render, stale, token_ok},
 };
 use crate::{
-    daemon::{Shared, fetches, messages, settings},
+    daemon::{Shared, fetches, messages, settings, work},
     store::{Contact, ContactState, Fetch, FetchState, Message, PERSON},
 };
 
@@ -49,6 +49,24 @@ fn file_card(name: &str, meta: &str) -> String {
 /// Who wrote an incoming note: the contact's person, or one of their agents by name.
 fn writer(c: &Contact, m: &Message) -> String {
     if m.from_agent == PERSON { c.display_name() } else { m.from_agent.clone() }
+}
+
+/// The contact's agent a note is from or to, if it is not the person.
+fn other_agent(m: &Message) -> Option<&str> {
+    let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
+    (agent != PERSON).then_some(agent.as_str())
+}
+
+/// The conversation with a file pointed to and a receiver chosen, as the note field has them.
+pub(super) fn field_url(back: &str, attach: Option<&str>, to: Option<&str>) -> String {
+    let mut q = vec![];
+    if let Some(a) = attach {
+        q.push(format!("attach={}", urlencode(a)));
+    }
+    if let Some(a) = to {
+        q.push(format!("to={}", urlencode(a)));
+    }
+    if q.is_empty() { back.to_owned() } else { format!("{back}?{}", q.join("&")) }
 }
 
 fn incoming(m: &Message) -> bool {
@@ -80,37 +98,56 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str) -> anyhow::Resu
     let token = shared.token();
     let back = format!("/contacts/{}", c.device_id);
     let mut out = vec![];
-    for m in shared.store.person_notes(&c.device_id, since)? {
+    let notes = shared.store.person_notes(&c.device_id, since)?;
+    // Under the last words of each agent: the way to answer it.
+    let last_of = |agent: &str| notes.iter().rfind(|m| other_agent(m) == Some(agent)).map(|m| m.seq);
+    for m in &notes {
         let Some(at) = local(&m.created_at) else { continue };
         let file = m.ref_label.as_deref().zip(m.ref_path.as_deref());
         let mut html = String::new();
-        if incoming(&m) {
+        if incoming(m) {
             let card = file.map(|(label, path)| file_card(file_name(path), &text::in_their_folder(&who, label)));
             let body = format!(r#"<p class="note-text">{}</p>{}"#, esc(&m.text), card.unwrap_or_default());
-            html.push_str(&their_bubble(&text::they_wrote(&writer(c, &m)), &body, &initial));
+            html.push_str(&their_bubble(&text::they_wrote(&writer(c, m)), &body, &initial));
             if file.is_some() {
-                if let Some(f) = fetch_of(shared, &m)? {
+                if let Some(f) = fetch_of(shared, m)? {
                     html.push_str(&you_bubble(text::GET_THE_FILE));
-                    html.push_str(&fetch_bubble(&f, &who, token, &back, &action_url(c, &m, "get")));
-                } else if later(shared, &m)? {
+                    html.push_str(&fetch_bubble(&f, &who, token, &back, &action_url(c, m, "get")));
+                } else if later(shared, m)? {
                     html.push_str(&you_bubble(text::NOT_NOW));
                     html.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::file_later(&who))), ""));
                     html.push_str(&format!(
                         r#"<div class="replies">{}</div>"#,
-                        reply(&action_url(c, &m, "get"), token, text::GET_THE_FILE, "", &back, &[])
+                        reply(&action_url(c, m, "get"), token, text::GET_THE_FILE, "", &back, &[])
                     ));
                 }
+            }
+            if let Some(agent) = other_agent(m).filter(|a| c.verified && !c.locked && last_of(a) == Some(m.seq)) {
+                html.push_str(&format!(
+                    r#"<div class="replies replies--left note-answer"><a class="pill small" href="{}#note">{}</a></div>"#,
+                    esc(&field_url(&back, None, Some(agent))),
+                    esc(&text::answer_agent(agent)),
+                ));
             }
         } else {
             let card = file.map(|(label, path)| file_card(file_name(path), &text::in_your_folder(label)));
             let state = match m.state.as_str() {
                 "queued" => Some(text::NOTE_ON_THE_WAY.to_owned()),
                 "expired" => Some(text::note_expired(&who)),
-                "rejected" => Some(text::note_refused(&who, m.error.as_deref().unwrap_or_default())),
+                "rejected" => {
+                    let code = m.error.as_deref().unwrap_or_default();
+                    Some(match other_agent(m) {
+                        Some(agent) => text::note_to_agent_refused(&who, agent, code),
+                        None => text::note_refused(&who, code),
+                    })
+                }
                 _ => None,
             };
             html.push_str(&format!(
-                r#"<div class="bubble bubble--you bubble--note"><p class="note-text">{}</p>{}</div>{}"#,
+                r#"<div class="bubble bubble--you bubble--note">{}<p class="note-text">{}</p>{}</div>{}"#,
+                other_agent(m)
+                    .map(|a| format!(r#"<p class="note-to">{}</p>"#, esc(&text::to_agent_of(a, &who))))
+                    .unwrap_or_default(),
                 esc(&m.text),
                 card.unwrap_or_default(),
                 state.map(|s| format!(r#"<p class="note-state">{}</p>"#, esc(&s))).unwrap_or_default(),
@@ -247,23 +284,53 @@ pub(super) fn mark_seen(shared: &Shared, c: &Contact) -> anyhow::Result<()> {
 }
 
 /// The note field at the foot of a conversation, or why there is none yet.
-pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> String {
+pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<String> {
     let who = c.display_name();
     if !c.verified {
-        return format!(
+        return Ok(format!(
             r#"<p class="note-foot quiet">{} <a href="/contacts/{}/sheet#verify">{}</a></p>"#,
             esc(&text::note_needs_pin(&who)),
             esc(&c.device_id),
             esc(text::CHECK_WITH_PIN)
-        );
+        ));
     }
     if shared.lacks_person(&c.device_id) {
-        return format!(r#"<p class="note-foot quiet">{}</p>"#, esc(&text::notes_need_update(&who)));
+        return Ok(format!(r#"<p class="note-foot quiet">{}</p>"#, esc(&text::notes_need_update(&who))));
     }
+    // Who it goes to: the person, or one of the agents the contact shows this computer. One
+    // that wrote or was written to stays, also when the contact's Klopf has not told yet.
+    let mut agents = work::agents_to_write_to(shared, c)?;
+    if let Some(a) = view.to.as_ref().filter(|a| !agents.contains(a))
+        && !work::klopfs_agents(shared, &c.device_id)?.contains(a)
+    {
+        agents.push(a.clone());
+    }
+    let to = if agents.is_empty() {
+        String::new()
+    } else {
+        let option = |value: &str, label: &str, chosen: bool| {
+            format!(
+                r#"<option value="{}"{}>{}</option>"#,
+                esc(value),
+                if chosen { " selected" } else { "" },
+                esc(label)
+            )
+        };
+        let chosen = view.to.as_deref().filter(|t| agents.iter().any(|a| a == t));
+        let options: String = std::iter::once(option("", &text::to_person(&who), chosen.is_none()))
+            .chain(agents.iter().map(|a| option(a, &text::to_agent_of(a, &who), chosen == Some(a.as_str()))))
+            .collect();
+        format!(
+            r#"<select class="note__to" id="note-to" name="to" aria-label="{}">{options}</select>"#,
+            esc(text::NOTE_RECEIVER)
+        )
+    };
+    let write = if agents.is_empty() { text::write_note(&who) } else { text::WRITE_A_NOTE.to_owned() };
     let id = esc(&c.device_id);
     let attached = view.attach.as_deref().and_then(|a| a.split_once('/')).map(|(label, path)| {
         format!(
-            r#"<input type="hidden" name="file" value="{value}"><span class="note__file">{icon}<span>{name}</span><a class="note__remove" href="/contacts/{id}#note" aria-label="{remove}">×</a></span>"#,
+            r#"<input type="hidden" name="file" value="{value}"><span class="note__file">{icon}<span>{name}</span><a class="note__remove" href="{without}#note" aria-label="{remove}">×</a></span>"#,
+            without = esc(&field_url(&format!("/contacts/{}", c.device_id), None, view.to.as_deref())),
             value = esc(&format!("{label}/{path}")),
             icon = FILE_ICON,
             name = esc(file_name(path)),
@@ -279,17 +346,20 @@ pub(super) fn field(shared: &Shared, c: &Contact, view: &View) -> String {
         r#"<a class="note__clip" href="/contacts/{id}/folders?mode=point" aria-label="{clip}" title="{clip}">{CLIP_ICON}</a>{attached}<label class="visually-hidden" for="note-text">{write}</label><textarea class="note__text" id="note-text" name="text" rows="1" maxlength="{max}" placeholder="{write}">{draft}</textarea><button class="pill pill--primary">{send}</button>"#,
         clip = esc(&text::clip_label(&who)),
         attached = attached.unwrap_or_default(),
-        write = esc(&text::write_note(&who)),
+        write = esc(&write),
         max = messages::MAX_TEXT,
         draft = esc(view.draft.as_deref().unwrap_or_default()),
         send = esc(text::NOTE_SEND),
     );
-    format!(
+    Ok(format!(
         r#"<div class="note" id="note">{notice}{form}<p class="note__hint">{hint}</p></div>"#,
-        form =
-            form(&format!("/contacts/{id}/note"), shared.token(), &format!(r#"<div class="note__row">{inner}</div>"#)),
+        form = form(
+            &format!("/contacts/{id}/note"),
+            shared.token(),
+            &format!(r#"{to}<div class="note__row">{inner}</div>"#)
+        ),
         hint = esc(&text::note_hint(&who)),
-    )
+    ))
 }
 
 pub(super) fn contact_for_notes(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
@@ -310,7 +380,9 @@ fn send_note(shared: &Shared, id: &str, f: &HashMap<String, String>) -> anyhow::
     };
     let words = f.get("text").map(|t| t.trim().to_owned()).unwrap_or_default();
     let file = f.get("file").and_then(|v| v.split_once('/')).filter(|(l, p)| !l.is_empty() && !p.is_empty());
+    let to = f.get("to").map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
     let again = |notice: String| View {
+        to: to.clone(),
         attach: f.get("file").cloned().filter(|_| file.is_some()),
         draft: Some(words.clone()),
         notice: Some(notice),
@@ -322,8 +394,23 @@ fn send_note(shared: &Shared, id: &str, f: &HashMap<String, String>) -> anyhow::
         (true, Some((_, path))) => file_name(path).to_owned(),
         (true, None) => return conversation::page(shared, id, again(text::NOTE_EMPTY.to_owned())),
     };
-    match messages::send_as_person(shared, &c, &words_or_name, file)? {
-        Ok(_) => conversation::page(shared, id, View::default()),
+    let sent = match &to {
+        None => messages::send_as_person(shared, &c, &words_or_name, file)?,
+        // No one reads a note to an agent Klopf runs there for a task.
+        Some(agent) if work::klopfs_agents(shared, &c.device_id)?.contains(agent) => {
+            Err(messages::SendError::BadTarget)
+        }
+        Some(agent) => {
+            // An answer if the agent wrote last, so that it knows to what.
+            let notes = shared.store.person_notes(&c.device_id, &c.created_at)?;
+            let last = notes.iter().rfind(|m| other_agent(m) == Some(agent)).filter(|m| incoming(m));
+            let reply_to = last.map(|m| m.id.as_str());
+            messages::send_as_person_to_agent(shared, &c, agent, &words_or_name, file, reply_to)?
+        }
+    };
+    match sent {
+        // The next note goes to the same one.
+        Ok(_) => conversation::page(shared, id, View { to, ..Default::default() }),
         Err(e) => conversation::page(shared, id, again(format!("{} {e}", text::NOTE_NOT_SENT))),
     }
 }

@@ -949,6 +949,8 @@ details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 .stream .bubble--note .filecard__icon { background: var(--on-fill); color: var(--fill); }
 .stream .bubble--note .filecard__meta { color: inherit; opacity: .8; font-weight: 400; }
 .stream .bubble--them .filecard { margin-top: 6px; background: var(--panel); }
+.note-to { font-size: 13px; opacity: .8; }
+.stream .note-answer { margin: -4px 0 0 38px; }
 .note-state { align-self: flex-end; margin: -6px 0 0; font-size: 13px; color: var(--muted); }
 .with-mark { display: flex; align-items: center; gap: var(--s2); }
 span.done-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--fill); color: var(--on-fill); display: inline-flex; align-items: center; justify-content: center; }
@@ -958,6 +960,8 @@ span.done-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; back
 .note { background: var(--panel); border-radius: var(--r-card); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
 .note form { margin: 0; }
 .note__row { display: flex; align-items: flex-end; gap: var(--s2); flex-wrap: wrap; }
+/* Who gets it, in a line of its own above the words. */
+.note__to { margin: 0 0 var(--s2); min-height: 32px; border-radius: 999px; font-size: 14px; font-weight: 600; }
 .note__clip { flex: none; width: var(--control); height: var(--control); border-radius: 50%; border: 1.5px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; color: var(--ink); }
 .note__clip:hover { border-color: var(--ink); }
 .note__text { flex: 1; min-width: 160px; min-height: var(--control); padding: 8px var(--s4); border-radius: calc(var(--control) / 2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font: inherit; resize: vertical; field-sizing: content; max-height: 220px; }

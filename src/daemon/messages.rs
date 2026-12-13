@@ -29,7 +29,9 @@ use crate::{
             Retry, new_id, now,
         },
     },
-    store::{Contact, ContactState, Lookup, Message, OutState, PERSON, Stored, find_in, valid_mailbox},
+    store::{
+        Contact, ContactState, Lookup, Message, OutState, PERSON, Stored, find_in, valid_agent_name, valid_mailbox,
+    },
 };
 
 /// The longest message text, in bytes.
@@ -329,6 +331,12 @@ pub enum SendError {
         "You share more than one folder with this name with this contact, from different agents. Stop sharing one of them on the contact's sheet, or share it again under another name."
     )]
     SameName,
+    /// Only the person meets this: an agent of the contact opens a file through a folder the
+    /// person shares in person with it, or with all of the contact's agents.
+    #[error(
+        "This agent cannot open that folder. Share it yourself with all of the contact's agents, or send the file to the person."
+    )]
+    NotForAgent,
 }
 
 impl SendError {
@@ -403,6 +411,24 @@ pub fn send_as_person(
     send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, true, None, true)
 }
 
+/// A note the person writes to one of the contact's agents (SPEC-UI, U9), in answer to
+/// `reply_to` if the agent wrote last. The agent answers to the contact alone, `anna`, and
+/// the answer comes to the conversation.
+pub fn send_as_person_to_agent(
+    shared: &Shared,
+    contact: &Contact,
+    agent: &str,
+    text: &str,
+    file_ref: Option<(&str, &str)>,
+    reply_to: Option<&str>,
+) -> Result<Result<Message, SendError>> {
+    if !valid_agent_name(agent) || crate::tasks::RESERVED_AGENTS.contains(&agent) {
+        return Ok(Err(SendError::BadTarget));
+    }
+    let to = format!("{}/{agent}", contact.device_id);
+    send_message(shared, PERSON, &to, text, reply_to, file_ref, None, true, None, true)
+}
+
 /// Who sends a request of the operator's side (SPEC-TASKS; SPEC-UI, U7): an own agent, or
 /// the person through the portal. Only the portal builds `Person`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -453,7 +479,8 @@ fn send_message(
     if from != PERSON && shared.store.agent(from)?.is_none() {
         return Ok(Err(SendError::NoSuchAgent));
     }
-    // Only the portal writes as the person, through `send_as_person`: an agent never can.
+    // Only the portal writes as the person, through `send_as_person` and
+    // `send_as_person_to_agent`: an agent never can.
     if from == PERSON && !as_person {
         return Ok(Err(SendError::NoSuchAgent));
     }
@@ -486,7 +513,9 @@ fn send_message(
             return Ok(Err(SendError::BadPath));
         }
         let given = shared.store.active_given_grants(&contact.device_id)?;
-        if from == PERSON && given.iter().filter(|g| g.label == label).count() > 1 {
+        // The agent is told the folder is the person's (`anna`), so only such a one will do.
+        let to_agent = from == PERSON && agent != PERSON;
+        if from == PERSON && !to_agent && given.iter().filter(|g| g.label == label).count() > 1 {
             return Ok(Err(SendError::SameName));
         }
         let grant = given
@@ -496,10 +525,12 @@ fn send_message(
             // contact's person fetches it through the share, whoever it was given to.
             .find(|g| {
                 g.label == label
-                    && (from == PERSON
+                    && (from == PERSON && !to_agent
                         || g.own_agent == from && (g.peer_agent == agent || g.peer_agent == crate::store::ALL))
             });
-        let Some(grant) = grant else { return Ok(Err(SendError::NoShare)) };
+        let Some(grant) = grant else {
+            return Ok(Err(if to_agent { SendError::NotForAgent } else { SendError::NoShare }));
+        };
         let rules = super::serve::Rules::new(grant.exceptions.as_deref().unwrap_or_default());
         let found = grant
             .path

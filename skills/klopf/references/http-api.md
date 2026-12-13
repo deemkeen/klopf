@@ -56,7 +56,9 @@ user's OK in Klopf. For rejected, `error` is the code
 sends, like `klopf send`. `"to": "ben"`, the contact alone, writes to Ben in person, in the
 conversation in Klopf; Ben's Klopf refuses it with `not_found` unless Ben checked you with a
 PIN; a Klopf too old for notes is refused before sending, with 409 and `code`
-`needs_update`. No agent can send as the person. To point to a file, add
+`needs_update`. No agent can send as the person. The person writes to an agent only from the
+web page; that message's `from` in the inbox is the contact alone, `ben`, and an answer goes
+`"to": "ben"` with its `id` as `replyTo`. To point to a file, add
 `"ref": {"share": "results", "path": "report-2026.pdf"}`: `tax` must share a folder
 under that label with the receiving agent, or with all agents of the contact. For a
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):

@@ -670,19 +670,47 @@ impl Store {
     }
 
     /// What the person sent to an agent of `contact` as `id`: a request of the person's own
-    /// work on that computer (SPEC-UI, U7).
+    /// work on that computer (SPEC-UI, U7), not a note to one of the agents there (U9).
     pub fn person_work_request(&self, contact: &str, id: &str) -> Result<Option<Message>> {
         Ok(self
-            .outgoing(id)?
-            .filter(|m| m.contact == contact && m.from_agent == super::PERSON && m.to_agent != super::PERSON))
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages
+                     WHERE direction = 'out' AND id = ?1 AND contact = ?2 AND from_agent = ?3 AND {WORK}"
+                ),
+                params![id, contact, super::PERSON],
+                from_row,
+            )
+            .optional()?)
+    }
+
+    /// The agents of `contact` that Klopf runs there for work, as far as this computer knows
+    /// from the calls it sent: no one reads a note to them.
+    pub fn called_agents(&self, contact: &str) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT DISTINCT agent FROM operator_calls WHERE contact = ?1")?;
+        Ok(stmt.query_map([contact], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The answers of `contact`'s `tasks` to anyone here, as they came.
+    pub fn task_answers(&self, contact: &str) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT text FROM messages WHERE direction = 'in' AND contact = ?1 AND from_agent = ?2 AND reply_to IS NOT NULL",
+        )?;
+        Ok(stmt
+            .query_map(params![contact, crate::tasks::TASKS_AGENT], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// The person's notes with a contact since a time, oldest first (SPEC-UI, U6): what the
-    /// person wrote, and what the contact's person or agents wrote to the person.
+    /// person wrote, also to one of the contact's agents (U9), and what the contact's person
+    /// or agents wrote to the person.
     pub fn person_notes(&self, contact: &str, since: &str) -> Result<Vec<Message>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
+            "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND NOT {WORK}
              UNION ALL
              SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND {NOT_WORK}
              ORDER BY seq",
@@ -697,7 +725,7 @@ impl Store {
             .conn()
             .query_row(
                 &format!(
-                    "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2
+                    "SELECT {COLUMNS} FROM messages WHERE direction = 'out' AND from_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND NOT {WORK}
                      UNION ALL
                      SELECT {COLUMNS} FROM messages WHERE direction = 'in' AND to_agent = ?3 AND contact = ?1 AND created_at >= ?2 AND {NOT_WORK}
                      ORDER BY seq DESC LIMIT 1",
@@ -808,13 +836,18 @@ impl Direction {
     }
 }
 
+/// What the person sends for work on a contact's computer (SPEC-UI, U7): a request to its
+/// `tasks`, or a call. Anything else the person sends is a note.
+const WORK: &str = "(to_agent = 'tasks' OR id IN (SELECT id FROM operator_calls))";
+
 /// A message to the person that answers the person's own work on a contact's computer
-/// (SPEC-UI, U7) is no note: it replies to something the person sent to an agent there.
+/// (SPEC-UI, U7) is no note: it replies to a request or a call the person sent there.
 /// `p` is the SQL parameter that holds the person's mailbox.
 fn not_work(p: &str) -> String {
     format!(
         "(reply_to IS NULL OR reply_to NOT IN (SELECT w.id FROM messages w WHERE w.direction = 'out' \
-         AND w.contact = messages.contact AND w.from_agent = {p} AND w.to_agent != {p}))"
+         AND w.contact = messages.contact AND w.from_agent = {p} \
+         AND (w.to_agent = 'tasks' OR w.id IN (SELECT id FROM operator_calls))))"
     )
 }
 

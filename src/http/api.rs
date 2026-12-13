@@ -775,7 +775,7 @@ pub struct InboxItem {
     pub received_at: String,
     /// The sender's deadline for delivery: shows whether the message was urgent or is stale.
     pub deadline: String,
-    /// Always true: the text comes from another person's agent.
+    /// Always true: the text comes from another person or their agent.
     pub untrusted: bool,
     pub text: String,
     /// A file the sender shares, to fetch with `klopf_fetch`.

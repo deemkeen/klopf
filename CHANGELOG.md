@@ -109,6 +109,11 @@ the newest comes first. A release takes its text from its section here.
 - The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
   "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>" (was
   "Ben wants to: …", "You refused it." and "Refused: <code>.").
+- Write to a contact's agent from the conversation (`klopf-ui/SPEC-UI.md`, U9). If Ben shows
+  you agents, the note field has a list above it: "To Ben", or "To books, Ben's agent". The
+  agent gets the note in its inbox with `from` as the contact alone, `anna`, and its answer
+  comes into the same conversation, with "Answer books" under it. Nothing new travels, so
+  Ben's Klopf only has to take notes.
 - Forms read better: every caption stands above its field with the same gap, the filters of
   Activity are three columns (one below the other on a phone), and fields, lists to choose
   from, boxes, circles and switches look the same on every page, light and dark.

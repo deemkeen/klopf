@@ -776,7 +776,7 @@ pub const FIELD_DONE: &str = "Delivered at";
 pub const FIELD_DEADLINE: &str = "Deadline";
 pub const FIELD_REPLY_TO: &str = "Reply to";
 pub const FIELD_REQUEST_ID: &str = "Request ID";
-pub const UNTRUSTED_NOTE: &str = "This text comes from another person's agent.";
+pub const UNTRUSTED_NOTE: &str = "This text comes from another person or their agent.";
 pub const CONVERSATION: &str = "Conversation";
 pub const THIS_MESSAGE: &str = "This message";
 pub fn conversation_title(own_agent: &str, remote: &str) -> String {
@@ -2083,6 +2083,27 @@ pub fn stays_locked(name: &str) -> String {
 
 pub fn write_note(who: &str) -> String {
     format!("Write {who} a note")
+}
+/// The same field when the note can go to the person or to one of the contact's agents.
+pub const WRITE_A_NOTE: &str = "Write a note";
+/// The name of the list of receivers, for a screen reader.
+pub const NOTE_RECEIVER: &str = "Who gets the note";
+pub fn to_person(who: &str) -> String {
+    format!("To {who}")
+}
+pub fn to_agent_of(agent: &str, who: &str) -> String {
+    format!("To {agent}, {who}'s agent")
+}
+/// Under an agent's words in a conversation.
+pub fn answer_agent(agent: &str) -> String {
+    format!("Answer {agent}")
+}
+/// The other side refused a note to one of its agents.
+pub fn note_to_agent_refused(who: &str, agent: &str, code: &str) -> String {
+    match code {
+        "not_found" => format!("{who}'s Klopf did not take it: {who} no longer shows you {agent}."),
+        _ => format!("{who}'s Klopf did not take it."),
+    }
 }
 pub const NOTE_SEND: &str = "Send";
 pub fn note_hint(who: &str) -> String {

@@ -289,6 +289,25 @@ pub fn looks(shared: &Shared, contact: &str) -> Result<Option<Vec<OpHelp>>> {
     Ok(None)
 }
 
+/// The contact's agents the person can write to (SPEC-UI, U9), as its Klopf last told: the
+/// ones it shows this computer, without those Klopf runs itself for tasks and looks. Empty
+/// until the contact's Klopf has answered.
+pub fn agents_to_write_to(shared: &Shared, c: &Contact) -> Result<Vec<String>> {
+    let Ok(id) = c.device_id.parse::<iroh::EndpointId>() else { return Ok(vec![]) };
+    super::agents::ask_soon(shared, id);
+    let Some(list) = super::agents::known_agents(shared, id).filter(|l| !l.is_empty()) else { return Ok(vec![]) };
+    let klopfs = klopfs_agents(shared, &c.device_id)?;
+    Ok(list.into_iter().map(|a| a.name).filter(|n| !klopfs.contains(n)).collect())
+}
+
+/// The agents on the contact's computer that Klopf runs itself: no one there reads a note.
+pub fn klopfs_agents(shared: &Shared, contact: &str) -> Result<Vec<String>> {
+    let mut out = shared.store.called_agents(contact)?;
+    out.extend(crate::tasks::RESERVED_AGENTS.iter().map(|a| (*a).to_owned()));
+    out.extend(shared.store.task_answers(contact)?.iter().filter_map(|t| Answer::of(t)?.agent));
+    Ok(out)
+}
+
 /// Whether the contact's Klopf shows the person its agent `name`, as it last told.
 fn shows(shared: &Shared, c: &Contact, name: &str) -> bool {
     let Ok(id) = c.device_id.parse::<iroh::EndpointId>() else { return false };

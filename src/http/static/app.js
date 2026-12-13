@@ -151,7 +151,10 @@
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
     // Words in the note field stay, focused or not.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
-    return typing || note || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
+    // So does another receiver than the page came with.
+    const to = main.querySelector('.note__to');
+    const chosen = to && [...to.options].some((o) => o.selected !== o.defaultSelected);
+    return typing || note || chosen || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
 
   document.addEventListener('input', (e) => {

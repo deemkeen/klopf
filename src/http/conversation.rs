@@ -43,6 +43,8 @@ pub struct View {
     pub unlock: Option<Unlock>,
     /// The file the paper clip points to, as `label/path`, for the note field.
     pub attach: Option<String>,
+    /// The contact's agent the note goes to; none is the person (SPEC-UI, U9).
+    pub to: Option<String>,
     /// The words of a note that was not sent, back in the field.
     pub draft: Option<String>,
     /// Why the note was not sent.
@@ -78,6 +80,7 @@ pub struct Params {
     changes: Option<String>,
     unlock: Option<String>,
     attach: Option<String>,
+    to: Option<String>,
 }
 
 pub(super) async fn conversation_get(
@@ -95,7 +98,8 @@ pub(super) async fn conversation_get(
         _ => None,
     };
     let attach = q.attach.filter(|a| a.split_once('/').is_some_and(|(l, p)| !l.is_empty() && !p.is_empty()));
-    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, ..Default::default() }))
+    let to = q.to.filter(|a| crate::store::valid_agent_name(a));
+    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, to, ..Default::default() }))
 }
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
@@ -1003,7 +1007,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     let body = format!(
         r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link"><a href="/tasks">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
-        field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view) },
+        field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? },
         records = esc(text::RECORD_OF_EACH_TASK),
     );
     let url = match (view.step, view.days) {
@@ -1012,11 +1016,14 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
             format!("{back}?approval={a}&step={s}{ch}")
         }
         (None, Some(d)) => format!("{back}?days={d}"),
-        (None, None) => match (view.unlock, &view.attach) {
-            (Some(Unlock::Ask), _) => format!("{back}?unlock=ask"),
-            (Some(Unlock::Kept), _) => format!("{back}?unlock=kept"),
-            (None, Some(a)) if view.notice.is_none() => format!("{back}?attach={}", super::notes::urlencode(a)),
-            (None, _) => back.clone(),
+        (None, None) => match view.unlock {
+            Some(Unlock::Ask) => format!("{back}?unlock=ask"),
+            Some(Unlock::Kept) => format!("{back}?unlock=kept"),
+            None => super::notes::field_url(
+                &back,
+                view.attach.as_deref().filter(|_| view.notice.is_none()),
+                view.to.as_deref(),
+            ),
         },
     };
     Ok(Page {
