@@ -3879,7 +3879,7 @@ HOME, installed `klopf 0.5.0 (33dda03d548a)`. The Linux binaries ran only in CI.
 
 ## Only this account: the peer check
 
-On 13 December 2026, on branch `peer-check`, not pushed. Every page carries the API token, and
+On 13 December 2026, on branch `peer-check`. Every page carries the API token, and
 the local server gave pages to any account on the computer. `src/http/peer.rs` now asks the
 system whose socket the other end of each connection is.
 
@@ -3908,13 +3908,17 @@ label of its own (not `klopf service install`, which would touch the author's Kl
   6.9 ms, with 10,000 13 and 28 ms. So it always runs off the async executor, and once per
   connection.
 
+CI run 49107225199 for 4e71a3e, on Ubuntu 24.04.5 (x86_64) and macOS 15.8.3 (24H241, arm64):
+every job passed, 591 tests in 39 suites on each system. `scripts/other-account.sh` ran there
+with `sudo -u nobody`, the first real second account: for `/`, `/static/app.css` and
+`/api/status`, on 127.0.0.1 and on `localhost`, `nobody` got 403 each time, and the account
+itself 200, or 401 from the API without a token. `klopf status` has no line about other
+accounts on either system, so the self-test passed. With a stand-in for `sudo` that stays the
+same account the script fails, as it must.
+
 Not checked yet:
 
-- A real second account. `sudo` asks for a password here. `scripts/other-account.sh` does it in
-  CI on Linux and macOS, which runs with the first push. With a stand-in for `sudo` that stays
-  the same account the script fails, as it must.
-- Everything on Linux: the code for `/proc/net` is built and tested on macOS with fixtures,
-  never compiled for or run on Linux. Open: the systemd user unit with a browser and `klopf
-  status`, and the time with 10,000 sockets (`SOCKETS=10000 cargo test --release --lib --
-  --ignored --nocapture how_long`).
+- Linux beyond CI: the systemd user unit with a browser and `klopf status`, and the time with
+  10,000 sockets (`SOCKETS=10000 cargo test --release --lib -- --ignored --nocapture how_long`).
+- root as the other account: only the unit tests have it, the script uses `nobody`.
 - `ssh -L` from another machine.
