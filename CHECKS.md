@@ -3876,3 +3876,45 @@ and the macOS arm64 binary says `klopf 0.5.0 (33dda03d548a)`. The approval was g
 the author's go-ahead. The GitHub release v0.5.0 is the latest and no pre-release;
 crates.io has 0.5.0 as the newest version. `install.sh` from main, run with a throwaway
 HOME, installed `klopf 0.5.0 (33dda03d548a)`. The Linux binaries ran only in CI.
+
+## Only this account: the peer check
+
+On 13 December 2026, on branch `peer-check`, not pushed. Every page carries the API token, and
+the local server gave pages to any account on the computer. `src/http/peer.rs` now asks the
+system whose socket the other end of each connection is.
+
+How it differs from the plan: it compares both addresses in full, not the ports with "both on
+loopback". 127.0.0.1 and ::1 count their ports apart, so another account could have taken the
+port on 127.0.0.1 that a browser of ours has on ::1. On Linux a connection to 127.0.0.1 is also
+looked up in `tcp6`, where a program with an IPv6 socket has it as `::ffff:127.0.0.1`. A lookup
+that fails after the self-test passed is refused with 503, since others could cause it by
+using up open files. The `libc` crate has the libproc functions; the layout of `struct
+socket_fdinfo` (792 bytes, the same on arm64 and x86_64 in the headers) is read by offset, so
+no `libproc` crate. `libc` was in Cargo.lock already.
+
+`cargo test --locked` passes: 591 tests in 39 suites, `cargo clippy -D warnings` too.
+
+macOS 27.2.1 (26B131), arm64, a release build run by launchd as an agent in gui/501 under a
+label of its own (not `klopf service install`, which would touch the author's Klopf):
+
+- Safari 27.2, Chrome 158.0.8127.109 and Firefox 159.0.1 loaded the page at
+  `klopf.localhost`: 5, 3 and 5 connections, on ::1 and 127.0.0.1, every one `Same` in the
+  debug log, looked up in 0.3 to 11 ms. lsof showed the processes `com.apple…`, `Google…` and
+  `firefox`.
+- `klopf status` works and has no line about other accounts.
+- `ssh -L` through an sshd of the author's own account on the same Mac: 200.
+- One lookup, the two tries included, with 570 processes of the account, median of 51: 0.01 ms
+  when found and 1.6 ms when not. With 2,000 more sockets open in the asking process 2.8 and
+  6.9 ms, with 10,000 13 and 28 ms. So it always runs off the async executor, and once per
+  connection.
+
+Not checked yet:
+
+- A real second account. `sudo` asks for a password here. `scripts/other-account.sh` does it in
+  CI on Linux and macOS, which runs with the first push. With a stand-in for `sudo` that stays
+  the same account the script fails, as it must.
+- Everything on Linux: the code for `/proc/net` is built and tested on macOS with fixtures,
+  never compiled for or run on Linux. Open: the systemd user unit with a browser and `klopf
+  status`, and the time with 10,000 sockets (`SOCKETS=10000 cargo test --release --lib --
+  --ignored --nocapture how_long`).
+- `ssh -L` from another machine.

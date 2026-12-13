@@ -66,6 +66,14 @@ pub struct Status {
     /// The Klopf version of the daemon. Every answer also carries it in `x-klopf-version`.
     #[serde(default)]
     pub version: String,
+    /// The system cannot tell who connects, so other accounts on this computer are served
+    /// too. A daemon that does not say it is older and serves everyone.
+    #[serde(default = "yes")]
+    pub others_can_reach: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Status {
@@ -94,6 +102,7 @@ pub fn read_status(shared: &Shared) -> anyhow::Result<Status> {
         rev: shared.rev(),
         pid: std::process::id(),
         version: crate::VERSION.to_owned(),
+        others_can_reach: shared.others_can_reach,
     })
 }
 

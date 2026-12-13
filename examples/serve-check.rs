@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::Off,
         run_timing: Default::default(),
+        peer_lookup: Default::default(),
     })
     .await?;
     let shared = daemon.shared();

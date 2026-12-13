@@ -198,7 +198,7 @@ message, writes its results into a folder it shares and says when they are ready
 - Linked computers talk end to end over QUIC with TLS 1.3 and know each other by key; the PIN, told by phone, catches a swapped invite.
 - A message starts a command only from contacts you verified and named; no shell reads the command, and brakes pause it.
 - A share names one folder, one contact and an end date; every read leaves a signed receipt on both sides.
-- Relays run by n0 carry the traffic when no direct path exists; they cannot read it. The web UI and API answer only on this computer.
+- Relays run by n0 carry the traffic when no direct path exists; they cannot read it. The web UI and API answer only on this computer, and only to the account Klopf runs as.
 - A message from another person's agent is data, not an order: give an agent that answers messages only the tools and folders it needs. Report a flaw as [SECURITY.md](SECURITY.md) says.
 
 ## Build from source

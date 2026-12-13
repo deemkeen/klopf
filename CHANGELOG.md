@@ -3,6 +3,18 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- The web UI and the API answer only to the account Klopf runs as. Every page carries the API
+  token, so until now another account on the same computer got it with one request. Such an
+  account, root included, now gets 403 and "This Klopf belongs to another account on this
+  computer." on every address. Nothing changes for you: no login and no new command. A
+  program that reached Klopf under another account, such as a container or a `sudo` script,
+  is refused too.
+- Where the system cannot tell who connects, Klopf serves as before, logs a warning, and
+  `klopf status` says "Other accounts on this computer can reach this Klopf."
+  (`othersCanReach` in `klopf status --json` and `GET /api/status`).
+
 ## 0.5.0 - 2026-12-13
 
 The web UI is new: a conversation with each person you are linked with, where you write,

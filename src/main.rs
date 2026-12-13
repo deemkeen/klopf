@@ -1836,6 +1836,7 @@ async fn daemon(data_dir: PathBuf, port: u16, background: bool) -> Result<()> {
         running_dir: klopf::daemon::running::default_dir().ok(),
         notifier: klopf::daemon::notices::Notifier::System,
         run_timing: Default::default(),
+        peer_lookup: Default::default(),
     })
     .await?;
     tracing::info!(pid = std::process::id(), "process");
@@ -1925,6 +1926,9 @@ async fn status(data_dir: PathBuf, port: u16, json: bool) -> Result<()> {
         println!("Endpoint   offline. Messages wait in the outbox.");
     }
     println!("Daemon     running, PID {}. Log: {} (klopf logs)", s.pid, service::log_path(&data_dir).display());
+    if s.others_can_reach {
+        println!("Accounts   {}", text::OTHERS_CAN_REACH);
+    }
     Ok(())
 }
 

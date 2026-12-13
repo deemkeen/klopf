@@ -5,7 +5,8 @@
 //! 2. Reject every request whose Host is not klopf.localhost, localhost or 127.0.0.1 on our port.
 //! 4. Every /api call needs the bearer token. No CORS headers are sent.
 //! 5. The token never appears in logs.
-//! 6. Every response forbids framing and sniffing, sends no referrer and limits what a page
+//! 6. Only the account the daemon runs as is answered, pages and API alike ([`peer`]).
+//! 7. Every response forbids framing and sniffing, sends no referrer and limits what a page
 //!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
@@ -18,6 +19,7 @@ pub mod html;
 mod klopf_ui;
 mod link_ui;
 mod notes;
+pub mod peer;
 pub mod receipts;
 mod run_ui;
 mod share;
@@ -48,8 +50,7 @@ use crate::daemon::Shared;
 
 /// The bound sockets, before serving starts.
 pub struct Listeners {
-    v4: TcpListener,
-    v6: Option<TcpListener>,
+    all: Vec<peer::Checked>,
     port: u16,
 }
 
@@ -57,10 +58,16 @@ impl Listeners {
     pub fn port(&self) -> u16 {
         self.port
     }
+
+    /// Whether the system cannot tell who connects, so that every account is served.
+    pub fn others_can_reach(&self) -> bool {
+        self.all.iter().any(|l| l.lookup.is_none())
+    }
 }
 
-/// Binds 127.0.0.1 and, if the machine has it, ::1. Port 0 picks a free port.
-pub async fn bind(port: u16) -> Result<Listeners> {
+/// Binds 127.0.0.1 and, if the machine has it, ::1. Port 0 picks a free port. Right after
+/// that each socket connects to itself to see whether `lookup` works for it.
+pub async fn bind(port: u16, lookup: peer::Lookup) -> Result<Listeners> {
     let v4 = TcpListener::bind(("127.0.0.1", port))
         .await
         .with_context(|| format!("port {port} on 127.0.0.1 is in use. Is another klopf daemon running?"))?;
@@ -72,7 +79,17 @@ pub async fn bind(port: u16) -> Result<Listeners> {
             None
         }
     };
-    Ok(Listeners { v4, v6, port })
+    let mut all = vec![];
+    for inner in std::iter::once(v4).chain(v6) {
+        let (addr, test) = (inner.local_addr()?, lookup.clone());
+        let works = tokio::task::spawn_blocking(move || peer::self_test(addr, &test)).await.unwrap_or(false);
+        all.push(peer::Checked { inner, lookup: works.then(|| lookup.clone()) });
+    }
+    let listeners = Listeners { all, port };
+    if listeners.others_can_reach() {
+        tracing::warn!("the system does not tell who connects. {}", text::OTHERS_CAN_REACH);
+    }
+    Ok(listeners)
 }
 
 pub struct Server {
@@ -93,8 +110,8 @@ pub fn serve(listeners: Listeners, shared: Arc<Shared>) -> Server {
     let app = router(shared);
     let (stop, rx) = watch::channel(false);
     let mut tasks = vec![];
-    for listener in std::iter::once(listeners.v4).chain(listeners.v6) {
-        let app = app.clone();
+    for listener in listeners.all {
+        let app = app.clone().into_make_service_with_connect_info::<peer::Caller>();
         let mut rx = rx.clone();
         tasks.push(tokio::spawn(async move {
             let shutdown = async move {
@@ -113,7 +130,7 @@ pub fn allowed_hosts(port: u16) -> [String; 3] {
     [format!("klopf.localhost:{port}"), format!("localhost:{port}"), format!("127.0.0.1:{port}")]
 }
 
-pub fn router(shared: Arc<Shared>) -> Router {
+fn router(shared: Arc<Shared>) -> Router {
     let api = Router::new()
         .route("/status", get(api::status))
         .route("/shutdown", post(api::shutdown))
@@ -172,6 +189,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .nest("/api", api)
         .layer(middleware::from_fn_with_state(shared.clone(), host_check))
         .layer(middleware::map_response(security_headers))
+        // The last layer is the first to see a request: nothing answers before it.
+        .layer(middleware::from_fn(peer::require_same_account))
         .with_state(shared)
 }
 

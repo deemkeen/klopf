@@ -125,7 +125,9 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
   ends; with the service installed, the service runs it. Never use
   `klopf daemon --foreground` in a tool call: it does not return.
 - `klopf status --json` prints the same as one JSON line, with `"running": false` and exit
-  code 1 when the daemon does not run. `invite`, `link` and `contacts` take `--json` too.
+  code 1 when the daemon does not run. `"othersCanReach": true`, or the line "Other accounts
+  on this computer can reach this Klopf.", means the system cannot tell who connects: tell
+  your user. `invite`, `link` and `contacts` take `--json` too.
 - `The daemon did not start on port 7557: …` The sentence says why, often a port another
   program holds. `klopf logs` shows more. Tell your user.
 - `klopf version` prints this Klopf's version and the running daemon's, or "not running";
@@ -577,6 +579,8 @@ contact, and a blocked computer gets no answer at all.
 | `Klopf runs as your own user, never as root. …` | `klopf setup` or `klopf service install` under `sudo` | Run it again without `sudo` |
 | `No Klopf service is installed. …` | `klopf service restart` without a service | Ask your user whether to install it |
 | `Port 7557 takes connections but does not answer like the Klopf daemon. …` | Another program holds the port | Tell your user; they stop that program or give Klopf another port |
+| `This Klopf belongs to another account on this computer.` | The daemon on this port runs under another account, or you run under `sudo` or in a container | Run the command as your user; with two people on one computer each needs a port of their own, `--port` |
+| `Klopf could not tell which account connects. Try again.` | The system did not answer this once, for example because too many files are open | Try again; if it stays, tell your user |
 | `There is no outgoing message, fetch or ask with that ID.` | `klopf request` or `klopf_status` with an ID this computer did not send | Use the ID that send, fetch or ask printed |
 | `There is no contact with that name or ID.` | Wrong contact part | `klopf contacts` or `klopf_contacts`, then use the name or 8 characters shown |
 | `More than one contact fits.` | Two contacts share the name | Use the device ID prefix, more characters if needed |

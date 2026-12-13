@@ -35,6 +35,11 @@ content and get the new colours and type, nothing more.
 - **The security rules of `src/http/mod.rs` hold unchanged.** Same binding, same Host check,
   same token, same headers. The Content-Security-Policy stays
   `default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+- **Only the account Klopf runs as is answered.** Every page carries the API token, so a
+  connection is looked up before anything else sees its first request (`src/http/peer.rs`).
+  Any other account gets 403 and "This Klopf belongs to another account on this computer." on
+  every route, `/static` included: no page, no name, no count. A page never asks for a login
+  instead.
 - **No inline style and no inline script.** The CSP forbids both. Every rule lives in
   `static/app.css`, built from `reference/portal.css`. The files under `screens/` carry
   inline styles only because they come from a design canvas; never copy a `style="…"`

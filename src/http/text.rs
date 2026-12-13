@@ -479,6 +479,12 @@ pub const BAD_CWD: &str = "The folder must be the full path of a folder that exi
 pub const TRIGGER_NOT_VERIFIED: &str = "Only a contact you verified with a PIN can start the command.";
 pub const BAD_RUN_MINUTES: &str = "Choose 1 to 120 minutes.";
 pub const TRIGGER_NOT_LINKED: &str = "Only a linked contact can start the command.";
+/// What every page and the API answer to another account on this computer.
+pub const OTHER_ACCOUNT: &str = "This Klopf belongs to another account on this computer.";
+/// What they answer when the system did not say who connected.
+pub const ACCOUNT_UNKNOWN: &str = "Klopf could not tell which account connects. Try again.";
+/// `klopf status` and the log when the system cannot tell who connects.
+pub const OTHERS_CAN_REACH: &str = "Other accounts on this computer can reach this Klopf.";
 /// `klopf version` when no daemon answers.
 pub const VERSION_NO_DAEMON: &str = "not running. Start it with `klopf daemon`.";
 pub const SET_NEEDS_LEVEL: &str = "Give --nothing, --notify, or --on-message -- <command>.";

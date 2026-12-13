@@ -136,6 +136,7 @@ async fn device_id_survives_a_restart() {
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
         run_timing: Default::default(),
+        peer_lookup: Default::default(),
     })
     .await
     .unwrap();

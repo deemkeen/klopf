@@ -10,7 +10,8 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf stop               # stop it
     klopf logs [--lines 50] [--follow]   # what it wrote: the last lines, with --follow (-f) also every new one
                                          # -n is short for --lines
-    klopf status [--json]    # own device ID, whether others can reach this computer, the PID
+    klopf status [--json]    # own device ID, whether others can reach this computer, the PID,
+                             # and a line when other accounts here can reach this Klopf
     klopf version [--json]   # the version of this Klopf and of the running daemon
     klopf settings           # the limit; --limit <n> changes it, from 1 to 1,000; --json
     klopf invite [--pin] [--json]   # create an invite: a link and a text line, with --pin also a PIN
@@ -278,6 +279,11 @@ until it has. If the port is taken, `klopf daemon` says so and ends with exit co
 
 `klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
 or SIGTERM.
+
+The web UI and the API answer only to the account the daemon runs as. Another account on the
+computer, root included, gets 403 and "This Klopf belongs to another account on this
+computer."; run `klopf` without `sudo`. Where the system cannot tell who connects, Klopf
+serves every account, and the log and `klopf status` say so.
 
 `klopf setup --name <your name> --device <this computer>` does the first-run setup without
 the web UI: it installs the service, starts the daemon, stores the two names and prints

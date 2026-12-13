@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     daemon::files,
-    http::api::{self, InboxItem, LinkAnswer, OutgoingView},
+    http::{
+        api::{self, InboxItem, LinkAnswer, OutgoingView},
+        text,
+    },
     proto::msg::AgentInfo,
     store::{Agent, Contact, Grant, GrantDirection},
 };
@@ -166,11 +169,16 @@ impl Client {
             return resp.json().await.map_err(|e| ClientError::Other(e.into()));
         }
         let status = resp.status();
-        match resp.json::<api::ApiError>().await {
+        let body = resp.text().await.unwrap_or_default();
+        match serde_json::from_str::<api::ApiError>(&body) {
             Ok(api::ApiError { error, code: Some(code), id }) if coded => {
                 Err(ClientError::Coded { code, message: error, id })
             }
             Ok(e) => Err(ClientError::Api(e.error)),
+            // Before the API: the port belongs to the Klopf of another account.
+            Err(_) if [text::OTHER_ACCOUNT, text::ACCOUNT_UNKNOWN].contains(&body.trim()) => {
+                Err(ClientError::Api(body.trim().to_owned()))
+            }
             Err(_) => Err(ClientError::Api(format!("the daemon answered {status}"))),
         }
     }

@@ -19,8 +19,11 @@ Only the newest release gets security fixes.
   over QUIC with TLS 1.3 between those keys, end to end.
 - A contact reads only the folders shared with it, only the files the share allows, and
   never outside the shared folder. Paths are checked on both sides.
-- The local web UI and HTTP API listen only on `127.0.0.1` and `::1`. The API needs the token in
-  `api-token` in the data directory, and both check the `Host` header.
+- The local web UI and HTTP API listen only on `127.0.0.1` and `::1`, and answer only to the
+  account Klopf runs as. For each connection Klopf asks the system whose socket the other
+  end is; any other account on the computer, root included, gets 403 and one fixed sentence.
+  The API also needs the token in `api-token` in the data directory, and both check the
+  `Host` header.
 
 ## Known limits
 
@@ -30,10 +33,19 @@ Only the newest release gets security fixes.
   encrypted traffic passes through relay servers run by n0, the company behind iroh. The
   relays cannot read messages or files, but they see the IP addresses and node keys of
   both sides, and when and how much they send.
-- **A stolen API token can store a command.** Whoever reads the `api-token` file can do
-  everything the local user can do in Klopf, including `PUT /api/agents/{name}` with an
-  `onMessage` command. That command then runs as the user when a message arrives. Keep
-  the data directory private; Klopf creates it readable by the user only.
+- **A program of your account that passes connections on counts as you.** Docker Desktop, a
+  local proxy or SSH forwarding open the connection to Klopf themselves, under your account,
+  so whoever reaches Klopf through them is served. Do not forward Klopf's port to others.
+- **Where the system cannot tell who connects, Klopf says so.** At the start the daemon looks
+  up a connection of its own. If that fails, it serves every account on this computer, as
+  versions up to 0.5.0 did, logs a warning, and `klopf status` says "Other accounts on this
+  computer can reach this Klopf." Root can still read your files, the token and the data
+  included: the check keeps root from the pages, not from the computer.
+- **A stolen API token can store a command.** A program of your account that has the
+  token in the `api-token` file can do everything the local user can do in Klopf,
+  including `PUT /api/agents/{name}` with an `onMessage` command. That command then runs
+  as the user when a message arrives. Keep the data directory private; Klopf creates it
+  readable by the user only.
 - **A contact's agent writes text your agent reads.** Messages from a linked contact can
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but
   it cannot judge its content. Give an agent that answers messages only the tools and

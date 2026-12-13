@@ -70,6 +70,8 @@ pub struct Config {
     /// The wait before a command starts and the length of a minute of its time limit.
     /// Tests make them shorter.
     pub run_timing: runner::Timing,
+    /// Tells which account opened a local connection: the system, or a stand-in in tests.
+    pub peer_lookup: crate::http::peer::Lookup,
 }
 
 /// State shared by the endpoint handlers and the HTTP server.
@@ -80,6 +82,8 @@ pub struct Shared {
     running_dir: Option<PathBuf>,
     token: String,
     http_port: AtomicU64,
+    /// The system cannot tell who connects to the local server, so it answers everyone.
+    pub others_can_reach: bool,
     online: AtomicBool,
     rev: AtomicU64,
     /// The contacts' folders as the folders window listed them a moment ago.
@@ -348,7 +352,7 @@ impl Daemon {
         let store = Store::open(&cfg.data_dir.join(files::STORE))?;
 
         // Bind the HTTP port first: if another daemon runs, fail before touching the network.
-        let listeners = crate::http::bind(cfg.http_port).await?;
+        let listeners = crate::http::bind(cfg.http_port, cfg.peer_lookup).await?;
 
         let builder = match &cfg.network {
             Network::Public => Endpoint::builder(presets::N0),
@@ -369,6 +373,7 @@ impl Daemon {
             running_dir: cfg.running_dir.clone(),
             token,
             http_port: AtomicU64::new(listeners.port() as u64),
+            others_can_reach: listeners.others_can_reach(),
             online: AtomicBool::new(false),
             rev: AtomicU64::new(start_ms),
             listed: Default::default(),

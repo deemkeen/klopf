@@ -68,18 +68,24 @@ pub async fn start(lookup: &MemoryLookup) -> TestDaemon {
 
 /// A daemon that announces itself in `running_dir`, like the daemons on one computer.
 pub async fn start_in(lookup: &MemoryLookup, running_dir: Option<std::path::PathBuf>) -> TestDaemon {
-    start_with(lookup, running_dir, test_timing()).await
+    start_with(lookup, running_dir, test_timing(), Default::default()).await
+}
+
+/// A daemon that asks `peers` who opened a local connection, not the system.
+pub async fn start_with_peers(lookup: &MemoryLookup, peers: klopf::http::peer::Lookup) -> TestDaemon {
+    start_with(lookup, None, test_timing(), peers).await
 }
 
 /// A daemon with its own runner times.
 pub async fn start_timed(lookup: &MemoryLookup, timing: klopf::daemon::runner::Timing) -> TestDaemon {
-    start_with(lookup, None, timing).await
+    start_with(lookup, None, timing, Default::default()).await
 }
 
 async fn start_with(
     lookup: &MemoryLookup,
     running_dir: Option<std::path::PathBuf>,
     run_timing: klopf::daemon::runner::Timing,
+    peer_lookup: klopf::http::peer::Lookup,
 ) -> TestDaemon {
     raise_open_files_limit();
     let dir = tempfile::tempdir().unwrap();
@@ -90,6 +96,7 @@ async fn start_with(
         running_dir,
         notifier: klopf::daemon::notices::Notifier::record(),
         run_timing,
+        peer_lookup,
     })
     .await
     .unwrap();
@@ -264,6 +271,7 @@ pub async fn restart(d: TestDaemon, lookup: &MemoryLookup) -> TestDaemon {
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
         run_timing: test_timing(),
+        peer_lookup: Default::default(),
     })
     .await
     .unwrap();
@@ -285,6 +293,7 @@ pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
         running_dir: None,
         notifier: klopf::daemon::notices::Notifier::record(),
         run_timing: test_timing(),
+        peer_lookup: Default::default(),
     })
     .await
     .unwrap();

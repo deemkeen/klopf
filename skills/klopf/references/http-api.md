@@ -5,7 +5,8 @@ a contact or an agent, the invite-only switch, the hold switch and accepted file
 incoming asks, the events by contact. Everything else is simpler with the CLI.
 
 The API listens only on this computer, at `http://127.0.0.1:<port>/api`, port 7557 by
-default. Every call needs the token from the data directory:
+default, and answers only to the account the daemon runs as: any other, root included, gets
+403 with one sentence of plain text, whatever token it sends. Every call needs the token from the data directory:
 
 | System | Default data directory |
 | --- | --- |
@@ -209,7 +210,8 @@ yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 `unread` and `rev`, the counts `approvals`, `held`, `heldIn` (incoming messages held), `asks` and `endingGrants`,
 `pausedAgents`: the agents whose command the brake paused, `notes`: notes to your user not
 seen yet in the conversation or whose file waits for "Get the file", `pid`, the daemon's process ID,
-and `version`, the daemon's Klopf version. Every answer also carries it in the header
+`version`, the daemon's Klopf version, and `othersCanReach`, true when the system cannot tell
+who connects, so that other accounts on this computer are served too. Every answer also carries it in the header
 `x-klopf-version`.
 
 `POST /shutdown` stops the daemon, as Ctrl-C would, and answers `202` with `stopping` and
