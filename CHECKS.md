@@ -3972,3 +3972,14 @@ and the Host `127.0.0.1:<port>` towards the other Klopf.
 
 Not checked: another computer, Linux as either side beyond the tests, Safari and Firefox with
 `dabox.localhost`.
+
+## 0.5.1 prepared
+
+On 13 December 2026, at the author's word. The version set to 0.5.1 in `Cargo.toml` and
+`Cargo.lock`, and the changelog's section dated. `scripts/release-version.sh v0.5.1` prints
+`version=0.5.1`, `prerelease=false`. `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings` and `cargo test --locked` (606 tests in 40 suites) pass on
+macOS. `cargo publish --dry-run --locked --allow-dirty`: 106 files, 866.4 KiB compressed.
+
+Not checked: Klopf turning linger on with a real systemd. On Ubuntu 24.04 `pkcheck` says that
+an account may do it for itself over SSH; the tests use a stand-in for `loginctl`.

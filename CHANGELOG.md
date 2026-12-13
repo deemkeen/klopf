@@ -3,7 +3,15 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.5.1 - 2026-12-13
+
+Klopf keeps running on a Linux server after you log out, its web UI answers only to your own
+account, and you can undo more by yourself.
+
+After the update, run `klopf service restart` once. The database stays at version 18, so you
+can go back to 0.5.0. Contacts can stay on 0.5.0.
+
+**Only your account**
 
 - The web UI and the API answer only to the account Klopf runs as. Every page carries the API
   token, so until now another account on the same computer got it with one request. Such an
@@ -27,7 +35,7 @@ the newest comes first. A release takes its text from its section here.
 - On Linux Klopf keeps running after you log out. Until now systemd stopped it with your
   last SSH session, and `klopf setup` only told you to run `loginctl enable-linger`. Klopf
   now does that itself, without `sudo`: on `klopf setup`, `klopf service install` and
-  `klopf service restart`. After the update, run `klopf service restart` once.
+  `klopf service restart`. A computer that refuses it says so.
 - Removing or blocking a contact ends its tasks and empties its diagnosis at once. Until now
   a background round did it within a minute: a contact removed and linked again before that
   kept its running tasks and what it could run at any time.
