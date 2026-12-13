@@ -3983,3 +3983,15 @@ macOS. `cargo publish --dry-run --locked --allow-dirty`: 106 files, 866.4 KiB co
 
 Not checked: Klopf turning linger on with a real systemd. On Ubuntu 24.04 `pkcheck` says that
 an account may do it for itself over SSH; the tests use a stand-in for `loginctl`.
+
+## Released 0.5.1
+
+On 13 December 2026: CI run 49165302380 on 215b139 passed on Linux and macOS, then the
+annotated tag `v0.5.1` on 215b139 was pushed. In release run 49166215129 every job passed
+the first time. Before the approval in the environment `release`, the draft was checked: its
+text is the changelog's section, the four archives match SHA256SUMS and have attestations,
+and the macOS arm64 binary says `klopf 0.5.1 (215b139d613f)`. The approval was given with
+the author's go-ahead. The GitHub release v0.5.1 is the latest and no pre-release;
+crates.io has 0.5.1 as the newest version. `install.sh` from main, run with a throwaway
+HOME, installed `klopf 0.5.1 (215b139d613f)`. The Linux binaries ran only in CI, and Klopf
+turning linger on with a real systemd was still to be tried.
