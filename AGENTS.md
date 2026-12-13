@@ -65,8 +65,10 @@ klopf setup --name "<their name>" --device "<this computer>" --json
 
 It installs the service (a LaunchAgent on macOS, a systemd user unit on Linux), starts the
 daemon, stores both names and prints one JSON line. `"changed": false` means it was set up
-already. If the line has `"linger": false`, tell your user to run `loginctl enable-linger`
-so Klopf keeps running after they log out. Never use `sudo`.
+already. On Linux Klopf also sees to it that it keeps running after your user logs out. If
+the line has `"linger": false`, the computer refused that: tell your user that Klopf stops
+at logout until someone with admin rights runs `sudo loginctl enable-linger <account>`.
+Never use `sudo` yourself.
 
 Check: `klopf status --json` prints `"running": true` and the names.
 

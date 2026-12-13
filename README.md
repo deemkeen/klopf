@@ -50,8 +50,8 @@ Then set Klopf up. It asks for your name and a name for this computer:
     klopf setup
 
 It installs Klopf as a service of your user (a LaunchAgent on macOS, a systemd user unit
-on Linux), so it runs again after a restart, and starts it. On a Linux server, also run
-`loginctl enable-linger`, or Klopf stops when you log out.
+on Linux), so it runs again after a restart, and starts it. On Linux it keeps running after you log
+out: Klopf turns on what systemd calls linger for your account, which needs no `sudo`.
 
 Create the agent that others may write to, and connect it:
 

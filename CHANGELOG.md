@@ -24,6 +24,10 @@ the newest comes first. A release takes its text from its section here.
 
 **Fixed**
 
+- On Linux Klopf keeps running after you log out. Until now systemd stopped it with your
+  last SSH session, and `klopf setup` only told you to run `loginctl enable-linger`. Klopf
+  now does that itself, without `sudo`: on `klopf setup`, `klopf service install` and
+  `klopf service restart`. After the update, run `klopf service restart` once.
 - Removing or blocking a contact ends its tasks and empties its diagnosis at once. Until now
   a background round did it within a minute: a contact removed and linked again before that
   kept its running tasks and what it could run at any time.

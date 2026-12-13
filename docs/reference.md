@@ -329,8 +329,14 @@ message arrives" is found; run `klopf service install` again after your `PATH` c
 shows it; `klopf service remove` stops the daemon and removes the file, and your data stays.
 With a service installed, `klopf daemon` starts the daemon under it.
 
-On Linux the user's services stop at logout unless linger is on; `klopf setup` then prints
-"Run `loginctl enable-linger` so Klopf keeps running after you log out." Without systemd,
+On Linux systemd stops a user's services at logout unless linger is on for the account. So
+`klopf setup`, `klopf service install`, `klopf service restart` and `klopf daemon` with a
+service installed turn it on (`loginctl enable-linger`, for your own account, without
+`sudo`). Klopf then also starts with the computer, before anyone logs in. Linger holds for
+the whole account: other user services you have enabled keep running too. Where the
+computer refuses, Klopf says so and stops at logout until someone with admin rights runs
+`sudo loginctl enable-linger <account>`. `klopf service remove` leaves linger on, since
+something else may need it; `loginctl disable-linger` turns it off. Without systemd,
 `klopf setup` says so, starts the daemon as `klopf daemon` does, and you start it again
 after a restart.
 

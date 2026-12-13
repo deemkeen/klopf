@@ -147,8 +147,9 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
   `klopf setup --name <name> --device <computer> --json`. It installs the service (a
   LaunchAgent or a systemd user unit that starts Klopf at login), starts the daemon and
   prints one JSON line; `"changed": false` means it was already set up. If it contains
-  `"linger": false`, tell your user to run `loginctl enable-linger`. Never run it with
-  `sudo`. Your user can also finish the setup in the web UI at
+  `"linger": false`, the computer does not let Klopf run after a logout: tell your user that
+  someone with admin rights can allow it with `sudo loginctl enable-linger <account>`. Never
+  use `sudo` yourself. Your user can also finish the setup in the web UI at
   `http://klopf.localhost:7557/`.
 - `Endpoint offline.` Messages wait in the outbox and go out when it is back online.
 

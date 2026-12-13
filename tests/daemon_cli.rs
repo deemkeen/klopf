@@ -485,6 +485,85 @@ fn service_status_restart_and_remove() {
     assert!(stdout(&out).contains("No Klopf service is installed."), "{}", stdout(&out));
 }
 
+/// A Linux account with linger off: Klopf turns it on itself, once, without asking for a
+/// password. Where the system refuses, it says so and is set up all the same.
+#[test]
+fn klopf_turns_linger_on_itself() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = |dir: &std::path::Path, allowed: bool| {
+        let program = dir.join("loginctl");
+        let (state, calls) = (dir.join("linger"), dir.join("calls"));
+        let turn_on = if allowed { format!("touch '{}'", state.display()) } else { "exit 1".into() };
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\ncase \"$*\" in\n\
+                 show-user*--property=Linger*) if [ -e '{}' ]; then echo yes; else echo no; fi;;\n\
+                 '--no-ask-password enable-linger') echo on >> '{}'; {turn_on};;\n\
+                 *) exit 2;;\nesac\n",
+                state.display(),
+                calls.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+        program
+    };
+    let calls = |dir: &std::path::Path| {
+        std::fs::read_to_string(dir.join("calls")).map(|s| s.lines().count()).unwrap_or_default()
+    };
+    let keeps = "Klopf starts with this computer and keeps running after you log out.";
+
+    let own = Own::new();
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), true);
+    let run = |args: &[&str]| {
+        let out = own.command(args).env("KLOPF_TEST_LOGINCTL", &program).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        own.pids.borrow_mut().extend(pid_in(&stdout(&out)));
+        stdout(&out)
+    };
+    let text = run(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(text.contains(keeps), "{text}");
+    assert!(!text.contains("loginctl"), "nothing left to do for the person: {text}");
+    let text = run(&["setup"]);
+    assert!(text.starts_with("Klopf is set up. Nothing changed.\n"), "{text}");
+    assert_eq!(calls(dir.path()), 1, "turned on once");
+
+    // A service from before: linger is off while everything else is in place.
+    std::fs::remove_file(dir.path().join("linger")).unwrap();
+    let text = run(&["service", "status"]);
+    assert!(text.contains("Klopf stops when you log out."), "{text}");
+    assert_eq!(calls(dir.path()), 1, "looking changes nothing");
+    let text = run(&["service", "restart"]);
+    assert!(text.contains("Klopf now keeps running after you log out"), "{text}");
+    assert!(run(&["service", "status"]).contains(keeps));
+    std::fs::remove_file(dir.path().join("linger")).unwrap();
+    let text = run(&["setup"]);
+    assert!(text.starts_with("Klopf is set up.\n"), "linger changed: {text}");
+    assert_eq!(calls(dir.path()), 3);
+
+    let text = run(&["service", "remove"]);
+    assert!(text.contains("Linger stays on for your account."), "{text}");
+
+    // Refused: no polkit, or the admin forbids it.
+    let own = Own::new();
+    let dir = tempfile::tempdir().unwrap();
+    let program = script(dir.path(), false);
+    let out = own
+        .command(&["setup", "--name", "Ben", "--device", "Laptop"])
+        .env("KLOPF_TEST_LOGINCTL", &program)
+        .output()
+        .unwrap();
+    own.pids.borrow_mut().extend(pid_in(&stdout(&out)));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("sudo loginctl enable-linger <account>"), "{}", stdout(&out));
+    let out = own.command(&["setup", "--json"]).env("KLOPF_TEST_LOGINCTL", &program).output().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["service"]["linger"], false);
+    assert_eq!(v["changed"], false);
+}
+
 /// `klopf agent add` and `klopf agent connect` print the lines for Claude Code, Codex and
 /// other MCP clients, with the full path to `klopf` when it is not on the PATH and this
 /// Klopf's data directory and port.

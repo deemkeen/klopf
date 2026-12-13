@@ -2956,8 +2956,11 @@ web UI's first page uses too.
   was not found. Klopf looks in the PATH it was started with. Give the full path, or run
   `klopf service install` again in a terminal where `claude` works." A run that still
   fails to start writes "claude was not found" into the run log.
-- **Linux:** with linger off, setup prints "Run `loginctl enable-linger` so Klopf keeps
-  running after you log out." (`loginctl show-user <uid> --property=Linger`). Without a
+- **Linux:** with linger off (`loginctl show-user <uid> --property=Linger`), setup, service
+  install and service restart turn it on since 2026-12-13 (`loginctl --no-ask-password
+  enable-linger`; before, setup only printed that line for the person to run). Refused, they
+  say what an admin can do. `klopf_turns_linger_on_itself` in `tests/daemon_cli.rs` checks
+  it with a stand-in for `loginctl`. Without a
   systemd user manager (`systemctl --user show-environment` fails), setup says so, starts
   the daemon as `klopf daemon` does and prints the `klopf daemon` line for after a restart.
 - **`--json`** on `setup`, `status`, `invite`, `link` and `contacts`: one JSON line.

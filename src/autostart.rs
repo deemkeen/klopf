@@ -3,14 +3,17 @@
 //! On macOS a LaunchAgent in `~/Library/LaunchAgents`, on Linux a systemd user unit in
 //! `~/.config/systemd/user`. Both run `klopf daemon --foreground` as the user, never as root,
 //! start it when the user logs in and start it again after a failure, not after `klopf stop`.
+//! On Linux it also turns on linger for the account, so that the daemon outlives a logout.
 //! The file carries the `PATH` of the shell that installed it: launchd and systemd start a
 //! service with a short `PATH` of their own, where a command such as `claude` is not found.
 //!
 //! `KLOPF_SERVICE_MANAGER=files-only` writes the service file but leaves launchd and systemd
 //! alone and starts the daemon as `klopf daemon` does. The tests use it, so they never touch
-//! the services of the person who runs them.
+//! the services of the person who runs them. `KLOPF_TEST_LOGINCTL` names a stand-in for
+//! `loginctl` there.
 
 use std::{
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -235,7 +238,7 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn quiet(program: &str, args: &[&str]) -> bool {
+fn quiet(program: impl AsRef<OsStr>, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -273,11 +276,23 @@ pub struct Installed {
     /// systemd only: whether the user's services run without a login.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linger: Option<bool>,
+    /// Linger was off and this call turned it on.
+    #[serde(skip)]
+    pub linger_turned_on: bool,
 }
 
-/// Installs the service and makes sure the daemon runs under it. Changes nothing when the
-/// same file is in place, loaded, and the daemon answers.
+/// Installs the service, makes sure the daemon runs under it and, on Linux, that it keeps
+/// running when nobody is logged in. Changes nothing when all of that is so already.
 pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
+    let mut i = install_service(data_dir, port).await?;
+    if i.linger == Some(false) {
+        i.linger = Some(turn_linger_on(i.manager));
+        i.linger_turned_on = i.linger == Some(true);
+    }
+    Ok(i)
+}
+
+async fn install_service(data_dir: &Path, port: u16) -> Result<Installed> {
     refuse_root()?;
     let manager = Manager::detect();
     let spec = Spec::here(data_dir, port)?;
@@ -291,7 +306,15 @@ pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
             Some(s) => (false, s.pid),
             None => (true, service::spawn(data_dir, port).await?),
         };
-        return Ok(Installed { manager, file: None, changed: false, started, pid, linger: None });
+        return Ok(Installed {
+            manager,
+            file: None,
+            changed: false,
+            started,
+            pid,
+            linger: None,
+            linger_turned_on: false,
+        });
     };
     let content = render(manager, &spec);
     let same = std::fs::read_to_string(&file).is_ok_and(|old| old == content);
@@ -305,6 +328,7 @@ pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
                     started: false,
                     pid: s.pid,
                     linger: linger(manager),
+                    linger_turned_on: false,
                 });
             }
             // A daemon of another version, such as the one before an update: start this one.
@@ -322,6 +346,7 @@ pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
             started: true,
             pid,
             linger: linger(manager),
+            linger_turned_on: false,
         });
     }
 
@@ -347,7 +372,15 @@ pub async fn install(data_dir: &Path, port: u16) -> Result<Installed> {
         }
         _ => service::spawn(data_dir, port).await?,
     };
-    Ok(Installed { manager, file: Some(file), changed: true, started: true, pid, linger: linger(manager) })
+    Ok(Installed {
+        manager,
+        file: Some(file),
+        changed: true,
+        started: true,
+        pid,
+        linger: linger(manager),
+        linger_turned_on: false,
+    })
 }
 
 /// Takes the service out of launchd or systemd, which stops a daemon it runs.
@@ -389,22 +422,60 @@ pub async fn start_installed(data_dir: &Path, port: u16) -> Result<Option<u32>> 
     if !serves(manager, &content, &spec) {
         return Ok(None);
     }
-    start_loaded(manager, &spec.data_dir, port, None).await.map(Some)
+    let pid = start_loaded(manager, &spec.data_dir, port, None).await?;
+    keep_running(manager);
+    Ok(Some(pid))
+}
+
+/// The program that shows and turns on linger, where there is such a thing. A test that
+/// writes only the files gives its own.
+fn loginctl(manager: Manager) -> Option<OsString> {
+    match manager {
+        Manager::Systemd => Some("loginctl".into()),
+        Manager::FilesOnly => std::env::var_os("KLOPF_TEST_LOGINCTL"),
+        _ => None,
+    }
 }
 
 /// Whether systemd keeps the user's services running without a login.
 fn linger(manager: Manager) -> Option<bool> {
-    if manager != Manager::Systemd {
-        return None;
-    }
-    let out = Command::new("loginctl")
+    let out = Command::new(loginctl(manager)?)
         .args(["show-user", &uid().ok()?.to_string(), "--property=Linger", "--value"])
         .output()
         .ok()?;
     Some(String::from_utf8_lossy(&out.stdout).trim() == "yes")
 }
 
-pub const LINGER_HINT: &str = "Run `loginctl enable-linger` so Klopf keeps running after you log out.";
+/// Turns linger on for this account, and says whether it is on now. systemd lets every
+/// account do that for itself, without root and over SSH too; a system without polkit, or one
+/// whose admin forbids it, refuses. It never asks for a password.
+fn turn_linger_on(manager: Manager) -> bool {
+    // Without a name, loginctl means the account it runs as.
+    if let Some(program) = loginctl(manager) {
+        let _ = quiet(program, &["--no-ask-password", "enable-linger"]);
+    }
+    linger(manager) == Some(true)
+}
+
+/// For a service that the person starts again by hand: a service from before Klopf turned
+/// linger on gets it here, after an update.
+fn keep_running(manager: Manager) {
+    if linger(manager) == Some(false) {
+        println!("{}", if turn_linger_on(manager) { LINGER_TURNED_ON } else { LINGER_REFUSED });
+    }
+}
+
+const LINGER_TURNED_ON: &str = "Klopf now keeps running after you log out (linger is on for your account).";
+const LINGER_REFUSED: &str = "Klopf stops when you log out: this computer does not let your account keep programs \
+                              running. Someone with admin rights can allow it: sudo loginctl enable-linger <account>";
+
+/// When the service starts and stops, after "Service    …: ".
+fn runs_when(linger: Option<bool>) -> &'static str {
+    match linger {
+        Some(true) => "Klopf starts with this computer and keeps running after you log out.",
+        _ => "Klopf starts when you log in.",
+    }
+}
 
 fn no_systemd() -> String {
     "This system has no systemd user service, so Klopf does not start by itself. After a restart, \
@@ -417,12 +488,12 @@ pub fn describe(i: &Installed) -> Vec<String> {
     let mut lines = Vec::new();
     match &i.file {
         Some(file) => {
-            lines.push(format!("Service    {}: {}. Klopf starts when you log in.", i.manager.kind(), file.display()))
+            lines.push(format!("Service    {}: {}. {}", i.manager.kind(), file.display(), runs_when(i.linger)))
         }
         None => lines.push(no_systemd()),
     }
     if i.linger == Some(false) {
-        lines.push(LINGER_HINT.into());
+        lines.push(LINGER_REFUSED.into());
     }
     lines
 }
@@ -436,7 +507,11 @@ pub async fn cmd_install(data_dir: &Path, port: u16, json: bool) -> Result<()> {
     }
     println!(
         "{}",
-        if i.changed { "The Klopf service is installed." } else { "The Klopf service was already installed." }
+        if i.changed || i.linger_turned_on {
+            "The Klopf service is installed."
+        } else {
+            "The Klopf service was already installed."
+        }
     );
     for line in describe(&i) {
         println!("{line}");
@@ -449,6 +524,7 @@ pub async fn cmd_install(data_dir: &Path, port: u16, json: bool) -> Result<()> {
 /// directory stays.
 pub async fn cmd_remove(data_dir: &Path, port: u16) -> Result<()> {
     let manager = Manager::detect();
+    let lingers = linger(manager) == Some(true);
     let Some(file) = file_path(manager)? else {
         println!("{}", no_systemd());
         return Ok(());
@@ -471,7 +547,11 @@ pub async fn cmd_remove(data_dir: &Path, port: u16) -> Result<()> {
         let _ = quiet("systemctl", &["--user", "daemon-reload"]);
     }
     let data_dir = std::path::absolute(data_dir).context("the data directory")?;
-    println!("The Klopf service is removed. Klopf no longer starts when you log in.");
+    println!("The Klopf service is removed. Klopf no longer starts by itself.");
+    if lingers {
+        // Other services of this account may need it, so Klopf leaves it.
+        println!("Linger stays on for your account. If nothing else needs it: loginctl disable-linger");
+    }
     println!("Your data stays in {}.", data_dir.display());
     Ok(())
 }
@@ -499,6 +579,7 @@ pub async fn cmd_restart(data_dir: &Path, port: u16) -> Result<()> {
     service::stop_quietly(&data_dir, port).await?;
     let pid = start_loaded(manager, &data_dir, port, old).await?;
     println!("Klopf restarted, PID {pid}.");
+    keep_running(manager);
     Ok(())
 }
 
@@ -520,9 +601,10 @@ pub async fn cmd_status(data_dir: &Path, port: u16) -> Result<()> {
     match file_path(manager)? {
         None => println!("{}", no_systemd()),
         Some(file) if file.exists() && loaded(manager)? => {
-            println!("Service    {}: {}. Klopf starts when you log in.", manager.kind(), file.display());
-            if linger(manager) == Some(false) {
-                println!("{LINGER_HINT}");
+            let linger = linger(manager);
+            println!("Service    {}: {}. {}", manager.kind(), file.display(), runs_when(linger));
+            if linger == Some(false) {
+                println!("Klopf stops when you log out. `klopf service install` changes that.");
             }
         }
         Some(file) if file.exists() => {

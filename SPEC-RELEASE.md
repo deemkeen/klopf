@@ -69,7 +69,7 @@ Decisions on the release pipeline, added on 8 December 2026:
 - `klopf setup --name <your name> --device <name of this computer>` does what the first page of the web UI does today. On a terminal without the flags it asks the two questions. It installs the service, starts the daemon, stores the names and prints the next step.
 - `klopf service install`, `remove`, `restart` and `status`. On macOS this is a LaunchAgent in `~/Library/LaunchAgents`, on Linux a systemd user unit in `~/.config/systemd/user`. The daemon runs as the user, never as root, and is started again after a failure.
 - The service file carries the `PATH` of the shell that installed it. Without it, a command such as `claude` under "When a message arrives" is not found. The Agents page says "claude was not found" when the program of a command is missing.
-- On a Linux machine nobody is logged in to, the user unit stops at logout. `klopf setup` then prints: "Run `loginctl enable-linger` so Klopf keeps running after you log out."
+- On a Linux machine nobody is logged in to, the user unit stops at logout. `klopf setup` turns on linger for the account, without root (2026-12-13; before, it only printed the command).
 - Without systemd, `klopf setup` says so and prints the `klopf daemon` line.
 - `--json` on `setup`, `status`, `invite`, `link` and `contacts` prints one JSON line, so an agent with a shell can do the setup for its user.
 

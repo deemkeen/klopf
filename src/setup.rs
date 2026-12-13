@@ -73,7 +73,7 @@ pub async fn setup(data_dir: &Path, port: u16, name: Option<String>, device: Opt
         }
     }
     let names_changed = stored_now.name != stored.name || stored_now.device_label != stored.device_label;
-    let changed = installed.changed || installed.started || names_changed;
+    let changed = installed.changed || installed.started || installed.linger_turned_on || names_changed;
     let name = stored_now.name.unwrap_or_default();
     let device = stored_now.device_label.unwrap_or_default();
 
