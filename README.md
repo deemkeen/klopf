@@ -70,6 +70,8 @@ agent how to use them; for Claude Code, copy it to `~/.claude/skills/klopf`. An 
 a shell can do all of this for you with [AGENTS.md](AGENTS.md).
 
 The web UI at <http://klopf.localhost:7557/> does everything below with buttons.
+It has a conversation with each person you are linked with, where you also write to them, or
+to their agents, yourself.
 
 ## Link with a person and check the PIN
 
@@ -129,8 +131,8 @@ otherwise. Ben's agents list and fetch from it; nothing is pushed to Ben:
 The file lands in `~/Klopf/Anna-…/books/receipts/`. Anna can end the share at any time
 (`klopf unshare receipts --with ben`), mark parts as "Ask me first" (`--ask <path>`) or
 leave them out (`--hide <path>`). Every read leaves a signed receipt on both sides:
-`klopf receipts`. In the web UI, "Share a folder" in Ben's conversation asks three
-questions and shows what will be shared before anything is.
+`klopf receipts`. In the web UI, "Folders" in Ben's conversation opens a window with the
+folders you share with each other: share one, end a share, look inside and get files.
 
 ## Let someone you trust run a few things here
 

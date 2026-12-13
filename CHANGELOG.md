@@ -3,123 +3,81 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.5.0 - 2026-12-13
 
-- The web UI becomes the portal (`klopf-ui/SPEC-UI.md`), in steps. U0: new colours and type,
-  a dark theme from the same tokens, and a side list on every page: Klopf first, then
-  everyone linked, those with a decision waiting first. Each row shows whether Klopf reached
-  that computer ("reached 10:05") or could not deliver to it ("not reachable since 03:10").
-  The two fonts ship inside the binary; no page loads anything from elsewhere.
-- U1: a conversation for each contact, at `/contacts/<id>`: everything that happened with
-  Ben, oldest first, by day, and what waits for you at its end: a read to allow, a proposal,
-  a change of a task or a call to run. A task is approved in three steps ("Tell me more",
-  then "Ask me each time" or "Run right away", then "Approve for 3 days"), and only the last
-  one decides. Ben's own words and what his programs printed stay in his bubble, never in
-  Klopf's sentence. An ended task leaves "Open the record" (`/tasks/<agent>`) and "Export the
-  record". The page with the switches moves to `/contacts/<id>/sheet` ("What Ben may do").
-- U3: linking and sharing are guided in the web UI. "Link with someone new" asks who has
-  the invite: "I invite someone" makes one with a PIN and waits until the other side has
-  typed it; "I have an invite" takes the invite and its PIN in one form. "Share a folder",
-  now in the head of each conversation, asks which folder, for how long and which files
-  ask first (ticked from the folder's files), then shows a summary; nothing is stored
-  before "Share". The full share form stays under "More choices".
-- U4: a new sheet for each contact at `/contacts/<id>/sheet`: what Ben may do (the read
-  tools he may run at any time, whether he may propose tasks, each folder you share with
-  him with "30 more days" and "Stop sharing"), files from him and the types you accept, his
-  record, and "If something feels wrong" with Lock and End the link, each asked once. The
-  former contact page is under "Advanced" at `/contacts/<id>/advanced`. A locked contact's
-  conversation shows a dark line under its head, and "Unlock Ben" first names a task you
-  approved that may run again; it unlocks only with "Yes, unlock".
-- U5: the old Home and the top bar are gone. `/` is Klopf's conversation alone. What waited
-  on Home now waits where it belongs: held messages and asks, and asks for a folder, in the
-  contact's conversation; a paused command and a failed invite in Klopf's conversation.
-  "Advanced", at the foot of the side list, opens `/advanced` with tabs: "This computer"
-  (invites, pasting a link, your address, the settings), Contacts, Agents, Records and
-  Activity. The colors switch moved into the head of the side list. Sentences name the new
-  places ("under Advanced, in Agents", "in Ben's conversation") instead of "Home" or "the
-  Tasks page".
-- U6: notes and files in a conversation. The person has a mailbox of their own and is
-  addressed as the contact alone (`klopf send --from books anna "…"`); agents stay
-  `anna/books`. Only a contact checked with a PIN may write to it, and no agent can write as
-  the person. At the foot of a conversation you write a note; the paper clip points to a file
-  in a folder you share with the contact. A note with a file asks "Get the file" or "Not
-  now", and nothing is fetched before; a fetched file is checked on arrival and "Show in
-  folder" opens it. A new note counts at the contact in the side list and in the tab title
-  until the conversation is open, and with the switch on a notice says "Ben wrote to you." A
-  folder name two of your agents share with the same contact cannot be pointed to. Notes are
-  in no agent's inbox and not in Activity. An older Klopf on the other side says hello
-  without the feature `person`: once it has, the note field says it needs an update, and
-  `POST /messages` to its person answers 409 `needs_update`; a note sent before that is
-  refused there, and the conversation says so.
-- The person shares folders, too. A folder shared from the portal is yours unless you pick
-  one of your agents: if you have any, the guide asks "Who shares it with Ben?", with You
-  first. Ben's agents find it as `ben` (`klopf ls --agent tax ben/receipts`), and a fetched
-  file lands in `Klopf/<Ben>/<label>/`. `klopf share` without agents shares as you
-  (database version 18 adds two indexes for notes).
-- U8: "Folders" in a conversation's head opens a window like a file manager. On the left are
-  the folders you share with Ben (✕ stops sharing one; "＋ Share a folder" chooses one of
-  this computer's folders right in the window, with its name and how long, no chat) and the
-  folders Ben shares with you ("＋ Ask for a folder" writes Ben a note; the ask page did not
-  work without agents of your own and offered `_person`). The paper clip opens the same
-  window to choose a file, "Share a folder" after linking opens it too, and the Contacts list
-  has "Manage" at each contact. On the right is the
-  chosen folder: one of yours as Ben sees it, one of Ben's listed from Ben's computer with
-  "Get" for each file. Nothing changes in the protocol.
-- A file whose content is not what its name says, such as a program named `.pdf`, is refused
-  with that reason and the new code `wrong_content`. Before, it got `type_blocked` and "You
-  do not accept this type of file from Ben", also when PDFs are accepted. A type Klopf takes
-  from nobody says so too. In a conversation a refused file has "Try again" and, where it
-  helps, "Change what you accept".
-- The web UI shows a file that arrives within a moment of "Get" or "Get the file" without a
-  reload by hand: every page that follows changes now names the state it was made at.
-- U7: work on a contact's computer from the portal, without an agent. When Ben lets you
-  propose tasks and you checked each other with a PIN, Ben's conversation offers "Work on
-  Ben's computer" (`/contacts/<id>/work`): your tasks there, each thing a task may do with
-  a field for each open value and "Do it", the output under "Ben's computer said", "Change
-  the task" and "End the task"; the looks at any time Ben gave you; and what Ben approved
-  for you, with "Ask again", "Change" (the form it was made with, filled in) and "Take
-  away" for each thing. "New things to do" and "A new task" fill a draft
-  (`/contacts/<id>/work/new`) that stays until "Send to Ben": a thing in one sentence with
-  its values in braces, the command one part per line, your own program from a folder you
-  share with Ben's computer for tasks, and the kind of each value. Nothing changes in the
-  protocol: Ben's Klopf checks it as an agent's proposal. Only the portal sends as you; the
-  API, the CLI and MCP still cannot. The conversation says what you asked, what Ben
-  decided and what you did there; none of it counts as a note.
-- Words of your own agents that wait for your Send stand on your side, outlined, under
-  "Your agent books wrote". The badge at "Advanced" says what it counts on hover. "This
-  computer" says "ask to link with you" and "Only link with people I invited". Without the
-  script, Copy is gone and "Show it to copy by hand" offers the invite or address. A lock
-  is told once in the conversation, also with a task open. "Show in folder" no longer
-  leaves a finished process behind, and on Windows quotes the path for Explorer.
-- The web UI is more compact: 15 px body text, one spacing scale, and buttons and fields of
-  one height (38 px with a mouse, 44 px on a touch screen). A conversation's header, its
-  items and the note field no longer touch; fields look the same on every page.
-- The side list builds each contact's last line from the newest item of each kind alone,
-  instead of the whole last week; a conversation reads only that week of a task's record,
-  and notes are counted in the database. A new note with a file counts once at the contact,
-  as in the tab title. Receipts of one second and task events with and without milliseconds
-  now keep their order in the conversation.
-- U2: the web UI opens with Klopf's own conversation. A knock is answered there ("Open the
-  door", "Not now", "Block"), then checked with a PIN shown once; a share that ends within 3
-  days gets "30 more days" or "Let it end"; and once a day, from 6 in the morning, a summary
-  says how often each contact looked, changed something and fetched files yesterday. What
-  you answered stays as Klopf's message (database version 17). The first start asks your
-  name and this computer's name one question at a time. Reads, proposals and waiting calls
-  are no longer on that page: Klopf's conversation says whose conversation has them.
-- The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
-  "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>" (was
-  "Ben wants to: …", "You refused it." and "Refused: <code>.").
-- Write to a contact's agent from the conversation (`klopf-ui/SPEC-UI.md`, U9). If Ben shows
-  you agents, the note field has a list above it: "To Ben", or "To books, Ben's agent". The
-  agent gets the note in its inbox with `from` as the contact alone, `anna`, and its answer
-  comes into the same conversation, with "Answer books" under it. Nothing new travels, so
-  Ben's Klopf only has to take notes.
-- Forms read better: every caption stands above its field with the same gap, the filters of
-  Activity are three columns (one below the other on a phone), and fields, lists to choose
-  from, boxes, circles and switches look the same on every page, light and dark.
+The web UI is new: a conversation with each person you are linked with, where you write,
+share, decide and work yourself. Until now most of this needed an agent or a terminal.
+
+Update both computers. An older Klopf stays linked, and its agents go on as before; it takes
+no notes and no folders of the person's own, and the conversation says so. The database
+moves to version 18 at the first start. An older Klopf does not open it afterwards, so keep a
+copy of the data folder if you may want to go back.
+
+**The portal**
+
+- A side list on every page: Klopf first, then everyone linked, those with a decision waiting
+  at the top. Each row shows whether Klopf reached that computer ("reached 10:05") or could
+  not deliver to it ("not reachable since 03:10"). Light and dark theme, on a phone too.
+  The fonts ship inside the binary; no page loads anything from elsewhere.
+- Klopf's own conversation, at `/`: the first start asks your name and this computer's name
+  one question at a time; a knock is answered there, then checked with a PIN; a share that
+  ends within 3 days gets "30 more days" or "Let it end"; and once a day a summary says how
+  often each contact looked, changed something and fetched files yesterday.
+- A conversation for each contact, at `/contacts/<id>`: everything that happened with Ben, by
+  day, and at its end what waits for you: a read to allow, a proposal, a change of a task, a
+  call to run. A task is approved in three steps, and only the last one decides. Ben's own
+  words and what Ben's programs printed stay in Ben's bubble, never in Klopf's sentence.
+- "What Ben may do", at `/contacts/<id>/sheet`: the looks Ben may take at any time, whether
+  Ben may propose tasks, each folder you share with "30 more days" and "Stop sharing", the
+  files you accept, Ben's record, and Lock and End the link, each asked once. Unlocking first
+  names a task you approved that may run again.
+- "Link with someone new" guides through inviting or using an invite, with the PIN.
+- The old Home and the top bar are gone. What waited there waits in the conversation it
+  belongs to. "Advanced", at the foot of the side list, has this computer, contacts, agents,
+  records and activity.
+
+**New: write to each other**
+
+- Write notes to a person and point to a file in a folder you share with them. The file stays
+  where it is until the other side clicks "Get the file"; it is checked on arrival. Only a
+  contact checked with a PIN may write to you, and no agent, CLI or API can write as you.
+- The person has a mailbox of their own and is addressed as the contact alone:
+  `klopf send --from books anna "…"`. Agents stay `anna/books`.
+- Write to a contact's agent from the conversation: if Ben shows you agents, a list above the
+  note field offers "To Ben" or "To books, Ben's agent". The answer comes into the same
+  conversation.
 - `docs/howto-agents.md` shows how to write an agent that does something when a message
-  arrives, with two scripts to copy in `examples/agents`: one that sends a message back, and
-  one that asks Claude Code.
+  arrives, with two scripts to copy in `examples/agents`: one sends a message back, one asks
+  Claude Code.
+
+**New: folders in a window**
+
+- "Folders" in a conversation opens a window like a file manager: on the left the folders you
+  share with Ben and the ones Ben shares with you, on the right what is in them, with "Get"
+  for each of Ben's files. Share a folder, stop sharing one and ask for one right there.
+- You share folders yourself, without an agent. Ben's agents find such a folder as `ben`
+  (`klopf ls --agent tax ben/receipts`), and a fetched file lands in `Klopf/<Ben>/<label>/`.
+  `klopf share` without agents shares as you.
+
+**New: work on a contact's computer**
+
+- When Ben lets you propose tasks and you checked each other with a PIN, Ben's conversation
+  offers "Work on Ben's computer", without an agent: propose new things to do and a task, fill
+  in the values, "Do it", and read what Ben's computer said. Change or take away what Ben
+  approved for you. Ben's Klopf checks it all as it does an agent's proposal.
+
+**Changed**
+
+- A file whose content is not what its name says, such as a program named `.pdf`, is refused
+  with that reason and the new code `wrong_content`. Before, it got `type_blocked` and "You do
+  not accept this type of file", also when PDFs were accepted. In a conversation a refused
+  file has "Try again" and, where it helps, "Change what you accept".
+- The timeline and `klopf watch` say each call in one fixed frame: "Ben is ready to: …",
+  "Ben ran: … Done.", "You refused: …" and "Klopf refused: …, because <plain reason>".
+- `POST /messages` to the person of a contact whose Klopf is too old answers 409
+  `needs_update`.
+- Receipts of one second and task events with and without milliseconds keep their order.
+- "Show in folder" no longer leaves a finished process behind.
 
 ## 0.4.1 - 2026-12-11
 

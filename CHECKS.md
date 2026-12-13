@@ -3846,3 +3846,22 @@ GitHub release v0.4.1 is no pre-release and has the four archives and SHA256SUMS
 crates.io has 0.4.1 as the newest version. `install.sh` from main, run with a throwaway
 HOME, installed `klopf 0.4.1 (b16876ff3ceb)`, and `klopf version` printed that version and
 "Daemon not running."
+
+## 0.5.0 prepared: the portal
+
+On 13 December 2026, with the author's go-ahead for the whole release, the approval of the
+crate included. The version set to 0.5.0 in `Cargo.toml` and `Cargo.lock`; the changelog's
+steps since 0.4.1 (U0 to U9) written as one section for people who update.
+`scripts/release-version.sh v0.5.0` prints `version=0.5.0`, `prerelease=false`. `cargo fmt
+--check`, `cargo clippy --locked --all-targets -D warnings` and `cargo test --locked` (576
+tests in 38 suites) pass on macOS. `cargo publish --dry-run --locked --allow-dirty`: 103
+files, 845.3 KiB compressed. CI run 49047703101 on 3821826, the commit before, passed on
+Linux and macOS.
+
+Updating was checked with 0.4.1, built from its tag, and two own throwaway daemons linked
+with a PIN, an agent each and a shared folder. Anna updated first, then Ben. Links, agents
+and the share stayed; messages in both directions and a fetch worked old to old, new to old
+and new to new; the database went from version 15 to 18. While Ben still ran 0.4.1, Ben's
+conversation said "Ben needs to update Klopf before you can write notes here."; after the
+update Ben's agent could write to Anna in person. 0.4.1 started on Anna's updated data ends
+with "This data was written by a newer Klopf (database version 18, this Klopf knows 15)."
