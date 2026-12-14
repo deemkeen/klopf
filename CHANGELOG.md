@@ -3,6 +3,61 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+You can describe a thing to do in your own words and let your own AI program write it, and
+`klopf service restart` works on Linux.
+
+The database moves to version 19; going back to 0.5.1 needs a copy of the data directory
+from before. Contacts can stay on 0.5.1.
+
+**Let your AI write it**
+
+- In the web UI, "Work on Ben's computer" and then "New things to do" has a field above the
+  form: "Describe what it should do", for example "Show which Docker containers run and how
+  long they have been up." With "Write it with Claude Code" Klopf starts that program once
+  on your computer, with its tools turned off, and puts what it wrote into your draft:
+  the sentence Ben will read, whether it looks, changes or deletes, the command, the
+  program and what it assumed about Ben's computer. Each such thing is marked "Written by
+  Claude Code", and "changed by you" once you edit it. Nothing goes to Ben until you click
+  "Send to Ben", and Ben approves it like any other proposal.
+- The run uses the login you have in that program. Your words go to its provider, and it
+  may cost you. Klopf starts it only when you click, never by itself and never again after
+  a failure. "Stop" ends it; so does Klopf after 180 seconds.
+- What the program prints is checked like the fields of the form and is never run on your
+  computer. An answer that does not pass keeps nothing; the page says why, keeps your words
+  and offers "Try again".
+- Klopf starts Claude Code and Codex. **Codex is offered untested:** nobody has checked yet
+  that its switches keep it from running commands or reading files. opencode is found and
+  listed, and not started yet.
+- "Programs that can write for you", under Advanced in "This computer", shows which of the
+  three Klopf finds and whether each says it is logged in. A service keeps the `PATH` it
+  was installed with: after you install one of them, run `klopf service install`.
+- Activity lists each run: which program wrote, for whose computer, how long and how it
+  ended. It holds neither your words nor what was written.
+- No command, MCP tool or API call starts such a run. An agent proposes a thing with
+  `klopf task propose`, as before.
+
+**Write a program in the form**
+
+- A new thing to do can bring its program without a folder of yours: choose "Written here"
+  under "Your program" and write it into the form. When you send the draft, Klopf puts it
+  into a folder of its own in the data directory and shares that folder with the contact's
+  computer for tasks, as `written-here`. That name is Klopf's now; `klopf share --as
+  written-here` is refused.
+- "Change" on a thing keeps its time limit and its limit for output. Until now the form
+  dropped both.
+
+**Fixed**
+
+- `klopf service restart` could leave Klopf stopped on Linux, in 0.5.0 and 0.5.1: it asked
+  systemd to start the service while the old process was still ending, and systemd did
+  nothing. The changelog of 0.5.1 told you to run that command; if Klopf did not come back,
+  `klopf daemon` started it. Now Klopf waits until the old process has ended and asks
+  systemd to restart.
+- `klopf stop` comes back once the daemon's process has ended, not already when its port
+  is closed.
+
 ## 0.5.1 - 2026-12-13
 
 Klopf keeps running on a Linux server after you log out, its web UI answers only to your own

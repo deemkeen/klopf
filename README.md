@@ -159,6 +159,14 @@ Ben, the operator's side, shares the folder with his programs and proposes:
     ben$ klopf task propose --from dev anna proposal.json
     ben$ klopf task call --from dev anna/ben-proj-123 cert_expiry
 
+Without an agent Ben does the same in the web UI, under "Work on Anna's computer". There
+he can write a program into the form ("Written here"), or describe the thing in his own
+words: "Show which Docker containers run and how long they have been up." With "Let your
+AI write it", Klopf starts Ben's own Claude Code or Codex once, with its tools turned off,
+checks what it wrote and puts it into Ben's draft, marked "Written by Claude Code". Ben
+reads it, changes what he likes and sends it; Anna approves it like any other proposal.
+The run uses Ben's login in that program and may cost him. Codex is offered untested.
+
 [docs/reference.md](docs/reference.md#tasks) has the proposal file and every rule.
 
 ## Two uses
@@ -215,7 +223,8 @@ The binary is `target/release/klopf`. Every command, the service, "When a messag
 arrives" and where data lives are in [docs/reference.md](docs/reference.md). The
 specification is in [SPEC.md](SPEC.md), [SPEC-STAGE2.md](SPEC-STAGE2.md),
 [SPEC-STAGE3.md](SPEC-STAGE3.md), [SPEC-RELEASE.md](SPEC-RELEASE.md) and
-[SPEC-TASKS.md](SPEC-TASKS.md), and the web UI in [klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md);
+[SPEC-TASKS.md](SPEC-TASKS.md) and [SPEC-WRITE.md](SPEC-WRITE.md), and the web UI in
+[klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md);
 what was checked is in [CHECKS.md](CHECKS.md).
 
 ## License

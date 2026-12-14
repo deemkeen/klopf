@@ -526,6 +526,22 @@ With two test daemons (`start_pair`) and a stand-in program named `claude` in th
 
 The author runs steps 1 to 4 once with each real program he has.
 
+As built in milestone 5, the steps are held by these tests, all with stand-ins:
+
+- 1 to 4 on both computers: `what_the_ai_wrote_goes_to_anna_who_approves_and_ben_runs_it`
+  in `tests/write.rs`. Anna's approval names the program with its hint words, the step
+  "Tell me more" of her conversation shows its text, and neither holds the mark or Ben's
+  words.
+- 1, 5 and 9: `the_form_offers_the_programs_klopf_found`; 2 and 5:
+  `a_run_puts_a_marked_thing_into_the_draft`; 6: `an_answer_that_does_not_fit_keeps_nothing`
+  and the unit tests of `src/write.rs`; 7 and 8: `stop_ends_the_program_and_what_it_started`.
+- 10 and 11: `a_program_written_in_the_form_needs_no_shared_folder` in `tests/work.rs`.
+- **Step 5 differs:** opencode is not offered in any version, so no stand-in `opencode` is
+  started to write. That it is found and that version 1 is too old is held by
+  `tests/writers.rs`.
+- **Step 6, "a program text that is not UTF-8":** JSON cannot carry such a text, so the
+  tests hold an answer that is not UTF-8 and a program text with a zero byte.
+
 ## Milestones
 
 1. "Written here": the field, Klopf's folder and its share. No AI program yet. Built on the
@@ -540,7 +556,9 @@ The author runs steps 1 to 4 once with each real program he has.
    `CHANGELOG.md` follow in milestone 5.
 4. The restart fix. Built on the branch `write-with-ai`. Checked with a stand-in
    `systemctl`, not on a real systemd.
-5. Docs, the acceptance test, the real runs by the author, 0.6.0.
+5. Docs, the acceptance test, the real runs by the author, 0.6.0. `README.md`,
+   `AGENTS.md`, the changelog (under "Unreleased") and the acceptance test are built on the
+   branch `write-with-ai`. Open: the author's real runs, and the version, tag and release.
 
 ## Known limits
 

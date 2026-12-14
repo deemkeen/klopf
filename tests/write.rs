@@ -12,6 +12,7 @@ use klopf::{
     daemon::{work, writing},
     http::text,
     proto::msg::now,
+    store::GrantDirection,
     tasks::toolbox::Tool,
 };
 use reqwest::{Method, StatusCode};
@@ -590,4 +591,102 @@ async fn stop_ends_the_program_and_what_it_started() {
     assert!(!activity.contains("It is writing now."), "{activity}");
     assert!(work::draft(ben.shared(), &anna.id().to_string()).unwrap().is_empty());
     assert!(writing::idle(ben.shared()));
+}
+
+/// The acceptance test of SPEC-WRITE, steps 1 to 4, on both computers: Ben's AI program
+/// writes a thing, Ben sends it, Anna's Klopf fetches the program and her approval shows
+/// its text and the hint words, Anna approves, and Ben's call runs it on Anna's computer.
+#[tokio::test]
+async fn what_the_ai_wrote_goes_to_anna_who_approves_and_ben_runs_it() {
+    let w = world().await;
+    let ben = w.ben.shared();
+    let (anna_id, ben_id) = (w.anna_id(), w.ben.id().to_string());
+    let work_url = format!("/contacts/{anna_id}/work");
+    let program = "#!/bin/sh\n# needs neither curl nor sudo\necho 'containers: none'\n";
+    let answer = json!({ "things": [{
+        "name": "docker_ps", "kind": "read", "label": "Show which Docker containers run",
+        "run": ["/bin/sh", "{program}"], "params": {}, "program": program,
+        "note": "Assumes nothing about the other computer.",
+    }] });
+    w.stand_in("claude", answer.to_string().as_bytes(), "");
+
+    // 1 and 2: Claude Code is offered, and a run puts the marked thing into the draft.
+    let html = w.draft_page().await;
+    assert!(card(&html, "write").contains("Write it with Claude Code"), "{html}");
+    let html = w.write("claude", WORDS).await;
+    assert!(card(&html, "draft").contains("Written by Claude Code</p>"), "{html}");
+    assert!(card(&html, "draft").contains("Its program uses: sudo, curl"), "{html}");
+
+    // 3: a task with it, and "Send to Anna". The program lies in Klopf's folder, which is
+    // shared with Anna's computer for tasks alone.
+    let task = [("name", "docker"), ("purpose", "Look at Docker."), ("days", "1"), ("op-docker_ps", "1")];
+    let html = w.form("task", &task).await;
+    assert!(html.contains("A new task: docker, for 1 day"), "{html}");
+    let html = w.form("send", &[]).await;
+    assert!(html.contains("Sent to Anna."), "{html}");
+    let folder = ben.data_dir.join("written").join(&anna_id);
+    assert_eq!(std::fs::read_to_string(folder.join("docker_ps")).unwrap(), program);
+    let given = ben.store.grants(GrantDirection::Given, Some(&anna_id)).unwrap();
+    assert_eq!(given.len(), 1, "{given:?}");
+    assert_eq!(
+        (given[0].own_agent.as_str(), given[0].peer_agent.as_str(), given[0].label.as_str()),
+        ("_person", "tasks", "written-here")
+    );
+
+    // Anna's Klopf fetched the program: her approval names it with its hint words, and her
+    // conversation with Ben shows its text.
+    let mut proposal = Value::Null;
+    for _ in 0..75 {
+        let (_, list) = api(&w.anna, Method::GET, "/approvals", None).await;
+        if let Some(p) = list.as_array().unwrap().iter().find(|a| a["kind"] == "proposal") {
+            proposal = p.clone();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_ne!(proposal, Value::Null, "no proposal waits for Anna");
+    let shown = proposal.to_string();
+    assert!(shown.contains("written-here/docker_ps"), "{shown}");
+    assert!(shown.contains("new program, 3 lines"), "{shown}");
+    assert!(shown.contains(r#""uses":["sudo","curl"]"#), "{shown}");
+    assert!(
+        !shown.contains("Claude Code") && !shown.contains(WORDS),
+        "the mark and Ben's words stay with Ben: {shown}"
+    );
+    // "Tell me more" in her conversation with Ben leads to the step with the program.
+    let mut read = false;
+    for step in 1..=4 {
+        let url = format!("/contacts/{ben_id}?approval={}&step={step}", proposal["seq"]);
+        let (_, conversation) = page(&w.anna, &url).await;
+        if conversation.contains("echo &#39;containers: none&#39;") {
+            assert!(conversation.contains("new program, 3 lines"), "{conversation}");
+            read = true;
+        }
+    }
+    assert!(read, "no step of the approval shows Anna the program's text");
+
+    // 4: Anna approves, and Ben's call runs the program on Anna's computer.
+    let allow = format!("/approvals/{}/allow", proposal["seq"]);
+    let (status, body) = api(&w.anna, Method::POST, &allow, Some(json!({ "changes": "now" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let says = |what: &'static str| {
+        let (d, url) = (&w.ben, work_url.clone());
+        async move {
+            for _ in 0..75 {
+                let (_, html) = page(d, &url).await;
+                if html.contains(what) {
+                    return html;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            panic!("{url} never said {what}: {}", page(d, &url).await.1);
+        }
+    };
+    says("Until ").await;
+    let agent = work::tasks(ben, &anna_id).unwrap()[0].agent.clone().unwrap();
+    let token = ben.token().to_owned();
+    let fields = [("token", token.as_str()), ("agent", agent.as_str()), ("op", "docker_ps")];
+    let (status, html) = post_form(&w.ben, &format!("{work_url}/do"), &fields).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    says("containers: none").await;
 }
