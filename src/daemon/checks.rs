@@ -79,18 +79,20 @@ pub fn of_key(key: &str) -> Option<(i64, &str)> {
     Some((seq.parse().ok()?, contact))
 }
 
+/// Whether a person cannot see `c`: a control character, an invisible one or a direction mark.
+pub fn unseen(c: char) -> bool {
+    c.is_control() || invisible(c) || matches!(c, '\u{2028}' | '\u{2029}' | '\u{00AD}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
 /// A contact's text as an AI program gets it. An `@` before a path would make Claude Code
 /// read that file into the conversation, so a space follows each one. Characters that a
 /// person cannot see become their number, so that they cannot hide a sentence or end a line.
 fn shown(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        let hidden = (c.is_control() && c != '\t')
-            || invisible(c)
-            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{00AD}' | '\u{E0000}'..='\u{E0FFF}');
         match c {
             '@' => out.push_str("@ "),
-            c if hidden => out.extend(c.escape_unicode()),
+            c if c != '\t' && unseen(c) => out.extend(c.escape_unicode()),
             c => out.push(c),
         }
     }

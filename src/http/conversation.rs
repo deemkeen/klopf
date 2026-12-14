@@ -626,8 +626,12 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
             out.push_str(&guided(shared, c, &w, step, token, &back, &super::check_ui::part(shared, c, &w, view)?)?);
         } else if w.proposal.is_amendment() {
             let mut lines = String::new();
+            // A tool the change brings says below how it runs; an operation of any other
+            // tool says it itself.
+            let brought = |name: &str| w.tools.iter().any(|t| t.name == name && t.change != "same");
             for o in w.ops.iter().filter(|o| o.change != "same") {
-                lines.push_str(&mark_line(&o.sentence));
+                let runs = if brought(&o.tool) { String::new() } else { runs_html(&op_run(shared, c, &w, o)?, &[]) };
+                lines.push_str(&mark_line(&o.sentence, &runs));
             }
             for t in w.tools.iter().filter(|t| t.change != "same") {
                 lines.push_str(&tool_line(shared, c, t)?);
@@ -771,8 +775,47 @@ pub(super) fn waiting_count(shared: &Shared, c: &Contact) -> anyhow::Result<u64>
     Ok(decisions(shared, c, &View::default())?.0)
 }
 
-/// One line with its mark: an operation of a task, or "New:" for a change.
-fn mark_line(sentence: &str) -> String {
+/// How a thing runs, under its sentence: "runs:" and the command, then one line for each
+/// value a caller may pass. The sentence and its sign are the other side's words; this is what
+/// the computer would start. Each argument stands by itself, and a character nobody can see
+/// is written as its number, so that none hides a part of the command.
+fn runs_html(run: &[String], params: &[String]) -> String {
+    let mut out = String::new();
+    if !run.is_empty() {
+        let args: Vec<String> = run
+            .iter()
+            .map(|arg| {
+                let mut shown = String::with_capacity(arg.len());
+                for ch in arg.chars() {
+                    if checks::unseen(ch) { shown.extend(ch.escape_unicode()) } else { shown.push(ch) }
+                }
+                format!("<code>{}</code>", esc(&shown))
+            })
+            .collect();
+        out.push_str(&format!(r#"<span class="runs">{} {}</span>"#, esc(text::RUNS), args.join(" ")));
+    }
+    for p in params {
+        out.push_str(&format!(r#"<span class="runs">{}</span>"#, esc(p)));
+    }
+    out
+}
+
+/// How the tool of an operation runs: as the proposal brings it, else as it was approved.
+fn op_run(
+    shared: &Shared,
+    c: &Contact,
+    w: &crate::daemon::tasks::WaitingProposal,
+    o: &crate::daemon::tasks::ProposedOp,
+) -> anyhow::Result<Vec<String>> {
+    if let Some(t) = w.tools.iter().find(|t| t.name == o.tool && t.change != "remove") {
+        return Ok(t.run.clone());
+    }
+    Ok(shared.store.approved_tool(&c.device_id, &o.tool)?.map(|t| t.tool.run).unwrap_or_default())
+}
+
+/// One line with its mark: an operation of a task, or "New:" for a change. `below` is how it
+/// runs; an operation that goes away shows none.
+fn mark_line(sentence: &str, below: &str) -> String {
     // A removed operation comes as "No longer: ✏️ …": the mark goes first, the words stay.
     let no_longer = text::remove_op("");
     let (removed, sentence) = match sentence.strip_prefix(&no_longer) {
@@ -781,22 +824,29 @@ fn mark_line(sentence: &str) -> String {
     };
     let (kind, rest) = split_sign(sentence);
     let words = if removed { text::remove_op(rest) } else { rest.to_owned() };
-    format!(r#"<li class="line">{}<span>{}</span></li>"#, kind.unwrap_or(Kind::Note).html(), esc(&words))
+    let below = if removed { "" } else { below };
+    format!(r#"<li class="line">{}<span>{}{below}</span></li>"#, kind.unwrap_or(Kind::Note).html(), esc(&words))
 }
 
-/// A tool of a proposal: its sentence, what comes with its program, and the program to show.
+/// A tool of a proposal: its sentence, what comes with its program, the program to show, and
+/// how it runs. A tool that goes away shows no command: nothing of it will run.
 fn tool_line(shared: &Shared, c: &Contact, t: &crate::daemon::tasks::ProposedTool) -> anyhow::Result<String> {
     let (kind, rest) = split_sign(&t.sentence);
     let mut below = String::new();
     if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
-        below.push_str(&format!(r#"<span class="quiet">{}</span>"#, esc(&p.summary)));
+        let mut summary = p.summary.clone();
+        if !p.uses.is_empty() {
+            summary = format!("{summary} · {}", text::uses_words(&p.uses));
+        }
+        below.push_str(&format!(r#"<span class="quiet">{}</span>"#, esc(&summary)));
         below.push_str(&program(shared, c, &t.name, &p.sha256)?);
     }
     if let Some(u) = &t.used_by {
         below.push_str(&format!(r#" <span class="quiet">{}</span>"#, esc(u)));
     }
+    let runs = if t.change == "remove" { String::new() } else { runs_html(&t.run, &t.params) };
     Ok(format!(
-        r#"<li class="line">{}<span>{}{}</span></li>"#,
+        r#"<li class="line">{}<span>{}{}{runs}</span></li>"#,
         kind.unwrap_or(Kind::Note).html(),
         esc(rest),
         if below.is_empty() { String::new() } else { format!("<br>{below}") }
@@ -881,24 +931,39 @@ fn guided(
         return Ok(out);
     }
 
-    // Step 2: each thing it may do, and how changes run.
+    // Step 2: each thing it may do with how it runs, and how changes run.
     out.push_str(&you_bubble_at(text::TELL_ME_MORE, &format!("approval-{seq}-2")));
     let mut lines = String::new();
     for o in &w.ops {
-        lines.push_str(&mark_line(&o.sentence));
+        lines.push_str(&mark_line(&o.sentence, &runs_html(&op_run(shared, c, w, o)?, &[])));
+    }
+    // A tool the proposal brings that no operation of the task uses is approved with it: it
+    // is listed apart, since the task does not hold it.
+    let used = |name: &str| w.ops.iter().any(|o| o.tool == name);
+    let apart = |t: &crate::daemon::tasks::ProposedTool| t.change != "same" && !used(&t.name);
+    let mut beside = String::new();
+    for t in w.tools.iter().filter(|t| apart(t)) {
+        beside.push_str(&tool_line(shared, c, t)?);
     }
     let mut programs = String::new();
-    for t in w.tools.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state != "same")) {
+    for t in w.tools.iter().filter(|t| !apart(t) && t.program.as_ref().is_some_and(|p| p.state != "same")) {
         let Some(p) = t.program.as_ref() else { continue };
+        let mut summary = p.summary.clone();
+        if !p.uses.is_empty() {
+            summary = format!("{summary} · {}", text::uses_words(&p.uses));
+        }
         programs.push_str(&format!(
             r#"<li class="line">{}<span>{} <span class="quiet">{}</span>{}</span></li>"#,
             split_sign(&t.sentence).0.unwrap_or(Kind::Note).html(),
             esc(&text::program_of(&t.name)),
-            esc(&p.summary),
+            esc(&summary),
             program(shared, c, &t.name, &p.sha256)?,
         ));
     }
-    let may = format!(r#"<p>{}</p><ul class="lines">{lines}{programs}</ul>"#, esc(&text::may_do(&who)));
+    let mut may = format!(r#"<p>{}</p><ul class="lines">{lines}{programs}</ul>"#, esc(&text::may_do(&who)));
+    if !beside.is_empty() {
+        may.push_str(&format!(r#"<p>{}</p><ul class="lines">{beside}</ul>"#, esc(&text::tools_beside_task(&who))));
+    }
     let question = format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)));
     if check.is_empty() {
         out.push_str(&klopf_bubble(&format!("{may}{question}"), ""));

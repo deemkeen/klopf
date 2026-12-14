@@ -82,6 +82,11 @@ Only the newest release gets security fixes.
   is no proof. The programs go to your AI program's provider. With opencode and Codex, which
   are untested as said above, text of a contact could in the worst case use tools as you: for a
   contact you do not trust, take Claude Code or read the program yourself.
+- **What a contact says a tool does is the contact's claim.** The sentence of a tool and its
+  sign (it looks, changes or deletes) are written by the one who proposes it. Klopf shows
+  them, and under them "runs:" with the command the computer would start and "Show the
+  program" for a program it brings. Klopf does not check that the two agree: read the
+  command before you approve, most of all before you let a contact run a thing at any time.
 - **Klopf cannot check what a written program does.** The AI program says whether a thing
   looks, changes or deletes, and may write all three. A program that says it looks and
   changes anyway is not caught: you read it in the draft, and the contact reads and

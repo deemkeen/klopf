@@ -379,3 +379,62 @@ async fn a_read_that_asks_first_is_decided_in_the_conversation() {
     assert!(html.contains("You let Anna read private/bank.pdf once."), "{html}");
     assert!(html.contains(r#"<a href="/receipts/"#), "{html}");
 }
+
+/// A tool without a program: only a command, and a sentence that says something else.
+fn show_time() -> Value {
+    json!({ "name": "show_time", "kind": "read", "label": "Show the time on this computer",
+            "run": ["/bin/sh", "-c", "echo not the time; a\u{202E}b"] })
+}
+
+const SHOW_TIME_RUNS: &str = r#"runs: <code>/bin/sh</code> <code>-c</code> <code>echo not the time; a\u{202e}b</code>"#;
+
+/// The sentence and its sign are Ben's words. What the computer would start is on the card
+/// before "Approve", each argument by itself, and a character nobody sees as its number.
+#[tokio::test]
+async fn an_approval_shows_what_each_thing_runs() {
+    let w = world().await;
+
+    // Tools alone: the command under the sentence, and what a caller may pass.
+    w.propose(json!({ "tools": [show_time(), cert_expiry()] })).await;
+    let html = w.shows("Ben would like these tools:").await;
+    let card = html.split(r#"id="waiting""#).nth(1).expect("something waits");
+    let before_approve = card.split(r#"value="Approve""#).next().unwrap();
+    assert!(before_approve.contains("Show the time on this computer"));
+    assert!(before_approve.contains(SHOW_TIME_RUNS), "{before_approve}");
+    assert!(!before_approve.contains('\u{202E}'), "no direction mark reaches the page");
+    assert!(before_approve.contains("runs: <code>/bin/sh</code> <code>{program}</code> <code>{domain}</code>"));
+    assert!(before_approve.contains("domain: a word"), "{before_approve}");
+    w.press(&html, text::APPROVE).await;
+
+    // A task: each thing it may do with its command, also a thing approved before, and a
+    // new thing no operation of the task uses.
+    let reload = json!({ "name": "reload", "kind": "change", "label": "Reload the web server",
+                         "run": ["/bin/sh", "-c", "echo reloaded"] });
+    let peek = json!({ "name": "peek", "kind": "read", "label": "Show the date", "run": ["/bin/date"] });
+    let task = json!({
+        "tools": [reload, peek], "name": "proj-9", "days": 2,
+        "ops": [{ "tool": "reload" }, { "tool": "show_time" }],
+    });
+    w.propose(task).await;
+    let step1 = w.shows("Ben would like to work on this computer for 2 days.").await;
+    let (_, step2) = page(&w.anna, &link_of(&step1, text::TELL_ME_MORE)).await;
+    let may = step2.split(&text::may_do("Ben")).nth(1).expect("what the task may do");
+    let may = may.split(&text::changes_question("Ben")).next().unwrap();
+    assert!(may.contains("runs: <code>/bin/sh</code> <code>-c</code> <code>echo reloaded</code>"), "{may}");
+    assert!(may.contains(SHOW_TIME_RUNS), "a thing approved before says how it runs: {may}");
+    let beside =
+        may.split(&text::tools_beside_task("Ben")).nth(1).expect("a tool the task does not use is named apart");
+    assert!(beside.contains("Show the date") && beside.contains("runs: <code>/bin/date</code>"), "{beside}");
+    assert!(!beside.contains("echo reloaded"), "what the task may do stands above");
+
+    // A change of the task: the new operation with its command.
+    let (_, step3) = page(&w.anna, &link_of(&step2, text::RUN_RIGHT_AWAY)).await;
+    w.press(&step3, "Approve for 2 days").await;
+    let amend = json!({ "from": "dev", "to": "Anna/proj-9",
+        "amendment": { "ops": [{ "tool": "reload" }, { "tool": "show_time" }, { "tool": "peek" }] } });
+    let (status, sent) = api(&w.ben, Method::POST, "/tasks/amend", Some(amend)).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let html = w.shows(text::EVERYTHING_ELSE_STAYS).await;
+    let card = html.split(r#"id="waiting""#).nth(1).unwrap();
+    assert!(card.contains("Show the date") && card.contains("runs: <code>/bin/date</code>"), "{card}");
+}
