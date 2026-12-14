@@ -482,6 +482,26 @@ only until the port is closed; the process ends about half a second later. `syst
 - The changelog of 0.5.1 tells Linux users to run this command; 0.6.0 says that it now
   works, and that `klopf daemon` was the way around it.
 
+As built in milestone 4:
+
+- **`stop_quietly` looks at the process**, with signal 0, until it is gone. A process that
+  has ended and that its parent has not collected yet counts as gone (`/proc/<pid>/stat`
+  on Linux, `ps` elsewhere), so a daemon started by a program that never collects it does
+  not hold `klopf stop` for 20 seconds. The limit stays 20 seconds for the port and the
+  process together.
+- **Everything that stops and starts gets this:** `klopf stop`, `klopf service restart`,
+  `klopf service install` and `klopf setup` over a daemon of another version, and
+  `klopf service remove`. On macOS `launchctl kickstart` had the same gap in principle;
+  it stays `kickstart`, now after the process is gone.
+- **`KLOPF_SERVICE_MANAGER=systemd`** takes systemd whatever the system is, so that the
+  test runs with stand-ins for `systemctl` and `loginctl` on a Mac too.
+- **Tests:** `restart_under_systemd_starts_klopf_again` in `tests/daemon_cli.rs` (a
+  stand-in `systemctl` whose `start` does nothing for an active unit, as systemd's), and
+  `daemon_runs_on_its_own_and_stop_ends_it` now holds that the process is gone when
+  `klopf stop` comes back. Both fail without the fix. On a real systemd it was not run:
+  that is the author's, on dabox.
+- The changelog entry comes with 0.6.0, in milestone 5.
+
 ## Acceptance test
 
 With two test daemons (`start_pair`) and a stand-in program named `claude` in the test's
@@ -518,7 +538,8 @@ The author runs steps 1 to 4 once with each real program he has.
    `http-api.md`. Checked with stand-ins and in a browser; the real Claude Code was run
    only for "Verify first", not through the form. `README.md`, `AGENTS.md` and
    `CHANGELOG.md` follow in milestone 5.
-4. The restart fix.
+4. The restart fix. Built on the branch `write-with-ai`. Checked with a stand-in
+   `systemctl`, not on a real systemd.
 5. Docs, the acceptance test, the real runs by the author, 0.6.0.
 
 ## Known limits

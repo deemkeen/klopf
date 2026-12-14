@@ -297,7 +297,8 @@ terminal window does not end it. What it writes goes to `klopf.log` in the data 
 (mode 0600); at a start, a log over 10 MiB moves to `klopf.log.1`. `klopf logs` prints the
 last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl-C.
 `klopf stop` asks the daemon through the local API to stop, as Ctrl-C would, and waits
-until it has. If the port is taken, `klopf daemon` says so and ends with exit code 1.
+until its port is closed and its process has ended, at most 20 seconds. If the port is
+taken, `klopf daemon` says so and ends with exit code 1.
 
 `klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
 or SIGTERM.
@@ -334,8 +335,10 @@ it changes nothing and says so.
 you log in and starts again after a crash, not after `klopf stop`. The service file keeps
 the `PATH` of the shell that installed it, so a command such as `claude` under "When a
 message arrives" is found; run `klopf service install` again after your `PATH` changes.
-`klopf service restart` starts it again, for example after an update; `klopf service status`
-shows it; `klopf service remove` stops the daemon and removes the file, and your data stays.
+`klopf service restart` stops the daemon, waits until its process has ended and starts it
+again, for example after an update (on Linux with `systemctl --user restart`: in 0.5.0 and
+0.5.1 it could leave Klopf stopped there, and `klopf daemon` started it again);
+`klopf service status` shows it; `klopf service remove` stops the daemon and removes the file, and your data stays.
 With a service installed, `klopf daemon` starts the daemon under it.
 
 On Linux systemd stops a user's services at logout unless linger is on for the account. So

@@ -10,7 +10,8 @@
 //! `KLOPF_SERVICE_MANAGER=files-only` writes the service file but leaves launchd and systemd
 //! alone and starts the daemon as `klopf daemon` does. The tests use it, so they never touch
 //! the services of the person who runs them. `KLOPF_TEST_LOGINCTL` names a stand-in for
-//! `loginctl` there.
+//! `loginctl` there. `KLOPF_SERVICE_MANAGER=systemd` takes systemd whatever the system is; a
+//! test gives it stand-ins for `systemctl` and `loginctl` on the `PATH`.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -40,8 +41,10 @@ pub enum Manager {
 
 impl Manager {
     pub fn detect() -> Manager {
-        if std::env::var("KLOPF_SERVICE_MANAGER").is_ok_and(|v| v == "files-only") {
-            return Manager::FilesOnly;
+        match std::env::var("KLOPF_SERVICE_MANAGER").as_deref() {
+            Ok("files-only") => return Manager::FilesOnly,
+            Ok("systemd") => return Manager::Systemd,
+            _ => {}
         }
         if cfg!(target_os = "macos") {
             return Manager::Launchd;
@@ -404,7 +407,10 @@ async fn start_loaded(manager: Manager, data_dir: &Path, port: u16, old: Option<
     let log_from = service::open_log(&service::log_path(data_dir))?.metadata().map(|m| m.len()).unwrap_or(0);
     match manager {
         Manager::Launchd => run("launchctl", &["kickstart", &launchd_target()?])?,
-        Manager::Systemd => run("systemctl", &["--user", "start", UNIT])?,
+        // `restart`, not `start`: systemd counts a unit as active until its process has
+        // ended, and `start` on an active unit does nothing. `restart` starts one that is
+        // not active just the same.
+        Manager::Systemd => run("systemctl", &["--user", "restart", UNIT])?,
         _ => return service::spawn(data_dir, port).await,
     }
     service::wait_started(data_dir, port, old, log_from).await

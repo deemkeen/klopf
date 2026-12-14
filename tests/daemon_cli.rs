@@ -176,10 +176,11 @@ fn daemon_runs_on_its_own_and_stop_ends_it() {
     assert!(stdout(&again).contains("already running"), "{}", stdout(&again));
     assert!(stdout(&again).contains(&format!("PID {pid}")), "{}", stdout(&again));
 
+    // `klopf stop` comes back once the process has ended, not only once its port is closed.
     let stop = own.run(&["stop"]);
     assert!(stop.status.success(), "{}", stderr(&stop));
     assert!(stdout(&stop).contains("Klopf stopped."), "{}", stdout(&stop));
-    assert!(wait_until(5, || !alive(&pid)), "the process ended");
+    assert!(!alive(&pid), "the process ended before `klopf stop` came back");
     assert!(!answers(own.port));
 
     let status = own.run(&["status"]);
@@ -483,6 +484,97 @@ fn service_status_restart_and_remove() {
     assert!(wait_until(10, || !alive(&second)), "the daemon ended");
     let out = own.run(&["service", "remove"]);
     assert!(stdout(&out).contains("No Klopf service is installed."), "{}", stdout(&out));
+}
+
+/// `klopf service restart` under systemd, with stand-ins for `systemctl` and `loginctl`.
+/// systemd counts a unit as active until its process has ended, and `start` on an active
+/// unit does nothing: Klopf stayed stopped (0.5.0 and 0.5.1). So Klopf waits for the old
+/// process to end, and asks for `restart`.
+#[test]
+fn restart_under_systemd_starts_klopf_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let own = Own::new();
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name).display().to_string();
+    // The unit is active while its process is there. `start` does nothing for an active
+    // unit; `restart` ends it first. Each of the two notes whether the unit was active.
+    let systemctl = format!(
+        r#"#!/bin/sh
+pidfile='{pid}'
+active() {{ [ -s "$pidfile" ] && /bin/kill -0 "$(cat "$pidfile")" 2>/dev/null; }}
+note() {{ if active; then echo "$1 active" >> '{calls}'; else echo "$1 inactive" >> '{calls}'; fi; }}
+start() {{
+  '{klopf}' --data-dir '{data}' --port {port} daemon --foreground >> '{data}/klopf.log' 2>&1 < /dev/null &
+  echo $! > "$pidfile"
+}}
+end() {{ if active; then /bin/kill "$(cat "$pidfile")"; while active; do sleep 0.1; done; fi; }}
+case "$*" in
+  '--user show-environment') ;;
+  '--user is-enabled --quiet klopf.service') [ -e '{enabled}' ] ;;
+  '--user daemon-reload') ;;
+  '--user enable klopf.service') touch '{enabled}' ;;
+  '--user start klopf.service') note start; active || start ;;
+  '--user restart klopf.service') note restart; end; start ;;
+  '--user disable --now klopf.service') rm -f '{enabled}'; end ;;
+  *) echo "unexpected: $*" >> '{calls}'; exit 1 ;;
+esac
+"#,
+        pid = at("unit.pid"),
+        calls = at("calls"),
+        enabled = at("enabled"),
+        klopf = KLOPF,
+        data = own.data.path().display(),
+        port = own.port,
+    );
+    let loginctl = "#!/bin/sh\ncase \"$*\" in show-user*) echo yes;; *) exit 2;; esac\n";
+    for (name, script) in [("systemctl", systemctl.as_str()), ("loginctl", loginctl)] {
+        let program = dir.path().join(name);
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let out = own
+            .command(args)
+            .env("KLOPF_SERVICE_MANAGER", "systemd")
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "klopf {args:?}: {}{}", stdout(&out), stderr(&out));
+        own.pids.borrow_mut().extend(pid_in(&stdout(&out)));
+        stdout(&out)
+    };
+    let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap_or_default();
+
+    let text = run(&["service", "install"]);
+    assert!(text.contains("The Klopf service is installed."), "{text}");
+    let first = pid_in(&text).unwrap();
+    assert!(alive(&first));
+
+    // The restart: Klopf runs again, as a new process.
+    let text = run(&["service", "restart"]);
+    let second = pid_in(&text).unwrap();
+    assert!(text.contains(&format!("Klopf restarted, PID {second}.")), "{text}");
+    assert_ne!(first, second, "a new daemon");
+    assert!(alive(&second) && !alive(&first));
+    assert!(answers(own.port));
+    assert!(run(&["service", "status"]).contains(&format!("Daemon     running, PID {second}.")));
+    // When Klopf asked systemd, the old process had ended, and it asked for `restart`.
+    assert_eq!(calls(), "restart inactive\nrestart inactive\n", "the install, then the restart");
+
+    // `klopf daemon` after `klopf stop` starts it through the service, with `restart` too.
+    assert!(run(&["stop"]).contains("Klopf stopped."));
+    assert!(!alive(&second), "the process ended before `klopf stop` came back");
+    let text = run(&["daemon"]);
+    assert!(text.contains("Klopf is running as a service, PID "), "{text}");
+    let third = pid_in(&text).unwrap();
+    assert!(alive(&third) && third != second);
+    assert_eq!(calls().lines().last(), Some("restart inactive"));
+    assert!(!calls().contains("start active") && !calls().contains("unexpected"), "{}", calls());
+
+    let text = run(&["service", "remove"]);
+    assert!(text.contains("The Klopf service is removed."), "{text}");
+    assert!(wait_until(10, || !alive(&third)), "the daemon ended");
 }
 
 /// A Linux account with linger off: Klopf turns it on itself, once, without asking for a

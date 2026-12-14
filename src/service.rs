@@ -6,7 +6,8 @@
 //! not start. The shell that started it, and its terminal, may then go away.
 //!
 //! `klopf stop` asks the daemon through the local API (`POST /api/shutdown`, with the token)
-//! and waits until its port is closed. No signal and no process ID are needed for that.
+//! and waits until its port is closed and its process has ended. It sends no signal: the
+//! process ID the daemon answered with is only looked at.
 
 use std::{
     fs::{File, OpenOptions},
@@ -26,7 +27,7 @@ pub const LOG_FILE: &str = "klopf.log";
 const LOG_KEEP: u64 = 10 * 1024 * 1024;
 /// How long `klopf daemon` waits for the new daemon to answer.
 const START_WAIT: Duration = Duration::from_secs(30);
-/// How long `klopf stop` waits for the port to close.
+/// How long `klopf stop` waits for the port to close and the process to end.
 const STOP_WAIT: Duration = Duration::from_secs(20);
 /// How often `klopf logs --follow` looks for new lines.
 const FOLLOW_EVERY: Duration = Duration::from_millis(250);
@@ -190,8 +191,8 @@ fn last_line_since(log: &Path, from: u64) -> Option<String> {
     Some(crate::terminal_safe(line.trim().trim_end_matches('.')))
 }
 
-/// `klopf stop`: asks the daemon to stop and waits until its port is closed. A daemon that
-/// does not run is no error.
+/// `klopf stop`: asks the daemon to stop and waits until its port is closed and its process
+/// has ended. A daemon that does not run is no error.
 pub async fn stop(data_dir: &Path, port: u16) -> Result<()> {
     if stop_quietly(data_dir, port).await? {
         println!("Klopf stopped.");
@@ -201,7 +202,49 @@ pub async fn stop(data_dir: &Path, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Stops the daemon of this data directory and waits for its port to close. Whether one ran.
+/// Whether the process with this ID is gone: there is none, it is another account's (so
+/// not the daemon, whose ID was given to a new process), or it has ended and only waits for
+/// its parent to collect it. Looks only; signal 0 reaches no process.
+fn gone(pid: u32) -> bool {
+    let Ok(id) = libc::pid_t::try_from(pid) else { return true };
+    // 0 and below would mean a process group.
+    if id <= 0 {
+        return true;
+    }
+    // SAFETY: `kill` with signal 0 only checks; it takes no pointers.
+    if unsafe { libc::kill(id, 0) } != 0 {
+        return true;
+    }
+    ended_uncollected(pid)
+}
+
+/// Whether the process has ended and still has its entry (a zombie), which `kill` reports as
+/// there. A program that starts the daemon and never collects it leaves one.
+#[cfg(target_os = "linux")]
+fn ended_uncollected(pid: u32) -> bool {
+    // "<pid> (<name>) <state> …"; the name may hold spaces and brackets.
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with(['Z', 'X'])),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ended_uncollected(pid: u32) -> bool {
+    Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim_start().starts_with('Z'))
+}
+
+/// Stops the daemon of this data directory and waits for its port to close and its process
+/// to end. Whether one ran.
+///
+/// The port closes about half a second before the process ends. A service manager asked to
+/// start the service in between finds it still running and does nothing, so whoever starts
+/// a daemon next needs the process to be gone.
 pub async fn stop_quietly(data_dir: &Path, port: u16) -> Result<bool> {
     let client = match Client::new(data_dir, port) {
         Ok(c) => c,
@@ -214,11 +257,11 @@ pub async fn stop_quietly(data_dir: &Path, port: u16) -> Result<bool> {
         Err(e) => return Err(e.into()),
     };
     let end = Instant::now() + STOP_WAIT;
-    while answers(port) {
+    while answers(port) || !gone(answer.pid) {
         if Instant::now() > end {
             bail!("The daemon did not stop within {} seconds. Its PID is {}.", STOP_WAIT.as_secs(), answer.pid);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Ok(true)
 }
@@ -308,4 +351,29 @@ fn last_lines(file: &mut File, n: usize) -> Result<Vec<String>> {
     }
     let kept: Vec<String> = all.into_iter().filter(|l| !l.trim().is_empty()).map(str::to_owned).collect();
     Ok(kept[kept.len().saturating_sub(n)..].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A process counts as gone once it has ended, also while its parent has not collected
+    /// it yet; one that runs does not.
+    #[test]
+    fn a_process_is_gone_once_it_has_ended() {
+        assert!(!gone(std::process::id()), "this process runs");
+        assert!(gone(0) && gone(u32::MAX), "no process has such an ID");
+
+        let mut child = Command::new("/bin/sh").args(["-c", "exec sleep 30"]).spawn().unwrap();
+        assert!(!gone(child.id()));
+        child.kill().unwrap();
+        // Ended, and not collected: `kill` still finds it.
+        let end = Instant::now() + Duration::from_secs(5);
+        while !gone(child.id()) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone(child.id()), "ended and not collected yet");
+        child.wait().unwrap();
+        assert!(gone(child.id()), "collected");
+    }
 }
