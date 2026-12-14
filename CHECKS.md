@@ -4049,3 +4049,21 @@ is that of 1cc6d8a, whose CI run 49256097490 passed on Linux and macOS.
 
 Not checked: the real Claude Code through the form, Codex and opencode at all, and `klopf
 service restart` with a real systemd.
+
+## Released 0.6.0
+
+On 14 December 2026: CI run 49260710703 on 0bc27a9 passed on Linux and macOS, then the
+annotated tag `v0.6.0` on 0bc27a9 was pushed. In release run 49262390982 every job passed
+the first time. Before the approval in the environment `release`, the draft was checked: its
+text is the changelog's section, the four archives match SHA256SUMS and have attestations,
+and the macOS arm64 binary says `klopf 0.6.0 (0bc27a99414b)`. The approval was given with
+the author's go-ahead. The GitHub release v0.6.0 is the latest and no pre-release;
+crates.io has 0.6.0 as the newest version. `install.sh` from main, run with a throwaway
+HOME, installed `klopf 0.6.0 (0bc27a99414b)`. The Linux binaries ran only in CI. Still to be
+tried: the real AI programs through the form.
+
+The same day the author's Mac and Ubuntu 24.04 server went from 0.5.1 to 0.6.0 with `cargo
+install`. On the server `klopf service restart` ran with the real systemd, once over the
+running 0.5.1 and three times over 0.6.0: each time the old process was gone, a new one ran
+and the unit was active. Both databases moved from version 18 to 19, and the two computers
+reached each other afterwards.
