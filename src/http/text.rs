@@ -1503,6 +1503,142 @@ pub fn writer_too_old(program: &str, version: &str, from: u32) -> String {
 pub const WRITERS_CHECK: &str = "Check again";
 pub const WRITERS_CHECKED: &str = "Asked just now.";
 pub const WRITERS_HOW: &str = "Klopf looks in the folders of its PATH and starts a found program to ask whether it is logged in: when you open this page, at most once in ten minutes.";
+pub const WRITER_NOT_OFFERED: &str =
+    "Klopf does not start it to write yet: nobody has checked that it runs without tools.";
+
+// ---------- "Let your AI write it" (SPEC-WRITE) ----------
+
+pub const WRITE_TITLE: &str = "Let your AI write it";
+pub const WRITE_WORDS: &str = "Describe what it should do";
+pub const WRITE_WORDS_EXAMPLE: &str = "Show which Docker containers run and how long they have been up.";
+pub fn write_with(program: &str) -> String {
+    format!("Write it with {program}")
+}
+pub fn write_again_with(program: &str) -> String {
+    format!("Try again with {program}")
+}
+/// Under the buttons. `programs` are the ones offered.
+pub fn write_hint(programs: &[&str]) -> String {
+    let which = match programs {
+        [one] => (*one).to_owned(),
+        _ => "the program you choose".to_owned(),
+    };
+    format!("Klopf starts {which} on this computer once. Your words go to its provider, and it may cost you.")
+}
+pub const WRITE_HINT_DRAFT: &str = "It gets no tools: it cannot read your files or run anything here. What it writes goes into the draft, and nothing is sent until you send it.";
+pub const WRITE_CODEX_UNTESTED: &str = "Codex is offered untested: nobody has checked yet that its switches keep it from running commands or reading files.";
+pub const WRITE_NONE_FOUND: &str =
+    "Klopf found neither Claude Code nor Codex on this computer, so it cannot write a thing from your words.";
+pub const WRITE_WHERE_KLOPF_LOOKS: &str = "See where Klopf looks";
+pub fn writing_now(program: &str) -> String {
+    format!("{program} is writing…")
+}
+pub const WRITING_NOW_HINT: &str = "This takes about ten seconds to a minute. The page shows what it wrote by itself.";
+pub const WRITE_STOP: &str = "Stop";
+pub fn still_writing(program: &str, who: &str) -> String {
+    format!("{program} is still writing for {who}'s computer.")
+}
+pub fn wrote(program: &str, things: usize) -> String {
+    if things == 1 {
+        format!("{program} wrote 1 thing. Read it before you send it.")
+    } else {
+        format!("{program} wrote {things} things. Read them before you send them.")
+    }
+}
+pub const WRITE_NEEDS_WORDS: &str = "Describe first what it should do.";
+pub const WRITE_TOO_LONG: &str = "Describe it in at most 2,000 characters.";
+pub const WRITE_NO_SUCH_PROGRAM: &str = "Choose one of the programs Klopf found.";
+pub fn write_not_found(program: &str) -> String {
+    format!("Klopf does not find {program} on this computer any more.")
+}
+pub fn write_not_started(program: &str) -> String {
+    format!("{program} could not be started. Nothing was kept.")
+}
+pub fn write_bad_answer(program: &str, why: &str) -> String {
+    format!("What {program} wrote did not fit: {why} Nothing was kept.")
+}
+/// `line` is the last line it printed as an error, if any.
+pub fn write_failed(program: &str, code: Option<i32>, line: &str) -> String {
+    let how = match code {
+        Some(code) => format!("{program} failed with exit code {code}"),
+        None => format!("{program} failed"),
+    };
+    if line.is_empty() { format!("{how}. Nothing was kept.") } else { format!("{how}: {line}") }
+}
+pub fn write_timeout(program: &str, secs: u64) -> String {
+    format!("{program} did not end within {secs} seconds, so Klopf ended it. Nothing was kept.")
+}
+pub fn write_stopped(program: &str) -> String {
+    format!("You stopped {program}. Nothing was kept.")
+}
+/// The mark of a thing in the draft.
+pub fn written_by(program: &str, changed: bool) -> String {
+    if changed { format!("Written by {program}, changed by you") } else { format!("Written by {program}") }
+}
+pub fn written_from(words: &str) -> String {
+    format!("From your words: “{words}”")
+}
+pub fn written_note(note: &str) -> String {
+    format!("It assumed: {note}")
+}
+/// The hint words the other person will see with the program.
+pub fn written_uses(words: &[&str]) -> String {
+    format!("Its program uses: {}", words.join(", "))
+}
+/// What the thing is, as the other person will see it: its sign and its kind.
+pub fn written_kind(sign: &str, kind: &str) -> String {
+    let what = match kind {
+        "change" => "It changes something.",
+        "delete" => "It deletes something.",
+        _ => "It only looks.",
+    };
+    format!("{sign} {what}")
+}
+/// The title of a run in Activity.
+pub fn wrote_for(program: &str, who: &str) -> String {
+    if who.is_empty() {
+        format!("{program} wrote for a contact that is gone.")
+    } else {
+        format!("{program} wrote for {who}'s computer.")
+    }
+}
+/// A run in Activity: how it ended and how long it took. `secs` is missing for a run that
+/// ended with the daemon, which nobody timed.
+pub fn write_sentence(result: Option<&str>, things: u32, exit_code: Option<i32>, secs: Option<i64>) -> String {
+    let Some(secs) = secs else {
+        return if result.is_none() {
+            "It is writing now.".to_owned()
+        } else {
+            "Stopped when Klopf stopped.".to_owned()
+        };
+    };
+    let after = duration_words(secs);
+    match result {
+        None => "It is writing now.".to_owned(),
+        Some("ok") => format!("Wrote {} in {after}.", plural(u64::from(things), "thing", "things")),
+        Some("bad_answer") => format!("Its answer did not fit, after {after}."),
+        Some("timeout") => format!("Ended after {after}, at the time limit."),
+        Some("stopped") => format!("Stopped after {after}."),
+        Some("not_started") => "It could not be started.".to_owned(),
+        _ => match exit_code {
+            Some(code) => format!("Failed with exit code {code} after {after}."),
+            None => format!("Failed after {after}."),
+        },
+    }
+}
+/// The label of a run of a program that writes, in Activity.
+pub fn write_label(result: Option<&str>) -> &'static str {
+    match result {
+        None => "Writing",
+        Some("ok") => "Done",
+        Some("timeout") => "Time limit",
+        Some("stopped") => "Stopped",
+        Some("not_started") => "Not started",
+        Some("bad_answer") => "Did not fit",
+        _ => "Failed",
+    }
+}
+
 /// Around the command `klopf service install`.
 pub const WRITERS_INSTALLED_LATER: (&str, &str) =
     ("Installed one after Klopf? Run", "in a terminal, so that Klopf looks where your terminal does.");

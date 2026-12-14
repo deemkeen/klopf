@@ -227,7 +227,9 @@ either "Written here", where you write the program into the form, or a file in a
 share with Ben's computer for tasks; then the kind of each value. A program written here
 stays in the draft, where "Show the program" unfolds it and "Change" opens it again. When
 you send the draft, Klopf puts it into a folder of its own and shares that folder, as
-`written-here`, with Ben's computer for tasks, so you need no folder of yours. A
+`written-here`, with Ben's computer for tasks, so you need no folder of yours. Above that
+form, "Let your AI write it" takes your own words instead (see "Written with your AI"
+below). A
 task names the things it may do, each value fixed for good or left open. Ben approves it as
 an agent's proposal. Only the portal does this as you; no agent, API call or CLI
 command can.
@@ -465,6 +467,45 @@ data directory, which it removes afterwards, when you open the page, at most onc
 minutes, and when you click "Check again". Klopf keeps nothing of what they print. A
 service keeps the `PATH` it was installed with: after you install one of the programs, run
 `klopf service install` so that Klopf finds it.
+
+**Written with your AI.** When Klopf finds Claude Code or Codex on this computer, the
+draft has "Let your AI write it" above the form "A new thing to do": you describe in at
+most 2,000 characters what the thing should do ("Show which Docker containers run and how
+long they have been up.") and click "Write it with Claude Code". Klopf then starts that
+program once, on this computer, with your login in it; your words go to its provider, and
+the run may cost you. Klopf starts it without a shell, in a new empty folder under
+`write/` in the data directory that it removes afterwards, with the program's tools
+turned off: for Claude Code `claude -p --safe-mode --tools "" --disallowedTools 'mcp__*'
+--strict-mcp-config --permission-mode dontAsk --settings '{"disableAllHooks": true}'
+--system-prompt <Klopf's rules> --no-session-persistence --output-format text` with
+`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, and for Codex `codex exec --skip-git-repo-check
+--ephemeral --ignore-user-config --ignore-rules --sandbox read-only -c
+features.shell_tool=false -c 'web_search="disabled"' -c 'approval_policy="never"' --color
+never -`. It gets Klopf's rules for a thing to do, the short names that are taken, and
+your words, and nothing a contact wrote. One program writes at a time. The page says
+"Claude Code is writing…" and shows the result by itself; "Stop" ends the program and
+everything it started, and so does Klopf after 180 seconds or when the daemon stops.
+
+What the program prints is data. Klopf reads it as one JSON object with one to four
+things, checks each with the rules of the form (an unknown field, a short name that is
+taken, a command without an absolute path, a program that is not text, more than 262,144
+bytes and so on refuse the whole answer), and never runs it on this computer. An answer
+that does not pass keeps nothing: the page says in one sentence which program failed and
+why, keeps your words and offers "Try again"; Klopf never tries again by itself. An
+answer that passes goes into the draft and nowhere else. Each thing there is marked
+"Written by Claude Code" with your words, whether it looks, changes or deletes, what the
+program assumed about the other computer, the program text unfolded, and the words in it
+that Ben will see as a hint (`sudo`, `rm`, `curl` and so on). "Change" opens it in the
+form; once you save a change it reads "Written by Claude Code, changed by you". Nothing
+goes to Ben until you click "Send to Ben", and Ben approves it like any other proposal.
+
+Activity lists each run: which program wrote, for whose computer, how long, and how it
+ended. It holds neither your words nor what the program wrote. What the program printed
+as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
+only. Codex is offered untested: nobody has checked yet that its switches keep it from
+running commands or reading files. opencode is found and listed, and Klopf does not start
+it to write yet. No CLI command, MCP tool or API call starts a run; an agent that wants
+to propose a thing uses `klopf task propose`.
 
 Links write the device ID and the invite secret in base58, so an invite link is about 88
 characters. Links in the earlier hex form still work.

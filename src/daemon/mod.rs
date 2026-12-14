@@ -29,6 +29,7 @@ pub mod tasks;
 pub mod typecheck;
 pub mod work;
 pub mod writers;
+pub mod writing;
 pub mod written;
 
 use std::{
@@ -139,6 +140,8 @@ pub struct Shared {
     pub runner: runner::Runner,
     /// The programs that can write for the person, and what they said lately.
     pub writers: writers::Writers,
+    /// The run of a program that writes, and how the last ones ended.
+    pub writing: writing::Writing,
     /// The agents each contact showed us lately, for pages that list them.
     pub(crate) known_agents: agents::KnownAgents,
     /// Set by `POST /api/shutdown`: whoever runs the daemon stops it.
@@ -410,6 +413,7 @@ impl Daemon {
             inbox_waiters: Default::default(),
             runner: runner::Runner::new(cfg.run_timing),
             writers: Default::default(),
+            writing: Default::default(),
             stop: tokio::sync::Notify::new(),
             me: me.clone(),
         });
@@ -426,6 +430,9 @@ impl Daemon {
         notices::spawn_notifier(shared.clone());
         if let Err(e) = runner::startup(&shared) {
             tracing::error!("runner at startup: {e:#}");
+        }
+        if let Err(e) = writing::startup(&shared) {
+            tracing::error!("writing at startup: {e:#}");
         }
         if let Err(e) = calls::startup(&shared) {
             tracing::error!("calls at startup: {e:#}");

@@ -13,6 +13,7 @@ mod messages;
 mod pins;
 mod runs;
 mod task_rows;
+mod writes;
 
 /// The time now to the millisecond, for the timeline of a task, where several things can
 /// happen in one second.
@@ -50,6 +51,7 @@ pub use task_rows::{TaskRow, TaskState, WaitingCall};
 pub use tasks::{
     CallRow, CallSlot, Decided, OperatorCall, ProposalRow, ProposalState, TimelineEntry, ToolRow, ToolVersion,
 };
+pub use writes::{WriteResult, WriteRun};
 
 /// Version 1: the seven tables of the spec's data model.
 const SCHEMA_V1: &str = r#"
@@ -630,9 +632,23 @@ CREATE INDEX IF NOT EXISTS messages_from_contact ON messages (direction, from_ag
 CREATE INDEX IF NOT EXISTS messages_to_contact ON messages (direction, to_agent, contact, seq);
 "#;
 
+/// Version 19: the runs of an AI program that wrote things to do (SPEC-WRITE).
+const SCHEMA_V19: &str = r#"
+CREATE TABLE writes (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    contact    TEXT NOT NULL,
+    program    TEXT NOT NULL CHECK (program IN ('claude', 'opencode', 'codex')),
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    exit_code  INTEGER,
+    things     INTEGER NOT NULL DEFAULT 0,
+    result     TEXT CHECK (result IN ('ok', 'bad_answer', 'failed', 'timeout', 'stopped', 'not_started'))
+);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
-    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18,
+    SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

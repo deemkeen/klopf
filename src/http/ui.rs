@@ -654,6 +654,12 @@ fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
             } else {
                 format!(r#"<span class="line muted">{}</span>"#, esc(&sentence))
             };
+            // Found, and not one Klopf starts to write: the row says so.
+            let sentence = if !program.offered() && !matches!(state, State::NotFound) {
+                format!(r#"{sentence}<span class="line muted">{}</span>"#, esc(text::WRITER_NOT_OFFERED))
+            } else {
+                sentence
+            };
             format!(
                 r#"<li class="row writer" data-program="{command}"><span class="rowtext"><span class="line"><strong>{shown}</strong></span>{sentence}{path}</span><span class="state {class}">{label}</span></li>"#,
                 command = esc(program.command()),
@@ -1796,12 +1802,14 @@ async fn mark_read(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Respon
     render(&shared, page)
 }
 
-/// One row of Activity: a conversation, a file row, a run, or a changed or paused command.
+/// One row of Activity: a conversation, a file row, a run, a changed or paused command, or
+/// a run of the person's AI program that wrote things to do.
 enum ActivityItem {
     Messages(Box<crate::store::ActivityRow>),
     File(Box<FileItem>),
     Run(Box<crate::store::Run>),
     Command(Box<crate::store::CommandEvent>),
+    Write(Box<crate::store::WriteRun>),
 }
 
 impl ActivityItem {
@@ -1811,6 +1819,7 @@ impl ActivityItem {
             ActivityItem::File(f) => f.at(),
             ActivityItem::Run(r) => &r.started_at,
             ActivityItem::Command(e) => &e.at,
+            ActivityItem::Write(w) => &w.started_at,
         }
     }
 }
@@ -1846,6 +1855,16 @@ fn activity_items(
             let events = shared.store.command_events(filter.agent.as_deref(), upto + 1)?;
             items.extend(events.into_iter().map(|e| ActivityItem::Command(Box::new(e))));
         }
+        // A program that wrote for the person belongs to no agent.
+        if filter.agent.is_none() {
+            let writes = shared.store.all_writes(upto + 1)?;
+            items.extend(
+                writes
+                    .into_iter()
+                    .filter(|w| filter.contact.as_deref().is_none_or(|c| c == w.contact))
+                    .map(|w| ActivityItem::Write(Box::new(w))),
+            );
+        }
     }
     items.sort_by(|a, b| b.at().cmp(a.at()));
     let more = items.len() > upto as usize;
@@ -1877,6 +1896,10 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
             }
             ActivityItem::Command(e) => {
                 rows.push_str(&run_ui::command_row(e));
+                continue;
+            }
+            ActivityItem::Write(w) => {
+                rows.push_str(&run_ui::write_row(w, &words.contacts));
                 continue;
             }
         };

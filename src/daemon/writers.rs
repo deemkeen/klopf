@@ -56,6 +56,71 @@ impl Program {
         }
     }
 
+    /// The program with this name, as a form or a row of `writes` names it.
+    pub fn parse(command: &str) -> Option<Program> {
+        Program::ALL.into_iter().find(|p| p.command() == command)
+    }
+
+    /// Whether Klopf starts it to write. opencode is not offered: nobody has checked yet
+    /// that it runs without tools (SPEC-WRITE, "Verify first").
+    pub fn offered(self) -> bool {
+        !matches!(self, Program::Opencode)
+    }
+
+    /// How Klopf starts it to write (SPEC-WRITE, "How Klopf starts each one"), with its
+    /// tools turned off. `rules` is Klopf's text, `words` the person's.
+    pub fn start(self, rules: &str, words: &str) -> Option<Start> {
+        // A first line of Klopf's, so that the person's words never begin the input: a
+        // program may read a line that starts with a slash as a command of its own.
+        let request = format!("The request:\n\n{words}\n");
+        let owned = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        match self {
+            Program::Claude => {
+                let mut args = owned(&[
+                    "-p",
+                    "--safe-mode",
+                    "--tools",
+                    "",
+                    "--disallowedTools",
+                    "mcp__*",
+                    "--strict-mcp-config",
+                    "--permission-mode",
+                    "dontAsk",
+                    "--settings",
+                    r#"{"disableAllHooks": true}"#,
+                    "--system-prompt",
+                ]);
+                args.push(rules.to_owned());
+                args.extend(owned(&["--no-session-persistence", "--output-format", "text"]));
+                // Without the variable the person's CLAUDE.md reaches the model.
+                Some(Start { args, stdin: request.into_bytes(), env: vec![("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")] })
+            }
+            Program::Codex => Some(Start {
+                args: owned(&[
+                    "exec",
+                    "--skip-git-repo-check",
+                    "--ephemeral",
+                    "--ignore-user-config",
+                    "--ignore-rules",
+                    "--sandbox",
+                    "read-only",
+                    "-c",
+                    "features.shell_tool=false",
+                    "-c",
+                    r#"web_search="disabled""#,
+                    "-c",
+                    r#"approval_policy="never""#,
+                    "--color",
+                    "never",
+                    "-",
+                ]),
+                stdin: format!("{rules}\n{request}").into_bytes(),
+                env: vec![],
+            }),
+            Program::Opencode => None,
+        }
+    }
+
     /// The arguments that make it say whether it is logged in.
     fn login_args(self) -> &'static [&'static str] {
         match self {
@@ -64,6 +129,15 @@ impl Program {
             Program::Codex => &["login", "status"],
         }
     }
+}
+
+/// What Klopf starts to let a program write: the arguments after the program, what goes
+/// to its standard input, and what joins the daemon's environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub args: Vec<String>,
+    pub stdin: Vec<u8>,
+    pub env: Vec<(&'static str, &'static str)>,
 }
 
 /// The first version of opencode Klopf uses. An older one falls back to its default agent,
@@ -174,6 +248,12 @@ impl Writers {
             }
         }
     }
+}
+
+/// The programs the form offers, each with the path Klopf starts: found, and one Klopf
+/// starts to write. Nothing is started to find this out.
+pub fn offered(shared: &Shared) -> Vec<(Program, PathBuf)> {
+    shared.writers.found().into_iter().filter(|(p, _)| p.offered()).filter_map(|(p, path)| Some((p, path?))).collect()
 }
 
 /// The three programs as the card shows them.

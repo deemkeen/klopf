@@ -398,6 +398,25 @@ pub struct Draft {
     /// (SPEC-WRITE). It goes into Klopf's folder when the draft is sent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub texts: BTreeMap<String, String>,
+    /// The new things an AI program wrote, by short name (SPEC-WRITE). The mark stays
+    /// until the thing is sent or taken out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub written_by: BTreeMap<String, WrittenBy>,
+}
+
+/// The mark of a thing in the draft that an AI program wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WrittenBy {
+    /// `claude` or `codex`.
+    pub program: String,
+    /// The person's words it was made from.
+    pub words: String,
+    /// What the program assumed about the other computer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The person saved a change to it in the form.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
 }
 
 impl Draft {
@@ -473,6 +492,7 @@ pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorErr
         }
         d.tools.clear();
         d.texts.clear();
+        d.written_by.clear();
         d.remove.clear();
         d.task = None;
         save_draft(shared, &c.device_id, &d)?;

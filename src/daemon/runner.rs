@@ -39,7 +39,7 @@ pub const RUNS_KEPT_DAYS: i64 = 90;
 /// The folder in the data directory that holds the logs.
 pub const RUNS_DIR: &str = "runs";
 /// How long output may still come after the process ended, from programs it started.
-const OUTPUT_GRACE: Duration = Duration::from_secs(2);
+pub(super) const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// The two environment variables a command gets from Klopf.
 pub const ENV_AGENT: &str = "KLOPF_AGENT";
@@ -177,8 +177,13 @@ const TAIL_BYTES: u64 = 16 * 1024;
 /// other than tab become visible escapes such as `\u{1b}`, so the output of a command never
 /// acts on the page or the person's screen. The caller still escapes it as HTML.
 pub fn log_tail(shared: &Shared, agent: &str, lines: usize) -> Option<String> {
+    tail_of(&log_path(shared, agent), lines)
+}
+
+/// The last `lines` lines of the log at `path`, as [`log_tail`] gives them.
+pub fn tail_of(path: &std::path::Path, lines: usize) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(log_path(shared, agent)).ok()?;
+    let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let from = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(from)).ok()?;
@@ -227,13 +232,18 @@ fn open_log(shared: &Shared, agent: &str) -> std::io::Result<std::fs::File> {
 }
 
 /// Writes output to the log until it holds [`LOG_LIMIT`] bytes; the rest is read and dropped.
-struct Log {
+pub(super) struct Log {
     file: Option<std::fs::File>,
     written: u64,
     cut: bool,
 }
 
 impl Log {
+    /// A log that writes to `file`, or drops everything without one.
+    pub(super) fn into_file(file: Option<std::fs::File>) -> Arc<Mutex<Log>> {
+        Arc::new(Mutex::new(Log { file, written: 0, cut: false }))
+    }
+
     fn write(&mut self, bytes: &[u8]) {
         let Some(file) = self.file.as_mut() else { return };
         let room = LOG_LIMIT.saturating_sub(self.written) as usize;
@@ -254,7 +264,7 @@ impl Log {
     }
 }
 
-fn copy_output(
+pub(super) fn copy_output(
     mut from: impl tokio::io::AsyncRead + Unpin + Send + 'static,
     log: Arc<Mutex<Log>>,
 ) -> tokio::task::JoinHandle<()> {
@@ -311,7 +321,7 @@ async fn execute(
             None
         }
     };
-    let log = Arc::new(Mutex::new(Log { file, written: 0, cut: false }));
+    let log = Log::into_file(file);
     let Some(cwd) = cwd else {
         tracing::warn!(agent, "the command has no folder");
         log.lock().unwrap_or_else(|e| e.into_inner()).note(NO_FOLDER);

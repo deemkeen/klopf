@@ -334,6 +334,41 @@ The proposal needs the share on the other side, and the two are separate message
   newest run only. The page shows its last line when a run fails.
 - The page that started the run reloads by itself, as the portal's pages do.
 
+As built in milestone 3:
+
+- **Where it is.** The rules text and the checks of the answer are `src/write.rs`, the run
+  is `src/daemon/writing.rs`, the rows are `src/store/writes.rs`, the card and the two
+  forms (`…/work/new/write` and `…/work/new/stop`) are in `src/http/work_ui.rs`. The
+  arguments of each program are `Program::start` in `src/daemon/writers.rs`.
+- **Offered:** Claude Code and Codex. opencode is found and listed on the card under
+  "This computer", which says that Klopf does not start it to write yet. So the sentence
+  without a program reads "Klopf found neither Claude Code nor Codex on this computer…",
+  with a link to that card.
+- **The words never begin the input.** Standard input is "The request:", an empty line and
+  the person's words, so that words starting with a slash are not read as a command of
+  the program. For Codex, Klopf's rules come before that.
+- **The answer is read up to one byte past the limit.** Then Klopf closes the pipe, and the
+  answer is refused as too long whatever the exit code.
+- **An exit code other than 0 keeps nothing**, even with a good answer on standard output.
+  The page shows the last line of standard error, or the first line of standard output
+  when standard error is empty (Claude Code says "Not logged in · Please run /login"
+  there), at most 200 characters, control characters made visible.
+- **The short names are read twice:** when the run starts, for the rules, and when the
+  answer is checked, so that a thing the person added meanwhile is not named twice.
+- **A value must be named** in the sentence or the command. The form reads the values from
+  there, so one that is in neither would be lost with the first "Change"; such an answer
+  is refused.
+- **`source` and `sha256` in an answer refuse it.** Both are Klopf's to set.
+- **"Change" keeps `timeout` and `max_output`.** The form has no field for them and
+  dropped them before; it now carries them along, also for a thing that was approved.
+- **How a run ended** stays on the draft page until the person's next step in the draft:
+  a form of the draft, or the next run. It is kept in the daemon's memory only.
+- **The page is live only while a program writes** for this contact; otherwise the draft
+  page does not reload, as before.
+- **Tests** (`tests/write.rs`) use stand-ins. A test daemon looks for the programs in no
+  folder unless the test names one, so no test starts a real program, whatever the
+  computer has.
+
 ## Every surface
 
 ### The form "New things to do"
@@ -345,8 +380,9 @@ Above the form, only when Klopf found at least one program:
 - The button "Write it with Claude Code", and under it: "Klopf starts Claude Code on this
   computer once. Your words go to its provider, and it may cost you."
 
-When Klopf found none: "Klopf found none of Claude Code, opencode or Codex on this
-computer." with a pointer to the reference.
+When Klopf found none it starts: "Klopf found neither Claude Code nor Codex on this
+computer, so it cannot write a thing from your words." with a link to the card under
+"This computer".
 
 ### The draft
 
@@ -423,11 +459,12 @@ Schema version 19:
         result     TEXT CHECK (result IN ('ok', 'bad_answer', 'failed', 'timeout', 'stopped', 'not_started'))
     );
 
-Rows are kept as long as runs are (`RUNS_KEPT_DAYS`). A row without `ended_at` when the
-daemon starts gets `stopped`.
+Rows are kept as long as runs are (`RUNS_KEPT_DAYS`). A row without a result when the
+daemon starts gets `stopped` and no `ended_at`: nobody knows when it ended, and Activity
+says "Stopped when Klopf stopped."
 
 The draft (`work::Draft`, in the settings) has `texts` since milestone 1: for a short name,
-the program text written in the form. It gets `written`: for a short name, which program
+the program text written in the form. It gets `written_by`: for a short name, which program
 wrote it, the person's words, the note, and whether the person changed it. Old drafts read
 as before.
 
@@ -476,7 +513,11 @@ The author runs steps 1 to 4 once with each real program he has.
 2. The programs Klopf knows, and the card under "This computer". Built on the branch
    `write-with-ai`. Checked with stand-ins only: what the real programs print and how
    they exit is still open under "Verify first".
-3. The run, the checks of the answer, the draft's mark, Activity.
+3. The run, the checks of the answer, the draft's mark, Activity. Built on the branch
+   `write-with-ai`, with `docs/reference.md`, `SECURITY.md`, the skill and
+   `http-api.md`. Checked with stand-ins and in a browser; the real Claude Code was run
+   only for "Verify first", not through the form. `README.md`, `AGENTS.md` and
+   `CHANGELOG.md` follow in milestone 5.
 4. The restart fix.
 5. Docs, the acceptance test, the real runs by the author, 0.6.0.
 

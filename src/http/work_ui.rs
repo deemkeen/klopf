@@ -30,6 +30,8 @@ use crate::{
     daemon::{
         Shared,
         work::{self, CallOutcome, Draft, Task, TaskState},
+        writers::{self, Program},
+        writing::{self, Ended},
         written,
     },
     store::{ALL, Contact, ContactState, PERSON},
@@ -716,7 +718,31 @@ pub(super) async fn draft_post(
             Err(e) => return render(&shared, Err(e)),
         }
     }
+    if action == "write" || action == "stop" {
+        return render(&shared, write_act(&shared, &id, &action, &f));
+    }
     render(&shared, draft_act(&shared, &id, &action, &f))
+}
+
+/// "Write it with Claude Code" and "Stop": the run of the person's AI program for this
+/// draft (SPEC-WRITE). Only these two forms start and end one.
+fn write_act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, String>) -> anyhow::Result<Page> {
+    let Some(c) = contact_of(shared, id)? else { return page(shared, id, View::default()) };
+    if why_not(shared, &c)?.is_some() {
+        return page(shared, id, View::default());
+    }
+    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
+    let view = match action {
+        "write" => match writing::start(shared, &c, get("program"), get("words"))? {
+            Ok(()) => View::default(),
+            Err(why) => View::again("write", why, f),
+        },
+        _ => {
+            writing::stop(shared, &c.device_id);
+            View::default()
+        }
+    };
+    draft_page(shared, id, view, "#write")
 }
 
 /// Before "Send to Ben": the programs written in the form go into Klopf's folder, and Ben's
@@ -740,16 +766,25 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
         return page(shared, id, View::default());
     }
     let who = c.display_name();
+    // The person acts on the draft: the sentence about the last run of their AI program goes.
+    shared.writing.forget(&c.device_id);
     let mut d = work::draft(shared, &c.device_id)?;
     let (view, anchor) = match action {
         "thing" => match thing_of(shared, &c, f)? {
             Err(why) => (View::again("thing", why, f), "#thing"),
             Ok(tool) => {
+                let before = (d.tools.iter().find(|t| t.name == tool.name).cloned(), d.texts.get(&tool.name).cloned());
                 d.tools.retain(|t| t.name != tool.name);
                 d.remove.retain(|n| *n != tool.name);
                 d.texts.remove(&tool.name);
                 if tool.source.as_deref().and_then(written::name_of).is_some() {
                     d.texts.insert(tool.name.clone(), text_of(f));
+                }
+                // What an AI program wrote and the person changed says so.
+                if let Some(mark) = d.written_by.get_mut(&tool.name)
+                    && before != (Some(tool.clone()), d.texts.get(&tool.name).cloned())
+                {
+                    mark.changed = true;
                 }
                 d.tools.push(tool);
                 work::save_draft(shared, &c.device_id, &d)?;
@@ -801,6 +836,7 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
             if work::known_tools(shared, &c.device_id)?.contains_key(&name) {
                 d.tools.retain(|t| t.name != name);
                 d.texts.remove(&name);
+                d.written_by.remove(&name);
                 if !d.remove.contains(&name) {
                     d.remove.push(name);
                 }
@@ -822,6 +858,7 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
                     let name = part.strip_prefix("tool:").unwrap_or_default();
                     d.tools.retain(|t| t.name != name);
                     d.texts.remove(name);
+                    d.written_by.remove(name);
                 }
             }
             work::save_draft(shared, &c.device_id, &d)?;
@@ -884,13 +921,36 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
     for t in &d.tools {
         let program = t.source.as_deref();
         let is_written = program.and_then(written::name_of).is_some();
+        let mark = d.written_by.get(&t.name);
         let shown = match d.texts.get(&t.name) {
             Some(text) if is_written => format!(
-                r#"<details class="program"><summary>{}</summary><pre class="code">{}</pre></details>"#,
+                r#"<details class="program"{}><summary>{}</summary><pre class="code">{}</pre></details>"#,
+                if mark.is_some() { " open" } else { "" },
                 esc(text::SHOW_PROGRAM),
                 esc(text)
             ),
             _ => String::new(),
+        };
+        // What an AI program wrote: who, from which words, what it is and what it assumed,
+        // with the hint words the other person will see.
+        let shown = match mark {
+            Some(m) => {
+                let by = Program::parse(&m.program).map(Program::shown).unwrap_or(&m.program);
+                let line = |class: &str, text: String| {
+                    if text.is_empty() { String::new() } else { format!(r#"<p class="{class}">{}</p>"#, esc(&text)) }
+                };
+                let uses = toolbox::hint_words(d.texts.get(&t.name).map(String::as_str).unwrap_or_default());
+                format!(
+                    r#"<div class="written-by" data-written-by="{program}">{by}{words}{kind}{note}{uses}</div>{shown}"#,
+                    program = esc(&m.program),
+                    by = line("written-by__who", text::written_by(by, m.changed)),
+                    words = line("quiet", text::written_from(&m.words)),
+                    kind = line("written-by__kind", text::written_kind(t.kind.sign(), t.kind.as_str())),
+                    note = line("quiet", if m.note.is_empty() { String::new() } else { text::written_note(&m.note) }),
+                    uses = line("quiet", if uses.is_empty() { String::new() } else { text::written_uses(&uses) }),
+                )
+            }
+            None => shown,
         };
         rows.push_str(&format!(
             r#"<div class="sheet-row">{icon}<div class="grow"><h3>{sign}{sentence}</h3><p class="quiet">{what}</p>{shown}</div>{change}{out}</div>"#,
@@ -963,21 +1023,107 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
         note_for(&view, "draft"),
     );
 
+    let (write_card, writing_now) = write_form(shared, &c, token, &new, &view);
     let thing_card = thing_form(shared, &c, token, &new, &view)?;
     let task_card = task_form(&c, token, &new, &tools, &view, None);
     let change_card = match &d.change {
         Some(t) => task_form(&c, token, &new, &tools, &view, Some(t)),
         None => String::new(),
     };
+    // While the person's AI program writes, the page shows by itself what it wrote.
     let mut p = shell(
         &c,
         format!("{new}{anchor}"),
-        None,
+        writing_now.then(|| shared.rev()),
         (&base, text::BACK_TO_WORK),
-        format!("{draft_card}{change_card}{thing_card}{task_card}"),
+        format!("{draft_card}{change_card}{write_card}{thing_card}{task_card}"),
     );
     p.url = format!("{new}{anchor}");
     Ok(p)
+}
+
+// ---------- let your AI write it ----------
+
+/// The card "Let your AI write it" above the form, and whether a run for this contact is
+/// in progress. Rendering it starts no program: what is found is read from the `PATH`.
+fn write_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View) -> (String, bool) {
+    let card = |body: String| {
+        format!(
+            r#"<section class="sheet-card work-form" id="write"><h2 class="sheet-title">{}</h2>{body}</section>"#,
+            esc(text::WRITE_TITLE)
+        )
+    };
+    if let Some((contact, program)) = shared.writing.running()
+        && contact == c.device_id
+    {
+        let body = format!(
+            r#"<p class="writing" role="status" data-program="{}"><span class="writing__dot" aria-hidden="true"></span>{}</p><p class="hint">{}</p>{}{}"#,
+            program.command(),
+            esc(&text::writing_now(program.shown())),
+            esc(text::WRITING_NOW_HINT),
+            button(&format!("{new}/stop"), token, text::WRITE_STOP, "", &[]),
+            note_for(view, "write"),
+        );
+        return (card(body), true);
+    }
+    let mut programs: Vec<Program> = writers::offered(shared).into_iter().map(|(p, _)| p).collect();
+    if programs.is_empty() {
+        let body = format!(
+            r##"<p class="quiet">{} <a href="/advanced#writers-card">{}</a></p>{}"##,
+            esc(text::WRITE_NONE_FOUND),
+            esc(text::WRITE_WHERE_KLOPF_LOOKS),
+            note_for(view, "write"),
+        );
+        return (card(body), false);
+    }
+    // The program chosen last comes first.
+    if let Some(choice) = writing::choice(shared) {
+        programs.sort_by_key(|p| *p != choice);
+    }
+    // What the person typed, or the words of a run that kept nothing.
+    let last = if view.note.is_none() { shared.writing.last(&c.device_id) } else { None };
+    let (words, note, again) = match (view.typed("write"), &last) {
+        (Some(f), _) => (f.get("words").cloned().unwrap_or_default(), note_for(view, "write"), false),
+        (None, Some(Ended::Failed { words, why, .. })) => {
+            (words.clone(), format!(r#"<p class="feedback bad" role="status">{}</p>"#, esc(why)), true)
+        }
+        (None, Some(Ended::Wrote { program, things })) => (
+            String::new(),
+            format!(r#"<p class="feedback ok" role="status">{}</p>"#, esc(&text::wrote(program.shown(), *things))),
+            false,
+        ),
+        (None, None) => (String::new(), String::new(), false),
+    };
+    let buttons: String = programs
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            format!(
+                r#"<button class="pill{}" name="program" value="{}">{}</button>"#,
+                if i == 0 { " pill--primary" } else { "" },
+                p.command(),
+                esc(&if again { text::write_again_with(p.shown()) } else { text::write_with(p.shown()) })
+            )
+        })
+        .collect();
+    let shown: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
+    let untested = if programs.contains(&Program::Codex) {
+        format!(r#"<p class="hint">{}</p>"#, esc(text::WRITE_CODEX_UNTESTED))
+    } else {
+        String::new()
+    };
+    let body = format!(
+        r#"<label for="write-words">{label}</label><textarea id="write-words" name="words" rows="3" maxlength="{max}" placeholder="{example}">{words}</textarea>
+<div class="replies replies--left">{buttons}</div>{note}
+<p class="hint">{hint}</p><p class="hint">{draft}</p>{untested}"#,
+        label = esc(text::WRITE_WORDS),
+        max = crate::write::MAX_WORDS,
+        example = esc(text::WRITE_WORDS_EXAMPLE),
+        words = esc(&words),
+        hint = esc(&text::write_hint(&shown)),
+        draft = esc(text::WRITE_HINT_DRAFT),
+    );
+    (card(form(&format!("{new}/write"), token, &body)), false)
 }
 
 // ---------- a new thing to do ----------
@@ -1167,8 +1313,9 @@ fn thing_of(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow
         sha256: None,
         params,
         stdin,
-        timeout: None,
-        max_output: None,
+        // The form has no field for these: a thing that came with them keeps them.
+        timeout: get("timeout").parse().ok(),
+        max_output: get("max_output").parse().ok(),
     };
     // The remaining rules, with a stand-in for the program's sha256, which is taken when sent.
     let mut checked = tool.clone();
@@ -1192,6 +1339,12 @@ fn fields_of(t: &Tool, folders: &[String]) -> HashMap<String, String> {
     put("label".into(), t.label.clone());
     put("kind".into(), t.kind.as_str().into());
     put("run".into(), t.run.join("\n"));
+    if let Some(timeout) = t.timeout {
+        put("timeout".into(), timeout.to_string());
+    }
+    if let Some(max_output) = t.max_output {
+        put("max_output".into(), max_output.to_string());
+    }
     if let Some(source) = &t.source
         && let Some(folder) = folders.iter().find(|l| source.starts_with(&format!("{l}/")))
     {
@@ -1330,7 +1483,14 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
         name = esc(&get("name")),
         name_hint = esc(&if edit.is_empty() { text::THING_NAME_HINT.to_owned() } else { text::thing_edit_hint(&who) }),
         readonly = if edit.is_empty() { "" } else { " readonly" },
-        edit_field = if edit.is_empty() { String::new() } else { hidden(&[("edit", &edit)]) },
+        edit_field = {
+            let kept: Vec<(&str, String)> = ["edit", "timeout", "max_output"]
+                .into_iter()
+                .map(|k| (k, get(k)))
+                .filter(|(_, v)| !v.is_empty())
+                .collect();
+            hidden(&kept.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>())
+        },
         command = esc(text::THING_COMMAND),
         run = esc(&get("run")),
         command_hint = esc(text::THING_COMMAND_HINT),

@@ -750,6 +750,19 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 #writers-card .rowtext { flex: 1; }
 #writers-card code { overflow-wrap: anywhere; }
 #writers-card .rows { margin-bottom: var(--s3); }
+/* "Let your AI write it" and what it wrote, in the draft. */
+#write textarea { min-height: 5.5em; }
+#write .hint + .hint { margin-top: var(--s1); }
+#write .replies { margin-bottom: var(--s3); }
+#write form .feedback[role="status"] { display: block; margin: 0 0 var(--s3); font-size: inherit; }
+#write form > .pill { align-self: flex-start; }
+.writing { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); font-weight: 600; }
+.writing__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--look); animation: writing 1.2s ease-in-out infinite; }
+@keyframes writing { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .writing__dot { animation: none; } }
+.written-by { margin: var(--s2) 0; padding-left: var(--s3); border-left: 3px solid var(--look); }
+.written-by p { margin: 0 0 2px; overflow-wrap: anywhere; }
+.written-by__who { font-weight: 600; }
 
 details.connect { margin: var(--s4) 0 var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
 details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-text); }

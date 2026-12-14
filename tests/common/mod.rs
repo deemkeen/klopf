@@ -54,6 +54,13 @@ fn raise_open_files_limit() {
     });
 }
 
+/// A test daemon finds no `claude`, `opencode` or `codex`, whatever this computer has: no
+/// test starts a real one. A test that needs them points the daemon at stand-ins with
+/// `writers.look_in`.
+fn no_real_programs(daemon: &Daemon) {
+    daemon.shared().writers.look_in("", std::time::Duration::from_secs(10));
+}
+
 /// The runner's times in tests: a short wait, and a "minute" of one second.
 pub fn test_timing() -> klopf::daemon::runner::Timing {
     klopf::daemon::runner::Timing {
@@ -100,6 +107,7 @@ async fn start_with(
     })
     .await
     .unwrap();
+    no_real_programs(&daemon);
     TestDaemon { daemon, dir }
 }
 
@@ -275,6 +283,7 @@ pub async fn restart(d: TestDaemon, lookup: &MemoryLookup) -> TestDaemon {
     })
     .await
     .unwrap();
+    no_real_programs(&daemon);
     TestDaemon { daemon, dir }
 }
 
@@ -297,6 +306,7 @@ pub async fn start_again(dir: TempDir, lookup: &MemoryLookup) -> TestDaemon {
     })
     .await
     .unwrap();
+    no_real_programs(&daemon);
     TestDaemon { daemon, dir }
 }
 

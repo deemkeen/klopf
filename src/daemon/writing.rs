@@ -1,0 +1,486 @@
+//! The run of an AI program that writes things to do (SPEC-WRITE, "The run").
+//!
+//! 1. Only a form of the portal starts a run, and only the person sends what it wrote: the
+//!    things go into the draft and nowhere else.
+//! 2. One run at a time on this computer.
+//! 3. The program starts without a shell, by the full path it was found at, in a new empty
+//!    folder under `write/`, with its tools turned off ([`Program::start`]). The folder is
+//!    removed after the run.
+//! 4. It gets Klopf's rules and the person's words, and nothing a contact wrote but short
+//!    names that fit `[a-z][a-z0-9_]{0,31}`.
+//! 5. After 180 seconds, on "Stop" and when the daemon stops, it is ended with everything
+//!    it started.
+//! 6. What it prints is data: read, checked like the form's fields, and never run here.
+//!    An answer that fails a check keeps nothing.
+//! 7. Standard error goes to `write/last.log`, cut at 1 MiB, the newest run only.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use anyhow::Result;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::{
+    Shared, runner,
+    work::{self, WrittenBy},
+    writers::{self, Program},
+    written,
+};
+use crate::{
+    http::text,
+    store::{Contact, WriteResult},
+    write,
+};
+
+/// How long a run may take.
+pub const LIMIT: Duration = Duration::from_secs(180);
+/// The file under `write/` in the data directory that holds what the newest run printed as
+/// errors.
+pub const LOG: &str = "last.log";
+/// The setting that remembers the program chosen last.
+pub const CHOICE: &str = "write_program";
+/// The most characters of a program's own line that a page shows.
+const LINE_SHOWN: usize = 200;
+
+/// How the last run for a contact ended, for the page that started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    Wrote {
+        program: Program,
+        things: usize,
+    },
+    /// Nothing was kept. `words` are the person's, so that the field can show them again.
+    Failed {
+        program: Program,
+        words: String,
+        why: String,
+    },
+}
+
+#[derive(Debug)]
+struct Running {
+    contact: String,
+    program: Program,
+    stop: Arc<tokio::sync::Notify>,
+}
+
+/// The run in progress and how the last ones ended, kept while the daemon runs.
+#[derive(Debug)]
+pub struct Writing {
+    now: Mutex<Option<Running>>,
+    last: Mutex<HashMap<String, Ended>>,
+    limit: Mutex<Duration>,
+}
+
+impl Default for Writing {
+    fn default() -> Self {
+        Writing { now: Mutex::default(), last: Mutex::default(), limit: Mutex::new(LIMIT) }
+    }
+}
+
+impl Writing {
+    /// The contact and the program of the run in progress.
+    pub fn running(&self) -> Option<(String, Program)> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| (r.contact.clone(), r.program))
+    }
+
+    /// How the last run for `contact` ended, until the person acts on the draft.
+    pub fn last(&self, contact: &str) -> Option<Ended> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).get(contact).cloned()
+    }
+
+    /// The person acted on the draft: the sentence about the last run goes.
+    pub fn forget(&self, contact: &str) {
+        self.last.lock().unwrap_or_else(|e| e.into_inner()).remove(contact);
+    }
+
+    /// For tests: the time limit of a run.
+    #[doc(hidden)]
+    pub fn set_limit(&self, limit: Duration) {
+        *self.limit.lock().unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+}
+
+/// The program the person chose last, if Klopf still offers it.
+pub fn choice(shared: &Shared) -> Option<Program> {
+    shared.store.setting(CHOICE).ok().flatten().and_then(|c| Program::parse(&c)).filter(|p| p.offered())
+}
+
+/// The short names a new thing cannot have: those of the draft and of what the contact
+/// approved.
+fn taken(shared: &Shared, contact: &str) -> Result<BTreeSet<String>> {
+    let mut names: BTreeSet<String> = work::known_tools(shared, contact)?.into_keys().collect();
+    let draft = work::draft(shared, contact)?;
+    names.extend(draft.tools.into_iter().map(|t| t.name));
+    names.extend(draft.remove);
+    Ok(names)
+}
+
+/// Starts a run for the contact's computer. `program` is the command the form named.
+/// `Err` is a sentence for the person; then nothing was started.
+pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> Result<Result<(), String>> {
+    let words = words.trim();
+    if words.is_empty() {
+        return Ok(Err(text::WRITE_NEEDS_WORDS.into()));
+    }
+    if words.chars().count() > write::MAX_WORDS {
+        return Ok(Err(text::WRITE_TOO_LONG.into()));
+    }
+    let Some(program) = Program::parse(program).filter(|p| p.offered()) else {
+        return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
+    };
+    let Some((_, path)) = writers::offered(shared).into_iter().find(|(p, _)| *p == program) else {
+        return Ok(Err(text::write_not_found(program.shown())));
+    };
+    let taken = taken(shared, &c.device_id)?;
+    let stop = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut now = shared.writing.now.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(running) = now.as_ref() {
+            let who = shared.store.contact(&running.contact)?.map(|c| c.display_name()).unwrap_or_default();
+            return Ok(Err(text::still_writing(running.program.shown(), &who)));
+        }
+        *now = Some(Running { contact: c.device_id.clone(), program, stop: stop.clone() });
+    }
+    let seq = match shared.store.start_write(&c.device_id, program.command()) {
+        Ok(seq) => seq,
+        Err(e) => {
+            *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            return Err(e);
+        }
+    };
+    shared.store.set_setting(CHOICE, program.command())?;
+    shared.writing.forget(&c.device_id);
+    tracing::info!(program = program.command(), contact = %c.device_id, "a program starts to write");
+    shared.bump();
+    let run = Run { contact: c.device_id.clone(), program, path, words: words.to_owned(), taken, seq, stop };
+    let shared = shared.clone();
+    tokio::spawn(async move { run.go(shared).await });
+    Ok(Ok(()))
+}
+
+/// "Stop": ends the run for `contact`. Returns false if none runs for it.
+pub fn stop(shared: &Shared, contact: &str) -> bool {
+    match shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(running) if running.contact == contact => {
+            running.stop.notify_one();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// At the start of the daemon: a run the daemon before left open ended with it.
+pub fn startup(shared: &Shared) -> Result<()> {
+    let closed = shared.store.close_open_writes()?;
+    if closed > 0 {
+        tracing::info!(closed, "runs of a program that writes ended with the daemon before");
+    }
+    Ok(())
+}
+
+/// Forgets runs as old as the runs of commands are kept.
+pub fn prune(shared: &Shared) -> Result<usize> {
+    let before = (chrono::Utc::now() - chrono::Duration::days(runner::RUNS_KEPT_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    shared.store.prune_writes(&before)
+}
+
+/// Where the newest run's errors are.
+pub fn log_path(shared: &Shared) -> PathBuf {
+    shared.data_dir.join(writers::DIR).join(LOG)
+}
+
+struct Run {
+    contact: String,
+    program: Program,
+    path: PathBuf,
+    words: String,
+    taken: BTreeSet<String>,
+    seq: i64,
+    stop: Arc<tokio::sync::Notify>,
+}
+
+/// How the program itself ended.
+enum How {
+    Exited(Option<i32>),
+    NotStarted,
+    Timeout,
+    Stopped,
+    /// The daemon stops: nothing is stored.
+    Closed,
+}
+
+impl Run {
+    async fn go(self, shared: Arc<Shared>) {
+        let dir = shared.data_dir.join(writers::DIR).join(format!("run-{}", self.seq));
+        let (how, out) = self.program_run(&shared, &dir).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let shown = self.program.shown();
+        let failed = |why: String| Ended::Failed { program: self.program, words: self.words.clone(), why };
+        let (result, code, things, ended) = match how {
+            How::Closed => {
+                *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return;
+            }
+            How::NotStarted => (WriteResult::NotStarted, None, 0, failed(text::write_not_started(shown))),
+            How::Timeout => {
+                let secs = shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner()).as_secs();
+                (WriteResult::Timeout, None, 0, failed(text::write_timeout(shown, secs)))
+            }
+            How::Stopped => (WriteResult::Stopped, None, 0, failed(text::write_stopped(shown))),
+            How::Exited(code) if out.len() > write::MAX_ANSWER => {
+                let why = write::read_answer(&out, &self.taken).err().unwrap_or_default();
+                (WriteResult::BadAnswer, code, 0, failed(text::write_bad_answer(shown, &why)))
+            }
+            How::Exited(Some(0)) => match self.keep(&shared, &out) {
+                Ok(Ok(things)) => (WriteResult::Ok, Some(0), things, Ended::Wrote { program: self.program, things }),
+                Ok(Err(why)) => (WriteResult::BadAnswer, Some(0), 0, failed(text::write_bad_answer(shown, &why))),
+                Err(e) => {
+                    tracing::error!("keeping what a program wrote: {e:#}");
+                    (WriteResult::BadAnswer, Some(0), 0, failed(text::INTERNAL.to_owned()))
+                }
+            },
+            How::Exited(code) => {
+                let line = runner::tail_of(&log_path(&shared), 1).unwrap_or_else(|| first_line(&out));
+                let line: String = line.chars().take(LINE_SHOWN).collect();
+                (WriteResult::Failed, code, 0, failed(text::write_failed(shown, code, &line)))
+            }
+        };
+        tracing::info!(program = self.program.command(), result = result.as_str(), things, "a program ended writing");
+        if let Err(e) = shared.store.finish_write(self.seq, result, code, things as u32) {
+            tracing::error!("recording a run of a program that writes: {e:#}");
+        }
+        shared.writing.last.lock().unwrap_or_else(|e| e.into_inner()).insert(self.contact.clone(), ended);
+        *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        shared.bump();
+    }
+
+    /// Starts the program and waits for it. Returns how it ended and what it printed, at
+    /// most one byte more than an answer may have.
+    async fn program_run(&self, shared: &Shared, dir: &Path) -> (How, Vec<u8>) {
+        let _ = std::fs::remove_dir_all(dir);
+        let log = match written::private_dir(dir).and_then(|()| open_log(shared)) {
+            Ok(file) => runner::Log::into_file(Some(file)),
+            Err(e) => {
+                tracing::warn!("cannot prepare a run of a program that writes: {e:#}");
+                return (How::NotStarted, vec![]);
+            }
+        };
+        // The short names of now, so that a thing added to the draft since the form was
+        // sent is not named twice.
+        let rules = write::rules(&self.taken);
+        let Some(start) = self.program.start(&rules, &self.words) else { return (How::NotStarted, vec![]) };
+        let mut cmd = tokio::process::Command::new(&self.path);
+        cmd.args(&start.args)
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        // The daemon's own environment stays, as for an agent's command: it holds the
+        // person's `PATH` and `HOME`, which the program needs for its login.
+        cmd.envs(start.env.iter().copied());
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                tracing::warn!(program = %self.path.display(), "could not be started: {e}");
+                return (How::NotStarted, vec![]);
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let input = start.stdin;
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&input).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
+        let printed = child.stdout.take().map(|stdout| {
+            tokio::spawn(async move {
+                let mut out = Vec::new();
+                // Past the limit the pipe closes, so a program that prints more ends too.
+                let _ = stdout.take(write::MAX_ANSWER as u64 + 1).read_to_end(&mut out).await;
+                out
+            })
+        });
+        let errors = child.stderr.take().map(|stderr| runner::copy_output(stderr, log));
+        let limit = *shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner());
+        let endpoint = shared.endpoint.clone();
+        let how = tokio::select! {
+            ended = tokio::time::timeout(limit, child.wait()) => match ended {
+                Ok(Ok(status)) => How::Exited(status.code()),
+                Ok(Err(e)) => {
+                    tracing::warn!("waiting for a program that writes: {e}");
+                    How::Exited(None)
+                }
+                Err(_) => {
+                    runner::end(&mut child).await;
+                    How::Timeout
+                }
+            },
+            _ = self.stop.notified() => {
+                runner::end(&mut child).await;
+                How::Stopped
+            }
+            _ = endpoint.closed() => {
+                runner::end(&mut child).await;
+                How::Closed
+            }
+        };
+        let mut out = Vec::new();
+        if let Some(printed) = printed {
+            let abort = printed.abort_handle();
+            match tokio::time::timeout(runner::OUTPUT_GRACE, printed).await {
+                Ok(Ok(bytes)) => out = bytes,
+                _ => abort.abort(),
+            }
+        }
+        if let Some(errors) = errors {
+            let abort = errors.abort_handle();
+            if tokio::time::timeout(runner::OUTPUT_GRACE, errors).await.is_err() {
+                abort.abort();
+            }
+        }
+        (how, out)
+    }
+
+    /// Checks the answer and puts its things into the draft. `Err` is why it did not fit.
+    fn keep(&self, shared: &Shared, out: &[u8]) -> Result<Result<usize, String>> {
+        // The contact may be gone since the run started.
+        if shared.store.contact(&self.contact)?.is_none() {
+            return Ok(Err("The contact is gone.".into()));
+        }
+        let things = match write::read_answer(out, &taken(shared, &self.contact)?) {
+            Ok(things) => things,
+            Err(why) => return Ok(Err(why)),
+        };
+        let mut draft = work::draft(shared, &self.contact)?;
+        let count = things.len();
+        for thing in things {
+            let name = thing.tool.name.clone();
+            if let Some(program) = thing.program {
+                draft.texts.insert(name.clone(), program);
+            }
+            draft.written_by.insert(
+                name,
+                WrittenBy {
+                    program: self.program.command().to_owned(),
+                    words: self.words.clone(),
+                    note: thing.note,
+                    changed: false,
+                },
+            );
+            draft.tools.push(thing.tool);
+        }
+        work::save_draft(shared, &self.contact, &draft)?;
+        Ok(Ok(count))
+    }
+}
+
+/// Opens `write/last.log` for a new run: it holds the errors of the newest run only.
+fn open_log(shared: &Shared) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    written::private_dir(&shared.data_dir.join(writers::DIR))?;
+    Ok(std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(log_path(shared))?)
+}
+
+/// The first line of what a program printed that is not empty, with control characters
+/// made visible.
+fn first_line(out: &[u8]) -> String {
+    String::from_utf8_lossy(out)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() })
+        .collect()
+}
+
+/// For tests: whether no program writes right now.
+#[doc(hidden)]
+pub fn idle(shared: &Shared) -> bool {
+    shared.writing.running().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_line_of_an_error_is_plain() {
+        assert_eq!(
+            first_line(b"\n  \nNot logged in \xc2\xb7 Please run /login\nmore\n"),
+            "Not logged in · Please run /login"
+        );
+        assert_eq!(first_line(b"\x1b[31mred\x1b[0m\n"), "\\u{1b}[31mred\\u{1b}[0m");
+        assert_eq!(first_line(b""), "");
+    }
+
+    #[test]
+    fn a_start_names_every_switch() {
+        let claude = Program::Claude.start("RULES", "show the uptime").unwrap();
+        assert_eq!(
+            claude.args,
+            [
+                "-p",
+                "--safe-mode",
+                "--tools",
+                "",
+                "--disallowedTools",
+                "mcp__*",
+                "--strict-mcp-config",
+                "--permission-mode",
+                "dontAsk",
+                "--settings",
+                r#"{"disableAllHooks": true}"#,
+                "--system-prompt",
+                "RULES",
+                "--no-session-persistence",
+                "--output-format",
+                "text"
+            ]
+        );
+        assert_eq!(claude.stdin, b"The request:\n\nshow the uptime\n");
+        assert_eq!(claude.env, [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")]);
+
+        let codex = Program::Codex.start("RULES", "show the uptime").unwrap();
+        assert_eq!(
+            codex.args,
+            [
+                "exec",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "features.shell_tool=false",
+                "-c",
+                r#"web_search="disabled""#,
+                "-c",
+                r#"approval_policy="never""#,
+                "--color",
+                "never",
+                "-"
+            ]
+        );
+        assert_eq!(codex.stdin, b"RULES\nThe request:\n\nshow the uptime\n");
+        assert!(codex.env.is_empty());
+
+        // The person's words never begin the input, whatever they start with.
+        assert!(Program::Claude.start("R", "/login").unwrap().stdin.starts_with(b"The request:"));
+        assert_eq!(Program::Opencode.start("R", "x"), None, "not offered");
+        assert!(!Program::Opencode.offered() && Program::Claude.offered() && Program::Codex.offered());
+        assert_eq!(Program::parse("codex"), Some(Program::Codex));
+        assert_eq!(Program::parse("vim"), None);
+    }
+}
