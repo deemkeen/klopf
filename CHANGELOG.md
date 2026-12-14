@@ -3,8 +3,18 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.7.1 - 2026-12-14
 
+Your AI program can read what a contact wants to run before you approve it, and write the
+script of an agent; and all of them have a button again.
+
+After the update, run `klopf service restart` once. The database stays at version 19, and
+contacts can stay on 0.6.0 or 0.7.0.
+
+- **Your AI reads a proposal before you decide.** When a contact proposes something for your
+  computer, the conversation offers "Check with Claude Code", and the same for opencode and
+  Codex if Klopf finds them. Your AI says what the programs do and what stands out, with the
+  line. It gets no tools, and it decides nothing: "Approve" and "Decline" stay where they are.
 - **Your AI writes what an agent does when a message arrives.** Under Advanced, in Agents, "Let
   your AI write what it does" opens a page that works like "On Ben's computer": say in your own words
   what the agent should do, and Claude Code, opencode or Codex writes the script. You read it,

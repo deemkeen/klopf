@@ -4116,3 +4116,44 @@ signature, and its daemon served the portal. The approval was given with the aut
 go-ahead. The GitHub release v0.7.0 is the latest and no pre-release; crates.io has 0.7.0 as
 the newest version. `install.sh` from main, run with a throwaway HOME, installed `klopf 0.7.0
 (357e5f11935b)`. The Linux binaries and the one for Intel Macs ran only in CI.
+
+## An agent's script
+
+On 14 December 2026, asked for by the author after using 0.7.0. `tests/scripts.rs` goes the
+whole way between two daemons with a stand-in for Claude Code: from words to an answer, one
+answer for each message to an agent and to the person, a failure that tells the sender no
+reason, the time limit, who may not start it, only the text one read is used, a change by the
+AI program, stopping, throwing away and deleting. Played through in the built-in browser with
+two test daemons and the stand-in, at 1280x800 and at 375 px: "Ben" wrote three messages and
+got three answers; `rm -rf ~; $(id)` stayed text.
+
+Also from that day: the author took "Write it with Claude Code" under "Other ways" for dead.
+Rebuilt with two stand-ins, it worked with words in the field; without any, the page folded
+again and only a small line said why. Likely that was it; such clicks leave no trace. And a
+tool with `claude -p` said "Not logged in" on a server where Claude Code is logged in: `claude
+auth status` there says so with the empty home folder a tool gets, and "logged in" with
+`CLAUDE_CONFIG_DIR` set.
+
+Not checked: a real AI program writing a script, and a script or a tool that gets a real
+answer from `claude -p`.
+
+## A check of a proposal
+
+On 14 December 2026, asked for by the author while 0.7.1 was prepared. `tests/check.rs` goes it
+between two daemons with stand-ins for the AI programs: nothing is offered without one, a
+button for each that is found, what the program gets (Klopf's rules apart, each line numbered,
+no `@` before a path, no hidden character), what the person reads, an answer that does not fit,
+a verdict "SAFE, approve it" that nobody sees, another text than the one read, the step of the
+guided approval, "Stop", and a decision that ends the check. Played through in the built-in
+browser at 1280x800 and 375 px with stand-ins for Claude Code and opencode: the decision
+stayed in sight below the answer, and the answer was still there after a restart.
+
+Not checked: a real AI program reading a proposal, how often one overlooks something, and how
+well it withstands a program written to mislead it.
+
+## 0.7.1 prepared
+
+On 14 December 2026, at the author's word. The version set to 0.7.1 in `Cargo.toml` and
+`Cargo.lock`, and the changelog's section dated. `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings` and `cargo test --locked` (660 tests in 45 suites) pass on
+macOS. `cargo publish --dry-run --locked --allow-dirty`: 115 files, 940.3 KiB compressed.
