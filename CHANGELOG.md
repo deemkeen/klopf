@@ -3,14 +3,15 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.7.0 - 2026-12-14
 
 Working on someone's computer takes about half the clicks. A test of 0.6.0 by hand counted
 13 clicks to let Ben look at something, 20 to let Ben change something and 13 to clean up;
 now it is 7, 10 and 3.
 
-Contacts can stay on 0.6.0. "Give back" works at once only when their Klopf is this version
-too; before that they still have to approve it.
+After the update, run `klopf service restart` once. The database stays at version 19.
+Contacts can stay on 0.6.0. "Give back" works at once only when their Klopf is 0.7.0 too;
+before that they still have to approve it.
 
 **One way instead of three**
 

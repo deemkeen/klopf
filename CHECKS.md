@@ -4067,3 +4067,33 @@ install`. On the server `klopf service restart` ran with the real systemd, once 
 running 0.5.1 and three times over 0.6.0: each time the old process was gone, a new one ran
 and the unit was active. Both databases moved from version 18 to 19, and the two computers
 reached each other afterwards.
+
+## One way to a thing: the five packages after the test by hand
+
+On 14 December 2026. A test of 0.6.0 by hand in the portal, on two real computers and with
+nine real runs of Claude Code and opencode, counted clicks, page changes and scrolling. The
+author approved all five packages of the plan and two decisions: "may look at any time" is
+ticked on the approval, never for what changes or deletes; and giving back needs no approval.
+
+Measured afterwards with two test daemons in the built-in browser, with a stand-in for Claude
+Code that answers with fixed things: letting someone look 13 to 7 clicks, letting them change
+something 20 to 10 (3 to 2 approvals), cleaning up one task and three things 13 to 3 (1 to 0
+approvals), without one reload. A draft with three things went from 4.8 to 1.7 screens at
+1280x900. The test programs were shorter than those of the real ones, which is a part of it.
+With two looks and a task of two things every "Do it" is in sight at 1280x800.
+
+`tests/one_way.rs` goes these ways: a look approved once and done, a change with the task the
+draft adds, the end with its things, a thing changed by the AI program, `klopf allow --looks`,
+and the page of contacts.
+
+Not checked: the real AI programs on the new page and with "What should be different?", the
+new pages between 0.7.0 and 0.6.0, and the new order of the page at phone width.
+
+## 0.7.0 prepared
+
+On 14 December 2026, at the author's word. The version set to 0.7.0 in `Cargo.toml` and
+`Cargo.lock`, and the changelog's section dated. `scripts/release-version.sh v0.7.0` prints
+`version=0.7.0`, `prerelease=false`. `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings` and `cargo test --locked` (640 tests in 43 suites) pass on
+macOS. `cargo publish --dry-run --locked --allow-dirty`: 111 files, 916.2 KiB compressed. The
+code is that of 9393b49.
