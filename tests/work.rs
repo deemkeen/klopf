@@ -27,6 +27,24 @@ pub struct World {
 }
 
 pub async fn world() -> World {
+    let w = linked().await;
+    let anna_id = w.anna.id().to_string();
+    std::fs::create_dir_all(&w.tools).unwrap();
+    std::fs::write(w.tools.join("cert-expiry.sh"), CERT_EXPIRY).unwrap();
+    // Ben shares the folder in person, with Anna's Klopf for tasks.
+    let body = json!({
+        "contact": anna_id, "agent": "_person", "toAgent": "tasks", "label": "tools",
+        "path": w.tools.to_string_lossy(), "expires": null, "exceptions": [],
+    });
+    let (status, created) = api(&w.ben, Method::POST, "/grants", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let arrived = || !w.anna.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
+    assert!(eventually(5, arrived).await, "the grant did not arrive");
+    w
+}
+
+/// Ben and Anna, linked and verified; Anna lets Ben propose. Ben shares nothing yet.
+pub async fn linked() -> World {
     let (ben, anna, _lookup) = start_pair().await;
     set_up(&ben, "Ben", "Office Mac");
     set_up(&anna, "Anna", "Server");
@@ -40,17 +58,6 @@ pub async fn world() -> World {
 
     let base = tempfile::Builder::new().prefix("klopf-work").tempdir().unwrap();
     let tools = base.path().canonicalize().unwrap().join("tools");
-    std::fs::create_dir_all(&tools).unwrap();
-    std::fs::write(tools.join("cert-expiry.sh"), CERT_EXPIRY).unwrap();
-    // Ben shares the folder in person, with Anna's Klopf for tasks.
-    let body = json!({
-        "contact": anna_id, "agent": "_person", "toAgent": "tasks", "label": "tools",
-        "path": tools.to_string_lossy(), "expires": null, "exceptions": [],
-    });
-    let (status, created) = api(&ben, Method::POST, "/grants", Some(body)).await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    let arrived = || !anna.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
-    assert!(eventually(5, arrived).await, "the grant did not arrive");
     World { ben, anna, _base: base, tools }
 }
 
@@ -98,7 +105,7 @@ async fn the_person_proposes_does_changes_and_ends_a_task_without_an_agent() {
     assert!(ben.store.person_requests(&anna_id, "tasks").unwrap().is_empty());
 
     // The draft: a thing to do with a program, and a task. It survives until sent.
-    let draft = Draft { tools: vec![cert_expiry()], task: Some(task_part("proj-123")), change: None, remove: vec![] };
+    let draft = Draft { tools: vec![cert_expiry()], task: Some(task_part("proj-123")), ..Default::default() };
     work::save_draft(ben, &anna_id, &draft).unwrap();
     assert_eq!(work::draft(ben, &anna_id).unwrap(), draft);
     work::send_draft(ben, &anna).unwrap().unwrap();
@@ -351,6 +358,147 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     // None of it counts as new words from Anna.
     let (_, home) = page(&w.ben, "/").await;
     assert!(!home.contains("wrote to you"), "{home}");
+}
+
+/// SPEC-WRITE, "Program text in the form": Ben shares no folder. He writes the program in
+/// the form; it stays in the draft until he sends it, then lies in Klopf's own folder, which
+/// Klopf shares with Anna's computer for tasks. Anna approves, and Ben's call runs it.
+#[tokio::test]
+async fn a_program_written_in_the_form_needs_no_shared_folder() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = linked().await;
+    let ben = w.ben.shared();
+    let anna_id = w.anna.id().to_string();
+    let work = format!("/contacts/{anna_id}/work");
+    let new = format!("{work}/new");
+    let folder = ben.data_dir.join("written").join(&anna_id);
+    let given = || ben.store.grants(GrantDirection::Given, Some(&anna_id)).unwrap();
+
+    let html = page_with(&w, &new, "A new thing to do").await;
+    assert!(html.contains(r#"<option value="written-here">Written here</option>"#), "{html}");
+
+    // The text is needed, and a line of the command for it.
+    let mut thing = vec![
+        ("label", "Greet {who}"),
+        ("kind", "read"),
+        ("name", "greet"),
+        ("run", "/bin/sh\n{program}\n{who}"),
+        ("folder", "written-here"),
+        ("kind-who", "word"),
+    ];
+    let html = form(&w, &format!("{new}/thing"), &thing).await;
+    assert!(html.contains("Write the program, or choose"), "{html}");
+    let mut no_line = thing.clone();
+    no_line[3] = ("run", "/bin/echo\n{who}");
+    no_line.push(("text", "echo hi"));
+    let html = form(&w, &format!("{new}/thing"), &no_line).await;
+    assert!(html.contains("put it on a line of the command"), "{html}");
+
+    // Saved: the text is in the draft, with plain line ends. Nothing is shared or written yet.
+    thing.push(("text", "#!/bin/sh\r\necho \"hello $1\""));
+    let html = form(&w, &format!("{new}/thing"), &thing).await;
+    assert!(html.contains("Added to the draft."), "{html}");
+    assert!(html.contains("runs the program you wrote here"), "{html}");
+    assert!(html.contains("echo &quot;hello $1&quot;"), "the draft shows the text: {html}");
+    let d = work::draft(ben, &anna_id).unwrap();
+    assert_eq!(d.tools[0].source.as_deref(), Some("written-here/greet"));
+    assert_eq!(d.texts["greet"], "#!/bin/sh\necho \"hello $1\"\n");
+    assert!(given().is_empty() && !folder.exists(), "nothing leaves the draft before it is sent");
+
+    // "Change" opens the form with the text; saving it again replaces it.
+    let html = form(&w, &format!("{new}/edit"), &[("tool", "greet")]).await;
+    assert!(html.contains(r#"<option value="written-here" selected>"#), "{html}");
+    assert!(html.contains("echo &quot;hello $1&quot;\n</textarea>"), "{html}");
+    thing.pop();
+    thing.push(("text", "#!/bin/sh\necho \"hello, $1\"\n"));
+    form(&w, &format!("{new}/thing"), &thing).await;
+    let d = work::draft(ben, &anna_id).unwrap();
+    assert_eq!((d.tools.len(), d.texts["greet"].as_str()), (1, "#!/bin/sh\necho \"hello, $1\"\n"));
+
+    // A task with it, and off it goes: the file, and the share for Anna's tasks alone.
+    let task = [("name", "hello"), ("purpose", "A greeting."), ("days", "1"), ("op-greet", "1")];
+    let html = form(&w, &format!("{new}/task"), &task).await;
+    assert!(html.contains("A new task: hello, for 1 day"), "{html}");
+    let html = form(&w, &format!("{new}/send"), &[]).await;
+    assert!(html.contains("Sent to Anna."), "{html}");
+    assert!(work::draft(ben, &anna_id).unwrap().is_empty());
+    assert!(work::draft(ben, &anna_id).unwrap().texts.is_empty());
+    let file = folder.join("greet");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "#!/bin/sh\necho \"hello, $1\"\n");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    let g = given();
+    assert_eq!(g.len(), 1, "{g:?}");
+    assert_eq!(
+        (g[0].own_agent.as_str(), g[0].peer_agent.as_str(), g[0].label.as_str()),
+        ("_person", "tasks", "written-here")
+    );
+    assert_eq!(g[0].expires_at, None);
+    assert_eq!(g[0].path.as_deref(), folder.canonicalize().unwrap().to_str());
+
+    // Anna sees the program and approves; Ben does it.
+    let p = waiting(&w.anna, "proposal").await;
+    let (status, body) =
+        api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({ "changes": "now" }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    page_with(&w, &work, "Until ").await;
+    let agent = work::tasks(ben, &anna_id).unwrap()[0].agent.clone().unwrap();
+    form(&w, &format!("{work}/do"), &[("agent", &agent), ("op", "greet"), ("v-who", "anna")]).await;
+    page_with(&w, &work, "hello, anna").await;
+
+    // "Change" on the approved thing shows what went out. A second send makes no second share.
+    let html = form(&w, &format!("{new}/edit"), &[("tool", "greet")]).await;
+    assert!(html.contains("echo &quot;hello, $1&quot;\n</textarea>"), "{html}");
+    thing.pop();
+    thing.push(("text", "#!/bin/sh\necho \"good day, $1\"\n"));
+    thing.push(("edit", "greet"));
+    form(&w, &format!("{new}/thing"), &thing).await;
+    let html = form(&w, &format!("{new}/send"), &[]).await;
+    assert!(html.contains("Sent to Anna."), "{html}");
+    assert_eq!(given().len(), 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "#!/bin/sh\necho \"good day, $1\"\n");
+    waiting(&w.anna, "proposal").await;
+
+    // The name of the share is Klopf's.
+    std::fs::create_dir_all(&w.tools).unwrap();
+    let body = json!({
+        "contact": anna_id, "agent": "_person", "toAgent": "tasks", "label": "written-here",
+        "path": w.tools.to_string_lossy(), "expires": null, "exceptions": [],
+    });
+    let (status, answer) = api(&w.ben, Method::POST, "/grants", Some(body)).await;
+    assert_ne!(status, StatusCode::CREATED, "{answer}");
+    assert!(answer.to_string().contains("Klopf uses the name written-here"), "{answer}");
+
+    // The folder goes with the contact.
+    assert!(klopf::daemon::linking::remove_contact(ben, &anna_id).unwrap());
+    assert!(!folder.exists());
+    assert!(given().is_empty());
+}
+
+/// A proposal can arrive before the share that brings its program: the share travels on its
+/// own. Anna's Klopf then waits for it instead of refusing.
+#[tokio::test]
+async fn a_proposal_waits_for_the_share_that_brings_its_program() {
+    let w = linked().await;
+    let ben = w.ben.shared();
+    let anna_id = w.anna.id().to_string();
+    let anna = ben.store.contact(&anna_id).unwrap().unwrap();
+
+    let mut greet: Tool = serde_json::from_value(json!({
+        "name": "greet", "kind": "read", "label": "Greet", "source": "written-here/greet",
+        "run": ["/bin/sh", "{program}"] }))
+    .unwrap();
+    let text = "#!/bin/sh\necho hello\n";
+    let texts = BTreeMap::from([("greet", text)]);
+    // The share is made here, and Anna's Klopf is not told of it.
+    assert!(klopf::daemon::written::put(ben, &anna, &texts).unwrap().unwrap().is_some());
+    greet.sha256 = None;
+    work::save_draft(ben, &anna_id, &Draft { tools: vec![greet], ..Default::default() }).unwrap();
+    work::send_draft(ben, &anna).unwrap().unwrap();
+
+    let p = waiting(&w.anna, "proposal").await;
+    assert!(p.to_string().contains("Greet"), "{p}");
 }
 
 #[tokio::test]

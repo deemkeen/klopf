@@ -1000,6 +1000,11 @@ label.work-value textarea { min-width: 18em; }
 .work-ops { margin: var(--s1) 0 0; padding-left: var(--s5); }
 .work-task h3 { font-family: var(--mono); }
 .work-task__end { padding-top: var(--s2); border-top: 0; }
+/* The program of a thing: the file field for a folder, the text field for "Written here". */
+.work-program .work-text, .work-program:has(option[value="written-here"]:checked) .work-share { display: none; }
+.work-program:has(option[value="written-here"]:checked) .work-text { display: block; }
+.work-program:has(:is(option[value=""], option[value="written-here"]):checked) .work-file { display: none; }
+.work-text textarea { width: 100%; font: 13px/1.45 var(--mono); }
 .work-slot { padding: var(--s2) 0 0 !important; }
 .work-slot legend { font-family: var(--mono); }
 .work-form .work-op label.tick { flex-basis: 100%; }

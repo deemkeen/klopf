@@ -59,6 +59,8 @@ Shared folders:
                                                                    # --agent <name>: your agent that shares, when
                                                                    # this computer has more than one
                                                                    # makes the agent visible to the contact
+                                                                   # not --as written-here: Klopf shares the
+                                                                   # programs you write in the portal under it
     klopf shares [--received]                # what you share, or what others share with you
     klopf shares --agent <name>              # what klopf_shares gives this agent, as JSON
     klopf extend <label> --with <contact> --days <n>   # a new end date; a share that ended is active again
@@ -220,8 +222,12 @@ to remove it; a thing a running task of yours uses can only be taken away once t
 changed or ended. "New things to do" and "A new task" open a draft that stays until
 "Send to Ben": a new thing is one sentence with each value in braces ("Read when the
 certificate of {domain} expires"), whether it looks, changes or deletes, a short name, the
-command one part per line, and, to bring a program of yours, a file in a folder you share
-with Ben's computer for tasks (`{program}` in the command); then the kind of each value. A
+command one part per line, and, to bring a program of yours (`{program}` in the command),
+either "Written here", where you write the program into the form, or a file in a folder you
+share with Ben's computer for tasks; then the kind of each value. A program written here
+stays in the draft, where "Show the program" unfolds it and "Change" opens it again. When
+you send the draft, Klopf puts it into a folder of its own and shares that folder, as
+`written-here`, with Ben's computer for tasks, so you need no folder of yours. A
 task names the things it may do, each value fixed for good or left open. Ben approves it as
 an agent's proposal. Only the portal does this as you; no agent, API call or CLI
 command can.
@@ -441,6 +447,12 @@ machine, give it its own data directory and port:
     klopf --data-dir /tmp/klopf-b --port 7558 stop
 
 `KLOPF_DATA_DIR` and `KLOPF_PORT` do the same.
+
+The programs you write in the portal for a contact's computer lie in `written/<the
+contact's device ID>/` in the data directory, one file per thing, named by its short name.
+Klopf shares that folder with the contact's computer for tasks as `written-here`, without
+an end; it is the one folder of Klopf's own that is shared. Removing or blocking the
+contact deletes it.
 
 Links write the device ID and the invite secret in base58, so an invite link is about 88
 characters. Links in the earlier hex form still work.

@@ -976,9 +976,11 @@ pub struct CreatedGrant {
 fn grant_error(e: GrantError) -> Response {
     let status = match e {
         GrantError::NoSuchContact | GrantError::NoSuchGrant | GrantError::NoSuchAgent => StatusCode::NOT_FOUND,
-        GrantError::Ambiguous | GrantError::LabelTaken | GrantError::TooMany | GrantError::NotVerified(_) => {
-            StatusCode::CONFLICT
-        }
+        GrantError::Ambiguous
+        | GrantError::LabelTaken
+        | GrantError::LabelOfKlopf
+        | GrantError::TooMany
+        | GrantError::NotVerified(_) => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     error_with_code(status, &e.to_string(), e.code())

@@ -44,6 +44,9 @@ const TOOLS_DEADLINE: chrono::Duration = chrono::Duration::minutes(10);
 const ROUND: Duration = Duration::from_secs(60);
 /// How long one fetch of a program may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a new proposal waits for the share that brings its program. The share travels
+/// on its own and may arrive after the proposal.
+const SHARE_GRACE: chrono::Duration = chrono::Duration::seconds(90);
 
 fn after(d: chrono::Duration) -> String {
     (Utc::now() + d).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -243,7 +246,7 @@ enum Prepared {
 
 /// Checks a proposal against this computer: the contact still may propose, each program a
 /// tool runs exists, and each delivered program is here, with its hash.
-async fn prepare(shared: &Shared, p: &ProposalRow) -> Result<Prepared> {
+async fn prepare(shared: &Arc<Shared>, p: &ProposalRow) -> Result<Prepared> {
     let Some(contact) = shared.store.contact(&p.contact)? else {
         return Ok(Prepared::Refused(Refusal::new(code::NOT_ALLOWED, "This contact is gone.")));
     };
@@ -258,7 +261,9 @@ async fn prepare(shared: &Shared, p: &ProposalRow) -> Result<Prepared> {
         if program_path(shared, &p.contact, sha)?.is_ok() {
             continue;
         }
-        match fetch_program(shared, &contact, &p.from_agent, label, path, sha).await? {
+        let young = chrono::DateTime::parse_from_rfc3339(&p.created_at)
+            .is_ok_and(|t| chrono::Utc::now().signed_duration_since(t) < SHARE_GRACE);
+        match fetch_program(shared, &contact, &p.from_agent, label, path, sha, young).await? {
             Ok(()) => {}
             Err(Some(r)) => return Ok(Prepared::Refused(r)),
             Err(None) => return Ok(Prepared::Later),
@@ -317,14 +322,16 @@ fn write_program(shared: &Shared, sha256: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Fetches one program as `tasks`. `Err(None)`: try again later.
+/// Fetches one program as `tasks`. `Err(None)`: try again later. `young`: the proposal is
+/// new enough that the share with its program may still be on its way.
 async fn fetch_program(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     contact: &Contact,
     proposer: &str,
     label: &str,
     path: &str,
     sha256: &str,
+    young: bool,
 ) -> Result<Result<(), Option<Refusal>>> {
     let source = format!("{label}/{path}");
     let no_program = |why: String| Ok(Err(Some(Refusal::new(code::NO_PROGRAM, format!("{source}: {why}")))));
@@ -342,6 +349,11 @@ async fn fetch_program(
         })
         .collect();
     let Some(grant) = grants.iter().find(|g| g.peer_agent == proposer).or(grants.first()) else {
+        if young {
+            // Ask for the shares now; the round runs again when one arrives.
+            super::grants::pull_soon(shared, device);
+            return Ok(Err(None));
+        }
         return no_program(format!("share the folder {label} with my agent tasks first."));
     };
     let t = Target { contact: device, from: TASKS_AGENT, to: &grant.peer_agent, grant: &grant.id, deadline: None };

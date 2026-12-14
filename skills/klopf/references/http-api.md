@@ -107,7 +107,7 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `GET /grants?direction=given&contact=<id>` | Shared folders with their state. `direction` is `given` or `received`. A given one includes its folder and exceptions |
-| `POST /grants` | Shares a folder. Body below. Returns the grant, `skipped`, the number of entries left out because of their names, and `madeVisible`: `true` when the agent that shares was hidden from the contact and is now visible to them |
+| `POST /grants` | Shares a folder. Body below. The label `written-here` is Klopf's (409, `label_taken`): under it Klopf shares the programs your user writes in the portal. Returns the grant, `skipped`, the number of entries left out because of their names, and `madeVisible`: `true` when the agent that shares was hidden from the contact and is now visible to them |
 | `PATCH /grants/{id}` with `expires` or `exceptions` | Changes a given share. A new `expires` on an ended one makes it active again |
 | `DELETE /grants/{id}` | Ends a given share now |
 | `GET /folders?path=<absolute path>&files=1` | Sub-folders of a local folder, and with `files=1` its files. Names only. Without `path` it starts at the home directory |

@@ -2414,12 +2414,17 @@ pub fn send_to(who: &str) -> String {
 }
 pub const THROW_DRAFT_AWAY: &str = "Throw it away";
 pub const TAKE_OUT: &str = "Take out";
-pub fn draft_thing(program: Option<&str>, changed: bool) -> String {
+/// `program`: the file of a folder the person shares. `written`: its text was written in the form.
+pub fn draft_thing(program: Option<&str>, written: bool, changed: bool) -> String {
     let what = if changed { "A new version of a thing you may do" } else { "New thing to do" };
     match program {
+        Some(_) if written => format!("{what}, runs the program you wrote here"),
         Some(p) => format!("{what}, runs your program {p}"),
         None => what.into(),
     }
+}
+pub fn written_text_gone(name: &str) -> String {
+    format!("The program of {name} is gone. Open it with \"Change\" and save it again.")
 }
 pub fn draft_take_away(who: &str) -> String {
     format!("Take it away from what {who} approved for you")
@@ -2468,8 +2473,12 @@ pub const THING_COMMAND_HINT: &str = "The first line is a program such as /bin/s
 pub const THING_PROGRAM: &str = "Your program";
 pub const NO_PROGRAM_OF_MINE: &str = "None of mine";
 pub const THING_FILE: &str = "The file in that folder";
+pub const WRITTEN_HERE: &str = "Written here";
+pub const THING_TEXT: &str = "The program";
+pub const THING_TEXT_HINT: &str = "It runs where {program} stands in the command, for example after /bin/sh. Text of at most 1 MiB. It goes into a folder of Klopf's own, which Klopf shares for tasks when you send it.";
+pub const THING_NEEDS_TEXT: &str = "Write the program, or choose \"None of mine\".";
 pub fn share_for_tasks(who: &str) -> String {
-    format!("To bring a program of yours, share its folder with {who}'s computer, for tasks or for all.")
+    format!("To bring a file you already have, share its folder with {who}'s computer, for tasks or for all.")
 }
 pub const SHARE_A_FOLDER_SHORT: &str = "Share a folder";
 pub const THING_VALUES: &str = "The values";

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
@@ -28,9 +28,10 @@ use crate::{
         signed::{Context, Signed},
     },
     store::{
-        ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, Lookup, MAX_ACTIVE, MAX_EXCEPTIONS,
-        NewGrant, PERSON, Received, ReceivedGrant, keys, valid_agent_name,
+        Contact, ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, Lookup, MAX_ACTIVE,
+        MAX_EXCEPTIONS, NewGrant, PERSON, Received, ReceivedGrant, keys, valid_agent_name,
     },
+    tasks::TASKS_AGENT,
 };
 
 /// A push is tried once, if a connection comes up within this time.
@@ -204,6 +205,9 @@ pub enum GrantError {
     BadLabel,
     #[error("This name is taken by another folder you share with this contact.")]
     LabelTaken,
+    /// `written-here`, under which Klopf shares the programs written in the portal.
+    #[error("Klopf uses the name written-here for the programs you write in Klopf. Choose another name.")]
+    LabelOfKlopf,
     #[error("{}", forbidden_sentence(*.0))]
     Forbidden(Forbidden),
     #[error("An exception is not a valid path inside the folder.")]
@@ -230,7 +234,7 @@ impl GrantError {
     /// The local error code, where the spec names one.
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            GrantError::LabelTaken => Some("label_taken"),
+            GrantError::LabelTaken | GrantError::LabelOfKlopf => Some("label_taken"),
             GrantError::Forbidden(_) => Some("forbidden_folder"),
             GrantError::BadPath => Some("bad_path"),
             _ => None,
@@ -350,6 +354,111 @@ impl<'a> GrantFields<'a> {
     }
 }
 
+/// A share whose parts passed their checks.
+struct New<'a> {
+    contact: &'a str,
+    own_agent: &'a str,
+    peer_agent: &'a str,
+    label: &'a str,
+    /// The canonical folder.
+    folder: &'a str,
+    exceptions: &'a [Exception],
+    expires_at: Option<&'a str>,
+}
+
+/// Signs and stores a share. The own agent becomes visible to the contact if it was hidden.
+/// Does not tell the contact.
+fn store_new(shared: &Shared, n: &New<'_>) -> Result<Result<Created, GrantError>> {
+    let store = &shared.store;
+    if store.count_active_given(n.contact)? >= MAX_ACTIVE {
+        return Ok(Err(GrantError::TooMany));
+    }
+    let id = format!("g-{}", new_id());
+    let fields = GrantFields {
+        id: &id,
+        contact: n.contact,
+        own_agent: n.own_agent,
+        peer_agent: n.peer_agent,
+        label: n.label,
+        exceptions: n.exceptions,
+        expires_at: n.expires_at,
+    };
+    let signed = sign_grant(shared, &fields, 1)?;
+    let inserted = store.insert_given_grant(&NewGrant {
+        contact: n.contact,
+        id: &id,
+        own_agent: n.own_agent,
+        peer_agent: n.peer_agent,
+        label: n.label,
+        path: n.folder,
+        exceptions: n.exceptions,
+        expires_at: n.expires_at,
+        signed: &signed,
+    })?;
+    if !inserted {
+        return Ok(Err(GrantError::LabelTaken));
+    }
+    // The person needs no visibility: the mailbox is there for every linked contact.
+    let made_visible = match store.agent(n.own_agent)? {
+        Some(agent) if !agent.visible_to_contact(n.contact) => {
+            store.set_visible(n.own_agent, n.contact, true)?;
+            true
+        }
+        _ => false,
+    };
+    tracing::info!(peer = %crate::http::html::short(n.contact), label = %n.label, "folder shared");
+    // The share answers the contact's open asks from that agent to ours.
+    store.answer_asks(n.contact, n.own_agent, n.peer_agent)?;
+    shared.bump();
+    let grant = store.given_grant(&id)?.expect("just stored");
+    Ok(Ok(Created { grant, made_visible }))
+}
+
+/// Shares Klopf's folder of written programs (SPEC-WRITE) from the person with the
+/// contact's `tasks`, without an end. It lies in the data directory, which no other share
+/// may touch, so it does not pass [`check_folder`]: Klopf made the folder and knows what is
+/// in it. Returns the share if it is new; the caller tells the contact with [`offer`].
+pub fn share_written(
+    shared: &Arc<Shared>,
+    contact: &Contact,
+    folder: &Path,
+) -> Result<Result<Option<Grant>, GrantError>> {
+    let store = &shared.store;
+    let label = super::written::LABEL;
+    let canonical = fs::canonicalize(folder).with_context(|| format!("resolving {}", folder.display()))?;
+    let Some(folder) = canonical.to_str() else { return Ok(Err(GrantError::Forbidden(Forbidden::NotAFolder))) };
+    let old =
+        store.active_given_grants(&contact.device_id)?.into_iter().find(|g| g.own_agent == PERSON && g.label == label);
+    if let Some(g) = old {
+        if g.peer_agent == TASKS_AGENT && g.path.as_deref() == Some(folder) {
+            return Ok(Ok(None));
+        }
+        // The data directory moved: the old share points nowhere.
+        if let Err(e) = end(shared, &g.id)? {
+            return Ok(Err(e));
+        }
+    }
+    if contact.state != ContactState::Accepted {
+        return Ok(Err(GrantError::NotLinked));
+    }
+    if store.flag(crate::store::keys::VERIFIED_ONLY)? && !contact.verified {
+        return Ok(Err(GrantError::NotVerified(contact.display_name())));
+    }
+    if shared.lacks_person(&contact.device_id) {
+        return Ok(Err(GrantError::PersonNeedsUpdate(contact.display_name())));
+    }
+    let new = New {
+        contact: &contact.device_id,
+        own_agent: PERSON,
+        peer_agent: TASKS_AGENT,
+        label,
+        folder,
+        exceptions: &[],
+        expires_at: None,
+    };
+    Ok(store_new(shared, &new)?.map(|c| Some(c.grant)))
+}
+
 /// Shares a folder. The own agent becomes visible to the contact if it was hidden, because
 /// requests are addressed to it. Tells the contact right away.
 pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, GrantError>> {
@@ -380,6 +489,9 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
     if !valid_label(label) {
         return Ok(Err(GrantError::BadLabel));
     }
+    if label == super::written::LABEL {
+        return Ok(Err(GrantError::LabelOfKlopf));
+    }
     let exceptions = match check_exceptions(&req.exceptions) {
         Ok(e) => e,
         Err(e) => return Ok(Err(e)),
@@ -388,52 +500,23 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
         Ok(f) => f,
         Err(f) => return Ok(Err(GrantError::Forbidden(f))),
     };
-    if store.count_active_given(&contact.device_id)? >= MAX_ACTIVE {
-        return Ok(Err(GrantError::TooMany));
-    }
     let expires = match expires_now(req.until) {
         Ok(e) => e,
         Err(e) => return Ok(Err(e)),
     };
-    let id = format!("g-{}", new_id());
-    let fields = GrantFields {
-        id: &id,
+    let new = New {
         contact: &contact.device_id,
         own_agent: &own,
         peer_agent: to,
         label,
+        folder: folder.to_str().expect("checked to be UTF-8"),
         exceptions: &exceptions,
         expires_at: expires.as_deref(),
     };
-    let signed = sign_grant(shared, &fields, 1)?;
-    let folder = folder.to_str().expect("checked to be UTF-8");
-    let inserted = store.insert_given_grant(&NewGrant {
-        contact: &contact.device_id,
-        id: &id,
-        own_agent: &own,
-        peer_agent: to,
-        label,
-        path: folder,
-        exceptions: &exceptions,
-        expires_at: expires.as_deref(),
-        signed: &signed,
-    })?;
-    if !inserted {
-        return Ok(Err(GrantError::LabelTaken));
-    }
-    // The person needs no visibility: the mailbox is there for every linked contact.
-    let made_visible = match store.agent(&own)? {
-        Some(agent) if !agent.visible_to_contact(&contact.device_id) => {
-            store.set_visible(&own, &contact.device_id, true)?;
-            true
-        }
-        _ => false,
+    let Created { grant, made_visible } = match store_new(shared, &new)? {
+        Ok(c) => c,
+        Err(e) => return Ok(Err(e)),
     };
-    tracing::info!(peer = %crate::http::html::short(&contact.device_id), %label, "folder shared");
-    // The share answers the contact's open asks from that agent to ours.
-    store.answer_asks(&contact.device_id, &own, to)?;
-    shared.bump();
-    let grant = store.given_grant(&id)?.expect("just stored");
     push(shared, &grant);
     if req.ask_in_return && to != ALL_AGENTS && own != PERSON {
         let contact = store.contact(&contact.device_id)?.expect("linked");
@@ -639,6 +722,22 @@ pub fn push(shared: &Arc<Shared>, g: &Grant) {
     });
 }
 
+/// Tells the contact of a share and waits for its answer, for a share that what goes out
+/// next needs: the contact's Klopf must know it before the proposal arrives. Whether the
+/// contact took it. If not, the contact pulls it later, as after a [`push`].
+pub async fn offer(shared: &Arc<Shared>, g: &Grant) -> bool {
+    let Some(device) = parse_device_id(&g.contact) else { return false };
+    let msg = message_for(g);
+    let Ok(Ok(peer)) = tokio::time::timeout(PUSH_TIMEOUT, shared.connect(device)).await else {
+        tracing::debug!(peer = %device.fmt_short(), "offer: not reachable, the contact pulls later");
+        return false;
+    };
+    let took = shared.peer_has(device, feature::GRANTS)
+        && matches!(tokio::time::timeout(PUSH_TIMEOUT, peer.exchange(&msg)).await, Ok(Ok(Msg::Result(_))));
+    peer.close();
+    took
+}
+
 /// The time of the last pull per contact, and the grants offered while a pull runs.
 #[derive(Default)]
 pub struct Pulls {
@@ -766,6 +865,7 @@ fn apply_full(shared: &Shared, device: EndpointId, list: &[Signed]) -> Result<()
     })? > 0;
     if changed {
         shared.bump();
+        shared.tasks_wakeup.notify_one();
     }
     Ok(())
 }
@@ -836,6 +936,8 @@ pub fn handle_offer(shared: &Shared, remote: EndpointId, offer: GrantOffer) -> M
         Ok(Received::Stored) => {
             tracing::info!(peer = %remote.fmt_short(), label = %body.label, version = body.version, "shared folder received");
             shared.bump();
+            // A proposal may wait for the program this share brings.
+            shared.tasks_wakeup.notify_one();
             Msg::Result(ResultMsg::done(&body.id))
         }
         Ok(Received::Stale) => Msg::Result(ResultMsg::done(&body.id)),

@@ -178,7 +178,9 @@
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
     // Words in the note field stay, focused or not.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
-    return typing || note || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
+    // So does a program someone wrote or changed in the form and has not saved yet.
+    const program = [...main.querySelectorAll('.work-text textarea')].some((t) => t.value !== t.defaultValue);
+    return typing || note || program || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
 
   document.addEventListener('input', (e) => {

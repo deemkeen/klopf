@@ -388,7 +388,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
             Some(Outcome::NotDelivered { .. }) => {
                 (Kind::Refused, text::not_delivered(&who), r.message.created_at.clone())
             }
-            Some(Outcome::Answered { answer, at }) => {
+            Some(Outcome::Answered { answer, at, .. }) => {
                 let sentence = match answer.state.as_str() {
                     state::APPROVED | state::DONE if matches!(r.asked, Asked::End(_)) => continue,
                     state::APPROVED | state::DONE => match (&asked.1, answer.ends_at.as_deref()) {

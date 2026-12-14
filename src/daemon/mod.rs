@@ -28,6 +28,7 @@ pub mod task_agents;
 pub mod tasks;
 pub mod typecheck;
 pub mod work;
+pub mod written;
 
 use std::{
     collections::HashMap,

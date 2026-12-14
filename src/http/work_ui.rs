@@ -30,6 +30,7 @@ use crate::{
     daemon::{
         Shared,
         work::{self, CallOutcome, Draft, Task, TaskState},
+        written,
     },
     store::{ALL, Contact, ContactState, PERSON},
     tasks::{
@@ -705,7 +706,32 @@ pub(super) async fn draft_post(
     if !token_ok(&shared, &f) {
         return stale();
     }
+    if action == "send" {
+        match place_written(&shared, &id).await {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                let view = View::said("draft", text::draft_not_sent(&why), false);
+                return render(&shared, draft_page(&shared, &id, view, "#draft"));
+            }
+            Err(e) => return render(&shared, Err(e)),
+        }
+    }
     render(&shared, draft_act(&shared, &id, &action, &f))
+}
+
+/// Before "Send to Ben": the programs written in the form go into Klopf's folder, and Ben's
+/// Klopf learns of the share. `Some` is why that failed, for the person.
+async fn place_written(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Option<String>> {
+    let Some(c) = contact_of(shared, id)? else { return Ok(None) };
+    if why_not(shared, &c)?.is_some() {
+        return Ok(None);
+    }
+    Ok(work::place_written(shared, &c).await?.err())
+}
+
+/// The program text of the form, as it is kept.
+fn text_of(f: &HashMap<String, String>) -> String {
+    written::clean(f.get("text").map(String::as_str).unwrap_or_default())
 }
 
 fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String>) -> anyhow::Result<Page> {
@@ -721,6 +747,10 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
             Ok(tool) => {
                 d.tools.retain(|t| t.name != tool.name);
                 d.remove.retain(|n| *n != tool.name);
+                d.texts.remove(&tool.name);
+                if tool.source.as_deref().and_then(written::name_of).is_some() {
+                    d.texts.insert(tool.name.clone(), text_of(f));
+                }
                 d.tools.push(tool);
                 work::save_draft(shared, &c.device_id, &d)?;
                 (View::said("draft", text::ADDED_TO_DRAFT, true), "#draft")
@@ -755,7 +785,12 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
             };
             match tool {
                 Some(t) => {
-                    let fields = fields_of(&t, &task_folders(shared, &c)?);
+                    let mut fields = fields_of(&t, &task_folders(shared, &c)?);
+                    if t.source.as_deref().and_then(written::name_of).is_some() {
+                        let text = d.texts.get(name).cloned().or_else(|| written::sent(shared, &c.device_id, name));
+                        fields.insert("folder".into(), written::LABEL.into());
+                        fields.insert("text".into(), text.unwrap_or_default());
+                    }
                     (View { typed: Some(("thing", fields)), ..Default::default() }, "#thing")
                 }
                 None => (View::default(), ""),
@@ -765,6 +800,7 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
             let name = f.get("tool").cloned().unwrap_or_default();
             if work::known_tools(shared, &c.device_id)?.contains_key(&name) {
                 d.tools.retain(|t| t.name != name);
+                d.texts.remove(&name);
                 if !d.remove.contains(&name) {
                     d.remove.push(name);
                 }
@@ -785,6 +821,7 @@ fn draft_act(shared: &Shared, id: &str, action: &str, f: &HashMap<String, String
                 part => {
                     let name = part.strip_prefix("tool:").unwrap_or_default();
                     d.tools.retain(|t| t.name != name);
+                    d.texts.remove(name);
                 }
             }
             work::save_draft(shared, &c.device_id, &d)?;
@@ -823,6 +860,8 @@ fn task_folders(shared: &Shared, c: &Contact) -> anyhow::Result<Vec<String>> {
         .into_iter()
         .filter(|g| g.own_agent == PERSON && (g.peer_agent == TASKS_AGENT || g.peer_agent == ALL))
         .map(|g| g.label)
+        // Klopf's own folder is "Written here" in the form, not a folder to pick a file from.
+        .filter(|l| l != written::LABEL)
         .collect())
 }
 
@@ -844,12 +883,22 @@ fn draft_page(shared: &Shared, id: &str, view: View, anchor: &str) -> anyhow::Re
     let mut rows = String::new();
     for t in &d.tools {
         let program = t.source.as_deref();
+        let is_written = program.and_then(written::name_of).is_some();
+        let shown = match d.texts.get(&t.name) {
+            Some(text) if is_written => format!(
+                r#"<details class="program"><summary>{}</summary><pre class="code">{}</pre></details>"#,
+                esc(text::SHOW_PROGRAM),
+                esc(text)
+            ),
+            _ => String::new(),
+        };
         rows.push_str(&format!(
-            r#"<div class="sheet-row">{icon}<div class="grow"><h3>{sign}{sentence}</h3><p class="quiet">{what}</p></div>{out}</div>"#,
+            r#"<div class="sheet-row">{icon}<div class="grow"><h3>{sign}{sentence}</h3><p class="quiet">{what}</p>{shown}</div>{change}{out}</div>"#,
             icon = icon(t.kind),
             sign = sign(t.kind),
             sentence = esc(&t.sentence(&Default::default())),
-            what = esc(&text::draft_thing(program, known.contains_key(&t.name))),
+            what = esc(&text::draft_thing(program, is_written, known.contains_key(&t.name))),
+            change = button(&format!("{new}/edit"), token, text::CHANGE_IT, "small", &[("tool", &t.name)]),
             out = take_out(&format!("tool:{}", t.name)),
         ));
     }
@@ -1018,7 +1067,19 @@ fn thing_of(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow
     }
     let (folder, file) = (get("folder"), get("file"));
     let uses_program = run.contains(&program);
-    let source = if folder.is_empty() {
+    let source = if folder == written::LABEL {
+        if !uses_program {
+            return Ok(Err(text::THING_NEEDS_PROGRAM_LINE.into()));
+        }
+        let text = text_of(f);
+        if text.is_empty() {
+            return Ok(Err(text::THING_NEEDS_TEXT.into()));
+        }
+        if let Err(why) = written::check(&text) {
+            return Ok(Err(why));
+        }
+        Some(written::source(&name))
+    } else if folder.is_empty() {
         if uses_program {
             return Ok(Err(text::THING_PROGRAM_NOT_CHOSEN.into()));
         }
@@ -1173,16 +1234,10 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
         )
     };
     let folders = task_folders(shared, c)?;
-    let program = if folders.is_empty() {
-        format!(
-            r#"<p class="hint">{} <a href="/contacts/{}/share?advanced=1&amp;to=tasks">{}</a></p>"#,
-            esc(&text::share_for_tasks(&who)),
-            esc(&c.device_id),
-            esc(text::SHARE_A_FOLDER_SHORT)
-        )
-    } else {
+    let program = {
         let chosen = get("folder");
-        let options: String = std::iter::once(("", text::NO_PROGRAM_OF_MINE))
+        let options: String = [("", text::NO_PROGRAM_OF_MINE), (written::LABEL, text::WRITTEN_HERE)]
+            .into_iter()
             .chain(folders.iter().map(|l| (l.as_str(), l.as_str())))
             .map(|(v, l)| {
                 format!(
@@ -1193,11 +1248,25 @@ fn thing_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
                 )
             })
             .collect();
+        // Without a folder shared for tasks, a file of the person's own needs one first.
+        let share = if folders.is_empty() {
+            format!(
+                r#"<p class="hint work-share">{} <a href="/contacts/{}/share?advanced=1&amp;to=tasks">{}</a></p>"#,
+                esc(&text::share_for_tasks(&who)),
+                esc(&c.device_id),
+                esc(text::SHARE_A_FOLDER_SHORT)
+            )
+        } else {
+            String::new()
+        };
         format!(
-            r#"<div class="pair"><div><label for="thing-folder">{}</label><select id="thing-folder" name="folder">{options}</select></div><div><label for="thing-file">{}</label><input id="thing-file" name="file" value="{}" placeholder="cert-expiry.sh" autocomplete="off" autocapitalize="none" spellcheck="false"></div></div>"#,
+            r##"<div class="work-program"><div class="pair"><div><label for="thing-folder">{}</label><select id="thing-folder" name="folder">{options}</select></div><div class="work-file"><label for="thing-file">{}</label><input id="thing-file" name="file" value="{}" placeholder="cert-expiry.sh" autocomplete="off" autocapitalize="none" spellcheck="false"></div></div><div class="work-text"><label for="thing-text">{}</label><textarea id="thing-text" name="text" rows="10" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="#!/bin/sh&#10;">{}</textarea><p class="hint">{}</p></div>{share}</div>"##,
             esc(text::THING_PROGRAM),
             esc(text::THING_FILE),
             esc(&get("file")),
+            esc(text::THING_TEXT),
+            esc(&get("text")),
+            esc(text::THING_TEXT_HINT),
         )
     };
     // The values in braces, once the sentence or the command has some.

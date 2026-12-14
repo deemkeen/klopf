@@ -412,6 +412,8 @@ klopf unshare receipts --with ben
 
 - `--with ben` alone shares with all of Ben's agents. `--agent` names your agent that
   shares; it is needed when this computer has more than one.
+- The label `written-here` is Klopf's: under it Klopf shares the programs your user writes
+  in the portal for a contact's computer. Choose another.
 - Sharing makes the agent that shares visible to Ben, if it was hidden from him; Klopf
   says so ("tax is hidden from Ben. Sharing makes it visible to them."). Tell your user.
 - The end: `--days <n>`, `--until 2027-01-06` or `--no-end`. `klopf extend` sets a new
@@ -762,7 +764,7 @@ answered within 7 days) and, for an end, `done`. Codes of a refusal:
 | `bad_proposal` | The proposal breaks a rule: no tools and no task, more than 64 tools, a tool twice, `tools` or `remove` not a list, a tool both proposed and removed, a tool to remove that is not in the toolbox or that a running task uses, an unknown field; for a task a bad `name` or one that is taken or too long for its agent, no `days` or more than the maximum, no `ops` or more than 64, an operation that names a tool twice or whose tool is not in the toolbox, a fixed value that does not fit, a `purpose` over 500 characters or of more than one line; for an amendment or end a task that does not exist | Fix it as the `reason` says |
 | `bad_tool` | A tool breaks a rule above | Fix it as the `reason` says |
 | `bad_program` | A program does not match its `sha256`, is over 1 MiB or is not text, or the first argument of `run` does not exist there. From your own Klopf, before sending, also: your agent does not share the program's folder with `<contact>/tasks`, or the file is not in it | Fix the program, or ask your user which path is right on their computer. For a missing share, tell your user: sharing is theirs |
-| `no_program` | Their Klopf could not fetch the program: the folder is not shared with `<contact>/tasks`, or it asks before each read | Tell your user; sharing is theirs |
+| `no_program` | Their Klopf could not fetch the program: the folder is not shared with `<contact>/tasks`, or it asks before each read. It waits up to 90 seconds for a share that is on its way before it says so | Tell your user; sharing is theirs |
 | `not_allowed` | The contact has not turned on "may propose tasks" for your user, or turned it off; then amendments, ends and toolbox reads are refused too, while the contact can still end the task there | Tell your user; it is the contact's decision |
 | `not_verified` | The contact has not checked a PIN with your user | Tell your user (section 7) |
 | `locked` | The contact locked everything from your user. It refuses an amendment or an end too, and reading the toolbox | Stop; tell your user. Only the contact can unlock |

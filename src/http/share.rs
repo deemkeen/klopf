@@ -244,7 +244,7 @@ impl Notes {
         let m = Some(e.to_string());
         match e {
             GrantError::Forbidden(_) => self.folder = m,
-            GrantError::BadLabel | GrantError::LabelTaken => self.label = m,
+            GrantError::BadLabel | GrantError::LabelTaken | GrantError::LabelOfKlopf => self.label = m,
             GrantError::NoSuchAgent | GrantError::ChooseAgent => self.through = m,
             GrantError::BadPeerAgent => self.to = m,
             GrantError::BadDate | GrantError::DatePassed => self.until = m,

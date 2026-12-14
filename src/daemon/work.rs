@@ -42,8 +42,15 @@ pub enum Asked {
 /// What came of a request: an answer, or the message never arrived.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    Answered { answer: Answer, at: String },
-    NotDelivered { error: String },
+    /// `seq`: the answer's place among all that arrived here.
+    Answered {
+        answer: Answer,
+        at: String,
+        seq: i64,
+    },
+    NotDelivered {
+        error: String,
+    },
 }
 
 /// One request the person sent to a contact's `tasks`.
@@ -91,7 +98,7 @@ fn outcome_of(shared: &Shared, m: &Message) -> Result<Option<Outcome>> {
     if let Some(a) = shared.store.answer_to(&m.contact, &m.id)?
         && let Some(answer) = Answer::of(&a.text)
     {
-        return Ok(Some(Outcome::Answered { answer, at: a.created_at }));
+        return Ok(Some(Outcome::Answered { answer, at: a.created_at, seq: a.seq }));
     }
     if m.state == "rejected" || m.state == "expired" {
         return Ok(Some(Outcome::NotDelivered { error: m.error.clone().unwrap_or_else(|| m.state.clone()) }));
@@ -241,7 +248,7 @@ pub fn calls(shared: &Shared, contact: &str) -> Result<Vec<Call>> {
 /// The things the person may do on `contact`'s computer, as it last told them, and when.
 pub fn toolbox(shared: &Shared, contact: &str) -> Result<Option<(String, Vec<Tool>)>> {
     for r in requests(shared, contact)?.into_iter().rev() {
-        if let (Asked::Toolbox, Some(Outcome::Answered { answer, at })) = (&r.asked, &r.outcome)
+        if let (Asked::Toolbox, Some(Outcome::Answered { answer, at, .. })) = (&r.asked, &r.outcome)
             && let Some(tools) = &answer.tools
         {
             return Ok(Some((at.clone(), tools.clone())));
@@ -250,19 +257,29 @@ pub fn toolbox(shared: &Shared, contact: &str) -> Result<Option<(String, Vec<Too
     Ok(None)
 }
 
-/// The definition of each thing the person may do there, by name, in the order things
-/// happened: what the contact's computer told replaces what was known, and each of the
-/// person's proposals the contact approved adds its things.
+/// The definition of each thing the person may do there, by name, in the order the answers
+/// came: what the contact's computer told replaces what was known, and each of the person's
+/// proposals the contact approved adds its things. The order of the answers, not of the
+/// requests: a proposal can be approved after a later question was answered.
 pub fn known_tools(shared: &Shared, contact: &str) -> Result<BTreeMap<String, Tool>> {
+    let requests = requests(shared, contact)?;
+    let mut answered: Vec<(i64, &Request, &Answer)> = requests
+        .iter()
+        .filter_map(|r| match &r.outcome {
+            Some(Outcome::Answered { answer, seq, .. }) => Some((*seq, r, answer)),
+            _ => None,
+        })
+        .collect();
+    answered.sort_by_key(|(seq, ..)| *seq);
     let mut out = BTreeMap::new();
-    for r in requests(shared, contact)? {
-        match (&r.asked, &r.outcome) {
-            (Asked::Toolbox, Some(Outcome::Answered { answer, .. })) => {
+    for (_, r, answer) in answered {
+        match &r.asked {
+            Asked::Toolbox => {
                 if let Some(tools) = &answer.tools {
                     out = tools.iter().map(|t| (t.name.clone(), t.clone())).collect();
                 }
             }
-            (Asked::Propose(p), _) if r.approved().is_some() => {
+            Asked::Propose(p) if r.approved().is_some() => {
                 for name in &p.remove {
                     out.remove(name);
                 }
@@ -377,6 +394,10 @@ pub struct Draft {
     /// Approved things to take away.
     #[serde(default)]
     pub remove: Vec<String>,
+    /// The program of a new thing that was written in the form, by its short name
+    /// (SPEC-WRITE). It goes into Klopf's folder when the draft is sent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub texts: BTreeMap<String, String>,
 }
 
 impl Draft {
@@ -405,6 +426,43 @@ pub fn save_draft(shared: &Shared, contact: &str, d: &Draft) -> Result<()> {
 /// Sends the draft: new things, things to take away and a new task as one proposal, a change
 /// as an amendment.
 /// The draft is emptied of what went out; what was refused here stays, with the reason.
+/// The programs of the draft that were written in the form, by short name: the text of the
+/// draft, or for a thing opened and saved without one, the text that went out last.
+/// `Err` names a thing whose text is nowhere.
+pub fn written_texts(shared: &Shared, contact: &str, d: &Draft) -> Result<BTreeMap<String, String>, String> {
+    let mut texts = BTreeMap::new();
+    for t in &d.tools {
+        let Some(name) = t.source.as_deref().and_then(super::written::name_of) else { continue };
+        match d.texts.get(name).cloned().or_else(|| super::written::sent(shared, contact, name)) {
+            Some(text) => texts.insert(name.to_owned(), text),
+            None => return Err(name.to_owned()),
+        };
+    }
+    Ok(texts)
+}
+
+/// Before a draft with written programs goes out: writes them into Klopf's folder, shares
+/// it with the contact's `tasks`, and if the share is new, tells the contact and waits for
+/// its answer, so that the proposal does not arrive before the share. `Err` is a sentence
+/// for the person.
+pub async fn place_written(shared: &std::sync::Arc<Shared>, c: &Contact) -> Result<Result<(), String>> {
+    let d = draft(shared, &c.device_id)?;
+    let texts = match written_texts(shared, &c.device_id, &d) {
+        Ok(t) if t.is_empty() => return Ok(Ok(())),
+        Ok(t) => t,
+        Err(name) => return Ok(Err(crate::http::text::written_text_gone(&name))),
+    };
+    let by_ref: BTreeMap<&str, &str> = texts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    match super::written::put(shared, c, &by_ref)? {
+        Ok(Some(new)) => {
+            super::grants::offer(shared, &new).await;
+            Ok(Ok(()))
+        }
+        Ok(None) => Ok(Ok(())),
+        Err(why) => Ok(Err(why)),
+    }
+}
+
 pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorError>> {
     let mut d = draft(shared, &c.device_id)?;
     if !d.tools.is_empty() || !d.remove.is_empty() || d.task.is_some() {
@@ -414,6 +472,7 @@ pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorErr
             return Ok(Err(e));
         }
         d.tools.clear();
+        d.texts.clear();
         d.remove.clear();
         d.task = None;
         save_draft(shared, &c.device_id, &d)?;
