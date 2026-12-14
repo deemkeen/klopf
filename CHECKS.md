@@ -4157,3 +4157,21 @@ On 14 December 2026, at the author's word. The version set to 0.7.1 in `Cargo.to
 `Cargo.lock`, and the changelog's section dated. `cargo fmt --check`, `cargo clippy --locked
 --all-targets -- -D warnings` and `cargo test --locked` (660 tests in 45 suites) pass on
 macOS. `cargo publish --dry-run --locked --allow-dirty`: 115 files, 940.3 KiB compressed.
+
+## Released 0.7.1
+
+On 14 December 2026. CI run 49362703919 on 884752d passed in all five jobs, the macOS tests on
+an arm64 Mac, and the tag `v0.7.1` was set on it. In its release run 49364364513 GitHub then
+had no arm64 Mac free: the macOS tests were cancelled four times after 15 minutes without a
+runner, the fifth try was stopped by hand, and nothing was published. At the author's word the
+macOS jobs moved to `macos-15-intel` for this release, as for 0.7.0 (16791e6), and back
+afterwards, and the tag moved to that commit.
+
+CI run 49378383493 on 16791e6 passed in all five jobs, then release run 49382323696. Before the
+approval in the environment `release`, the draft was checked: its text is the changelog's
+section, the four archives match SHA256SUMS and have attestations for 16791e6, and the arm64
+binary, which the pipeline could not start, says `klopf 0.7.1 (16791e63dde1)` on the author's
+Mac, has a valid signature, and its daemon served the portal. The approval was given with the
+author's go-ahead. The GitHub release v0.7.1 is the latest and no pre-release; crates.io has
+0.7.1 as the newest version. `install.sh` from main, run with a throwaway HOME, installed
+`klopf 0.7.1 (16791e63dde1)`. The Linux binaries and the one for Intel Macs ran only in CI.
