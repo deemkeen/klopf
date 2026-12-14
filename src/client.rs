@@ -515,21 +515,26 @@ impl Client {
 
     /// Allow once, or decline.
     pub async fn decide_approval(&self, seq: i64, allow: bool) -> Result<crate::http::receipts::Decision, ClientError> {
-        self.decide_approval_with(seq, allow, None).await
+        self.decide_approval_with(seq, allow, None, false).await
     }
 
-    /// As [`Client::decide_approval`], with `changes` (`now` or `ask`) for a proposal of a task.
+    /// As [`Client::decide_approval`], with `changes` (`now` or `ask`) for a proposal of a task,
+    /// and `looks` to let the contact run its new tools that only read at any time.
     pub async fn decide_approval_with(
         &self,
         seq: i64,
         allow: bool,
         changes: Option<&str>,
+        looks: bool,
     ) -> Result<crate::http::receipts::Decision, ClientError> {
         let what = if allow { "allow" } else { "decline" };
-        let body = match changes {
-            Some(c) => serde_json::json!({ "changes": c }),
-            None => serde_json::json!({}),
-        };
+        let mut body = serde_json::json!({});
+        if let Some(c) = changes {
+            body["changes"] = c.into();
+        }
+        if looks {
+            body["looks"] = true.into();
+        }
         self.post(&format!("/approvals/{seq}/{what}"), &body).await
     }
 

@@ -54,6 +54,10 @@ pub fn show_program_hint(contact: &str, tool: &str, sha256: &str) -> String {
     format!("Show: klopf toolbox {contact} {tool} --version {sha256}")
 }
 pub const NO_TASKS: &str = "No tasks here.";
+/// After a proposal with new tools that only read.
+pub fn looks_hint(tools: &[String]) -> String {
+    format!("Approve with --looks to let them run what only reads at any time, without a task: {}.", tools.join(", "))
+}
 pub const CHANGES_HINT: &str = "Approve with --changes now (run right away) or --changes ask (ask me each time).";
 pub const END_NEEDS_FROM: &str = "A task at a contact needs --from: the agent of yours that proposed it.";
 pub fn exported(path: &str) -> String {
@@ -72,6 +76,10 @@ pub fn request_not_delivered(state: &str, code: &str) -> String {
 /// An operation of a task whose tool left the toolbox or no longer takes a value the task fixed.
 pub fn op_changed(tool: &str) -> String {
     format!("⚠️ {tool}: the tool changed since this task was approved; it takes no call until the task is amended.")
+}
+/// The same thing in the record of an ended task: nothing is left to do about it.
+pub fn op_gone(tool: &str) -> String {
+    format!("{tool}: changed or taken away since this task was approved.")
 }
 pub fn caller_hidden(agent: &str, who: &str, handle: &str) -> String {
     format!(
@@ -200,7 +208,11 @@ pub fn unlock_task_label(task: &str) -> String {
     format!("Unlock {task}")
 }
 pub const END_TASK: &str = "End task";
-pub const REMOVE_TASK: &str = "Remove";
+pub const REMOVE_TASK: &str = "Delete the record";
+pub fn ask_delete_record(task: &str, who: &str) -> String {
+    format!("Delete the record of {task}? It shows what {who} did here, and it cannot be brought back.")
+}
+pub const YES_DELETE_RECORD: &str = "Yes, delete it";
 pub const EXPORT_TASK: &str = "Export";
 pub fn lock_label(who: &str) -> String {
     format!("Lock everything from {who}")
@@ -284,6 +296,10 @@ pub fn timeline_call(
         None => (String::new(), op.to_owned()),
     };
     let label = label.trim_end_matches('.');
+    // Klopf's own question what the contact may do: no one chose to run something.
+    if tool.is_none() && op == crate::tasks::toolbox::HELP && answer.is_none_or(|a| a.ok) {
+        return format!("{who}'s Klopf asked what {who} may run here.");
+    }
     match answer {
         None => {
             let outcome = match waits {
@@ -326,22 +342,28 @@ pub fn call_refusal_reason(code: &str, who: &str) -> String {
     }
 }
 
-/// Another line of a timeline: of the diagnosis (`agent` diagnose) or of a task.
-pub fn timeline_event(who: &str, agent: &str, kind: &str, detail: &str) -> String {
+/// Another line of a timeline: of the diagnosis (`agent` diagnose) or of a task. `named`: the
+/// task's name, where the line stands among those of other tasks; its record needs none.
+pub fn timeline_event(who: &str, agent: &str, kind: &str, detail: &str, named: Option<&str>) -> String {
     let task = agent != crate::tasks::DIAGNOSE_AGENT;
+    let the_task = named.map(|n| format!("the task “{n}”")).unwrap_or_else(|| "the task".into());
+    let it = if named.is_some() { the_task.as_str() } else { "it" };
     match kind {
         "diagnosis" if detail.is_empty() => format!("You took every tool out of {who}'s diagnosis."),
         "diagnosis" => format!("You let {who} run at any time: {}.", detail.replace(' ', ", ")),
-        "tool_removed" => format!("You removed {who}'s tool {detail}."),
-        "locked" if task => "You locked the task.".into(),
-        "unlocked" if task => "You unlocked the task.".into(),
+        "tool_removed" => format!("You took away from {who}: {detail}."),
+        "given_back" => format!("{who} gave back: {detail}."),
+        "things_approved" => format!("You approved for {who}: {detail}."),
+        "looks_approved" => format!("You approved for {who}, at any time: {detail}."),
+        "locked" if task => format!("You locked {the_task}."),
+        "unlocked" if task => format!("You unlocked {the_task}."),
         "locked" => format!("You locked everything from {who}."),
         "unlocked" => format!("You unlocked {who}."),
-        "proposed" => format!("{who} proposed the task."),
-        "approved" if detail == "now" => "You approved it; its changes run right away.".into(),
-        "approved" => "You approved it; its changes ask you each time.".into(),
-        "amended" => format!("You approved {who}'s change of the task: {}.", detail.replace(' ', ", ")),
-        "amendment_declined" => format!("You declined {who}'s change of the task."),
+        "proposed" => format!("{who} proposed {the_task}."),
+        "approved" if detail == "now" => format!("You approved {it}; its changes run right away."),
+        "approved" => format!("You approved {it}; its changes ask you each time."),
+        "amended" => format!("You approved {who}'s change of {the_task}: {}.", detail.replace(' ', ", ")),
+        "amendment_declined" => format!("You declined {who}'s change of {the_task}."),
         "tools_approved" => format!("You approved {who}'s tools as proposed: {}.", detail.replace(' ', ", ")),
         "contact_locked" => format!("You locked everything from {who}."),
         "contact_unlocked" => format!("You unlocked {who}."),
@@ -787,6 +809,10 @@ pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> Str
     let agent = if agent == crate::store::PERSON { "You" } else { agent };
     format!("{agent} fetched {file} from {from}, {label}")
 }
+/// The name of a shared folder, or words for one that is gone.
+pub fn folder_or_gone(label: &str) -> &str {
+    if label.is_empty() || label == "." { "a folder you no longer share" } else { label }
+}
 /// "anna/tax read invoice-114.pdf from receipts".
 pub fn served_sentence(who: &str, file: &str, label: &str) -> String {
     format!("{who} read {file} from {label}")
@@ -1175,6 +1201,9 @@ pub const WATCH_DECLINE: &str = "[n] decline";
 pub const WATCH_SHOW_PROGRAM: &str = "[s] show program";
 pub const WATCH_SHOW_CHANGES: &str = "[d] show changes";
 pub const WATCH_CHANGES: &str = "Changes: [r] run right away  [e] ask me each time";
+pub fn watch_looks(who: &str, tools: &[String]) -> String {
+    format!("{} only looks. {who} may run it:  [a] at any time  [t] only in a task", tools.join(", "))
+}
 pub const WATCH_RUN: &str = "[y] run";
 pub const WATCH_REFUSE: &str = "[n] refuse";
 pub const WATCH_SHOW_OUTPUT: &str = "[o] show output, [l] lock everything from them, Enter goes on";
@@ -1508,8 +1537,6 @@ pub const WRITER_UNTESTED: &str =
 
 // ---------- "Let your AI write it" (SPEC-WRITE) ----------
 
-pub const WRITE_TITLE: &str = "Let your AI write it";
-pub const WRITE_WORDS: &str = "Describe what it should do";
 pub const WRITE_WORDS_EXAMPLE: &str = "Show which Docker containers run and how long they have been up.";
 pub fn write_with(program: &str) -> String {
     format!("Write it with {program}")
@@ -1544,6 +1571,15 @@ pub const WRITE_WHERE_KLOPF_LOOKS: &str = "See where Klopf looks";
 pub fn writing_now(program: &str) -> String {
     format!("{program} is writing…")
 }
+pub fn changing_now(program: &str) -> String {
+    format!("{program} is changing it…")
+}
+pub fn seconds(n: u64) -> String {
+    format!("{n} s")
+}
+pub fn show_program_lines(n: usize) -> String {
+    format!("{SHOW_PROGRAM} ({})", plural(n as u64, "line", "lines"))
+}
 pub const WRITING_NOW_HINT: &str = "This takes about ten seconds to a minute. The page shows what it wrote by itself.";
 pub const WRITE_STOP: &str = "Stop";
 pub fn still_writing(program: &str, who: &str) -> String {
@@ -1555,6 +1591,32 @@ pub fn wrote(program: &str, things: usize) -> String {
     } else {
         format!("{program} wrote {things} things. Read them before you send them.")
     }
+}
+/// The program changed a thing of the draft.
+pub fn wrote_change(program: &str) -> String {
+    format!("{program} changed it. Read it before you send it.")
+}
+/// It answered that this is nothing a thing can do: its own words, whole.
+pub fn write_refused(program: &str, why: &str) -> String {
+    if why.is_empty() {
+        format!("{program} wrote nothing and did not say why. Say it in other words.")
+    } else {
+        format!("{program} wrote nothing: {why}")
+    }
+}
+/// The field under a thing that an AI program wrote.
+pub const IMPROVE_WORDS: &str = "What should be different?";
+pub const IMPROVE_EXAMPLE: &str = "Only the first five, and with the date.";
+pub fn improve_with(program: &str) -> String {
+    format!("Let {program} change it")
+}
+pub const IMPROVE_NEEDS_WORDS: &str = "Say first what should be different.";
+pub const IMPROVE_NOT_THERE: &str = "That thing is not in your draft any more.";
+pub const IMPROVE_TOO_LONG: &str = "Its program is too long for this. Change it yourself.";
+pub const IMPROVE_ONE_THING: &str = "It should change one thing and wrote several.";
+/// The words a thing was made from, and those it was changed with.
+pub fn words_then(before: &str, then: &str) -> String {
+    if before.is_empty() { then.to_owned() } else { format!("{before} \u{2192} {then}") }
 }
 pub const WRITE_NEEDS_WORDS: &str = "Describe first what it should do.";
 pub const WRITE_TOO_LONG: &str = "Describe it in at most 2,000 characters.";
@@ -1630,6 +1692,7 @@ pub fn write_sentence(result: Option<&str>, things: u32, exit_code: Option<i32>,
     let after = duration_words(secs);
     match result {
         None => "It is writing now.".to_owned(),
+        Some("ok") if things == 0 => format!("Wrote nothing, after {after}."),
         Some("ok") => format!("Wrote {} in {after}.", plural(u64::from(things), "thing", "things")),
         Some("bad_answer") => format!("Its answer did not fit, after {after}."),
         Some("timeout") => format!("Ended after {after}, at the time limit."),
@@ -1815,6 +1878,14 @@ pub const KLOPF_ROW: &str = "On this computer";
 pub const ONLINE_WORD: &str = "online";
 pub const OFFLINE_WORD: &str = "offline";
 pub const NOTHING_WAITS: &str = "Nothing waits for you.";
+/// In Klopf's own conversation and its row, while contacts' conversations hold decisions.
+pub fn waits_elsewhere(n: u64) -> String {
+    if n == 1 {
+        "1 decision waits in a conversation.".into()
+    } else {
+        format!("{n} decisions wait in your conversations.")
+    }
+}
 pub const LOCKED_BY_YOU: &str = "locked by you";
 pub const LEGEND_REACHED: &str = "reached";
 pub const LEGEND_UNREACHABLE: &str = "not reachable right now";
@@ -1946,6 +2017,18 @@ pub fn changes_things(n: usize) -> String {
         0 => "Changes nothing".into(),
         1 => "Changes 1 thing".into(),
         n => format!("Changes {n} things"),
+    }
+}
+pub fn deletes_things(n: usize) -> String {
+    if n == 1 { "Deletes 1 thing".into() } else { format!("Deletes {n} things") }
+}
+/// The box beside "Approve": `n` new things only look. `others`: the same request also brings
+/// things that change or delete, which the box does not cover.
+pub fn may_look_any_time(who: &str, n: usize, others: bool) -> String {
+    match (n, others) {
+        (_, true) => format!("{who} may look at any time, for the things here that only look"),
+        (1, false) => format!("{who} may look at this at any time"),
+        _ => format!("{who} may look at these at any time"),
     }
 }
 pub fn brings_programs(n: usize) -> String {
@@ -2485,15 +2568,37 @@ pub fn work_not_allowed(who: &str) -> String {
 pub fn work_asking(who: &str) -> String {
     format!("Klopf asks {who}'s computer what you may do there. The answer comes once that computer is on.")
 }
-pub const YOUR_TASKS_THERE: &str = "Your tasks there";
-pub fn no_task_yet(who: &str) -> String {
-    format!("No task yet. Ask {who} for one under \"Ask for more\".")
+pub fn what_should_do(who: &str) -> String {
+    format!("What should {who}'s computer do?")
+}
+/// Folds the field while a draft waits.
+pub const ONE_MORE_THING: &str = "One more thing";
+pub const OTHER_WAYS: &str = "Other ways";
+pub const WRITE_IT_YOURSELF: &str = "Write it yourself";
+// The groups of "What you may do".
+pub const AT_ANY_TIME: &str = "At any time";
+pub const APPROVED_IDLE: &str = "Approved, but not in a task";
+pub fn approved_idle_why(who: &str) -> String {
+    format!("These work only in a task. A thing that only looks works without one once {who} allows it at any time.")
+}
+pub const ASK_FOR_A_TASK: &str = "Ask for a task";
+pub fn waits_at(who: &str) -> String {
+    format!("Waits at {who}")
+}
+pub const NOT_APPROVED: &str = "Not approved";
+pub fn waits_for_computer(who: &str) -> String {
+    format!("Goes out as soon as {who}'s computer is on.")
+}
+/// Above the list: leads down to the question "What should Anna's computer do?".
+pub const SOMETHING_NEW: &str = "Ask for something new";
+pub fn may_do_nothing(who: &str) -> String {
+    format!("Nothing yet. Say above what {who}'s computer should do; {who} decides.")
 }
 pub fn task_until(day: &str) -> String {
     format!("Until {day}")
 }
-pub fn task_waits(who: &str) -> String {
-    format!("Waits for {who}'s answer.")
+pub fn task_waits(who: &str, since: &str) -> String {
+    format!("Waits for {who}'s OK since {since}.")
 }
 pub fn task_locked(who: &str) -> String {
     format!("{who} locked it for now: nothing runs until {who} unlocks it.")
@@ -2511,9 +2616,6 @@ pub const YES_END_TASK: &str = "Yes, end it";
 pub fn end_task_sent(name: &str, who: &str) -> String {
     format!("Sent: {name} ends as soon as {who}'s computer has it.")
 }
-pub fn did_sent(who: &str) -> String {
-    format!("Sent to {who}'s computer. The answer comes below and into your conversation.")
-}
 pub fn fill_in(value: &str) -> String {
     format!("Fill in {value}.")
 }
@@ -2521,10 +2623,14 @@ pub fn value_must_be(value: &str, expected: &str) -> String {
     format!("{value} must be {expected}.")
 }
 pub fn unknown_thing(who: &str) -> String {
-    format!("Ask {who}'s computer again under \"What {who} approved for you\" to see what this does.")
+    format!("{who}'s computer has not told what this does. \"Ask again\" below asks it.")
 }
 pub fn sent_at(time: &str, who: &str) -> String {
     format!("Sent at {time}. Waits for {who}'s computer.")
+}
+/// As [`sent_at`] for a thing in a task: the other person may have chosen to decide each time.
+pub fn sent_in_task(time: &str, who: &str) -> String {
+    format!("Sent at {time}. Waits for {who}'s computer, or for {who}'s OK.")
 }
 /// "Done.", "Done; it printed nothing." as "Done at 22:24…".
 pub fn done_at(time: &str, done: &str) -> String {
@@ -2542,58 +2648,37 @@ pub fn left_open(name: &str) -> String {
 pub fn look_why(who: &str) -> String {
     format!("{who} lets you look at these at any time, without a task.")
 }
-pub const SEE_WHAT_YOU_MAY_LOOK: &str = "See what you may look at";
-pub fn looks_none(who: &str) -> String {
-    format!("{who}'s computer named nothing to look at.")
-}
-pub fn approved_for_you(who: &str) -> String {
-    format!("What {who} approved for you")
-}
 pub fn approved_as_of(who: &str, day: &str) -> String {
-    format!("As {who}'s computer told it on {day}.")
+    format!("As {who}'s computer told it, {day}.")
 }
 pub fn approved_not_yet(who: &str) -> String {
     format!("{who}'s computer has not told yet.")
-}
-pub fn approved_none(who: &str) -> String {
-    format!("{who} has approved nothing for you yet.")
 }
 pub const ASK_AGAIN: &str = "Ask again";
 pub fn asked_again(who: &str) -> String {
     format!("Asked {who}'s computer. Its answer comes here.")
 }
-pub const ASK_FOR_MORE: &str = "Ask for more";
-pub const NEW_THINGS_TO_DO: &str = "New things to do";
-pub fn new_things_why(who: &str) -> String {
-    format!("Something {who}'s computer cannot do for you yet: a command, or a program of yours.")
-}
 pub const A_NEW_TASK: &str = "A new task";
-pub const A_NEW_TASK_WHY: &str = "Which things it may do, what for, and for how many days.";
-pub fn draft_waits(n: usize) -> String {
-    if n == 1 {
-        "Your draft has 1 part not sent yet.".into()
-    } else {
-        format!("Your draft has {n} parts not sent yet.")
-    }
-}
-pub const OPEN_THE_DRAFT: &str = "Open the draft";
 pub const BACK_TO_WORK: &str = "Back";
 
 // The draft.
 pub fn what_goes_to(who: &str) -> String {
     format!("What goes to {who}")
 }
-pub const DRAFT_EMPTY: &str = "Nothing yet. Add a new thing to do or a new task below.";
 pub fn send_to(who: &str) -> String {
     format!("Send to {who}")
 }
-pub const THROW_DRAFT_AWAY: &str = "Throw it away";
-pub const TAKE_OUT: &str = "Take out";
-/// `program`: the file of a folder the person shares. `written`: its text was written in the form.
+/// Under the draft: everything in it goes.
+pub const THROW_DRAFT_AWAY: &str = "Throw away the whole draft";
+/// Beside one part of the draft: only that part goes.
+pub const TAKE_OUT: &str = "Remove from draft";
+/// `program`: the file of a folder the person shares. `written`: the person wrote its text in
+/// the form; what an AI program wrote says so itself.
 pub fn draft_thing(program: Option<&str>, written: bool, changed: bool) -> String {
     let what = if changed { "A new version of a thing you may do" } else { "New thing to do" };
     match program {
         Some(_) if written => format!("{what}, runs the program you wrote here"),
+        Some(p) if p.starts_with("written-here/") => what.into(),
         Some(p) => format!("{what}, runs your program {p}"),
         None => what.into(),
     }
@@ -2605,15 +2690,45 @@ pub fn draft_take_away(who: &str) -> String {
     format!("Take it away from what {who} approved for you")
 }
 pub const CHANGE_IT: &str = "Change";
+// On the sheet: what the contact may have run here.
+pub const APPROVED_HERE: &str = "What you approved";
+pub fn approved_here_why(who: &str) -> String {
+    format!("{who} runs these at any time where you ticked it above, and otherwise only in a task.")
+}
+pub fn in_use_by(tasks: &[&str]) -> String {
+    format!("Goes with the task {}.", tasks.join(", "))
+}
 pub const TAKE_AWAY: &str = "Take away";
+pub fn take_away_ask(who: &str, thing: &str) -> String {
+    format!("Take this away: {thing}? {who} can no longer run it here and would have to ask again.")
+}
+pub const YES_TAKE_AWAY: &str = "Yes, take it away";
+pub fn taken_away(who: &str) -> String {
+    format!("Taken away. {who} can no longer run it here.")
+}
+pub const GIVE_BACK: &str = "Give back";
+/// Without a full stop: a list of sentences can follow.
+pub fn given_back(things: &str) -> String {
+    format!("Given back: {things}")
+}
+pub fn give_back_with_it(things: &str) -> String {
+    format!("Give back what only this task uses: {things}")
+}
+pub const GIVE_BACK_IN_DRAFT: &str = "A new version of it waits in your draft. Remove that first.";
+/// What a task is for, in the draft: the one line of it the other person reads.
+pub fn they_read(who: &str, purpose: &str) -> String {
+    format!("{who} reads: \u{201c}{purpose}\u{201d}")
+}
+/// Under a task Klopf put into the draft.
+pub const TASK_ADDED: &str = "Klopf added it: what changes or deletes something works only in a task.";
 pub const CHANGE_A_THING: &str = "Change a thing you may do";
 pub fn thing_edit_hint(who: &str) -> String {
     format!("The short name stays the same, so {who} sees it as a change of the old one.")
 }
-pub fn thing_used_by(tasks: &[&str]) -> String {
+pub fn thing_used_by(tasks: &[String]) -> String {
     match tasks {
-        [one] => format!("Your task {one} uses it: change or end that task before you take it away."),
-        _ => format!("Your tasks {} use it: change or end them before you take it away.", tasks.join(", ")),
+        [one] => format!("Your task {one} uses it: change or end that task before you give it back."),
+        _ => format!("Your tasks {} use it: change or end them before you give it back.", tasks.join(", ")),
     }
 }
 pub fn draft_task(name: &str, days: u32) -> String {
@@ -2632,6 +2747,8 @@ pub fn draft_sent(who: &str) -> String {
 pub fn draft_not_sent(why: &str) -> String {
     format!("Klopf could not send it: {why}")
 }
+pub const THROW_AWAY_ASK: &str = "Throw away everything in this draft? It cannot be brought back.";
+pub const YES_THROW_AWAY: &str = "Yes, throw it away";
 pub const DRAFT_THROWN_AWAY: &str = "The draft is thrown away.";
 pub const ADDED_TO_DRAFT: &str = "Added to the draft.";
 pub const A_NEW_THING: &str = "A new thing to do";
@@ -2720,13 +2837,12 @@ pub fn you_asked_task(who: &str, name: &str, days: u32) -> String {
         format!("You asked to work on {who}'s computer for {days} days: {name}.")
     }
 }
-pub fn you_asked_things(who: &str, n: usize, away: usize) -> String {
-    let things = if n == 1 { "1 new thing to do".to_owned() } else { format!("{n} new things to do") };
-    let gone = if away == 1 { "1 thing".to_owned() } else { format!("{away} things") };
-    match (n, away) {
-        (_, 0) => format!("You asked {who} for {things}."),
-        (0, _) => format!("You asked {who} to take away {gone} you may do."),
-        _ => format!("You asked {who} for {things} and to take away {gone}."),
+/// `new` and `gone`: the things by their sentences, joined.
+pub fn you_asked_things(who: &str, new: &str, gone: &str) -> String {
+    match (new, gone) {
+        (new, "") => format!("You asked {who} for: {new}."),
+        ("", gone) => format!("You gave back to {who}: {gone}."),
+        (new, gone) => format!("You asked {who} for: {new}. You gave back: {gone}."),
     }
 }
 pub fn you_asked_change(who: &str, name: &str) -> String {
@@ -2867,7 +2983,7 @@ pub fn folder_holds(files: u64, more: bool) -> String {
 pub fn name_they_see(who: &str) -> String {
     format!("The name {who} sees")
 }
-pub const LABEL_RULE: &str = "Lowercase letters, digits and dashes, starting with a letter or digit.";
+pub const LABEL_RULE: &str = "Lowercase letters, digits and dashes, no spaces, such as my-folder.";
 pub fn they_can_read(who: &str) -> String {
     format!("{who} can read what is in it, never change or delete anything.")
 }

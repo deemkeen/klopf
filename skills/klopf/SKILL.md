@@ -56,7 +56,9 @@ write programs into the folder `tools` that your user already shares with that c
   at the terminal); lock, unlock, end, export or remove a task, and the longest task a
   contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
-- let their own AI program write a thing to do ("Let your AI write it" in the web UI): it
+- whether a contact may run a tool that only reads at any time (`klopf allow <n> --looks`);
+- let their own AI program write or change a thing to do ("What should Ben's computer do?" in
+  the web UI): it
   starts Claude Code, opencode or Codex under their login and may cost them. No command, tool or API
   call does it; you propose a thing with `klopf task propose`, as before;
 - stop the daemon, install or remove the service;
@@ -103,7 +105,7 @@ its own.
 | `klopf_list` | `klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]` |
 | `klopf_fetch` | `klopf fetch --agent <name> <contact>/<agent>/<label>/<path>` |
 | `klopf_ask_share` | `klopf ask --from <agent> <contact>/<agent> <note>` |
-| `klopf_task_propose` | `klopf task propose --from <agent> <contact> <file>`; `--remove <tool>` without a file to take tools back |
+| `klopf_task_propose` | `klopf task propose --from <agent> <contact> <file>`; `--remove <tool>` without a file to give tools back; nobody has to approve that |
 | `klopf_task_tools` | `klopf task tools --from <agent> <contact>` |
 | `klopf_task_call` | `klopf task call --from <agent> <contact>/<task agent> <op> [param=value …]` (`--deadline`, `--wait`, `--json`) |
 | `klopf_task_amend` | `klopf task amend --from <agent> <contact>/<task name> <file>` |
@@ -662,9 +664,9 @@ does the local API described in `references/http-api.md`:
 - "Programs that can write for you" under Advanced, in "This computer": which of Claude
   Code, opencode and Codex Klopf finds on this computer. Only the web UI shows it; the
   API and the CLI have nothing for it
-- "Let your AI write it" in the draft for a contact's computer: your user describes a
+- "What should Ben's computer do?" on the page of a contact's computer: your user describes a
   thing to do, and Klopf starts their Claude Code, opencode or Codex once, with its tools turned
-  off, to write it into the draft. Only that form starts a run; the API, the CLI and MCP
+  off, to write it into the draft, or to change one it wrote there. Only that page starts a run; the API, the CLI and MCP
   have nothing for it. You need no second AI to propose a thing: use `klopf task propose`
   (section 11)
 
@@ -800,9 +802,11 @@ it changes something.
 
 On the other side, the person sees each proposal in their conversation with you and in
 `klopf approvals`, and
-decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`) or
+decides with `klopf allow <n>` (for a task with `--changes now` or `--changes ask`; with
+`--looks`, new tools that only read may run at any time, without a task) or
 `klopf deny <n>`, or in a console with `klopf watch`; `klopf toolbox <contact>` and `klopf tasks` show what is approved.
-`klopf toolbox <contact> <tool> --remove` takes a tool away from a contact, `klopf contact
+A proposal with only `remove` gives rights back: it is carried out at once, the answer is
+`approved`, and the person reads of it. `klopf toolbox <contact> <tool> --remove` takes a tool away from a contact, `klopf contact
 diagnose <contact> --add <tool>` or `--remove <tool>` changes what it may run at any time, and
 `klopf task remove <agent>` removes an ended task. These are the person's decisions, never
 yours.

@@ -394,7 +394,11 @@ async fn steps_3_to_10_of_the_acceptance_test() {
     assert!(sentences.contains(&"Ended by you."), "{sentences:?}");
     let (_, tasks_page) = page(&w.anna, "/tasks").await;
     assert!(tasks_page.contains("proj-124") && tasks_page.contains("Ended by you."), "the Tasks page shows it");
-    let (status, _) = post_form(&w.anna, "/tasks/ben-proj-124/delete", &[("token", &token)]).await;
+    // Deleting the record asks once more.
+    let (_, html) = post_form(&w.anna, "/tasks/ben-proj-124/delete", &[("token", &token)]).await;
+    assert!(html.contains("Delete the record of proj-124?"), "{html}");
+    assert!(anna.store.task("ben-proj-124").unwrap().is_some(), "not before the second click");
+    let (status, _) = post_form(&w.anna, "/tasks/ben-proj-124/delete", &[("token", &token), ("step", "do")]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(anna.store.task("ben-proj-124").unwrap().is_none(), "an ended task can be removed");
     let (status, _) = api(&w.anna, Method::DELETE, "/tasks/ben-proj-123", None).await;
@@ -593,8 +597,9 @@ async fn approving_checks_again_and_a_new_parameter_does_not_open_a_task() {
     let p = waiting(&w.anna, "proposal").await;
     allow(&w, p["seq"].as_i64().unwrap(), json!({})).await;
     assert_eq!(answer(&w, &id).await.state, "approved");
-    // A removal arrives while no task uses web_reload; then a task that uses it is approved.
-    let removal = proposed(&w, json!({ "remove": ["web_reload"] })).await;
+    // A removal, with a new tool so that it waits, arrives while no task uses web_reload; then
+    // a task that uses it is approved.
+    let removal = proposed(&w, json!({ "tools": [cert_renew()], "remove": ["web_reload"] })).await;
     let first = waiting(&w.anna, "proposal").await;
     let mut t = task("proj-6");
     t["tools"] = json!([]);

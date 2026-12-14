@@ -461,6 +461,7 @@ pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<T
     let ops = ops_of
         .iter()
         .map(|o| match o.changed {
+            true if t.state == crate::store::TaskState::Ended => text::op_gone(o.name()),
             true => text::op_changed(o.name()),
             false => format!("{} {}", o.tool.kind.sign(), o.tool.sentence(&o.fixed)),
         })
@@ -650,12 +651,12 @@ pub async fn get_task(
 
 /// The timeline of `agent` in sentences.
 pub fn timeline(shared: &Shared, agent: &str, contact: Option<&str>) -> anyhow::Result<Vec<TimelineLine>> {
-    lines_of(shared, agent, shared.store.timeline(agent, contact)?)
+    lines_of(shared, agent, shared.store.timeline(agent, contact)?, false)
 }
 
-/// As [`timeline`], from `since` on.
+/// As [`timeline`], from `since` on, for a conversation: the lines name their task.
 pub fn timeline_since(shared: &Shared, agent: &str, contact: &str, since: &str) -> anyhow::Result<Vec<TimelineLine>> {
-    lines_of(shared, agent, shared.store.timeline_since(agent, Some(contact), Some(since))?)
+    lines_of(shared, agent, shared.store.timeline_since(agent, Some(contact), Some(since))?, true)
 }
 
 /// The newest line from `since` that a conversation shows, built alone.
@@ -666,25 +667,26 @@ pub fn timeline_newest(
     since: &str,
 ) -> anyhow::Result<Option<TimelineLine>> {
     let entries: Vec<_> = shared.store.timeline_newest(agent, contact, since)?.into_iter().collect();
-    Ok(lines_of(shared, agent, entries)?.pop())
+    Ok(lines_of(shared, agent, entries, true)?.pop())
 }
 
 fn lines_of(
     shared: &Shared,
     agent: &str,
     entries: Vec<crate::store::TimelineEntry>,
+    named: bool,
 ) -> anyhow::Result<Vec<TimelineLine>> {
     let contacts = shared.store.contacts()?;
     let mut tools: std::collections::HashMap<String, Vec<Tool>> = Default::default();
+    let task = shared.store.task(agent)?;
+    let name = task.as_ref().filter(|_| named).map(|t| t.name.as_str());
     // A task's fixed values, for calls refused before their values were recorded.
-    let fixed: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
-        match shared.store.task(agent)? {
-            Some(t) => crate::daemon::task_agents::ops_of(shared, &t)?
-                .into_iter()
-                .map(|o| (o.tool.name.clone(), o.fixed))
-                .collect(),
-            None => Default::default(),
-        };
+    let fixed: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> = match &task {
+        Some(t) => {
+            crate::daemon::task_agents::ops_of(shared, t)?.into_iter().map(|o| (o.tool.name.clone(), o.fixed)).collect()
+        }
+        None => Default::default(),
+    };
     let mut out = vec![];
     for entry in entries {
         let who = contacts
@@ -717,7 +719,7 @@ fn lines_of(
             };
             text::timeline_call(&who, tool, &entry.op, &values, answer.as_ref(), waits)
         } else {
-            text::timeline_event(&who, agent, &entry.kind, &entry.op)
+            text::timeline_event(&who, agent, &entry.kind, &entry.op, name)
         };
         out.push(TimelineLine { entry, who, sentence });
     }

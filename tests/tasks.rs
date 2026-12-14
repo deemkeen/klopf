@@ -437,9 +437,21 @@ async fn tools_tasks_and_agents_are_removed_from_the_cli_and_the_page() {
 async fn a_tool_is_taken_back_without_a_file() {
     let w = world().await;
     approved(&w, json!({ "tools": [hello_tool()] })).await;
+    let (status, sent) = propose(&w, json!({ "remove": ["hello"] })).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    // It takes a right away from Ben alone: no one has to approve it, and Anna reads of it.
+    assert_eq!(answer(&w, sent["id"].as_str().unwrap()).await.state, "approved");
+    let anna = w.anna.shared();
+    assert!(anna.store.toolbox(&w.ben.id().to_string()).unwrap().is_empty());
+    assert!(approvals(&w.anna).await.is_empty(), "nothing waits for Anna");
+    let (_, talk) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(talk.contains("Ben gave back: Say hello."), "{talk}");
+    // A second time it names nothing Anna has.
+    let (_, sent) = propose(&w, json!({ "remove": ["hello"] })).await;
+    assert_eq!(answer(&w, sent["id"].as_str().unwrap()).await.state, "refused");
+    // The command does the same.
+    approved(&w, json!({ "tools": [hello_tool()] })).await;
     works(&w.ben, &["task", "propose", "--from", "dev", "Anna", "--remove", "hello"]).await;
-    let seq = waiting_proposal(&w).await["seq"].as_i64().unwrap();
-    works(&w.anna, &["allow", &seq.to_string()]).await;
-    assert!(w.anna.shared().store.toolbox(&w.ben.id().to_string()).unwrap().is_empty());
+    assert!(eventually(15, || anna.store.toolbox(&w.ben.id().to_string()).unwrap().is_empty()).await);
     fails(&w.ben, &["task", "propose", "--from", "dev", "Anna"]).await;
 }

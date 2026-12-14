@@ -3,6 +3,65 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+Working on someone's computer takes about half the clicks. A test of 0.6.0 by hand counted
+13 clicks to let Ben look at something, 20 to let Ben change something and 13 to clean up;
+now it is 7, 10 and 3.
+
+Contacts can stay on 0.6.0. "Give back" works at once only when their Klopf is this version
+too; before that they still have to approve it.
+
+**One way instead of three**
+
+- "Work on Ben's computer" starts with one field, "What should Ben's computer do?", and one
+  button for your AI program. The other programs, the form and "A new task" are under "Other
+  ways".
+- **Approving is enough.** When a proposal brings tools that only read, "Ben may look at this
+  at any time" is ticked beside "Approve"; before, you had to find a second tick on another
+  page. It is never there for a tool that changes or deletes. In the CLI: `klopf allow <n>
+  --looks`; `klopf watch` asks.
+- What changes or deletes works only in a task, so the draft adds one by itself, for 3 days.
+  One request and one approval instead of two.
+- One list, "What you may do on Ben's computer", with "Do it" at everything that can run, and
+  what still waits at Ben. Once there is something to do, the list stands above the field.
+
+**Say what should be different**
+
+- Under each thing your AI program wrote for the draft, "What should be different?" lets it
+  write the thing anew. That is one more run. A thing Ben already approved cannot be changed
+  this way.
+- When the program says that a request is nothing a thing can do, you read its whole answer;
+  before, it was cut off and called an error.
+
+**Giving back and cleaning up**
+
+- "Give back" takes a right away from you at once. No one has to approve it; the other person
+  reads of it in the conversation. `klopf task propose --remove` does the same.
+- "End the task" offers to give back what only that task uses.
+- Klopf deletes your copy of a program once you gave its thing back.
+- A contact's sheet lists what you approved, each with "Take away".
+- "Take out" is now "Remove from draft", "Throw it away" is "Throw away the whole draft" and
+  asks first; so does deleting a task's record.
+
+**Fixed**
+
+- The page showed "Waits for Ben's computer" until you reloaded it, after every action. Now it
+  stays current and goes to the place where something happened.
+- A conversation opens at the decision that waits, or at its end, not at its oldest line.
+- "Nothing waits for you" no longer stands above a decision that waits in a conversation.
+- The conversation names what you approved, says when something deletes, and no longer lists
+  Klopf's own questions ("Ben ran: help").
+- A program shows whole: its lines wrap, and nothing runs under the next bubble. Tables keep
+  their columns and scroll sideways.
+- "Export the record" was white on yellow in the dark colors.
+- Names of tasks and folders that nearly fit are made to fit: "UX Test" becomes `ux-test`.
+
+**On a phone**
+
+- The list of contacts is a page of its own, "All contacts", so every page starts with its
+  content.
+
 ## 0.6.0 - 2026-12-14
 
 You can describe a thing to do in your own words and let your own AI program write it, and

@@ -106,6 +106,16 @@ pub fn put(shared: &Arc<Shared>, c: &Contact, texts: &BTreeMap<&str, &str>) -> R
     })
 }
 
+/// Deletes one program from the contact's folder: the thing it belongs to was given back.
+pub fn forget_one(shared: &Shared, device_id: &str, name: &str) {
+    let Some(dir) = dir(shared, device_id).filter(|_| toolbox::valid_name(name)) else { return };
+    match std::fs::remove_file(dir.join(name)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("removing the program {name}: {e}"),
+    }
+}
+
 /// Deletes the folder of a contact that is removed or blocked.
 pub fn forget(shared: &Shared, device_id: &str) {
     let Some(dir) = dir(shared, device_id) else { return };

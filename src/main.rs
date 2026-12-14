@@ -342,6 +342,10 @@ enum Command {
         /// waits for your OK (ask).
         #[arg(long, value_parser = ["now", "ask"])]
         changes: Option<String>,
+        /// For a proposal with new tools that only read: the contact may run them at any
+        /// time, without a task.
+        #[arg(long)]
+        looks: bool,
     },
     /// Decline one waiting read, proposal or call. The number comes from `klopf approvals`.
     Deny { n: i64 },
@@ -1062,11 +1066,14 @@ async fn run(cli: Cli) -> Result<()> {
                 if a.needs_changes {
                     println!("   {}", text::CHANGES_HINT);
                 }
+                if !a.looks.is_empty() {
+                    println!("   {}", text::looks_hint(&a.looks));
+                }
             }
             Ok(())
         }
-        Command::Allow { n, changes } => {
-            let d = match client()?.decide_approval_with(n, true, changes.as_deref()).await {
+        Command::Allow { n, changes, looks } => {
+            let d = match client()?.decide_approval_with(n, true, changes.as_deref(), looks).await {
                 Ok(d) => d,
                 Err(ClientError::Api(m)) if m == klopf::daemon::approvals::DecideError::ChangesNeeded.to_string() => {
                     return Err(ClientError::Api(text::CLI_CHANGES_NEEDED.into()).into());

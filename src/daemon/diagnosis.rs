@@ -51,6 +51,31 @@ pub fn set(shared: &Shared, contact: &Contact, tools: &[String]) -> Result<Resul
     Ok(Ok(()))
 }
 
+/// Whether Klopf can keep the agent `diagnose` here: no agent of the person's has the name.
+pub fn possible(shared: &Shared) -> Result<bool> {
+    Ok(shared.store.is_klopf_agent(DIAGNOSE_AGENT)? || shared.store.agent(DIAGNOSE_AGENT)?.is_none())
+}
+
+/// Adds read tools to what a contact may run at any time, as the person chose with an
+/// approval. The caller records it. Returns the names that were added.
+pub fn add(shared: &Shared, device_id: &str, tools: &[String]) -> Result<Vec<String>> {
+    let toolbox = shared.store.toolbox(device_id)?;
+    let mut names = shared.store.diagnosis(device_id)?;
+    let new: Vec<String> = tools
+        .iter()
+        .filter(|t| !names.contains(t))
+        .filter(|t| toolbox.iter().any(|row| &&row.tool.name == t && row.tool.kind == Kind::Read))
+        .cloned()
+        .collect();
+    if new.is_empty() || !shared.store.add_klopf_agent(DIAGNOSE_AGENT, "Reads a contact may run at any time")? {
+        return Ok(vec![]);
+    }
+    names.extend(new.iter().cloned());
+    names.sort();
+    shared.store.set_diagnosis(device_id, &names)?;
+    Ok(new)
+}
+
 /// Keeps `diagnose` visible exactly to the contacts that have tools in it, after the
 /// toolbox changed.
 pub fn refresh(shared: &Shared, device_id: &str) -> Result<()> {

@@ -835,7 +835,8 @@ impl Store {
     }
 
     /// The newest entry from `since` that the conversation shows as a line: no call that waits,
-    /// no end of a task, no lock told by each task. `None` if there is none.
+    /// no question what the contact may do, no end of a task, no lock told by each task.
+    /// `None` if there is none.
     pub fn timeline_newest(&self, agent: &str, contact: &str, since: &str) -> Result<Option<TimelineEntry>> {
         Ok(self.timeline_rows(agent, Some(contact), Some(since), true)?.pop())
     }
@@ -851,7 +852,7 @@ impl Store {
         let (call_extra, event_extra) = if newest {
             (
                 // By time, not as text: some times carry milliseconds and some do not.
-                " AND state != 'waiting' ORDER BY julianday(coalesce(started_at, created_at)) DESC, rowid DESC LIMIT 1",
+                " AND state != 'waiting' AND op != 'help' ORDER BY julianday(coalesce(started_at, created_at)) DESC, rowid DESC LIMIT 1",
                 " AND kind NOT IN ('ended', 'contact_locked', 'contact_unlocked') ORDER BY julianday(at) DESC, rowid DESC LIMIT 1",
             )
         } else {

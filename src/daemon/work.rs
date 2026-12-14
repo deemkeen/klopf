@@ -22,7 +22,7 @@ use crate::{
         DIAGNOSE_AGENT, TASKS_AGENT,
         call::{CallAnswer, OpHelp},
         proposal::{self, Answer, Incoming, OpSpec, TaskPart, ToolsProposal, state},
-        toolbox::Tool,
+        toolbox::{Kind, Tool},
     },
 };
 
@@ -71,6 +71,11 @@ impl Request {
             }
             _ => None,
         }
+    }
+
+    /// Whether it only gives things back: it brings none and asks for no task.
+    pub fn gives_back(&self) -> bool {
+        matches!(&self.asked, Asked::Propose(p) if p.tools.is_empty() && p.task.is_none() && !p.remove.is_empty())
     }
 }
 
@@ -300,10 +305,114 @@ pub fn looks(shared: &Shared, contact: &str) -> Result<Option<Vec<OpHelp>>> {
             && c.op == crate::tasks::toolbox::HELP
             && let Some(CallOutcome::Answered(a)) = c.outcome
         {
-            return Ok(Some(a.ops.unwrap_or_default()));
+            // What was given back since is gone, also before the contact's computer says so.
+            let at = c.answered_at.unwrap_or_default();
+            let gone: Vec<String> = requests(shared, contact)?
+                .iter()
+                .filter(|r| match &r.outcome {
+                    Some(Outcome::Answered { at: then, .. }) => r.approved().is_some() && *then >= at,
+                    _ => false,
+                })
+                .filter_map(|r| if let Asked::Propose(p) = &r.asked { Some(p.remove.clone()) } else { None })
+                .flatten()
+                .collect();
+            return Ok(Some(a.ops.unwrap_or_default().into_iter().filter(|o| !gone.contains(&o.op)).collect()));
         }
     }
     Ok(None)
+}
+
+/// The things the person gave back and the contact's Klopf has not confirmed yet.
+pub fn given_back(requests: &[Request]) -> std::collections::BTreeSet<String> {
+    requests
+        .iter()
+        .filter(|r| r.outcome.is_none())
+        .filter_map(|r| match &r.asked {
+            Asked::Propose(p) => Some(p.remove.iter().cloned()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// How old an answer to "what may I do there" may be when the person opens the page.
+const TOLD_FRESH_MINUTES: i64 = 10;
+
+/// Asks the contact's computer by itself what the person may do there and look at, so that
+/// the page shows it without a click: when it never told, when the contact decided something
+/// since, when it answered that a thing is gone, and with `opened` (the person opens the
+/// page) when the last answer is older than ten minutes. Never while a question is under way.
+pub fn ask_what_i_may(shared: &Shared, c: &Contact, opened: bool) -> Result<()> {
+    let old = (chrono::Utc::now() - chrono::Duration::minutes(TOLD_FRESH_MINUTES))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let requests = requests(shared, &c.device_id)?;
+    let calls = calls(shared, &c.device_id)?;
+    // When the contact's computer last said that a thing is not there (any more).
+    let gone = calls.iter().filter_map(|k| match &k.outcome {
+        Some(CallOutcome::Answered(a)) if matches!(a.error.as_deref(), Some("unknown_op" | "changed" | "ended")) => {
+            k.answered_at.clone()
+        }
+        _ => None,
+    });
+    let gone = gone.max().unwrap_or_default();
+    let last = requests.iter().rev().find(|r| r.asked == Asked::Toolbox);
+    let ask = match last {
+        None => true,
+        Some(r) if r.outcome.is_none() => false,
+        Some(r) => gone > r.message.created_at || (opened && r.message.created_at < old),
+    };
+    if ask && let Err(e) = ask_toolbox(shared, c)? {
+        tracing::debug!("asking what the person may do: {e}");
+    }
+    if !may_look(shared, c) {
+        return Ok(());
+    }
+    // What the contact decided last: it can have allowed a thing at any time with it.
+    let decided = requests
+        .iter()
+        .filter(|r| r.asked != Asked::Toolbox && r.approved().is_some())
+        .filter_map(|r| match &r.outcome {
+            Some(Outcome::Answered { at, .. }) => Some(at.clone()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or_default();
+    let last = calls.iter().rev().find(|k| k.agent == DIAGNOSE_AGENT && k.op == crate::tasks::toolbox::HELP);
+    let ask = match last {
+        None => true,
+        Some(k) if k.outcome.is_none() => false,
+        Some(k) => decided >= k.sent_at || gone > k.sent_at || (opened && k.sent_at < old),
+    };
+    if ask && let Err(e) = ask_looks(shared, c)? {
+        tracing::debug!("asking what the person may look at: {e}");
+    }
+    Ok(())
+}
+
+/// After the contact answered the request `id` of the person's: what it shows may be new, and
+/// the programs of things that were given back go from Klopf's folder on this computer.
+pub fn answered(shared: &Shared, contact: &str, id: &str) -> Result<()> {
+    if let Some(device) = crate::proto::link::parse_device_id(contact) {
+        super::agents::ask_again(shared, device);
+    }
+    let requests = requests(shared, contact)?;
+    let Some(at) = requests.iter().position(|r| r.message.id == id) else { return Ok(()) };
+    let Asked::Propose(p) = &requests[at].asked else { return Ok(()) };
+    if requests[at].approved().is_none() {
+        return Ok(());
+    }
+    let draft = draft(shared, contact)?;
+    for name in &p.remove {
+        // The same short name asked for again, or waiting in the draft, needs its program.
+        let again = requests[at + 1..].iter().any(|r| match &r.asked {
+            Asked::Propose(p) => p.tools.iter().any(|t| &t.name == name),
+            _ => false,
+        });
+        if !again && !draft.tools.iter().any(|t| &t.name == name) {
+            super::written::forget_one(shared, contact, name);
+        }
+    }
+    Ok(())
 }
 
 /// The contact's agents the person can write to (SPEC-UI, U9), as its Klopf last told: the
@@ -377,6 +486,28 @@ pub fn end(shared: &Shared, c: &Contact, name: &str) -> Result<Result<Sent, Oper
     super::tasks::end_task_by(shared, By::Person, &format!("{}/{name}", c.device_id))
 }
 
+/// Gives things back: the person may not do them there any more. It needs no one's OK; an
+/// older Klopf there asks its person all the same.
+pub fn give_back(shared: &Shared, c: &Contact, names: &[String]) -> Result<Result<(), OperatorError>> {
+    let p = ToolsProposal { tools: vec![], remove: names.to_vec(), task: None };
+    Ok(super::tasks::propose_by(shared, By::Person, &c.device_id, &proposal::propose_text(&p))?.map(|_| ()))
+}
+
+/// The things only this task of the person's uses: they can be given back with its end.
+pub fn only_used_by(shared: &Shared, contact: &str, name: &str) -> Result<Vec<Tool>> {
+    let tasks = tasks(shared, contact)?;
+    let used = |t: &Task, tool: &str| t.ops.iter().any(|o| o.tool == tool);
+    let Some(task) = tasks.iter().rev().find(|t| t.name == name && t.open()) else { return Ok(vec![]) };
+    let looks: Vec<String> = looks(shared, contact)?.unwrap_or_default().into_iter().map(|l| l.op).collect();
+    Ok(known_tools(shared, contact)?
+        .into_values()
+        .filter(|t| used(task, &t.name) && !looks.contains(&t.name))
+        .filter(|t| {
+            !tasks.iter().any(|o| o.name != name && (o.open() || o.state == TaskState::Asked) && used(o, &t.name))
+        })
+        .collect())
+}
+
 // ---------- the draft ----------
 
 /// What the person puts together before it goes to the contact in one go.
@@ -388,6 +519,10 @@ pub struct Draft {
     /// A new task.
     #[serde(default)]
     pub task: Option<TaskPart>,
+    /// Klopf added the task by itself, for the things that change or delete, and the person has
+    /// not changed it: it goes along with them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub task_auto: bool,
     /// A change of a running task: its new list, and `days` more if set.
     #[serde(default)]
     pub change: Option<TaskPart>,
@@ -423,6 +558,95 @@ impl Draft {
     pub fn is_empty(&self) -> bool {
         self.tools.is_empty() && self.remove.is_empty() && self.task.is_none() && self.change.is_none()
     }
+}
+
+/// For how many days the task is that Klopf adds to a draft.
+const AUTO_DAYS: u32 = 3;
+/// The most characters of the name Klopf gives a task. On the other computer the person's
+/// name goes before it, and both together have 32.
+const AUTO_NAME: usize = 20;
+
+/// After the person or their AI program put `tool` into the draft: a thing that changes or
+/// deletes works only in a task, so the draft gets one, named after it, for three days.
+/// `words`: what it is for. A task that is in the draft already takes the thing as well.
+pub fn cover(shared: &Shared, contact: &str, d: &mut Draft, tool: &str, words: &str) -> Result<()> {
+    let Some(t) = d.tools.iter().find(|t| t.name == tool).cloned() else { return Ok(()) };
+    let has = |p: &Option<TaskPart>| p.as_ref().is_some_and(|p| p.ops.iter().any(|o| o.tool == tool));
+    if t.kind != Kind::Read && !has(&d.task) && !has(&d.change) {
+        // A new version of a thing that a running task uses works there.
+        let tasks = tasks(shared, contact)?;
+        if tasks.iter().any(|k| (k.open() || k.state == TaskState::Asked) && k.ops.iter().any(|o| o.tool == tool)) {
+            return Ok(());
+        }
+        add_to_task(shared, contact, d, &t, words)?;
+    }
+    tidy(d);
+    Ok(())
+}
+
+/// Puts a thing into the task of the draft; without one, makes it.
+pub fn add_to_task(shared: &Shared, contact: &str, d: &mut Draft, tool: &Tool, words: &str) -> Result<()> {
+    if d.task.is_none() {
+        let line: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        d.task = Some(TaskPart {
+            name: free_task_name(shared, contact, &tool.name)?,
+            purpose: line.chars().take(proposal::MAX_PURPOSE).collect(),
+            days: Some(AUTO_DAYS),
+            ..Default::default()
+        });
+        d.task_auto = true;
+    }
+    if let Some(task) = &mut d.task
+        && !task.ops.iter().any(|o| o.tool == tool.name)
+    {
+        task.ops.push(OpSpec { tool: tool.name.clone(), fix: Default::default(), open: None });
+    }
+    Ok(())
+}
+
+/// After something left the draft: the task in it names nothing that is gone, and one that
+/// Klopf added goes when no thing is left for it.
+pub fn drop_from_task(d: &mut Draft, tool: &str) {
+    for part in [&mut d.task, &mut d.change].into_iter().flatten() {
+        part.ops.retain(|o| o.tool != tool);
+    }
+    tidy(d);
+}
+
+fn tidy(d: &mut Draft) {
+    // A thing that was changed to one that only looks needs no task of Klopf's.
+    if d.task_auto
+        && let Some(task) = &mut d.task
+    {
+        task.ops.retain(|o| d.tools.iter().all(|t| t.name != o.tool || t.kind != Kind::Read));
+    }
+    if d.task.as_ref().is_none_or(|t| t.ops.is_empty()) {
+        d.task = None;
+        d.task_auto = false;
+    }
+    if d.change.as_ref().is_some_and(|t| t.ops.is_empty()) {
+        d.change = None;
+    }
+}
+
+/// A task name made from the short name of a thing, that the person never used there: the
+/// contact's Klopf keeps the record of an ended task under its name.
+fn free_task_name(shared: &Shared, contact: &str, tool: &str) -> Result<String> {
+    let used: std::collections::BTreeSet<String> = requests(shared, contact)?
+        .into_iter()
+        .filter_map(|r| match r.asked {
+            Asked::Propose(p) => p.task.map(|t| t.name),
+            _ => None,
+        })
+        .collect();
+    let base: String = tool.replace('_', "-").chars().take(AUTO_NAME).collect();
+    let base = base.trim_matches('-').to_owned();
+    let base = if proposal::valid_task_name(&base) { base } else { "task".to_owned() };
+    Ok(std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|n| !used.contains(n))
+        .expect("there is always a next number"))
 }
 
 fn draft_key(contact: &str) -> String {
@@ -495,6 +719,7 @@ pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorErr
         d.written_by.clear();
         d.remove.clear();
         d.task = None;
+        d.task_auto = false;
         save_draft(shared, &c.device_id, &d)?;
     }
     if let Some(change) = d.change.clone() {

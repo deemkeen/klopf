@@ -22,7 +22,7 @@ switch that holds it to looking; the restart fix for Linux ships in the same rel
 Ben looks after Anna's server. Anna turned on "Ben may propose tasks", and they checked
 each other with a PIN.
 
-1. Ben opens "Work on Anna's computer", then "New things to do".
+1. Ben opens "Work on Anna's computer".
 2. Above the form is one field: "Describe what it should do." Ben writes: "Show which
    Docker containers run and how long they have been up."
 3. Beside it Ben chooses "Claude Code", which Klopf found on this computer, and clicks
@@ -250,7 +250,9 @@ It says:
   `program` is the text of the program, or missing when the command needs none. `note` is
   at most 300 characters, for the person who sends it.
 
-The person's words follow as the request, at most 2,000 characters.
+The person's words follow as the request, at most 2,000 characters. For a change of a thing
+in the draft that an AI program wrote (since Dec 14, 2026), the request holds that thing as
+it is now, with its program, and what should be different.
 
 A unit test holds the text against the code: every parameter type and every limit it names
 must be the one in `tasks::toolbox`.
@@ -265,7 +267,12 @@ must be the one in `tasks::toolbox`.
    braces of sentence and command, `{program}` only together with a program text, and
    `toolbox::check_program` for the text.
 4. A short name that is taken, or twice in the answer, refuses the answer.
-5. A `note` is cut at 300 characters; control characters are removed.
+5. A `note` is cut at 300 characters, at a whole word; control characters are removed.
+6. No things and a `note` is an answer, not a failure: the request is nothing a thing can
+   do. The page shows the note, at most 1,000 characters of it, and the run counts as ended
+   with 0 things.
+7. For a change, the one thing in the answer takes the place of the old one under the same
+   short name.
 
 Any failure stores nothing. The page says which program failed and why, in one sentence,
 keeps the person's words in the field and offers "Try again". Klopf never tries again by
@@ -304,8 +311,8 @@ for tasks. That stays. The form gets a second way:
 - The share is listed where the person's shares are listed, and can be ended there like
   any share. The next "Send" with a written program shares the folder again.
 - Removing the contact deletes the share and the folder; blocking deletes the folder.
-- A file stays when its thing is taken away: what the contact approved it keeps itself,
-  so the file here is only the person's copy. "Change" on an approved thing reads it.
+- A file goes when its thing is given back and the contact's computer has confirmed it. Until
+  then "Change" on an approved thing reads it.
 - The contact's computer fetches the program when the proposal arrives, as today.
 
 ### The share and the proposal travel apart
@@ -381,14 +388,18 @@ As built in milestone 3:
 
 ## Every surface
 
-### The form "New things to do"
+### The page "On Ben's computer"
 
-Above the form, only when Klopf found at least one program:
+"What should Ben's computer do?" is the first card until the person may do something there;
+then the list of that comes first. The draft comes before both once it holds something, and
+while a program writes, this card does.
 
-- "Describe what it should do", a text field of at most 2,000 characters.
-- "Written by": the programs found. The last choice is remembered.
-- The button "Write it with Claude Code", and under it: "Klopf starts Claude Code on this
-  computer once. Your words go to its provider, and it may cost you."
+- A text field of at most 2,000 characters.
+- One button, "Write it with Claude Code", for the program used last, and under it: "Klopf
+  starts Claude Code on this computer once. Your words go to its provider, and it may cost
+  you." The other programs, each with its button, and "Write it yourself" are folded under
+  "Other ways".
+- While the program writes: its name, the seconds so far and "Stop".
 
 When Klopf found none it starts: "Klopf found neither Claude Code nor Codex on this
 computer, so it cannot write a thing from your words." with a link to the card under
@@ -399,7 +410,9 @@ computer, so it cannot write a thing from your words." with a link to the card u
 A thing written by an AI program shows "Written by Claude Code", the person's words it
 was made from, its kind with the sign the contact will see (🔍 looks, ✏️ changes, ⚠️
 deletes), the note, and the program text open, with the hint words the contact will
-see (`toolbox::hint_words`). The mark stays until the thing is sent or the person saves a
+see (`toolbox::hint_words`). With several things in the draft the program texts are folded,
+with their number of lines. "What should be different?" under such a thing takes words for a
+change and starts the program that wrote it. The mark stays until the thing is sent or the person saves a
 change to it; then it reads "Written by Claude Code, changed by you".
 
 ### "This computer", under Advanced
@@ -690,15 +703,14 @@ code and fills in the taken short names.
     Your answer
     One JSON object and nothing else: no words before or after it, no code fence.
     { "things": [ { "name": "...", "kind": "read", "label": "...", "run": ["/bin/sh", "{program}"], "params": {}, "program": "#!/bin/sh\n...", "note": "..." } ] }
-    If the request is not something a thing can do, answer { "things": [], "note": "why" }.
+    If the request is not something a thing can do, answer { "things": [], "note": "why" }, in the language of the request.
 
 ## Later
 
-- A task from one sentence: things and the task that uses them in one draft.
 - An agent from one sentence: the command and the script that runs when a message
   arrives. It runs on the person's own computer, started by contacts, so it needs its own
   rules.
-- Changing an approved thing with the AI program. What the contact's computer told about
+- Changing an *approved* thing with the AI program (one in the draft can be changed). What the contact's computer told about
   it is the contact's text, so it may not go into the instructions as it is.
 - A command of the person's own for a fourth program.
 - Choosing the model.

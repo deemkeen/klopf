@@ -63,6 +63,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/settings/limit", post(set_limit))
         .route("/i", get(landing))
         .route("/c", get(landing))
+        .route("/people", get(people))
         .route("/contacts", get(contacts))
         .route("/contacts/{id}", get(super::conversation::conversation_get))
         .route("/contacts/{id}/sheet", get(contact))
@@ -322,6 +323,14 @@ async fn computer(State(shared): State<Arc<Shared>>) -> Response {
 /// How long Home says "You are linked with …" after an invite was used.
 const RECENT_INVITE_MINUTES: i64 = 10;
 
+/// `/people`: on a phone the side list is a page of its own. On a wide screen it stands beside
+/// Klopf's conversation, as on `/`.
+async fn people(State(shared): State<Arc<Shared>>) -> Response {
+    let page = home_page(&shared, HomeView::default())
+        .map(|p| if p.side { Page { kind: "people", url: "/people".into(), ..p } } else { p });
+    render(&shared, page)
+}
+
 fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
     let rev = shared.rev();
     if !linking::is_set_up(shared)? {
@@ -506,7 +515,10 @@ async fn approval_action(
         "decline" => false,
         _ => return render(&shared, home_page(&shared, HomeView::default())),
     };
-    let changes = f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c));
+    let choice = crate::daemon::approvals::Choice {
+        changes: f.get("changes").and_then(|c| crate::daemon::approvals::Changes::parse(c)),
+        looks: allow && f.contains_key("looks"),
+    };
     // From a conversation: the answer is that conversation, with the label of the button
     // and Klopf's sentence in place of the replies.
     if let Some(back) = f.get("back").and_then(|b| b.strip_prefix("/contacts/")) {
@@ -514,7 +526,7 @@ async fn approval_action(
         let label = f.get("label").cloned().unwrap_or_default();
         let page = (|| -> anyhow::Result<Page> {
             let c = shared.store.contact(&contact)?;
-            let done = super::receipts::decide_one(&shared, seq, allow, changes)?;
+            let done = super::receipts::decide_one(&shared, seq, allow, choice)?;
             let sentence = match (&done, &c) {
                 (Ok(Some(d)), Some(c)) => super::conversation::confirmation(c, d),
                 (Ok(_), _) => text::NO_SUCH_APPROVAL.to_owned(),
@@ -528,7 +540,7 @@ async fn approval_action(
         })();
         return render(&shared, page);
     }
-    let page = super::receipts::decide_one(&shared, seq, allow, changes).and_then(|done| {
+    let page = super::receipts::decide_one(&shared, seq, allow, choice).and_then(|done| {
         let notice = match done {
             Ok(Some(d)) => (d.sentence(), true),
             Ok(None) => (text::NO_SUCH_APPROVAL.to_owned(), false),

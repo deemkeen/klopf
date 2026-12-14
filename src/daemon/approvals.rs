@@ -74,6 +74,15 @@ impl Changes {
     }
 }
 
+/// What the person chose with "Approve".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Choice {
+    /// For a new task, and needed there.
+    pub changes: Option<Changes>,
+    /// The contact may also run the new read tools at any time ([`super::tasks::looks_of`]).
+    pub looks: bool,
+}
+
 /// Why a decision could not be made as given.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DecideError {
@@ -81,6 +90,8 @@ pub enum DecideError {
     ChangesNeeded,
     #[error("How changes run is only chosen when approving a proposal of a task.")]
     ChangesNotHere,
+    #[error("Nothing in this proposal can be allowed at any time: only new tools that read, outside its task.")]
+    LooksNotHere,
     /// One of the person's own agents has the name the task's agent needs. The proposal
     /// keeps waiting.
     #[error(
@@ -117,16 +128,18 @@ impl Decided {
 /// Allows or declines one waiting approval: a read or a proposal. `None` if it does not
 /// wait (anymore).
 pub fn decide(shared: &Shared, seq: i64, allow: bool) -> Result<Option<Decided>> {
-    Ok(decide_with(shared, seq, allow, None)?.unwrap_or(None))
+    Ok(decide_with(shared, seq, allow, Choice::default())?.unwrap_or(None))
 }
 
-/// As [`decide`]. Approving a proposal of a task needs `changes`; nothing else takes it.
+/// As [`decide`]. Approving a proposal of a task needs `changes`; nothing else takes it. `looks`
+/// fits only a proposal that brings new read tools its task does not use.
 pub fn decide_with(
     shared: &Shared,
     seq: i64,
     allow: bool,
-    changes: Option<Changes>,
+    choice: Choice,
 ) -> Result<Result<Option<Decided>, DecideError>> {
+    let changes = choice.changes;
     // Only what the person can see waiting can be decided.
     let Some(a) = shared.store.waiting_approvals()?.into_iter().find(|a| a.seq == seq) else {
         return Ok(Ok(None));
@@ -146,6 +159,13 @@ pub fn decide_with(
         (false, Some(_)) => return Ok(Err(DecideError::ChangesNotHere)),
         _ => {}
     }
+    if choice.looks {
+        let p = if a.kind == "proposal" && allow { shared.store.proposal_of_approval(seq)? } else { None };
+        let any = p.map(|p| super::tasks::looks_of(shared, &p)).transpose()?.is_some_and(|l| !l.is_empty());
+        if !any {
+            return Ok(Err(DecideError::LooksNotHere));
+        }
+    }
     if let Some(agent) = new_task.filter(|_| allow)
         && shared.store.agent(&agent)?.is_some()
     {
@@ -159,7 +179,7 @@ pub fn decide_with(
         return Ok(Err(DecideError::NoLongerFits(why)));
     }
     let done = match a.kind.as_str() {
-        "proposal" => super::tasks::decide(shared, seq, allow, changes != Some(Changes::Now))?,
+        "proposal" => super::tasks::decide(shared, seq, allow, changes != Some(Changes::Now), choice.looks)?,
         "call" => super::calls::decide(shared, seq, allow)?,
         _ => shared.store.decide_approval(seq, allow)?,
     };

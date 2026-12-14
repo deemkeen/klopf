@@ -138,6 +138,11 @@ impl World {
         format!("/contacts/{}/work/new", self.anna_id())
     }
 
+    /// The page with the field, the draft and what Ben may do.
+    fn work_url(&self) -> String {
+        format!("/contacts/{}/work", self.anna_id())
+    }
+
     async fn form(&self, action: &str, fields: &[(&str, &str)]) -> String {
         let token = self.ben.shared().token().to_owned();
         let mut all = vec![("token", token.as_str())];
@@ -148,7 +153,7 @@ impl World {
     }
 
     async fn draft_page(&self) -> String {
-        let (status, html) = page(&self.ben, &self.draft_url()).await;
+        let (status, html) = page(&self.ben, &self.work_url()).await;
         assert_eq!(status, StatusCode::OK);
         html
     }
@@ -210,6 +215,7 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(write.contains(text::WRITE_NONE_FOUND), "{write}");
     assert!(write.contains(r##"href="/advanced#writers-card""##), "{write}");
     assert!(!write.contains("<textarea") && !write.contains("<button"), "{write}");
+    assert!(write.contains("Write it yourself"), "the form is still there: {write}");
 
     // Claude Code alone.
     w.stand_in("claude", b"", "");
@@ -220,15 +226,17 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(!write.contains("Codex") && !write.contains("opencode"), "{write}");
     assert!(write.contains("Klopf starts Claude Code on this computer once."), "{write}");
     assert!(write.contains("it may cost you"), "{write}");
-    assert!(html.find(r#"id="write""#) < html.find(r#"id="thing""#), "above the form");
-    assert!(!html.contains("data-live"), "the draft page reloads only while a program writes");
+    assert!(html.contains("What should Anna&#39;s computer do?"), "{html}");
+    assert!(html.contains("data-live"), "the page follows what happens: {html}");
 
-    // With Codex: both, and the page says that Codex is offered untested.
+    // With Codex: one button, the other program folded under "Other ways", where the page says
+    // that Codex is offered untested.
     w.stand_in("codex", b"", "");
     let html = w.draft_page().await;
     let write = card(&html, "write");
     assert!(write.find("Write it with Claude Code") < write.find("Write it with Codex"), "{write}");
-    assert!(write.contains("Klopf starts the program you choose on this computer once."), "{write}");
+    assert!(write.find(text::OTHER_WAYS) < write.find("Write it with Codex"), "{write}");
+    assert_eq!(write.matches("pill--primary").count(), 1, "{write}");
     assert!(write.contains("Codex is offered untested: nobody has checked yet that its switches keep it"), "{write}");
 
     // What does not start a run: no words, too many, a program Klopf does not start, a
@@ -257,7 +265,7 @@ async fn the_form_offers_the_programs_klopf_found() {
     // and Codex comes first from then on.
     w.stand_in("codex", docker().to_string().as_bytes(), "");
     let html = w.write("codex", WORDS).await;
-    assert!(card(&html, "write").contains("Codex wrote 1 thing. Read it before you send it."), "{html}");
+    assert!(card(&html, "draft").contains("Codex wrote 1 thing. Read it before you send it."), "{html}");
     assert_eq!(
         w.arguments("codex"),
         [
@@ -312,12 +320,12 @@ async fn opencode_gets_klopfs_own_configuration_and_version_1_is_never_started()
     assert!(write.contains("opencode is offered untested: nobody has checked yet that its switches"), "{write}");
     w.stand_in("codex", b"", "");
     let html = w.draft_page().await;
-    assert!(card(&html, "write").contains("opencode and Codex are offered untested"), "{html}");
+    assert!(card(&html, "write").contains("Codex is offered untested"), "{html}");
     std::fs::remove_file(w.bin.path().join("codex")).unwrap();
     assert_eq!(w.noted("opencode", "versions"), "", "showing the form starts nothing");
 
     let html = w.write("opencode", WORDS).await;
-    assert!(card(&html, "write").contains("opencode wrote 1 thing. Read it before you send it."), "{html}");
+    assert!(card(&html, "draft").contains("opencode wrote 1 thing. Read it before you send it."), "{html}");
     assert!(card(&html, "draft").contains("Written by opencode</p>"), "{html}");
     assert_eq!(w.draft().written_by["docker_ps"].program, "opencode");
     assert_eq!(w.last_run(), (Some("ok".into()), 1, Some(0)));
@@ -407,8 +415,7 @@ async fn a_run_puts_a_marked_thing_into_the_draft() {
     assert!(html.contains("data-live"), "{html}");
 
     let html = w.ended().await;
-    assert!(!html.contains("data-live"), "{html}");
-    assert!(card(&html, "write").contains("Claude Code wrote 1 thing. Read it before you send it."), "{html}");
+    assert!(card(&html, "draft").contains("Claude Code wrote 1 thing. Read it before you send it."), "{html}");
     assert!(card(&html, "write").contains("Write it with Claude Code"), "{html}");
 
     // How it was started.
@@ -474,7 +481,8 @@ async fn a_run_puts_a_marked_thing_into_the_draft() {
         "🔍 It only looks.",
         "It assumed: Assumes docker is installed and this account may use it.",
         "Its program uses: sudo",
-        r#"<details class="program" open>"#,
+        r#"<details class="program" id="program-docker_ps" open>"#,
+        "Show the program (2 lines)",
         "exec sudo docker ps",
     ] {
         assert!(draft.contains(expected), "the draft lacks {expected}: {draft}");
@@ -489,7 +497,7 @@ async fn a_run_puts_a_marked_thing_into_the_draft() {
     assert!(!of_agent.contains("Claude Code wrote"), "the run belongs to no agent");
 
     // "Change" keeps what the form has no field for. Saved as it was, the mark stays.
-    let html = w.form("edit", &[("tool", "docker_ps")]).await;
+    let (_, html) = page(&w.ben, &format!("{}?edit=docker_ps", w.draft_url())).await;
     assert!(html.contains(r#"<input type="hidden" name="timeout" value="120">"#), "{html}");
     let mut thing = vec![
         ("label", "Show the Docker containers and how long they have run"),
@@ -503,7 +511,7 @@ async fn a_run_puts_a_marked_thing_into_the_draft() {
     ];
     let html = w.form("thing", &thing).await;
     assert!(card(&html, "draft").contains("Written by Claude Code</p>"), "{html}");
-    assert!(!card(&html, "write").contains("wrote 1 thing"), "the sentence goes with the next step");
+    assert!(!html.contains("wrote 1 thing"), "the sentence goes with the next step");
     // Saved with a change, it says so.
     thing[0] = ("label", "Show the Docker containers");
     let html = w.form("thing", &thing).await;
@@ -576,12 +584,6 @@ async fn an_answer_that_does_not_fit_keeps_nothing() {
             "docker_ps runs {program} but brings no program text",
         ),
         (with(&|v| v["things"][0]["run"] = vec!["docker", "ps"].into()), "", "bad_answer", "did not fit"),
-        (
-            json!({ "things": [], "note": "A thing cannot watch by itself." }).to_string().into_bytes(),
-            "",
-            "bad_answer",
-            "It wrote no thing: A thing cannot watch by itself.",
-        ),
         (vec![], "head -c 300000 /dev/zero | tr '\\0' 'x'", "bad_answer", "longer than 262,144 bytes"),
         // A good answer does not count when the program failed.
         (

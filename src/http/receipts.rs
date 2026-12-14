@@ -58,6 +58,10 @@ pub struct ApprovalView {
     /// Approving needs `changes`: `now` or `ask`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_changes: bool,
+    /// The new tools that only read and no task of the proposal uses: approving with `looks`
+    /// lets the contact run them at any time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<String>,
     /// A call: the task, and the values it brings beyond the fixed ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
@@ -85,6 +89,7 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         note: w.responsibility(),
         purpose: w.purpose(),
         needs_changes: w.asks_changes(),
+        looks: w.looks.clone(),
         task: w.proposal.body.task.as_ref().and_then(|t| t.agent.clone()),
         values: Default::default(),
         contact_id: w.proposal.contact.clone(),
@@ -106,6 +111,7 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
         note: None,
         purpose: None,
         needs_changes: false,
+        looks: vec![],
         task: Some(c.call.agent.clone()),
         values: c.values,
         contact_id: c.call.contact.clone(),
@@ -128,6 +134,7 @@ pub fn approval_views(shared: &Shared) -> anyhow::Result<Vec<ApprovalView>> {
             ops: Vec::new(),
             purpose: None,
             needs_changes: false,
+            looks: vec![],
             task: None,
             values: Default::default(),
             contact_id: w.approval.contact.clone(),
@@ -192,7 +199,7 @@ pub(crate) fn decide_one(
     shared: &Shared,
     seq: i64,
     allow: bool,
-    changes: Option<approvals::Changes>,
+    choice: approvals::Choice,
 ) -> anyhow::Result<Result<Option<Decision>, approvals::DecideError>> {
     // The task a proposal starts, to name it in the answer, and what is decided.
     let proposal = shared.store.proposal_of_approval(seq)?;
@@ -202,7 +209,7 @@ pub(crate) fn decide_one(
         (_, None) => String::new(),
     };
     let task = proposal.filter(|p| !p.is_amendment()).and_then(|p| p.body.task.map(|t| (p.contact, t.name)));
-    Ok(match approvals::decide_with(shared, seq, allow, changes)? {
+    Ok(match approvals::decide_with(shared, seq, allow, choice)? {
         Ok(Some(d)) => {
             let started = match (&task, d) {
                 (Some((contact, name)), approvals::Decided::Approved) => shared.store.task_by_name(contact, name)?,
@@ -221,13 +228,13 @@ pub(crate) fn decide_one(
     })
 }
 
-async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -> Response {
-    let changes = match changes.map(|c| approvals::Changes::parse(c).ok_or(())) {
+async fn decide(shared: &Shared, seq: i64, allow: bool, body: &AllowBody) -> Response {
+    let changes = match body.changes.as_deref().map(|c| approvals::Changes::parse(c).ok_or(())) {
         None => None,
         Some(Ok(c)) => Some(c),
         Some(Err(())) => return error(StatusCode::BAD_REQUEST, text::BAD_CHANGES),
     };
-    match decide_one(shared, seq, allow, changes) {
+    match decide_one(shared, seq, allow, approvals::Choice { changes, looks: body.looks }) {
         Ok(Ok(Some(d))) => Json(d).into_response(),
         Ok(Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_APPROVAL),
         Ok(Err(e @ (approvals::DecideError::NameTaken(_) | approvals::DecideError::NoLongerFits(_)))) => {
@@ -238,22 +245,25 @@ async fn decide(shared: &Shared, seq: i64, allow: bool, changes: Option<&str>) -
     }
 }
 
-/// The body of an allow: `changes` for a proposal of a task.
+/// The body of an allow: `changes` for a proposal of a task, `looks` for one with new tools that
+/// only read.
 #[derive(Debug, Default, Deserialize)]
 pub struct AllowBody {
     #[serde(default)]
     pub changes: Option<String>,
+    #[serde(default)]
+    pub looks: bool,
 }
 
 /// `POST /approvals/{seq}/allow`: Allow once, approve, or run.
 pub async fn allow(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>, body: Option<Json<AllowBody>>) -> Response {
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    decide(&shared, seq, true, body.changes.as_deref()).await
+    decide(&shared, seq, true, &body).await
 }
 
 /// `POST /approvals/{seq}/decline`.
 pub async fn decline(State(shared): State<Arc<Shared>>, Path(seq): Path<i64>) -> Response {
-    decide(&shared, seq, false, None).await
+    decide(&shared, seq, false, &AllowBody::default()).await
 }
 
 // ---------- receipts ----------

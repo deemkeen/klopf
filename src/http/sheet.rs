@@ -30,6 +30,8 @@ pub(super) struct View {
     pub note: Option<(&'static str, String, bool)>,
     /// "Stop sharing" asked for this share.
     pub ask_stop: Option<String>,
+    /// "Take away" asked for this thing.
+    pub ask_away: Option<String>,
     /// "End the link" asked.
     pub ask_end: bool,
     /// The PIN just made, shown once.
@@ -144,12 +146,8 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     };
 
     // 1. What they may do.
-    let reads: Vec<_> = shared
-        .store
-        .toolbox(&c.device_id)?
-        .into_iter()
-        .filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read)
-        .collect();
+    let toolbox = shared.store.toolbox(&c.device_id)?;
+    let reads: Vec<_> = toolbox.iter().filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read).collect();
     let chosen = shared.store.diagnosis(&c.device_id)?;
     let look = if reads.is_empty() {
         format!(r#"<p class="quiet">{}</p>"#, esc(&text::no_reads(&name)))
@@ -174,6 +172,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     };
     let tasks = shared.store.tasks(Some(&c.device_id))?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let approved = approved_rows(shared, &c, &toolbox, &tasks, &view)?;
     let running = tasks.iter().filter(|t| t.state == TaskState::Active && t.ends_at > now).count();
     let propose = form(
         &format!("/contacts/{}/tasks", c.device_id),
@@ -217,7 +216,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         };
         let actions = if view.ask_stop.as_deref() == Some(g.id.as_str()) {
             format!(
-                r##"<p class="ask-line">{}</p><div class="replies">{}<a class="pill" href="/contacts/{}/sheet#may">{}</a></div>"##,
+                r##"<p class="ask-line">{}</p><div class="replies">{}<a class="pill" data-swap href="/contacts/{}/sheet#may">{}</a></div>"##,
                 esc(&text::stop_sharing_ask(&g.label, &name)),
                 button(&c, token, "end-share", text::YES_STOP, "pill--primary", &[("grant", &g.id), ("step", "do")]),
                 esc(&c.device_id),
@@ -245,7 +244,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     let may = format!(
         r#"<section class="sheet-card" id="may"><h2 class="sheet-title">{title}</h2>
 <div class="sheet-row"><span class="sheet-icon sheet-icon--look" aria-hidden="true"></span><div class="grow"><h3>{look_t}</h3><p class="quiet">{look_why}</p>{look}</div></div>
-<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p>{tried}</div><div>{propose}{days}</div></div>
+{approved}<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p>{tried}</div><div>{propose}{days}</div></div>
 {folders}<p class="sheet-more"><a href="/contacts/{id}/folders?mode=share">{share}</a> · <a href="/contacts/{id}/folders">{all}</a></p>{note}</section>"#,
         title = esc(&text::sheet_may_do(&name)),
         look_t = esc(text::LOOK_ANY_TIME),
@@ -339,7 +338,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     };
     let end_row = if view.ask_end {
         format!(
-            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3></div><div class="replies">{}<a class="pill" href="/contacts/{}/sheet#wrong">{}</a></div></div>"#,
+            r#"<div class="sheet-row"><div class="grow"><h3>{}</h3></div><div class="replies">{}<a class="pill" data-swap href="/contacts/{}/sheet#wrong">{}</a></div></div>"#,
             esc(&text::end_link_ask(&name)),
             button(&c, token, "remove", text::YES_END_IT, "pill--lock", &[("step", "do")]),
             esc(&c.device_id),
@@ -382,7 +381,12 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         nav: Nav::None,
         kind: "sheet",
         url: format!("/contacts/{}/sheet", c.device_id),
-        live: (view.note.is_none() && view.pin.is_none() && view.ask_stop.is_none() && !view.ask_end).then_some(rev),
+        live: (view.note.is_none()
+            && view.pin.is_none()
+            && view.ask_stop.is_none()
+            && view.ask_away.is_none()
+            && !view.ask_end)
+            .then_some(rev),
         side: true,
         body: format!(
             r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{work}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
@@ -391,6 +395,63 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             advanced = esc(text::ADVANCED_FOR_CONTACT),
         ),
     })
+}
+
+/// Everything the contact may have run here, with "Take away" for each. One that a running
+/// task uses goes with the task.
+fn approved_rows(
+    shared: &Shared,
+    c: &Contact,
+    toolbox: &[crate::store::ToolRow],
+    tasks: &[crate::store::TaskRow],
+    view: &View,
+) -> anyhow::Result<String> {
+    if toolbox.is_empty() {
+        return Ok(String::new());
+    }
+    let token = shared.token();
+    let who = c.display_name();
+    let mut rows = String::new();
+    for t in toolbox {
+        let name = t.tool.name.as_str();
+        let label = t.tool.sentence(&Default::default());
+        let users: Vec<&str> = tasks
+            .iter()
+            .filter(|k| k.state != TaskState::Ended && k.ops.iter().any(|o| o.tool == name))
+            .map(|k| k.name.as_str())
+            .collect();
+        let action = if !users.is_empty() {
+            format!(r#"<span class="quiet">{}</span>"#, esc(&text::in_use_by(&users)))
+        } else if view.ask_away.as_deref() == Some(name) {
+            format!(
+                r##"<div class="ask" role="alert"><p>{}</p><div class="replies replies--left">{}<a class="pill small" data-swap href="/contacts/{}/sheet#approved">{}</a></div></div>"##,
+                esc(&text::take_away_ask(&who, label.trim_end_matches('.'))),
+                button(
+                    c,
+                    token,
+                    "take-away",
+                    text::YES_TAKE_AWAY,
+                    "pill--lock small",
+                    &[("tool", name), ("step", "do")]
+                ),
+                esc(&c.device_id),
+                esc(text::NO_KEEP),
+            )
+        } else {
+            button(c, token, "take-away", text::TAKE_AWAY, "small", &[("tool", name)])
+        };
+        rows.push_str(&format!(
+            r#"<li class="approved-row"><span class="grow">{} {}</span>{action}</li>"#,
+            t.tool.kind.sign(),
+            esc(&label),
+        ));
+    }
+    Ok(format!(
+        r#"<div class="sheet-row" id="approved"><span class="sheet-icon sheet-icon--done" aria-hidden="true"></span><div class="grow"><h3>{}</h3><p class="quiet">{}</p><ul class="approved-list">{rows}</ul></div></div>
+"#,
+        esc(text::APPROVED_HERE),
+        esc(&text::approved_here_why(&who)),
+    ))
 }
 
 fn group_label(g: Group) -> &'static str {
@@ -419,6 +480,17 @@ pub(super) async fn action(
             match diagnosis::set(shared, c, &tools)? {
                 Ok(_) => saved("may"),
                 Err(e) => refused("may", e.to_string()),
+            }
+        }
+        "take-away" => {
+            let tool = f.get("tool").cloned().unwrap_or_default();
+            if !step_do {
+                View { ask_away: Some(tool), ..Default::default() }
+            } else {
+                match crate::daemon::task_agents::remove_tool(shared, id, &tool)? {
+                    Ok(()) => View { note: Some(("may", text::taken_away(&name), true)), ..Default::default() },
+                    Err(e) => refused("may", e.to_string()),
+                }
             }
         }
         "tasks" => match crate::daemon::tasks::set_may_propose(shared, c, f.contains_key("visible"))? {

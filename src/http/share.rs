@@ -269,6 +269,13 @@ pub fn label_from(name: &str) -> String {
     if out.is_empty() { "folder".into() } else { out }
 }
 
+/// A folder name as typed, or made to fit: "My folder" becomes `my-folder`.
+pub fn fitting_label(typed: String) -> String {
+    let typed = typed.trim().to_owned();
+    let fits = typed.is_empty() || crate::proto::grant::valid_label(&typed);
+    if fits || !typed.chars().any(|c| c.is_ascii_alphanumeric()) { typed } else { label_from(&typed) }
+}
+
 fn folder_name(path: &str) -> String {
     FsPath::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -351,7 +358,7 @@ impl ShareForm {
         let mut form = ShareForm {
             grant: None,
             folder: get("folder"),
-            label: get("label"),
+            label: fitting_label(get("label")),
             label_auto: get("label_auto") == "1",
             agent: get("agent"),
             to: get("to"),

@@ -170,9 +170,9 @@ async fn a_folder_is_shared_from_the_window_without_a_chat() {
 
     // A bad name is told, and the form stays.
     let token = w.ben.shared().token().to_owned();
-    let bad = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "Bad Name"), ("until", "90")];
+    let bad = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "§§"), ("until", "90")];
     let (_, html) = post_form(&w.ben, &format!("{url}/share"), &bad).await;
-    assert!(html.contains(r#"value="Bad Name""#) && html.contains(r#"value="90" checked"#), "{html}");
+    assert!(html.contains(r#"value="§§""#) && html.contains(r#"value="90" checked"#), "{html}");
     assert!(w.ben.shared().store.grants(GrantDirection::Given, None).unwrap().is_empty());
 
     let good = [("token", token.as_str()), ("pick", pick.as_str()), ("label", "receipts"), ("until", "90")];

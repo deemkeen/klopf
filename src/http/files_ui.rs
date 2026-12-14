@@ -235,7 +235,8 @@ impl FileWords {
             FileItem::Served(served) => {
                 let (r, body) = &**served;
                 let file = body.path.rsplit('/').next().unwrap_or(&body.path);
-                let sentence = text::served_sentence(&self.handle(&r.contact, &body.from), file, &body.label);
+                let place = text::folder_or_gone(&body.label);
+                let sentence = text::served_sentence(&self.handle(&r.contact, &body.from), file, place);
                 let (label, class) = if r.ack.is_some() {
                     (text::CONFIRMED.to_owned(), "done")
                 } else {
@@ -250,6 +251,7 @@ impl FileWords {
                     .and_then(|g| shared.store.given_grant(g).ok().flatten())
                     .map(|g| g.label)
                     .unwrap_or_default();
+                let label = text::folder_or_gone(&label).to_owned();
                 let who = self.handle(&e.contact, &e.peer_agent);
                 let counter = (e.count > 1).then(|| text::times(e.count));
                 if e.kind == "list" {

@@ -23,6 +23,17 @@ pub const MAX_THINGS: usize = 4;
 pub const MAX_ANSWER: usize = 262_144;
 /// The most characters of a note.
 pub const MAX_NOTE: usize = 300;
+/// The most characters of the sentence why it wrote nothing: that is its whole answer.
+pub const MAX_WHY: usize = 1_000;
+
+/// What an AI program answered, when it keeps to the form.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// Empty when it says that the request is nothing a thing can do.
+    pub things: Vec<Thing>,
+    /// Then, why, in its words; empty if it did not say.
+    pub why: String,
+}
 
 /// One thing of an answer that passed every check.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,7 +92,7 @@ Short names that are taken: {taken}
 Your answer
 One JSON object and nothing else: no words before or after it, no code fence.
 {{ "things": [ {{ "name": "...", "kind": "read", "label": "...", "run": ["/bin/sh", "{{program}}"], "params": {{}}, "program": "#!/bin/sh\n...", "note": "..." }} ] }}
-If the request is not something a thing can do, answer {{ "things": [], "note": "why" }}.
+If the request is not something a thing can do, answer {{ "things": [], "note": "why" }}, in the language of the request.
 "##,
         help = toolbox::HELP,
         max_label = toolbox::MAX_LABEL,
@@ -100,9 +111,28 @@ If the request is not something a thing can do, answer {{ "things": [], "note": 
     )
 }
 
+/// What an AI program gets instead of the person's words when it shall change a thing of the
+/// draft that it wrote: the thing as it is now, and what should be different. Nothing a
+/// contact wrote is in it: only things an AI program wrote for this draft can be changed
+/// this way.
+pub fn change_words(tool: &Tool, program: Option<&str>, words: &str) -> String {
+    let mut v = serde_json::to_value(tool).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("source");
+        o.remove("sha256");
+        if let Some(p) = program {
+            o.insert("program".into(), p.into());
+        }
+    }
+    format!(
+        "Change this thing, which is in the draft already:\n{v}\n\nWhat should be different: {words}\n\nAnswer with this one thing, whole, under the same short name \"{}\". What the request does not name stays as it is.",
+        tool.name
+    )
+}
+
 /// Reads what an AI program printed. `taken` are the short names of the draft and of what
 /// the contact approved. `Err` is one sentence for the person; then nothing is kept.
-pub fn read_answer(out: &[u8], taken: &BTreeSet<String>) -> Result<Vec<Thing>, String> {
+pub fn read_answer(out: &[u8], taken: &BTreeSet<String>) -> Result<Answer, String> {
     if out.len() > MAX_ANSWER {
         return Err("Its answer is longer than 262,144 bytes.".into());
     }
@@ -118,8 +148,8 @@ pub fn read_answer(out: &[u8], taken: &BTreeSet<String>) -> Result<Vec<Thing>, S
     }
     let Some(Value::Array(list)) = answer.get("things") else { return Err(not_json()) };
     if list.is_empty() {
-        let why = answer.get("note").and_then(Value::as_str).map(|n| plain(n, MAX_NOTE)).unwrap_or_default();
-        return Err(if why.is_empty() { "It wrote no thing.".into() } else { format!("It wrote no thing: {why}") });
+        let why = answer.get("note").and_then(Value::as_str).map(|n| plain(n, MAX_WHY)).unwrap_or_default();
+        return Ok(Answer { things: vec![], why });
     }
     if list.len() > MAX_THINGS {
         return Err(format!("It wrote {} things. Klopf takes at most {MAX_THINGS} at a time.", list.len()));
@@ -179,14 +209,20 @@ pub fn read_answer(out: &[u8], taken: &BTreeSet<String>) -> Result<Vec<Thing>, S
         let program = program.filter(|text| uses_program && !text.is_empty());
         things.push(Thing { tool, program, note });
     }
-    Ok(things)
+    Ok(Answer { things, why: String::new() })
 }
 
 /// Text from an answer as a page may show it: one line without control characters, at
-/// most `max` characters.
+/// most `max` characters. A longer one ends after a whole word, with "…".
 fn plain(text: &str, max: usize) -> String {
     let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    line.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+    let cut: String = line.chars().take(max - 1).collect();
+    let cut = cut.rsplit_once(' ').map(|(words, _)| words).unwrap_or(&cut);
+    format!("{}…", cut.trim_end_matches([',', ';', ':', ' ']))
 }
 
 #[cfg(test)]
@@ -206,7 +242,7 @@ mod tests {
 
     #[test]
     fn an_answer_becomes_things_for_the_draft() {
-        let things = read_answer(DOCKER.as_bytes(), &none()).unwrap();
+        let things = read_answer(DOCKER.as_bytes(), &none()).unwrap().things;
         assert_eq!(things.len(), 1);
         let t = &things[0];
         assert_eq!((t.tool.name.as_str(), t.tool.kind), ("docker_ps", Kind::Read));
@@ -217,16 +253,46 @@ mod tests {
 
         // Words and a code fence around the object are left out.
         let fenced = format!("Here it is:\n```json\n{DOCKER}\n```\n");
-        assert_eq!(read_answer(fenced.as_bytes(), &none()).unwrap(), things);
+        assert_eq!(read_answer(fenced.as_bytes(), &none()).unwrap().things, things);
 
         // A thing without a program, with an open value, a time limit and a change.
         let restart = r#"{"things":[{"name":"restart_unit","kind":"change","label":"Restart the service {unit}",
             "run":["/usr/bin/systemctl","restart","{unit}"],"params":{"unit":{"type":"enum","values":["nginx","caddy"]}},
             "timeout":120}]}"#;
-        let things = read_answer(restart.as_bytes(), &none()).unwrap();
+        let things = read_answer(restart.as_bytes(), &none()).unwrap().things;
         assert_eq!((things[0].tool.kind, things[0].tool.timeout), (Kind::Change, Some(120)));
         assert_eq!((things[0].tool.source.as_deref(), things[0].program.as_deref()), (None, None));
         assert_eq!(things[0].note, "");
+    }
+
+    /// "That is nothing a thing can do" is an answer, not a mistake: it comes whole.
+    #[test]
+    fn a_refusal_is_an_answer() {
+        let none_written = |json: &str| {
+            let a = read_answer(json.as_bytes(), &none()).unwrap();
+            assert!(a.things.is_empty());
+            a.why
+        };
+        assert_eq!(none_written(r#"{"things": []}"#), "");
+        assert_eq!(
+            none_written(r#"{"things": [], "note": "A thing cannot\nwatch by itself."}"#),
+            "A thing cannot watch by itself."
+        );
+        let long = "Nothing here watches by itself. ".repeat(20);
+        assert_eq!(none_written(&serde_json::json!({"things": [], "note": long}).to_string()), long.trim());
+        // A longer one ends after a whole word.
+        let longer = none_written(&serde_json::json!({"things": [], "note": "word ".repeat(400)}).to_string());
+        assert!(longer.ends_with("word…") && longer.chars().count() <= MAX_WHY, "{longer}");
+    }
+
+    /// To change a thing, the program gets the thing with its program text and the words.
+    #[test]
+    fn a_change_names_the_thing_and_what_should_be_different() {
+        let t = read_answer(DOCKER.as_bytes(), &none()).unwrap().things.remove(0);
+        let said = change_words(&t.tool, t.program.as_deref(), "show the image as well");
+        assert!(said.contains(r#""name":"docker_ps""#) && said.contains("exec docker ps --format"), "{said}");
+        assert!(said.contains("What should be different: show the image as well"), "{said}");
+        assert!(!said.contains("written-here") && !said.contains("sha256"), "{said}");
     }
 
     #[test]
@@ -264,8 +330,6 @@ mod tests {
             (thing(&|t| t["sha256"] = "0".repeat(64).into()), "a field Klopf does not know: sha256"),
             (five, "It wrote 5 things"),
             (twice, "short name is taken"),
-            (r#"{"things": []}"#.into(), "It wrote no thing."),
-            (r#"{"things": [], "note": "A thing cannot\nwatch by itself."}"#.into(), "no thing: A thing cannot watch"),
             (thing(&|t| t["program"] = Value::Null), "runs {program} but brings no program text"),
             (thing(&|t| t["program"] = "  \n".into()), "runs {program} but brings no program text"),
             (thing(&|t| t["program"] = 7.into()), "A program in its answer is not text"),

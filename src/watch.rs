@@ -134,7 +134,17 @@ async fn proposal(w: &Watch<'_>, item: &ApprovalView, input: &mut Input, out: Ou
                 } else {
                     None
                 };
-                match w.client.decide_approval_with(item.seq, true, changes).await {
+                let looks = !item.looks.is_empty()
+                    && loop {
+                        match ask(input, out, &text::watch_looks(&item.who, &item.looks)).await? {
+                            Key::End => return Ok(false),
+                            Key::One('a') => break true,
+                            Key::One('t') => break false,
+                            Key::One('l') => return lock_contact(w, item, out).await,
+                            Key::One(_) => {}
+                        }
+                    };
+                match w.client.decide_approval_with(item.seq, true, changes, looks).await {
                     Ok(_) => say(out, &approved(w, item).await)?,
                     Err(e) => say(out, &elsewhere(e)?)?,
                 }

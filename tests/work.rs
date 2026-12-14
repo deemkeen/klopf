@@ -220,7 +220,7 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     let new = format!("{work}/new");
 
     // Ben's conversation offers it once Anna's computer shows that Ben may propose.
-    let html = page_with(&w, &work, "Your tasks there").await;
+    let html = page_with(&w, &work, "What should Anna&#39;s computer do?").await;
     assert!(html.contains("On Anna&#39;s computer"), "{html}");
     page_with(&w, &format!("/contacts/{anna_id}"), "Work on Anna").await;
 
@@ -246,11 +246,12 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     assert!(html.contains("Added to the draft."), "{html}");
 
     // A task with it; a bad name is told in plain words.
-    let task = [("name", "Proj 9"), ("purpose", "PROJ-9: the certificate."), ("days", "2"), ("op-cert_expiry", "1")];
+    let task = [("name", "§"), ("purpose", "PROJ-9: the certificate."), ("days", "2"), ("op-cert_expiry", "1")];
     let html = form(&w, &format!("{new}/task"), &task).await;
     assert!(html.contains("The name: lowercase letters"), "{html}");
     let mut task = task.to_vec();
-    task[0] = ("name", "proj-9");
+    // A name that nearly fits is made to fit.
+    task[0] = ("name", "Proj 9");
     let html = form(&w, &format!("{new}/task"), &task).await;
     assert!(html.contains("A new task: proj-9, for 2 days"), "{html}");
     let draft = words(&html);
@@ -278,7 +279,8 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     let html =
         form(&w, &format!("{work}/do"), &[("agent", &agent), ("op", "cert_expiry"), ("v-domain", "shop.example")])
             .await;
-    assert!(html.contains("Sent to Anna&#39;s computer"), "{html}");
+    assert!(html.contains("Waits for Anna&#39;s computer, or for Anna&#39;s OK."), "the row says it: {html}");
+    assert!(html.contains(&format!("#do-{agent}-cert_expiry")) && html.contains("data-live"), "{html}");
     page_with(&w, &work, "shop.example 2027-03-01").await;
     let talk =
         page_with(&w, &format!("/contacts/{anna_id}"), "Read when the certificate of shop.example expires. Done.")
@@ -288,12 +290,13 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     assert!(talk.contains("approved the new thing to do") || talk.contains("Anna approved proj-9"), "{talk}");
 
     // A change: the domain fixed for good, and one day more.
-    let html = form(&w, &format!("{work}/change"), &[("task", "proj-9")]).await;
-    assert!(html.contains("Change proj-9"), "{html}");
+    let (_, html) = page(&w.ben, &format!("{new}?change=proj-9")).await;
+    assert!(html.contains("Change proj-9") && html.contains("Cancel"), "{html}");
+    assert!(work::draft(w.ben.shared(), &anna_id).unwrap().is_empty(), "nothing is kept before it is saved");
     let html = form(
         &w,
         &format!("{new}/change"),
-        &[("days", "1"), ("op-cert_expiry", "1"), ("fix-cert_expiry-domain", "shop.example")],
+        &[("task", "proj-9"), ("days", "1"), ("op-cert_expiry", "1"), ("fix-cert_expiry-domain", "shop.example")],
     )
     .await;
     assert!(html.contains("Change proj-9, and 1 day more"), "{html}");
@@ -308,19 +311,21 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     };
     assert!(eventually(15, fixed).await);
 
-    // A thing a running task uses cannot be taken away yet.
-    let html = page_with(&w, &work, "Your task proj-9 uses it").await;
-    assert!(!html.contains("Take away"), "{html}");
+    // A thing a running task uses cannot be given back yet.
+    let (_, html) = page(&w.ben, &work).await;
+    assert!(!html.contains("Give back"), "{html}");
 
-    // The end asks once more.
+    // The end asks once more, and offers to give back what only this task uses.
     let html = form(&w, &format!("{work}/end"), &[("task", "proj-9")]).await;
     assert!(html.contains("End proj-9 on Anna"), "{html}");
+    assert!(html.contains(r#"name="things" value="1" checked"#), "{html}");
+    assert!(!html.contains("data-live"), "nothing moves under a question: {html}");
     form(&w, &format!("{work}/end"), &[("task", "proj-9"), ("step", "do")]).await;
     page_with(&w, &work, "proj-9 ended.").await;
     page_with(&w, &format!("/contacts/{anna_id}"), "You ended proj-9.").await;
 
     // A thing Anna approved is changed from the form it was made with.
-    let html = form(&w, &format!("{new}/edit"), &[("tool", "cert_expiry")]).await;
+    let (_, html) = page(&w.ben, &format!("{new}?edit=cert_expiry")).await;
     assert!(html.contains("Change a thing you may do"), "{html}");
     assert!(html.contains(r#"value="cert_expiry" maxlength="32""#) && html.contains(" readonly>"), "{html}");
     assert!(html.contains(r#"value="cert-expiry.sh""#) && html.contains(r#"value="253""#), "{html}");
@@ -341,17 +346,18 @@ async fn the_portal_alone_goes_through_the_operator_side_of_the_acceptance_test(
     let p = waiting(&w.anna, "proposal").await;
     let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    page_with(&w, &work, "Read when the certificate of ‹domain› runs out").await;
+    // The new version itself, not its line under "Waits at Anna".
+    let new_one = || {
+        let known = klopf::daemon::work::known_tools(w.ben.shared(), &anna_id).unwrap();
+        known.get("cert_expiry").is_some_and(|t| t.label.ends_with("runs out"))
+    };
+    assert!(eventually(15, new_one).await);
 
-    // And taken away.
-    let html = form(&w, &format!("{new}/away"), &[("tool", "cert_expiry")]).await;
-    assert!(html.contains("Take it away from what Anna approved for you"), "{html}");
-    form(&w, &format!("{new}/send"), &[]).await;
-    let p = waiting(&w.anna, "proposal").await;
-    let (status, body) = api(&w.anna, Method::POST, &format!("/approvals/{}/allow", p["seq"]), Some(json!({}))).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    page_with(&w, &work, "approved nothing").await;
-    page_with(&w, &format!("/contacts/{anna_id}"), "You asked Anna to take away 1 thing you may do.").await;
+    // And given back: Anna is not asked.
+    let html = form(&w, &format!("{work}/give-back"), &[("tool", "cert_expiry")]).await;
+    assert!(html.contains("Given back: Read when the certificate of ‹domain› runs out."), "{html}");
+    page_with(&w, &work, "Nothing yet.").await;
+    page_with(&w, &format!("/contacts/{anna_id}"), "You gave back to Anna: Read when the certificate of").await;
     let gone = || klopf::daemon::work::known_tools(w.ben.shared(), &anna_id).unwrap().is_empty();
     assert!(eventually(15, gone).await);
 
@@ -407,7 +413,7 @@ async fn a_program_written_in_the_form_needs_no_shared_folder() {
     assert!(given().is_empty() && !folder.exists(), "nothing leaves the draft before it is sent");
 
     // "Change" opens the form with the text; saving it again replaces it.
-    let html = form(&w, &format!("{new}/edit"), &[("tool", "greet")]).await;
+    let (_, html) = page(&w.ben, &format!("{new}?edit=greet")).await;
     assert!(html.contains(r#"<option value="written-here" selected>"#), "{html}");
     assert!(html.contains("echo &quot;hello $1&quot;\n</textarea>"), "{html}");
     thing.pop();
@@ -448,7 +454,7 @@ async fn a_program_written_in_the_form_needs_no_shared_folder() {
     page_with(&w, &work, "hello, anna").await;
 
     // "Change" on the approved thing shows what went out. A second send makes no second share.
-    let html = form(&w, &format!("{new}/edit"), &[("tool", "greet")]).await;
+    let (_, html) = page(&w.ben, &format!("{new}?edit=greet")).await;
     assert!(html.contains("echo &quot;hello, $1&quot;\n</textarea>"), "{html}");
     thing.pop();
     thing.push(("text", "#!/bin/sh\necho \"good day, $1\"\n"));

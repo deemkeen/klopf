@@ -97,6 +97,11 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
                 tracing::info!(peer = %remote.fmt_short(), code = r.code, "proposal refused");
                 return answer(&Answer::refused(&r), ANSWER_DEADLINE);
             }
+            // Giving back only takes rights away from the one who asks: it needs no one's OK.
+            if p.tools.is_empty() && p.task.is_none() {
+                give_back(shared, &contact, &p.remove)?;
+                return answer(&Answer::state(state::APPROVED), ANSWER_DEADLINE);
+            }
             let expires = after(chrono::Duration::days(PROPOSAL_DAYS));
             if let Some(seq) = shared.store.insert_proposal(&device, &req.id, &req.from, &p, &expires)? {
                 tracing::info!(peer = %remote.fmt_short(), seq, "proposal received");
@@ -125,6 +130,46 @@ pub fn receive(shared: &Shared, remote: EndpointId, req: &Request, text: &str) -
             answer(&Answer::state(state::DONE), ANSWER_DEADLINE)
         }
     }
+}
+
+/// Takes tools the contact gives back out of its toolbox and its diagnosis, with one line in
+/// the conversation. The caller checked that they are there and that no running task uses them.
+fn give_back(shared: &Shared, contact: &Contact, names: &[String]) -> Result<()> {
+    let toolbox = shared.store.toolbox(&contact.device_id)?;
+    let mut gone = vec![];
+    for name in names {
+        if shared.store.remove_tool(&contact.device_id, name)? {
+            let tool = toolbox.iter().find(|t| &t.tool.name == name).map(|t| &t.tool);
+            gone.push(tool.map(plain_sentence).unwrap_or_else(|| name.clone()));
+        }
+    }
+    super::diagnosis::refresh(shared, &contact.device_id)?;
+    shared.store.record_task_event(&contact.device_id, crate::tasks::DIAGNOSE_AGENT, "given_back", &gone.join("; "))?;
+    tracing::info!(contact = %crate::http::html::short(&contact.device_id), tools = gone.len(), "tools given back");
+    shared.bump();
+    Ok(())
+}
+
+/// The sentence of a tool as a line of the conversation holds it, without a last full stop.
+fn plain_sentence(t: &Tool) -> String {
+    t.sentence(&Default::default()).trim_end_matches('.').to_owned()
+}
+
+/// The new read tools of a proposal the contact could also run at any time: those no task in
+/// the same proposal uses and that are not in the diagnosis yet. Never one that changes or
+/// deletes. Empty when one of the person's agents has the name Klopf needs for it.
+pub fn looks_of(shared: &Shared, p: &ProposalRow) -> Result<Vec<String>> {
+    if p.is_amendment() || !super::diagnosis::possible(shared)? {
+        return Ok(vec![]);
+    }
+    let now = shared.store.diagnosis(&p.contact)?;
+    let in_task = |name: &str| p.body.task.as_ref().is_some_and(|t| t.ops.iter().any(|o| o.tool == name));
+    Ok(p.body
+        .tools
+        .iter()
+        .filter(|t| t.kind == toolbox::Kind::Read && !now.contains(&t.name) && !in_task(&t.name))
+        .map(|t| t.name.clone())
+        .collect())
 }
 
 /// Tells the proposer that its proposal or amendment was refused.
@@ -387,10 +432,12 @@ fn op_names(t: &proposal::TaskPart) -> String {
     t.ops.iter().map(|o| o.tool.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-/// Approves or declines a waiting proposal and tells the proposer. Returns false if it does
-/// not wait (anymore).
-pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool) -> Result<bool> {
+/// Approves or declines a waiting proposal and tells the proposer. With `looks` the contact may
+/// also run its new read tools at any time ([`looks_of`]). Returns false if it does not wait
+/// (anymore).
+pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool, looks: bool) -> Result<bool> {
     let Some(p) = shared.store.proposal_of_approval(approval)? else { return Ok(false) };
+    let at_any_time = if allow && looks { looks_of(shared, &p)? } else { vec![] };
     let decided = if allow { Decided::Approved } else { Decided::Declined };
     // A new task's agent first: a name taken since the proposal arrived declines nothing
     // but waits for the person to free it.
@@ -402,6 +449,7 @@ pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool) 
             return Ok(false);
         }
     }
+    let toolbox = if p.body.remove.is_empty() { vec![] } else { shared.store.toolbox(&p.contact)? };
     if !shared.store.decide_proposal_asking(approval, decided, ask_each_time)? {
         return Ok(false);
     }
@@ -436,6 +484,32 @@ pub fn decide(shared: &Shared, approval: i64, allow: bool, ask_each_time: bool) 
             if !used.is_empty() {
                 shared.store.record_task_event(&p.contact, &task.agent, "tools_approved", &used.join(" "))?;
             }
+        }
+    }
+    let at_any_time = super::diagnosis::add(shared, &p.contact, &at_any_time)?;
+    // The tools no task of the same proposal takes get a line of their own, by their sentences.
+    if allow {
+        let in_task = |name: &str| p.body.task.as_ref().is_some_and(|t| t.ops.iter().any(|o| o.tool == name));
+        let (looks, others): (Vec<&Tool>, Vec<&Tool>) =
+            p.body.tools.iter().filter(|t| !in_task(&t.name)).partition(|t| at_any_time.contains(&t.name));
+        for (kind, tools) in [("looks_approved", looks), ("things_approved", others)] {
+            if !tools.is_empty() {
+                let names: Vec<String> = tools.into_iter().map(plain_sentence).collect();
+                let agent = crate::tasks::DIAGNOSE_AGENT;
+                shared.store.record_task_event(&p.contact, agent, kind, &names.join("; "))?;
+            }
+        }
+        if !p.body.remove.is_empty() {
+            let gone: Vec<String> = p
+                .body
+                .remove
+                .iter()
+                .map(|n| {
+                    toolbox.iter().find(|t| &t.tool.name == n).map(|t| plain_sentence(&t.tool)).unwrap_or(n.clone())
+                })
+                .collect();
+            let agent = crate::tasks::DIAGNOSE_AGENT;
+            shared.store.record_task_event(&p.contact, agent, "given_back", &gone.join("; "))?;
         }
     }
     super::diagnosis::refresh(shared, &p.contact)?;
@@ -842,6 +916,8 @@ pub struct WaitingProposal {
     pub handle: String,
     pub tools: Vec<ProposedTool>,
     pub ops: Vec<ProposedOp>,
+    /// The new tools the person can allow at any time with the approval ([`looks_of`]).
+    pub looks: Vec<String>,
 }
 
 impl WaitingProposal {
@@ -883,6 +959,7 @@ pub fn waiting(shared: &Shared) -> Result<Vec<WaitingProposal>> {
         let ops = describe_ops(shared, &p)?;
         out.push(WaitingProposal {
             ops,
+            looks: looks_of(shared, &p)?,
             name: name_of(shared, &p.contact)?,
             handle: super::messages::contact_handle(&contacts, &p.contact),
             approval: a,

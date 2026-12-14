@@ -128,6 +128,7 @@ async fn steps_3_4_and_8_decided_in_watch() {
               "params": { "domain": { "type": "word", "max_len": 253 } } },
             { "name": "web_reload", "kind": "change", "label": "Reload the web server",
               "source": "tools/web-reload.sh", "run": ["/bin/sh", "{program}"] },
+            { "name": "uptime", "kind": "read", "label": "Show the uptime", "run": ["/usr/bin/uptime"] },
         ],
         "name": "proj-123",
         "purpose": "PROJ-123: certificate of shop.example expires in 4 days.",
@@ -167,9 +168,13 @@ async fn steps_3_4_and_8_decided_in_watch() {
     screen.asks("[e] ask me each time").await;
     keys.send(String::new()).await.unwrap();
     keys.send("e".into()).await.unwrap();
+    // The new tool that only reads and no task uses: at any time, or only in a task.
+    screen.asks("uptime only looks. Ben may run it:  [a] at any time").await;
+    keys.send("a".into()).await.unwrap();
     screen.shows("Approved: ben-proj-123, until ").await;
     assert_eq!(answer(&ben, &anna, sent["id"].as_str().unwrap()).await.state, "approved");
     assert!(anna.shared().store.task("ben-proj-123").unwrap().unwrap().ask_each_time);
+    assert_eq!(anna.shared().store.diagnosis(&ben_id).unwrap(), ["uptime"]);
 
     // 4. cert_renew waits in watch until Anna runs it; she sees the output.
     let renew = call(&ben, "cert_renew").await;

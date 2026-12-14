@@ -87,6 +87,17 @@ pub fn ask_soon(shared: &Shared, device: EndpointId) {
     });
 }
 
+/// As [`ask_soon`], however new the known list is: the contact just decided something that can
+/// change what it shows.
+pub fn ask_again(shared: &Shared, device: EndpointId) {
+    if let Some((at, _)) = shared.known_agents.lists.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&device)
+        && let Some(old) = at.checked_sub(AGENTS_FRESH)
+    {
+        *at = old;
+    }
+    ask_soon(shared, device);
+}
+
 /// The agents of `device` for a page: a known list at once, asked for again in the background
 /// when it is older than a minute; without one, the answer to a question started now, if it
 /// comes within `wait`. `None` means not known yet: the page must not wait for the network.

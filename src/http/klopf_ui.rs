@@ -286,11 +286,13 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
 
     // Where the decisions of contacts wait: in their own conversations.
     let mut elsewhere = String::new();
+    let mut theirs = 0;
     for c in shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted) {
         let k = waiting_count(shared, &c)?;
         if k == 0 {
             continue;
         }
+        theirs += k;
         let name = c.display_name();
         elsewhere.push_str(&klopf_bubble(
             &format!(
@@ -305,14 +307,19 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
 
     let pill = if n > 0 {
         format!(r##"<a class="waits" href="#waiting">{}</a>"##, esc(&text::decisions_wait_below(n)))
+    } else if theirs > 0 {
+        format!(r##"<a class="waits" href="#elsewhere">{}</a>"##, esc(&text::waits_elsewhere(theirs)))
     } else {
         format!(r#"<p class="waits waits--none">{}</p>"#, esc(text::NOTHING_WAITS))
     };
     let waiting = if waiting.is_empty() {
         String::new()
     } else {
-        format!(r#"<div id="waiting" class="waiting">{waiting}</div>"#)
+        format!(r#"<div id="waiting" class="waiting" data-start="here">{waiting}</div>"#)
     };
+    if !elsewhere.is_empty() {
+        elsewhere = format!(r#"<div id="elsewhere" class="waiting" data-start="here">{elsewhere}</div>"#);
+    }
     Ok(format!(
         r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream" id="klopf">{pill}{stream}{elsewhere}{waiting}<p class="foot-note">{no_text}</p></div>"#,
         brand = esc(text::BRAND),

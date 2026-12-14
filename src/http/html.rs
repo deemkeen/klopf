@@ -200,6 +200,18 @@ pub struct Page {
 pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> String {
     let badges = status.pending_knocks + status.unread + status.waiting();
     let title = if badges > 0 { format!("({badges}) {}", text::BRAND) } else { text::BRAND.to_owned() };
+    // On a phone the side list is the page `/people`; this leads there from every other page.
+    let up = if side.is_some() && page.kind != "people" {
+        let n = status.pending_knocks + status.waiting();
+        let badge = if n > 0 {
+            format!(r#" <span class="badge" aria-label="{}">{n}</span>"#, esc(&text::side_badge(n)))
+        } else {
+            String::new()
+        };
+        format!(r#"<p class="to-people"><a href="/people">{}{badge}</a></p>"#, esc(text::ALL_CONTACTS))
+    } else {
+        String::new()
+    };
     let tabs = if page.nav.advanced() { advanced_tabs(status, page.nav) } else { String::new() };
     format!(
         r#"<!doctype html>
@@ -215,10 +227,10 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<div class="app{single}">
+<div class="app{single}{people}">
 {side}<div class="main">
 <main id="main" data-page="{kind}" data-url="{url}"{live}>
-{tabs}{body}
+{up}{tabs}{body}
 </main>
 </div>
 </div>
@@ -232,6 +244,7 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
         live = page.live.map(|rev| format!(r#" data-live data-rev="{rev}""#)).unwrap_or_default(),
         body = page.body,
         single = if side.is_some() { "" } else { " app--single" },
+        people = if page.kind == "people" { " app--people" } else { "" },
         side = side
             .map(|s| format!(r#"<nav class="side" id="side" aria-label="{}">{s}</nav>"#, esc(text::SIDE_HEADING)))
             .unwrap_or_default(),

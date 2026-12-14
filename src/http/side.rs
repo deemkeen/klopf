@@ -198,12 +198,16 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
     let waits = super::klopf_ui::waits(shared)?;
     let (knocks, ending) = (waits.knocks.len() as u64, waits.ending.len() as u64);
     let klopf_badge = waits.count();
+    let rows = rows(shared)?;
+    let theirs: u64 = rows.iter().map(|r| r.waiting).sum();
     let klopf_last = if knocks > 0 {
         text::side_knocks(knocks)
     } else if !waits.pin_offers.is_empty() {
         text::check_really(&waits.pin_offers[0].display_name())
     } else if ending > 0 {
         text::side_ending(ending)
+    } else if theirs > 0 {
+        text::waits_elsewhere(theirs)
     } else {
         text::NOTHING_WAITS.to_owned()
     };
@@ -218,7 +222,7 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         badge_label: text::side_badge(klopf_badge),
     }));
 
-    for r in rows(shared)? {
+    for r in rows {
         let c = &r.contact;
         let name = c.display_name();
         let words = r.mark.words(today);

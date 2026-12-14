@@ -143,6 +143,18 @@ timeline. Diagnosis has no end date; the customer can lock it or shrink it. A ne
 of a tool stays in the diagnosis only if it is still `read`; the approval page says
 "used by the diagnosis" and names the tasks that use the tool.
 
+Decided by the author on 14 December 2026, after a test of the portal by hand: when the
+customer approves a proposal, its new tools that only read and that its task does not use
+can go into the diagnosis with the same click. The portal shows the choice ticked; the CLI
+takes `--looks`, `klopf watch` asks. Never for a tool that changes or deletes.
+
+## Giving back
+
+Decided by the author on the same day: a proposal with only `remove` takes rights away from
+the operator alone, so it needs no approval. The customer's Klopf carries it out at once,
+answers `approved`, and the timeline says "Ben gave back: …". A tool an open task uses is
+refused as before. Together with new tools or a task, a removal waits with them.
+
 ## A task
 
 A task is an agent on the customer's side, made from a proposal. It can only use tools of

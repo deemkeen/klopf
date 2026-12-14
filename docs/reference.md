@@ -70,6 +70,7 @@ Shared folders:
     klopf approvals                          # reads, proposals and calls that wait for your OK
     klopf allow <n>                          # allow one waiting read once, approve a proposal, run a call
                                              # --changes now|ask: required to approve a task
+                                             # --looks: what it brings that only reads may run at any time
     klopf deny <n>                           # decline one waiting read, proposal or call
     klopf watch [--contact <contact>]        # decide proposals and waiting calls in this console,
                                              # one at a time; needs a terminal, Ctrl-C ends it
@@ -107,7 +108,7 @@ Tasks (see [Tasks](#tasks) below):
     klopf task remove <agent>                 # remove an ended task here, with its timeline
     klopf task export <agent> [--out <file>]  # the task, every program version and the timeline, as JSON
     klopf task propose --from <agent> <contact> <file>   # propose tools or a task from a JSON file
-                                              # --remove <tool>, without a file: ask them to take it away
+                                              # --remove <tool>, without a file: give it back; no one has to approve that
     klopf task amend --from <agent> <contact>/<task name> <file>   # new operations and more days
     klopf task end --from <agent> <contact>/<task name>  # end a task you proposed
     klopf task tools --from <agent> <contact>            # the toolbox a contact keeps for you, as JSON
@@ -211,28 +212,46 @@ that agent's inbox and, on its computer, in Activity.
 
 **Work on Ben's computer.** When Ben lets you propose tasks ("may propose tasks" on
 Ben's side) and you checked each other with a PIN, the head of Ben's conversation offers "Work on
-Ben's computer". The page shows your tasks there: what each is for, its last day, and each
-thing it may do with a field for each value left open and "Do it". What the program printed
-comes under "Ben's computer said", on the page and in the conversation. "Change the task"
-and "End the task" (asked once more) are under each task. "Look at any time" lists what Ben
-lets you look at without a task, and "What Ben approved for you" what Ben's computer
-last told, with "Ask again". Each thing there has "Change", which opens the form it was made
-with (the short name stays, so Ben sees a new version of it), and "Take away", which asks Ben
-to remove it; a thing a running task of yours uses can only be taken away once that task is
-changed or ended. "New things to do" and "A new task" open a draft that stays until
-"Send to Ben": a new thing is one sentence with each value in braces ("Read when the
-certificate of {domain} expires"), whether it looks, changes or deletes, a short name, the
-command one part per line, and, to bring a program of yours (`{program}` in the command),
-either "Written here", where you write the program into the form, or a file in a folder you
-share with Ben's computer for tasks; then the kind of each value. A program written here
-stays in the draft, where "Show the program" unfolds it and "Change" opens it again. When
-you send the draft, Klopf puts it into a folder of its own and shares that folder, as
-`written-here`, with Ben's computer for tasks, so you need no folder of yours. Above that
-form, "Let your AI write it" takes your own words instead (see "Written with your AI"
-below). A
-task names the things it may do, each value fixed for good or left open. Ben approves it as
-an agent's proposal. Only the portal does this as you; no agent, API call or CLI
-command can.
+Ben's computer". As long as you may do nothing there, the page starts with one field, "What should Ben's computer do?", and one
+button that lets your AI program write it from your words (see "Written with your AI"
+below). Under "Other ways" are your other AI programs, "Write it yourself" and "A new task".
+
+What you put together is a draft, "What goes to Ben", which stays at the top of the page
+until "Send to Ben"; "Remove from draft" takes one part out, "Throw away the whole draft"
+(asked once more) everything. What changes or deletes works only in a task, so Klopf adds
+one by itself when the draft gets such a thing: for 3 days, named after the thing, with your
+words as what Ben reads. You can change or remove it, and it goes again with its last thing.
+
+"What you may do on Ben's computer" is one list. Once something is in it, it stands above the
+field, so "Do it" is at hand; "Ask for something new" leads down to the field:
+
+- *At any time*: what Ben lets you look at without a task.
+- *Each of your tasks*: what it is for, its last day, each thing it may do, "Change the
+  task" and "End the task".
+- *Approved, but not in a task*: with "Ask for a task", since it cannot run without one.
+- *Waits at Ben*: what you sent and Ben has not decided.
+
+A thing has a field for each value left open and "Do it". What the program printed comes
+under "Ben's computer said", there and in the conversation, without a reload. "Change" opens
+the form the thing was made with (the short name stays, so Ben sees a new version of it).
+"Give back" takes the right away from you at once: Ben is not asked, and reads in the
+conversation with you what you gave back. Klopf also deletes your copy of
+a program you wrote here for it. "End the task" asks once more and offers, ticked, to give
+back what only that task uses; a thing a running task uses goes back only that way, or once
+the task is changed. Klopf asks Ben's computer by itself what you may do: when you open the
+page, and after each of Ben's decisions. "Ask again" does it at once.
+
+"Write it yourself" opens the form: a thing is one sentence with each value in braces
+("Read when the certificate of {domain} expires"), whether it looks, changes or deletes, a
+short name (a name that nearly fits is made to fit), the command one part per line, and, to
+bring a program of yours (`{program}` in the command), either "Written here", where you write
+the program into the form, or a file in a folder you share with Ben's computer for tasks;
+then the kind of each value. A program written here stays in the draft, where "Show the
+program" unfolds it and "Change" opens it again. When you send the draft, Klopf puts it into
+a folder of its own and shares that folder, as `written-here`, with Ben's computer for tasks,
+so you need no folder of yours. A task names the things it may do, each value fixed for good
+or left open. Ben approves it as an agent's proposal. Only the portal does this as you; no
+agent, API call or CLI command can.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
 (creating an invite with or without a PIN, pasting a link, your address and "Only accept
@@ -274,7 +293,8 @@ choosing the agents are under "More choices" and in `klopf share`.
 
 **A contact's sheet,** "What Ben may do" in the head of Ben's conversation
 (`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools he may
-run at any time, whether he may propose tasks and for how many days at most, and each
+run at any time, everything you approved for him with "Take away" (asked once more; first end
+the task that uses it), whether he may propose tasks and for how many days at most, and each
 folder you share with him, with "30 more days" and "Stop sharing" (which asks once). Under
 "Files from Ben" are the folder his files land in, how much of the quota they use, and the
 types you accept from him. "The record" leads to his tasks. "If something feels wrong"
@@ -472,9 +492,10 @@ service keeps the `PATH` it was installed with: after you install one of the pro
 `klopf service install` so that Klopf finds it.
 
 **Written with your AI.** When Klopf finds Claude Code, opencode or Codex on this computer, the
-draft has "Let your AI write it" above the form "A new thing to do": you describe in at
-most 2,000 characters what the thing should do ("Show which Docker containers run and how
-long they have been up.") and click "Write it with Claude Code". Klopf then starts that
+page "On Ben's computer" lets it write what you ask for: you describe in at
+most 2,000 characters what Ben's computer should do ("Show which Docker containers run and how
+long they have been up.") and click "Write it with Claude Code". The button names the program
+you used last; the others are under "Other ways". Klopf then starts that
 program once, on this computer, with your login in it; your words go to its provider, and
 the run may cost you. Klopf starts it without a shell, in a new empty folder under
 `write/` in the data directory that it removes afterwards, with the program's tools
@@ -491,7 +512,7 @@ for the run and removes afterwards. Its `opencode.json` names the agent `klopf-w
 which may do nothing, and refuses every tool, MCP server, skill and plugin. Before each
 run Klopf asks `opencode --version` and does not start a version before 2, which would
 run with all its tools. It gets Klopf's rules for a thing to do, the short names that are taken, and
-your words, and nothing a contact wrote. One program writes at a time. The page says
+your words, for a change also the thing it wrote, and nothing a contact wrote. One program writes at a time. The page says
 "Claude Code is writing…" and shows the result by itself; "Stop" ends the program and
 everything it started, and so does Klopf after 180 seconds or when the daemon stops.
 
@@ -500,12 +521,18 @@ things, checks each with the rules of the form (an unknown field, a short name t
 taken, a command without an absolute path, a program that is not text, more than 262,144
 bytes and so on refuse the whole answer), and never runs it on this computer. An answer
 that does not pass keeps nothing: the page says in one sentence which program failed and
-why, keeps your words and offers "Try again"; Klopf never tries again by itself. An
+why, keeps your words and offers "Try again"; Klopf never tries again by itself. When the
+program says that this is nothing a thing can do, such as watching by itself, the page shows
+its whole answer, and your words stay in the field. An
 answer that passes goes into the draft and nowhere else. Each thing there is marked
 "Written by Claude Code" with your words, whether it looks, changes or deletes, what the
-program assumed about the other computer, the program text unfolded, and the words in it
-that Ben will see as a hint (`sudo`, `rm`, `curl` and so on). "Change" opens it in the
-form; once you save a change it reads "Written by Claude Code, changed by you". Nothing
+program assumed about the other computer, the program text (folded, with its number of
+lines, when the draft has several), and the words in it
+that Ben will see as a hint (`sudo`, `rm`, `curl` and so on). Under "What should be
+different?" you say what to change, and the program that wrote the thing writes it anew, in
+its place; that is one more run. Only a thing your AI program wrote for this draft can be
+changed this way: what Ben approved is told by Ben's computer, and goes to no AI program.
+"Change" opens it in the form; once you save a change it reads "Written by Claude Code, changed by you". Nothing
 goes to Ben until you click "Send to Ben", and Ben approves it like any other proposal.
 
 Activity lists each run: which program wrote, for whose computer, how long, and how it
@@ -546,6 +573,12 @@ toolbox: the tools that contact may use here, each one approved by you.
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
   `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
   proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
+  "Ben may look at this at any time" beside "Approve" is ticked for new tools that only read
+  and are not part of the proposal's task, and puts them into the diagnosis (below) with the
+  same click; `klopf allow <n> --looks` does it in the CLI, which without it does not. There
+  is no such choice for a tool that changes or deletes.
+  A proposal that only removes tools waits for nobody: Ben gives rights back, Klopf takes
+  them out at once, and your conversation says "Ben gave back: …".
   without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
   `refused` or `expired`; an end is answered with `done`.
 - **The toolbox** is under Advanced, in Records, and in `klopf toolbox <contact>`. A new version of a
@@ -607,7 +640,8 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **In a console.** On a server without a screen, `klopf watch [--contact <contact>]`,
   usually through SSH, shows the same proposals, amendments and waiting calls as the conversations, one
   at a time, oldest first. `y` approves or runs, `n` declines or refuses, then for a task
-  `r` (run right away) or `e` (ask me each time); `s` shows a program, `d` the changed
+  `r` (run right away) or `e` (ask me each time), and for new tools that only read `a` (at
+  any time) or `t` (only in a task); `s` shows a program, `d` the changed
   lines, `o` an output, through `$PAGER`; `l` locks everything from that contact at any
   prompt. Enter alone decides nothing. It refuses to start when its input is not a
   terminal, and Ctrl-C leaves everything waiting. What a conversation or `klopf allow` decides
@@ -628,7 +662,7 @@ that agent's inbox. `propose`, `amend` and `end` wait up to 10 seconds for an an
 comes by itself: if the other Klopf refuses, they print the reason and exit with 1. On the
 other side the sheet and `klopf approvals` say for 7 days that you wanted to propose
 something, if "may propose tasks" is off there. `klopf task propose --from <agent>
-<contact> --remove <tool>` needs no file. Your contact's sheet says under "What you may do on
+<contact> --remove <tool>` needs no file and waits for nobody's approval. Your contact's sheet says under "What you may do on
 Ben's computer" why you cannot work there yourself, if so. `klopf task tools --from <agent> <contact>` reads the toolbox the
 contact keeps for you. `klopf task call --from <agent> <contact>/<task agent> <op>
 [param=value …]`, such as `anna/ben-proj-123` or `anna/diagnose`, calls an operation and

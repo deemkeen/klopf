@@ -149,6 +149,23 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .app--single { display: block; max-width: 760px; }
 .side { flex: 1 1 250px; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .main { flex: 999 1 460px; min-width: 0; display: flex; flex-direction: column; gap: var(--gap-stream); }
+/* On a phone the side list is a page of its own (/people), and every page starts at its top. */
+.to-people { display: none; margin: 0 0 var(--s2); }
+.to-people a { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--target); color: var(--ink); font-weight: 600; text-decoration: none; }
+.to-people a::before { content: "‹"; font-size: 22px; line-height: 1; }
+.to-people .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--change); color: var(--on-accent);
+  font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 780px) {
+  .app:not(.app--people) > .side, .app--people > .main { display: none; }
+  .to-people { display: block; }
+}
+/* Beside it, the list and the head of a conversation stay where they are. */
+@media (min-width: 781px) {
+  .app { flex-wrap: nowrap; }
+  .side { position: sticky; top: var(--s4); max-height: calc(100vh - 2 * var(--s4)); overflow-y: auto; scrollbar-width: thin; }
+  main[data-page="conversation"] > .head { position: sticky; top: 0; z-index: 2; box-shadow: 0 var(--s2) var(--s2) calc(-1 * var(--s1)) var(--ground); }
+  main[data-page="conversation"] :is(.waiting, #answer, #unlock, [id^="approval-"]) { scroll-margin-top: 130px; }
+}
 
 /* ---------- the side list ---------- */
 
@@ -228,6 +245,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .waits--none { background: var(--panel); }
 .earlier { align-self: center; font-size: 14px; font-weight: 600; color: var(--ink); }
 .waiting { display: flex; flex-direction: column; gap: var(--gap-stream); scroll-margin-top: 16px; }
+.looks-choice { align-self: flex-end; max-width: 440px; text-align: right; }
 .msg { display: flex; gap: var(--s2); align-items: flex-end; max-width: 600px; }
 .msg > svg, .msg > .avatar { flex: none; }
 .stream .bubble { min-width: 0; padding: var(--s3) var(--s4); border-radius: var(--r-card) var(--r-card) var(--r-card) var(--r-tail); background: var(--panel);
@@ -248,6 +266,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--ground); font-size: 13px; }
 .chip--change { background: var(--tint-change); }
+.chip--delete { background: var(--tint-refused); }
 
 .event { display: flex; gap: 10px; align-items: center; padding: 0 var(--s1); font-size: 14px; line-height: 1.4; color: var(--muted); }
 .event a { color: var(--ink); font-weight: 600; }
@@ -271,6 +290,8 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .filecard__meta { font-size: 13px; color: var(--muted); }
 .stream .code { margin: 0; font-family: var(--mono); font-size: 13px; background: var(--panel); border-radius: var(--s2); padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stream .bubble:not(.bubble--them) .code { background: var(--sunk); }
+/* What a program printed keeps its columns and scrolls sideways; the text of a program wraps. */
+pre.code.output, .stream pre.code.output { white-space: pre; overflow-x: auto; overflow-wrap: normal; max-width: 100%; }
 .stream dl { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .kv { display: flex; gap: var(--s3); font-size: 14px; } .kv dt { flex: none; min-width: 88px; color: var(--muted); } .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .stream details summary { cursor: pointer; font-weight: 600; min-height: var(--target); display: flex; align-items: center; }
@@ -283,6 +304,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .head__who > svg { flex: none; }
 .stream .bubble a.pill { display: inline-flex; color: var(--ink); text-decoration: none; }
 .stream .bubble a.pill--primary { color: var(--on-fill); }
+.stream .bubble a.pill--lock { color: var(--on-accent); }
 .stream .foot-note { margin: var(--s1) 0 0; text-align: center; font-size: 13px; color: var(--muted); }
 /* SPEC-UI 09 and 11: the sheet of one contact, and a locked contact. */
 .sheet { display: flex; flex-direction: column; gap: var(--s3); }
@@ -322,6 +344,11 @@ label.tick { display: inline-flex; align-items: center; gap: var(--s2); margin: 
 .sheet-card .field--pin { width: 150px; font-family: var(--mono); font-size: 18px; letter-spacing: .1em; }
 .sheet-card .pin-digits { font-family: var(--mono); font-size: 32px; font-weight: 700; letter-spacing: .12em; }
 .sheet-card .quiet { color: var(--muted); }
+.approved-list { list-style: none; margin: var(--s1) 0 0; padding: 0; }
+.approved-row { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; padding: var(--s1) 0; }
+.approved-row .grow { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; }
+.sheet-card .ask { margin: 0; }
+.sheet-card .ask form { display: block; }
 .sheet-card .ask-line { flex-basis: 100%; font-weight: 600; }
 .sheet-more { font-size: 14px; }
 .sheet-more a { color: var(--ink); font-weight: 600; }
@@ -841,6 +868,7 @@ details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-t
 .bubble.out { align-self: flex-end; align-items: flex-end; }
 .bubble.in { align-self: flex-start; }
 .bubble a, .bubble > div { display: block; color: inherit; text-decoration: none; }
+.bubble > div.replies { display: flex; margin-top: var(--s2); }
 .bubble .body {
   display: block;
   padding: var(--s2) var(--s3);
@@ -954,7 +982,10 @@ ul.proposal li { margin: 0.2rem 0; }
 details.program { display: inline; }
 details.program[open] { display: block; }
 details.program summary { display: inline; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-details.program pre { font: 13px/1.45 var(--mono); max-height: 24rem; }
+/* A listing: a program, or what one printed. Long lines wrap, and it is as high as its text:
+   a person who approves a program sees all of it. */
+pre.code { margin: 0; padding: var(--s2) var(--s3); font: 13px/1.45 var(--mono); background: var(--sunk); border-radius: var(--s2); white-space: pre-wrap; overflow-wrap: anywhere; }
+details.program pre.code, details.more pre.code { margin-top: var(--s1); }
 details.program del { color: var(--danger, #b3261e); text-decoration: none; }
 details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 
@@ -1010,11 +1041,32 @@ html:not(.js) button[data-copy] { display: none; }
 label.work-value { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 label.work-value input, label.work-value select { min-width: 9em; width: auto; }
 label.work-value textarea { min-width: 18em; }
-.work-last { padding-left: 46px; }
+.work-last { padding-left: 46px; min-width: 0; max-width: 100%; }
 .work-last .more { margin-top: var(--s1); }
 .work-last pre.code { margin: var(--s1) 0 0; max-height: 16em; overflow: auto; }
 .work-ops { margin: var(--s1) 0 0; padding-left: var(--s5); }
-.work-task h3 { font-family: var(--mono); }
+/* Under a thing of the draft, over the whole width: who wrote it, and its program. */
+.draft-more { flex-basis: 100%; min-width: 0; padding-left: 46px; display: flex; flex-direction: column; gap: var(--s2); }
+.work-task[id^="task-"] h3 { font-family: var(--mono); }
+.work-title { margin: 0 0 var(--s2); font-size: 20px; font-weight: 700; }
+#write details > summary, .improve + details > summary { cursor: pointer; font-weight: 600; }
+#write-more > summary { font-size: 16px; line-height: var(--target); }
+#write-other { margin-top: var(--s3); }
+#write .more .replies { margin: var(--s2) 0 0; }
+.work-op > .replies { margin-left: auto; }
+.work-op:has(> form .work-value) > .replies { align-self: flex-end; }
+.work-op, .work-task, .sheet-row[id^="draft-"] { scroll-margin-top: var(--s3); }
+.to-write { margin: 0; font-size: 14px; } .to-write a { color: var(--ink); font-weight: 600; }
+#write { scroll-margin-top: var(--s3); }
+.work-again { border-top: 1px solid var(--line); }
+.improve form { display: flex !important; flex-direction: column; }
+.improve label { margin: 0 0 6px; font-weight: 600; }
+.improve textarea { min-height: 3.2em; }
+.improve .replies { margin-top: var(--s2); align-self: flex-start; justify-content: flex-start; }
+.improve summary { cursor: pointer; font-weight: 600; }
+.draft-more > form { align-self: flex-start; }
+.feedback.said { color: var(--ink); background: var(--sunk); border-radius: var(--s2); padding: var(--s2) var(--s3); overflow-wrap: anywhere; }
+form .feedback.said[role="status"], .improve .feedback[role="status"] { display: block; margin: var(--s2) 0; }
 .work-task__end { padding-top: var(--s2); border-top: 0; }
 /* The program of a thing: the file field for a folder, the text field for "Written here". */
 .work-program .work-text, .work-program:has(option[value="written-here"]:checked) .work-share { display: none; }
@@ -1026,7 +1078,7 @@ label.work-value textarea { min-width: 18em; }
 .work-form .work-op label.tick { flex-basis: 100%; }
 .work-form .work-op .work-do { padding-left: 26px; }
 @media (max-width: 560px) {
-  .work-op > form .work-do, .work-last { padding-left: 0; }
+  .work-op > form .work-do, .work-last, .draft-more { padding-left: 0; }
   label.work-value input, label.work-value select, label.work-value textarea { min-width: 0; width: 100%; }
   label.work-value { flex: 1 1 100%; }
 }

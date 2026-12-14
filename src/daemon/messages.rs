@@ -268,6 +268,9 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
                 let work = args.reply_to.as_deref().map(|r| shared.store.person_work_request(&device, r)).transpose();
                 match work {
                     Ok(Some(Some(asked))) if asked.to_agent == crate::tasks::TASKS_AGENT => {
+                        if let Err(e) = super::work::answered(shared, &device, &asked.id) {
+                            tracing::error!("after an answer to the person's work: {e:#}");
+                        }
                         super::notices::notify(shared, super::notices::Cause::WorkAnswer { from })
                     }
                     Ok(Some(Some(_))) => {}

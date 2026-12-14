@@ -68,7 +68,42 @@
     if (e.target.matches?.('[data-autosubmit]')) e.target.form.requestSubmit();
   });
 
-  function swap(html) {
+  // "No, keep it" and "Cancel": the same page again, in place. Without the script the link
+  // loads it.
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest('a[data-swap]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    try {
+      swap(await (await fetch(a.href)).text(), a.hash);
+    } catch {
+      location.href = a.href;
+    }
+  });
+
+  // ---------- where the page stands ----------
+
+  // Scrolls to `el` unless one sees its beginning already.
+  function show(el) {
+    const r = el.getBoundingClientRect();
+    const top = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+    const seen = r.top >= top && (r.bottom <= innerHeight || r.top < innerHeight / 3);
+    if (!seen) el.scrollIntoView({ block: 'start' });
+  }
+
+  const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 40;
+  const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
+
+  // A conversation opens at what waits for a decision, or else at its end.
+  function openAt() {
+    const s = document.querySelector('[data-start]');
+    if (!s) return false;
+    if (s.dataset.start === 'end') toEnd();
+    else s.scrollIntoView({ block: 'start' });
+    return true;
+  }
+
+  function swap(html, hash) {
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const main = doc.getElementById('main');
     if (!main) {
@@ -78,6 +113,7 @@
     const side = doc.getElementById('side');
     const oldSide = document.getElementById('side');
     const places = scrolled();
+    const from = location.pathname;
     const app = doc.querySelector('.app');
     const oldApp = document.querySelector('.app');
     // The frame changes (the first start has no side list): take the whole of it.
@@ -85,23 +121,29 @@
     else document.getElementById('main').replaceWith(main);
     if (side && oldSide) oldSide.replaceWith(side);
     document.title = doc.title;
-    const url = main.dataset.url;
-    if (url && url !== location.pathname + location.search) history.replaceState(null, '', url);
+    // The address without the place on the page: that place is shown below.
+    const [url, place] = (main.dataset.url || '').split('#');
+    if (url && url + (hash || '') !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
     scrollBack(places);
     // The page is current now: take the rev it was made at, or else the next one, as the
     // baseline instead of reloading.
     rev = pageRev();
-    holdUntil = main.querySelector('.feedback, .notice-line') ? Date.now() + 5000 : 0;
-    if (rev !== null) setTimeout(poll, 700);
+    holdUntil = main.querySelector('.feedback, .notice-line, #answer') ? Date.now() + 5000 : 0;
+    setTimeout(poll, 700);
     const answer = main.querySelector('.ask, .feedback, #invite-card [data-copy]');
     // A switch keeps the focus, so the keyboard can go on to the next one.
     const toggle = answer?.closest('form')?.querySelector('input[type="checkbox"]');
-    if (toggle) toggle.focus();
-    else if (answer) {
-      if (!answer.matches('button')) answer.setAttribute('tabindex', '-1');
-      answer.focus();
+    const there = document.getElementById(place || (hash || '').slice(1));
+    const focus = toggle || answer || there;
+    if (focus) {
+      if (!focus.matches('button, input, textarea, select, a')) focus.setAttribute('tabindex', '-1');
+      focus.focus({ preventScroll: true });
     }
     init();
+    // To where something happened.
+    if (there) show(there);
+    if (answer) show(answer);
+    else if (!there && !openAt() && url && url.split('?')[0] !== from) scrollTo(0, 0);
   }
 
   // ---------- who gets a note ----------
@@ -169,18 +211,29 @@
     }
   }
 
-  // Someone is typing or answering a question: do not pull the page from under them. A
-  // changed "When a message arrives" counts until it is saved.
+  // A field that holds something else than the page came with. What saves itself at once does
+  // not count, nor who gets the note: the address names them.
+  function changed(x) {
+    if (x.matches('[data-autosubmit], [type="hidden"], [readonly], .note__to')) return false;
+    if (x.type === 'checkbox' || x.type === 'radio') return x.checked !== x.defaultChecked;
+    if (x.tagName === 'SELECT') {
+      const first = [...x.options].findIndex((o) => o.defaultSelected);
+      return x.selectedIndex !== Math.max(first, 0);
+    }
+    return x.value !== x.defaultValue;
+  }
+
+  // Someone is typing or answering a question: do not pull the page from under them. Words
+  // not sent yet, a box ticked and a changed "When a message arrives" count until then.
   function busy(page) {
     // Under a window, only the window counts.
     const main = page.querySelector('.modal') || page;
     const a = document.activeElement;
     const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
-    // Words in the note field stay, focused or not.
+    // Words in the note field stay, focused or not, also those the page came with.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
-    // So does a program someone wrote or changed in the form and has not saved yet.
-    const program = [...main.querySelectorAll('.work-text textarea')].some((t) => t.value !== t.defaultValue);
-    return typing || note || program || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
+    const typed = [...main.querySelectorAll('input, textarea, select')].some(changed);
+    return typing || note || typed || main.querySelector('.ask') || main.querySelector('.on-message form[data-dirty], form[data-dirty] .on-message');
   }
 
   document.addEventListener('input', (e) => {
@@ -201,29 +254,43 @@
     }
   }
 
-  // The side list follows every change; the main part only on a live page.
-  async function refresh() {
+  // The side list follows every change, also while someone types; the main part only on a live
+  // page that nobody is using right now.
+  let sideRev = null;
+
+  async function refresh(now) {
     const main = document.getElementById('main');
     const side = document.getElementById('side');
     const live = main && main.hasAttribute('data-live');
     if (!live && !side) return true;
-    if (live && (busy(main) || Date.now() < holdUntil)) return false;
+    const wait = live && (busy(main) || Date.now() < holdUntil);
+    if (wait && (!side || sideRev === now)) return false;
     const at = location.pathname + location.search;
     const r = await fetch(at, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
     const freshSide = doc.getElementById('side');
     if (side && freshSide) {
+      const top = side.scrollTop;
       side.replaceWith(freshSide);
+      freshSide.scrollTop = top;
       paintTheme();
     }
+    sideRev = now;
     if (!live) return true;
+    if (wait) return false;
     const fresh = doc.getElementById('main');
     // Another receiver chosen meanwhile: this answer still has the old one.
     if (!fresh || busy(main) || at !== location.pathname + location.search) return false;
     keepAnswers(main, fresh);
     const places = scrolled();
+    // Who reads the newest line of a conversation keeps reading the newest line.
+    const follow = atEnd() && fresh.querySelector('[data-start]');
+    // What someone folded open stays open.
+    const open = new Set([...main.querySelectorAll('details[open][id]')].map((d) => d.id));
+    for (const d of fresh.querySelectorAll('details[id]')) if (open.has(d.id)) d.open = true;
     main.replaceWith(fresh);
     scrollBack(places);
+    if (follow) toEnd();
     init();
     return true;
   }
@@ -244,7 +311,7 @@
     document.title = (n > 0 ? `(${n}) ` : '') + brand;
     const turned = online !== null && s.online !== online;
     online = s.online;
-    if (rev !== null && (s.rev !== rev || turned) && !(await refresh())) return;
+    if (rev !== null && (s.rev !== rev || turned) && !(await refresh(s.rev))) return;
     rev = s.rev;
   }
 
@@ -514,7 +581,20 @@
     initShareTo();
   }
 
+  // How long a program has been writing.
+  setInterval(() => {
+    for (const x of document.querySelectorAll('[data-secs]')) {
+      x.dataset.secs = String(Number(x.dataset.secs) + 1);
+      x.textContent = x.dataset.unit.replace('0', x.dataset.secs);
+    }
+  }, 1000);
+
   init();
+  // Only a page one goes to: after a reload and "back" the browser knows the place.
+  if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate' && openAt()) {
+    const at = scrollY;
+    document.fonts?.ready.then(() => scrollY === at && openAt());
+  }
   poll();
   setInterval(poll, 3000);
 })();

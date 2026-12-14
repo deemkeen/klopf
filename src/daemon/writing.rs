@@ -50,14 +50,17 @@ const LINE_SHOWN: usize = 200;
 /// How the last run for a contact ended, for the page that started it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ended {
-    Wrote {
-        program: Program,
-        things: usize,
-    },
+    /// `changed`: the short name of the thing of the draft it changed, instead of new ones.
+    Wrote { program: Program, things: usize, changed: Option<String> },
+    /// It answered that the request is nothing a thing can do, and why. `of` and `words` as
+    /// for a run that failed.
+    Refused { program: Program, words: String, of: Option<String>, why: String },
     /// Nothing was kept. `words` are the person's, so that the field can show them again.
     Failed {
         program: Program,
         words: String,
+        /// The thing of the draft it should change; `None` when it should write new ones.
+        of: Option<String>,
         why: String,
     },
 }
@@ -66,7 +69,18 @@ pub enum Ended {
 struct Running {
     contact: String,
     program: Program,
+    of: Option<String>,
+    since: std::time::Instant,
     stop: Arc<tokio::sync::Notify>,
+}
+
+/// The run in progress for one contact, as its page shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Now {
+    pub program: Program,
+    /// The thing of the draft it changes.
+    pub of: Option<String>,
+    pub secs: u64,
 }
 
 /// The run in progress and how the last ones ended, kept while the daemon runs.
@@ -87,6 +101,16 @@ impl Writing {
     /// The contact and the program of the run in progress.
     pub fn running(&self) -> Option<(String, Program)> {
         self.now.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| (r.contact.clone(), r.program))
+    }
+
+    /// The run in progress for `contact`.
+    pub fn now(&self, contact: &str) -> Option<Now> {
+        let now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        now.as_ref().filter(|r| r.contact == contact).map(|r| Now {
+            program: r.program,
+            of: r.of.clone(),
+            secs: r.since.elapsed().as_secs(),
+        })
     }
 
     /// How the last run for `contact` ended, until the person acts on the draft.
@@ -121,12 +145,19 @@ fn taken(shared: &Shared, contact: &str) -> Result<BTreeSet<String>> {
     Ok(names)
 }
 
-/// Starts a run for the contact's computer. `program` is the command the form named.
+/// Starts a run for the contact's computer. `program` is the command the form named. `of`:
+/// the thing of the draft it shall change; without one it writes new things.
 /// `Err` is a sentence for the person; then nothing was started.
-pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> Result<Result<(), String>> {
+pub fn start(
+    shared: &Arc<Shared>,
+    c: &Contact,
+    program: &str,
+    words: &str,
+    of: Option<&str>,
+) -> Result<Result<(), String>> {
     let words = words.trim();
     if words.is_empty() {
-        return Ok(Err(text::WRITE_NEEDS_WORDS.into()));
+        return Ok(Err(if of.is_some() { text::IMPROVE_NEEDS_WORDS } else { text::WRITE_NEEDS_WORDS }.into()));
     }
     if words.chars().count() > write::MAX_WORDS {
         return Ok(Err(text::WRITE_TOO_LONG.into()));
@@ -137,7 +168,21 @@ pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> R
     let Some((_, path)) = writers::offered(shared).into_iter().find(|(p, _)| *p == program) else {
         return Ok(Err(text::write_not_found(program.shown())));
     };
-    let taken = taken(shared, &c.device_id)?;
+    let mut taken = taken(shared, &c.device_id)?;
+    let mut prompt = words.to_owned();
+    if let Some(name) = of {
+        // Only a thing an AI program wrote for this draft: what the contact's computer told
+        // about an approved thing is the contact's text, and no program gets that.
+        let d = work::draft(shared, &c.device_id)?;
+        let Some(tool) = d.tools.iter().find(|t| t.name == name && d.written_by.contains_key(name)) else {
+            return Ok(Err(text::IMPROVE_NOT_THERE.into()));
+        };
+        prompt = write::change_words(tool, d.texts.get(name).map(String::as_str), words);
+        if prompt.len() > write::MAX_ANSWER {
+            return Ok(Err(text::IMPROVE_TOO_LONG.into()));
+        }
+        taken.remove(name);
+    }
     let stop = Arc::new(tokio::sync::Notify::new());
     {
         let mut now = shared.writing.now.lock().unwrap_or_else(|e| e.into_inner());
@@ -145,7 +190,13 @@ pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> R
             let who = shared.store.contact(&running.contact)?.map(|c| c.display_name()).unwrap_or_default();
             return Ok(Err(text::still_writing(running.program.shown(), &who)));
         }
-        *now = Some(Running { contact: c.device_id.clone(), program, stop: stop.clone() });
+        *now = Some(Running {
+            contact: c.device_id.clone(),
+            program,
+            of: of.map(str::to_owned),
+            since: std::time::Instant::now(),
+            stop: stop.clone(),
+        });
     }
     let seq = match shared.store.start_write(&c.device_id, program.command()) {
         Ok(seq) => seq,
@@ -158,7 +209,17 @@ pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> R
     shared.writing.forget(&c.device_id);
     tracing::info!(program = program.command(), contact = %c.device_id, "a program starts to write");
     shared.bump();
-    let run = Run { contact: c.device_id.clone(), program, path, words: words.to_owned(), taken, seq, stop };
+    let run = Run {
+        contact: c.device_id.clone(),
+        program,
+        path,
+        words: words.to_owned(),
+        prompt,
+        of: of.map(str::to_owned),
+        taken,
+        seq,
+        stop,
+    };
     let shared = shared.clone();
     tokio::spawn(async move { run.go(shared).await });
     Ok(Ok(()))
@@ -200,7 +261,12 @@ struct Run {
     contact: String,
     program: Program,
     path: PathBuf,
+    /// The person's words.
     words: String,
+    /// What the program gets: the words, or for a change the thing with them.
+    prompt: String,
+    /// The thing of the draft it changes.
+    of: Option<String>,
     taken: BTreeSet<String>,
     seq: i64,
     stop: Arc<tokio::sync::Notify>,
@@ -226,7 +292,8 @@ impl Run {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&config);
         let shown = self.program.shown();
-        let failed = |why: String| Ended::Failed { program: self.program, words: self.words.clone(), why };
+        let failed =
+            |why: String| Ended::Failed { program: self.program, words: self.words.clone(), of: self.of.clone(), why };
         let (result, code, things, ended) = match how {
             How::Closed => {
                 *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -244,7 +311,15 @@ impl Run {
                 (WriteResult::BadAnswer, code, 0, failed(text::write_bad_answer(shown, &why)))
             }
             How::Exited(Some(0)) => match self.keep(&shared, &out) {
-                Ok(Ok(things)) => (WriteResult::Ok, Some(0), things, Ended::Wrote { program: self.program, things }),
+                // Nothing to write is an answer: the run went well and brought no thing.
+                Ok(Ok(Kept::Nothing(why))) => {
+                    let (program, words, of) = (self.program, self.words.clone(), self.of.clone());
+                    (WriteResult::Ok, Some(0), 0, Ended::Refused { program, words, of, why })
+                }
+                Ok(Ok(Kept::Things { count, changed })) => {
+                    let ended = Ended::Wrote { program: self.program, things: count, changed };
+                    (WriteResult::Ok, Some(0), count, ended)
+                }
                 Ok(Err(why)) => (WriteResult::BadAnswer, Some(0), 0, failed(text::write_bad_answer(shown, &why))),
                 Err(e) => {
                     tracing::error!("keeping what a program wrote: {e:#}");
@@ -281,7 +356,7 @@ impl Run {
         // The short names of now, so that a thing added to the draft since the form was
         // sent is not named twice.
         let rules = write::rules(&self.taken);
-        let start = self.program.start(&rules, &self.words);
+        let start = self.program.start(&rules, &self.prompt);
         // An opencode that is too old would run with all its tools: asked before each run.
         match writers::unusable(shared, self.program, &self.path, dir).await {
             Some(Said::TooOld(version)) => {
@@ -375,16 +450,31 @@ impl Run {
     }
 
     /// Checks the answer and puts its things into the draft. `Err` is why it did not fit.
-    fn keep(&self, shared: &Shared, out: &[u8]) -> Result<Result<usize, String>> {
+    fn keep(&self, shared: &Shared, out: &[u8]) -> Result<Result<Kept, String>> {
         // The contact may be gone since the run started.
         if shared.store.contact(&self.contact)?.is_none() {
             return Ok(Err("The contact is gone.".into()));
         }
-        let things = match write::read_answer(out, &taken(shared, &self.contact)?) {
-            Ok(things) => things,
+        let mut draft = work::draft(shared, &self.contact)?;
+        let mut taken = taken(shared, &self.contact)?;
+        if let Some(of) = &self.of {
+            // The person may have taken it out of the draft meanwhile.
+            if !draft.tools.iter().any(|t| &t.name == of) {
+                return Ok(Err(text::IMPROVE_NOT_THERE.into()));
+            }
+            taken.remove(of);
+        }
+        let mut things = match write::read_answer(out, &taken) {
+            Ok(a) if a.things.is_empty() => return Ok(Ok(Kept::Nothing(a.why))),
+            Ok(a) => a.things,
             Err(why) => return Ok(Err(why)),
         };
-        let mut draft = work::draft(shared, &self.contact)?;
+        if let Some(of) = &self.of {
+            if things.len() > 1 {
+                return Ok(Err(text::IMPROVE_ONE_THING.into()));
+            }
+            return Ok(Ok(self.replace(shared, &mut draft, of, things.remove(0))?));
+        }
         let count = things.len();
         for thing in things {
             let name = thing.tool.name.clone();
@@ -392,7 +482,7 @@ impl Run {
                 draft.texts.insert(name.clone(), program);
             }
             draft.written_by.insert(
-                name,
+                name.clone(),
                 WrittenBy {
                     program: self.program.command().to_owned(),
                     words: self.words.clone(),
@@ -401,10 +491,56 @@ impl Run {
                 },
             );
             draft.tools.push(thing.tool);
+            work::cover(shared, &self.contact, &mut draft, &name, &self.words)?;
         }
         work::save_draft(shared, &self.contact, &draft)?;
-        Ok(Ok(count))
+        Ok(Ok(Kept::Things { count, changed: None }))
     }
+
+    /// Puts the changed thing where the old one `of` stands in the draft. It keeps its short
+    /// name, whatever the program called it: the task of the draft names it.
+    fn replace(&self, shared: &Shared, draft: &mut work::Draft, of: &str, thing: write::Thing) -> Result<Kept> {
+        let mut tool = thing.tool;
+        tool.name = of.to_owned();
+        if tool.source.is_some() {
+            tool.source = Some(written::source(of));
+        }
+        match thing.program {
+            Some(program) => draft.texts.insert(of.to_owned(), program),
+            None => draft.texts.remove(of),
+        };
+        let before = draft.written_by.get(of).map(|m| m.words.clone()).unwrap_or_default();
+        draft.written_by.insert(
+            of.to_owned(),
+            WrittenBy {
+                program: self.program.command().to_owned(),
+                words: text::words_then(&before, &self.words),
+                note: thing.note,
+                changed: false,
+            },
+        );
+        for part in [&mut draft.task, &mut draft.change].into_iter().flatten() {
+            for op in part.ops.iter_mut().filter(|o| o.tool == of) {
+                op.fix.retain(|k, _| tool.params.contains_key(k));
+            }
+        }
+        if let Some(at) = draft.tools.iter_mut().find(|t| t.name == of) {
+            *at = tool;
+        }
+        work::cover(shared, &self.contact, draft, of, &self.words)?;
+        work::save_draft(shared, &self.contact, draft)?;
+        Ok(Kept::Things { count: 1, changed: Some(of.to_owned()) })
+    }
+}
+
+/// What came of an answer that fits the form.
+enum Kept {
+    Things {
+        count: usize,
+        changed: Option<String>,
+    },
+    /// It wrote nothing, and why.
+    Nothing(String),
 }
 
 /// Opens `write/last.log` for a new run: it holds the errors of the newest run only.

@@ -117,11 +117,18 @@ pub fn remove_tool(shared: &Shared, contact: &str, name: &str) -> Result<Result<
             return Ok(Err(RemoveToolError::InUse { tool: name.to_owned(), agent: t.agent }));
         }
     }
+    let label = shared.store.approved_tool(contact, name)?.map(|t| t.tool.sentence(&Default::default()));
     if !shared.store.remove_tool(contact, name)? {
         return Ok(Err(RemoveToolError::NoSuchTool));
     }
+    let label = label.unwrap_or_else(|| name.to_owned());
     super::diagnosis::refresh(shared, contact)?;
-    shared.store.record_task_event(contact, crate::tasks::DIAGNOSE_AGENT, "tool_removed", name)?;
+    shared.store.record_task_event(
+        contact,
+        crate::tasks::DIAGNOSE_AGENT,
+        "tool_removed",
+        label.trim_end_matches('.'),
+    )?;
     tracing::info!(contact = %crate::http::html::short(contact), tool = name, "tool removed");
     shared.bump();
     Ok(Ok(()))

@@ -482,25 +482,42 @@ notes.
 
 **The page "On Ben's computer"** (`/contacts/{id}/work`), drawn like the sheet:
 
-1. *Your tasks there.* Each task Ben approved, with what it is for and its last day. Each
-   thing it may do is one row: its sentence with the mark, and "Do it". A thing with values
-   still open asks for them first, on a small form of its own, each value by its kind (a
-   number, one of a list, a date, an address, a word, a text). Below: "Change the task" and
-   "End the task", which asks once more.
-2. *Look at any time.* When Ben gave the person the look at any time: "See what you may
-   look at" asks Ben's computer, then each look is a row with "Do it".
-3. *What Ben approved for you.* The sentences Ben approved, with their marks, as Ben's
-   computer last told them; "Ask again" asks it once more. Each has "Change", which opens
-   the new-thing form filled in with it and the short name fixed, and "Take away", which
-   puts its removal in the draft. A thing an open task uses says so instead of "Take
-   away", since Ben's Klopf refuses that removal.
-4. *Ask for more.* "New things to do" and "A new task" open the draft.
+Reworked on 14 December 2026, after a test of the portal by hand: one way to a thing instead
+of three.
 
-**The draft** (`/contacts/{id}/work/new`) collects what goes to Ben in one go: new things
-to do or new versions of approved ones, things to take away, a new task, or a change of a
-task. Each part is a form of its own; the draft shows
-them as sentences, and "Send to Ben" sends them. It stays until sent or discarded, also
-after a restart.
+1. *What goes to Ben*: the draft, only when something is in it. See below.
+2. *What should Ben's computer do?* One field and one button, the AI program used last.
+   "Other ways", folded: the other programs, "Write it yourself" and "A new task". With a
+   draft the whole card folds to "One more thing".
+3. *What you may do on Ben's computer.* One list, in this order: "At any time"; each task
+   with what it is for, its last day, "Change the task" and "End the task"; "Approved, but
+   not in a task" with "Ask for a task"; "Waits at Ben", what is sent and not decided; "Not
+   approved", with what Ben declined. Each thing is one row: its sentence with the mark, a
+   field for each open value by its kind, "Do it", "Change", and "Give back" unless a running
+   task uses it. The answer comes under the row.
+
+Once the list holds something to do, it comes before the question (decided by the author on
+the same day, against needless scrolling), with "Ask for something new" leading down to it.
+The question stays on top while an AI program writes, while its answer or typed words are
+shown, and, folded, below a draft: what is being worked on is always at the top.
+
+Klopf asks Ben's computer what the person may do by itself: when the page opens (at most once
+in ten minutes) and after each decision. The page stays current after every action; it holds
+still only while a question is open or something is typed. Every action leads to the place
+where it happened.
+
+"End the task" asks once more and offers, ticked, to give back the things only it uses.
+"Give back" goes out at once, without the draft: Ben approves nothing and reads of it.
+
+Three words for three things: *Remove from draft* (not sent yet), *Give back* (approved),
+*End* (a task). On the other side Ben has "What you approved" on the sheet, with "Take away".
+
+**The draft** collects what goes to Ben in one go: new things to do or new versions of
+approved ones, a new task, or a change of a task. It shows them as sentences, and "Send to
+Ben" sends them. It stays until sent or thrown away (asked once more), also after a restart.
+What changes or deletes works only in a task, so the draft adds one by itself: 3 days, named
+after the thing, with the person's words as its purpose. It goes with its last thing. The
+forms are pages of their own (`/contacts/{id}/work/new`), each with "Cancel":
 
 - *A new thing to do*: what it does in one sentence, with each value in braces ("Read when
   the certificate of {domain} expires"); whether it looks, changes or deletes; a short

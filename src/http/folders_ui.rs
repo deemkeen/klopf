@@ -229,7 +229,7 @@ async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, S
                 agent: Some(PERSON.to_owned()),
                 contact: c.device_id.clone(),
                 to_agent: ALL_AGENTS.into(),
-                label: get("label"),
+                label: super::share::fitting_label(get("label")),
                 folder: get("pick"),
                 exceptions: vec![],
                 until,

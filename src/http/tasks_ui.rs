@@ -30,6 +30,8 @@ struct View {
     contact: String,
     /// The tool to remove, asked once more.
     ask: Option<String>,
+    /// The record to delete, asked once more: the task's agent.
+    ask_record: Option<String>,
     note: Option<(String, bool)>,
 }
 
@@ -42,7 +44,7 @@ pub(super) async fn remove_tool(State(shared): State<Arc<Shared>>, Form(f): Fiel
         let get = |k: &str| f.get(k).cloned().unwrap_or_default();
         let (contact, tool) = (get("contact"), get("tool"));
         if get("step") != "do" {
-            return tasks_page_with(&shared, View { contact, ask: Some(tool), note: None });
+            return tasks_page_with(&shared, View { contact, ask: Some(tool), ..Default::default() });
         }
         let who = shared.store.contact(&contact)?.map(|c| c.display_name());
         let who = who.unwrap_or_else(|| text::removed_contact(super::html::short(&contact)));
@@ -50,7 +52,7 @@ pub(super) async fn remove_tool(State(shared): State<Arc<Shared>>, Form(f): Fiel
             Ok(()) => (text::tool_removed(&who, &tool), true),
             Err(e) => (e.to_string(), false),
         };
-        tasks_page_with(&shared, View { contact, ask: None, note: Some(note) })
+        tasks_page_with(&shared, View { contact, note: Some(note), ..Default::default() })
     })();
     render(&shared, page)
 }
@@ -95,9 +97,11 @@ fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
                 };
                 let ask = if view.contact == device_id && view.ask.as_deref() == Some(&t.tool.name) {
                     format!(
-                        r#"<div class="ask" role="alert"><p>{}</p><div class="actions">{} <a class="button secondary" href="/tasks">{}</a></div></div>"#,
+                        r#"<div class="ask" role="alert"><p>{}</p><div class="actions">{} <a class="button secondary" data-swap href="/tasks#tool-{}-{}">{}</a></div></div>"#,
                         esc(&text::ask_remove_tool(&name, &t.tool.name)),
                         remove("do", "danger"),
+                        esc(&device_id[..8.min(device_id.len())]),
+                        esc(&t.tool.name),
                         esc(text::CANCEL)
                     )
                 } else {
@@ -134,7 +138,7 @@ fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
         };
         let mut tasks = String::new();
         for t in shared.store.tasks(Some(&device_id))? {
-            tasks.push_str(&task_card(shared, &t)?);
+            tasks.push_str(&task_card(shared, &t, view.ask_record.as_deref() == Some(t.agent.as_str()))?);
         }
         let note = match &view.note {
             Some((said, ok)) if view.contact == device_id => super::html::feedback(said, *ok),
@@ -173,7 +177,7 @@ fn timeline_list(timeline: &[TimelineLine]) -> String {
                 .and_then(crate::tasks::call::CallAnswer::of)
                 .and_then(|a| a.output)
                 .filter(|o| !o.is_empty())
-                .map(|o| format!(r#"<details><summary>{}</summary><pre>{}</pre></details>"#, esc(text::SHOW), esc(&o)))
+                .map(|o| format!(r#"<details><summary>{}</summary><pre class="code output">{}</pre></details>"#, esc(text::SHOW), esc(&o)))
                 .unwrap_or_default();
             let version = l
                 .entry
@@ -196,7 +200,7 @@ fn timeline_list(timeline: &[TimelineLine]) -> String {
 }
 
 /// One task: what it is, its buttons and its timeline.
-fn task_card(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<String> {
+fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool) -> anyhow::Result<String> {
     let view = super::tasks_api::task_view(shared, t)?;
     let timeline = super::tasks_api::timeline(shared, &t.agent, Some(&t.contact))?;
     let token = shared.token();
@@ -217,6 +221,17 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<Strin
         esc(&t.agent),
         esc(text::EXPORT_TASK)
     ));
+    let ask = if ask && t.state == TaskState::Ended {
+        format!(
+            r#"<div class="ask" role="alert"><p>{}</p><div class="actions">{} <a class="button secondary" data-swap href="/tasks#task-{}">{}</a></div></div>"#,
+            esc(&text::ask_delete_record(&t.name, &view.who)),
+            button_form(&path("delete"), token, text::YES_DELETE_RECORD, "danger", &[("step", "do")]),
+            esc(&t.agent),
+            esc(text::CANCEL),
+        )
+    } else {
+        String::new()
+    };
     let ops: String = view.ops.iter().map(|o| format!("<li>{}</li>", esc(o))).collect();
     let purpose = if view.purpose.is_empty() {
         String::new()
@@ -225,7 +240,7 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<Strin
     };
     let changes = if t.ask_each_time { text::CHANGES_ASK } else { text::CHANGES_NOW };
     Ok(format!(
-        r#"<div class="task task-{state}" id="task-{agent}"><h3>{sentence}</h3><ul class="proposal">{ops}</ul>{purpose}<p class="hint">{changes_label} {changes} · <code>{agent}</code></p><div class="actions">{buttons}</div>{lines}</div>"#,
+        r#"<div class="task task-{state}" id="task-{agent}"><h3>{sentence}</h3><ul class="proposal">{ops}</ul>{purpose}<p class="hint">{changes_label} {changes} · <code>{agent}</code></p><div class="actions">{buttons}</div>{ask}{lines}</div>"#,
         state = esc(view.state.as_str()),
         agent = esc(&t.agent),
         sentence = esc(&view.sentence),
@@ -251,6 +266,10 @@ pub(super) async fn task_action(
             "lock" if open => _ = crate::daemon::task_agents::set_locked(&shared, &agent, true)?,
             "unlock" if open => _ = crate::daemon::task_agents::set_locked(&shared, &agent, false)?,
             "end" if open => _ = crate::daemon::task_agents::end(&shared, &agent, "you")?,
+            "delete" if !open && f.get("step").map(String::as_str) != Some("do") => {
+                let view = View { contact: task.contact, ask_record: Some(agent), ..Default::default() };
+                return tasks_page_with(&shared, view);
+            }
             "delete" if !open => {
                 shared.store.delete_task(&agent)?;
                 shared.bump();
@@ -283,7 +302,7 @@ pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<
                 r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,
                 id = esc(&t.contact),
                 back = esc(&text::back_to_conversation(&who)),
-                card = task_card(&shared, &t)?,
+                card = task_card(&shared, &t, false)?,
             ),
         })
     })();
