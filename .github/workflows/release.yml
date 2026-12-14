@@ -56,8 +56,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # For 0.7.0 built on an Intel Mac: on 14 December 2026 GitHub had no arm64 Mac
+          # free. Back to macos-15 after that release.
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-15-intel
           - target: x86_64-apple-darwin
             os: macos-15-intel
           - target: x86_64-unknown-linux-musl
@@ -92,9 +94,17 @@ jobs:
           KLOPF_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked --target "$TARGET"
       - name: The binary starts
+        if: matrix.target != 'aarch64-apple-darwin'
         run: |
           "target/$TARGET/release/klopf" --version
           file "target/$TARGET/release/klopf"
+      # An Intel Mac cannot start it: the person who releases starts it before the approval.
+      - name: The binary for arm64 is one, and signed
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          file "target/$TARGET/release/klopf"
+          test "$(lipo -archs "target/$TARGET/release/klopf")" = arm64
+          codesign --verify --verbose "target/$TARGET/release/klopf"
       - name: Archive
         run: |
           name="klopf-v$VERSION-$TARGET"
