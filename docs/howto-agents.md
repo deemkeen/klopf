@@ -12,6 +12,12 @@ You need Klopf on both computers, a contact verified with a PIN, and `jq` for th
 scripts here. Every rule behind this is in the reference, under
 ["When a message arrives"](reference.md#when-a-message-arrives).
 
+**The short way:** under Advanced, in Agents, add an agent and click "Let your AI write what it
+does". Say in your own words what it should do with a message; Claude Code, opencode or Codex
+writes the script, you read it, tick who may start it and click "Use this script". Klopf then
+reads the inbox and sends the answers itself, so you need neither `jq` nor the steps below.
+They are for a script you keep in a file of your own.
+
 ## 1. Take a script
 
 Two are ready to copy, for macOS and Linux:

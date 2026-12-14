@@ -486,8 +486,11 @@ Reworked on 14 December 2026, after a test of the portal by hand: one way to a t
 of three.
 
 1. *What goes to Ben*: the draft, only when something is in it. See below.
-2. *What should Ben's computer do?* One field and one button, the AI program used last.
-   "Other ways", folded: the other programs, "Write it yourself" and "A new task". With a
+2. *What should Ben's computer do?* One field and a button for each AI program found, always in
+   the same order; the one chosen last stands out, also when it was clicked before there were
+   words. (0.7.0 showed only the last one; the author looked for the other and, once found,
+   took its button for dead.)
+   "Other ways", folded: "Write it yourself" and "A new task". With a
    draft the whole card folds to "One more thing".
 3. *What you may do on Ben's computer.* One list, in this order: "At any time"; each task
    with what it is for, its last day, "Change the task" and "End the task"; "Approved, but
@@ -608,6 +611,17 @@ This is the one place besides Advanced where the other side's agents are named.
 
 **Done when** the person asks an agent of the contact something from the conversation and
 reads its answer there.
+
+## U10 The script of an agent
+
+Decided by the author on 14 December 2026: what an agent does when a message arrives is
+written like a thing to do, with the same cards. The page and its rules are in SPEC-WRITE,
+"An agent's script". It is reached from Advanced, but looks like a page of the portal: the head
+with the agent's name, then what waits ("Not in use yet"), what is in use ("In use"), and the
+question "What should books do with a message?", which is folded once there is a script.
+
+**Done when** the person says what an agent should do, reads and uses the script, and a contact
+gets its answer, without the person opening another page in between.
 
 ## Known limits
 

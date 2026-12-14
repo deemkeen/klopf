@@ -134,7 +134,8 @@
     // A switch keeps the focus, so the keyboard can go on to the next one.
     const toggle = answer?.closest('form')?.querySelector('input[type="checkbox"]');
     const there = document.getElementById(place || (hash || '').slice(1));
-    const focus = toggle || answer || there;
+    // A field that still needs words: one can type at once.
+    const focus = main.querySelector('[data-focus]') || toggle || answer || there;
     if (focus) {
       if (!focus.matches('button, input, textarea, select, a')) focus.setAttribute('tabindex', '-1');
       focus.focus({ preventScroll: true });

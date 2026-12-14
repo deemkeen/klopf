@@ -3,6 +3,21 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- **Your AI writes what an agent does when a message arrives.** Under Advanced, in Agents, "Let
+  your AI write what it does" opens a page that works like "On Ben's computer": say in your own words
+  what the agent should do, and Claude Code, opencode or Codex writes the script. You read it,
+  let it be changed, tick who may start it and click "Use this script"; nothing of it runs
+  before. Klopf starts it once for each message, with the text on standard input, and sends
+  back what it prints. You can also write such a script yourself there.
+- The reference says how a tool finds a login on the other computer, such as that of Claude
+  Code: its home folder is empty, so the program has to name the place.
+- "Work on Ben's computer" shows a button for each AI program on this computer again, always in
+  the same order; the one you chose last stands out. In 0.7.0 the others were hidden under
+  "Other ways", and clicking one before you had written anything looked as if nothing happened.
+  Now the click chooses it, and the field waits for your words.
+
 ## 0.7.0 - 2026-12-14
 
 Working on someone's computer takes about half the clicks. A test of 0.6.0 by hand counted

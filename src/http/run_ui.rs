@@ -21,7 +21,7 @@ use crate::{
     daemon::{
         Shared,
         agents::{self, OnMessageUpdate, TriggersUpdate},
-        runner,
+        runner, scripts,
         writers::Program,
     },
     store::{Agent, ChangedBy, CommandEvent, Contact, Level, Message, Run, WriteRun},
@@ -100,15 +100,8 @@ impl OnMessageForm {
     }
 }
 
-/// The three choices and the fields of a command. `key` makes the IDs unique on the page.
-pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact]) -> String {
-    let radio = |value: &str, label: &str, level: Level| {
-        format!(
-            r#"<label class="check level"><input type="radio" name="level" value="{value}"{checked}> {label}</label>"#,
-            checked = if typed.level == level { " checked" } else { "" },
-            label = esc(label),
-        )
-    };
+/// "Started by": a switch for each contact verified with a PIN. `ticked` are device IDs.
+pub(super) fn started_by(ticked: &[String], linked: &[Contact]) -> String {
     let mut started_by = String::new();
     if linked.is_empty() {
         started_by.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACT_CAN_START)));
@@ -120,7 +113,7 @@ pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact]) -> St
                 started_by.push_str(&format!(
                     r#"<li><label class="check"><input type="checkbox" name="trigger-{id}" value="1"{checked}> {name}</label></li>"#,
                     id = esc(&c.device_id),
-                    checked = if typed.triggers.contains(&c.device_id) { " checked" } else { "" },
+                    checked = if ticked.contains(&c.device_id) { " checked" } else { "" },
                     name = esc(&name),
                 ));
             } else {
@@ -134,9 +127,24 @@ pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact]) -> St
         }
         started_by.push_str("</ul>");
     }
+    started_by
+}
+
+/// The three choices and the fields of a command. `key` makes the IDs unique on the page;
+/// `script` is the way to the agent's script, for an agent that exists, and `hint` says what
+/// the command gets.
+pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact], script: &str, hint: &str) -> String {
+    let radio = |value: &str, label: &str, level: Level| {
+        format!(
+            r#"<label class="check level"><input type="radio" name="level" value="{value}"{checked}> {label}</label>"#,
+            checked = if typed.level == level { " checked" } else { "" },
+            label = esc(label),
+        )
+    };
+    let started_by = started_by(&typed.triggers, linked);
     let home = directories::BaseDirs::new().map(|b| b.home_dir().display().to_string()).unwrap_or_default();
     format!(
-        r#"<fieldset class="levels"><legend>{title}</legend>{nothing}{notify}{command}</fieldset>
+        r#"<fieldset class="levels"><legend>{title}</legend>{nothing}{notify}{command}</fieldset>{script}
 <div class="command-fields">
 <label for="command-{key}">{command_label}</label>
 <textarea id="command-{key}" name="command" rows="{rows}" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="command-hint-{key}">{command_text}</textarea>
@@ -155,7 +163,7 @@ pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact]) -> St
         command_label = esc(text::COMMAND_FIELD),
         command_text = esc(&typed.command),
         rows = (typed.command.lines().count() + 1).clamp(3, 12),
-        command_hint = esc(text::COMMAND_HINT),
+        command_hint = esc(hint),
         cwd_label = esc(text::CWD_FIELD),
         cwd = esc(&typed.cwd),
         home = esc(&home),
@@ -182,7 +190,13 @@ pub(super) fn section(
         token,
         &format!(
             r#"{fields}<p><button>{save}</button></p>{answer}"#,
-            fields = fields(&a.name, &typed, linked),
+            fields = fields(
+                &a.name,
+                &typed,
+                linked,
+                &script_line(shared, a)?,
+                if scripts::in_use(shared, a) { text::SCRIPT_COMMAND_HINT } else { text::COMMAND_HINT }
+            ),
             save = esc(text::SAVE),
         ),
     );
@@ -208,12 +222,38 @@ pub(super) fn section(
     } else {
         String::new()
     };
-    let runs = shared.store.runs(&a.name, LAST_RUNS)?;
+    let last = last_runs(shared, a, linked)?;
     let changed = shared
         .store
         .command_changed_at(&a.name)?
         .map(|at| format!(r#"<p class="muted small">{}</p>"#, esc(&text::changed_on(&date(&at)))))
         .unwrap_or_default();
+    Ok(format!(
+        r#"<div class="on-message" id="on-message-{name}">{form}{missing}{nobody}{paused}{last}{changed}</div>"#,
+        name = esc(&a.name),
+    ))
+}
+
+/// The way to the agent's script, with what it does when there is one.
+fn script_line(shared: &Shared, a: &Agent) -> anyhow::Result<String> {
+    let (says, label) = if let Some(s) = scripts::used(shared, a)? {
+        (text::script_does(&s.label), text::SCRIPT_OPEN)
+    } else if scripts::draft(shared, a)?.is_some() {
+        (text::SCRIPT_WAITS.to_owned(), text::SCRIPT_OPEN)
+    } else {
+        (String::new(), text::SCRIPT_LET_AI)
+    };
+    let says = if says.is_empty() { says } else { format!("<span>{}</span> ", esc(&says)) };
+    Ok(format!(
+        r#"<p class="to-script">{says}<a class="pill small" href="/agents/{}/script">{}</a></p>"#,
+        esc(&a.name),
+        esc(label)
+    ))
+}
+
+/// The last runs of the agent's command and the end of its log.
+pub(super) fn last_runs(shared: &Shared, a: &Agent, linked: &[Contact]) -> anyhow::Result<String> {
+    let runs = shared.store.runs(&a.name, LAST_RUNS)?;
     let runs_html = if !runs.is_empty() {
         let items: String = runs
             .iter()
@@ -243,10 +283,7 @@ pub(super) fn section(
             )
         })
         .unwrap_or_default();
-    Ok(format!(
-        r#"<div class="on-message" id="on-message-{name}">{form}{missing}{nobody}{paused}{runs_html}{log_html}{changed}</div>"#,
-        name = esc(&a.name),
-    ))
+    Ok(format!("{runs_html}{log_html}"))
 }
 
 fn run_class(result: Option<&str>) -> &'static str {
@@ -400,7 +437,10 @@ pub(super) fn write_row(w: &WriteRun, contacts: &[Contact]) -> String {
     };
     format!(
         r#"<li class="row run write"><span class="rowtext"><span class="line"><strong>{title}</strong></span><span class="line muted">{sentence}</span><span class="line muted small">{ago}</span></span><span class="state {class}">{label}</span></li>"#,
-        title = esc(&text::wrote_for(program, &name_of(contacts, &w.contact))),
+        title = esc(&match scripts::agent_of(&w.contact) {
+            Some(agent) => text::wrote_script_for(program, agent),
+            None => text::wrote_for(program, &name_of(contacts, &w.contact)),
+        }),
         sentence = esc(&text::write_sentence(w.result.as_deref(), w.things, w.exit_code, secs)),
         ago = esc(&ago(&w.started_at)),
         class = run_class(w.result.as_deref()),

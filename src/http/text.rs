@@ -1585,6 +1585,9 @@ pub const WRITE_STOP: &str = "Stop";
 pub fn still_writing(program: &str, who: &str) -> String {
     format!("{program} is still writing for {who}'s computer.")
 }
+pub fn still_writing_script(program: &str, agent: &str) -> String {
+    format!("{program} is still writing a script for {agent}.")
+}
 pub fn wrote(program: &str, things: usize) -> String {
     if things == 1 {
         format!("{program} wrote 1 thing. Read it before you send it.")
@@ -1704,6 +1707,10 @@ pub fn write_sentence(result: Option<&str>, things: u32, exit_code: Option<i32>,
         },
     }
 }
+/// A run that wrote the script of an own agent, in Activity.
+pub fn wrote_script_for(program: &str, agent: &str) -> String {
+    format!("{program} wrote a script for {agent}.")
+}
 /// The label of a run of a program that writes, in Activity.
 pub fn write_label(result: Option<&str>) -> &'static str {
     match result {
@@ -1720,6 +1727,86 @@ pub fn write_label(result: Option<&str>) -> &'static str {
 /// Around the command `klopf service install`.
 pub const WRITERS_INSTALLED_LATER: (&str, &str) =
     ("Installed one after Klopf? Run", "in a terminal, so that Klopf looks where your terminal does.");
+
+// ---------- an agent's script (SPEC-WRITE, "An agent's script") ----------
+
+/// Sent instead of an answer when a script failed or printed nothing.
+pub const SCRIPT_SORRY: &str = "That did not work. Please try again later.";
+pub const SCRIPT_NEEDS_INTERPRETER: &str =
+    "The first line of the script must name its interpreter by its full path, such as #!/bin/sh.";
+pub const SCRIPT_GONE: &str = "That script is not there any more.";
+pub const SCRIPT_NOT_WHAT_YOU_READ: &str = "The script changed since you read it. Read it again, then use it.";
+pub const SCRIPT_BAD_FOLDER: &str = "Klopf's folder has a name that no command can hold.";
+pub fn script_title(agent: &str) -> String {
+    format!("When a message for {agent} arrives")
+}
+pub const SCRIPT_SUB: &str = "Its script runs on this computer, as you, and sends back what it prints.";
+pub const BACK_TO_AGENTS: &str = "Back to the agents";
+/// From the form of the script to its page.
+pub const SCRIPT_BACK: &str = "Back without saving";
+pub fn script_what(agent: &str) -> String {
+    format!("What should {agent} do with a message?")
+}
+pub const SCRIPT_EXAMPLE: &str =
+    "Answer \"disk\" with how full the disk is, and \"uptime\" with how long this computer has run.";
+pub const SCRIPT_HINT_DRAFT: &str = "It gets no tools: it cannot read your files or run anything here. What it writes waits here until you have read it and use it.";
+pub const SCRIPT_START_OVER: &str = "Write another one instead";
+pub const SCRIPT_OTHER_COMMAND: &str = "Run a command of your own";
+pub const SCRIPT_DRAFT_TITLE: &str = "Not in use yet";
+pub const SCRIPT_USED_TITLE: &str = "In use";
+pub fn script_wrote(program: &str) -> String {
+    format!("{program} wrote a script. Read it before you use it.")
+}
+pub fn script_wrote_change(program: &str) -> String {
+    format!("{program} changed it. Read it before you use it.")
+}
+pub const SCRIPT_USE: &str = "Use this script";
+pub const SCRIPT_USE_INSTEAD: &str = "Use this one instead";
+pub const SCRIPT_THROW_AWAY: &str = "Throw it away";
+pub const SCRIPT_THROW_AWAY_ASK: &str = "Throw this script away? It cannot be brought back.";
+pub const SCRIPT_THROWN_AWAY: &str = "The script is thrown away.";
+pub const SCRIPT_STOP_USING: &str = "Stop using it";
+pub fn script_in_use(agent: &str) -> String {
+    format!("{agent} answers with this script from now on.")
+}
+pub const SCRIPT_STOPPED: &str = "It is not used any more. Messages wait in the inbox.";
+pub const SCRIPT_SAVED: &str = "Saved. It is not in use until you say so.";
+pub const SCRIPT_WRITTEN_BY_YOU: &str = "Written by you";
+pub const SCRIPT_WHO_TITLE: &str = "Who may start it";
+pub const SCRIPT_WHO_CHANGE: &str = "Change who may start it";
+pub fn script_who(names: &[String]) -> String {
+    match names {
+        [] => "Nobody may start it yet. Messages arrive, and nothing answers them.".to_owned(),
+        [one] => format!("{one} may start it."),
+        [rest @ .., last] => format!("{} and {last} may start it.", rest.join(", ")),
+    }
+}
+pub fn script_hidden_from(agent: &str, who: &str) -> String {
+    format!("{who} does not see {agent} yet, so {who} cannot write to it.")
+}
+pub fn script_show_to(who: &str) -> String {
+    format!("Show it to {who}")
+}
+pub fn script_shown_to(agent: &str, who: &str) -> String {
+    format!("{who} sees {agent} now.")
+}
+pub const SCRIPT_TEXT: &str = "The script";
+pub const SCRIPT_TEXT_HINT: &str =
+    "The message comes on standard input. What the script prints is the answer. Klopf reads the inbox and sends.";
+pub const SCRIPT_SAVE: &str = "Save it as the draft";
+pub const SCRIPT_SENTENCE: &str = "What it does with a message, in one sentence";
+pub fn script_bad_sentence(max: usize) -> String {
+    format!("Say in 1 to {max} characters what it does.")
+}
+/// Under the command on the Agents page, when it is the agent's script.
+pub const SCRIPT_COMMAND_HINT: &str = "This is the agent's script. Klopf starts it once for each message, with the text on standard input, and sends back what it prints.";
+/// On the Agents page.
+pub const SCRIPT_LET_AI: &str = "Let your AI write what it does";
+pub const SCRIPT_OPEN: &str = "Open the script";
+pub const SCRIPT_WAITS: &str = "A script waits for you. It is not in use yet.";
+pub fn script_does(label: &str) -> String {
+    format!("It answers with a script: {label}")
+}
 
 // ---------- Stage 3: running a command ----------
 

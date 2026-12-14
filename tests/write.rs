@@ -229,13 +229,15 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(html.contains("What should Anna&#39;s computer do?"), "{html}");
     assert!(html.contains("data-live"), "the page follows what happens: {html}");
 
-    // With Codex: one button, the other program folded under "Other ways", where the page says
-    // that Codex is offered untested.
+    // With Codex: both in sight, always in this order, the first choice standing out, and the
+    // page says that Codex is offered untested.
     w.stand_in("codex", b"", "");
     let html = w.draft_page().await;
     let write = card(&html, "write");
     assert!(write.find("Write it with Claude Code") < write.find("Write it with Codex"), "{write}");
-    assert!(write.find(text::OTHER_WAYS) < write.find("Write it with Codex"), "{write}");
+    assert!(write.find("Write it with Codex") < write.find(text::OTHER_WAYS), "not folded: {write}");
+    assert!(write.contains(r#"pill--primary" name="program" value="claude""#), "{write}");
+    assert!(write.contains("Klopf starts the program you choose on this computer once."), "{write}");
     assert_eq!(write.matches("pill--primary").count(), 1, "{write}");
     assert!(write.contains("Codex is offered untested: nobody has checked yet that its switches keep it"), "{write}");
 
@@ -243,6 +245,13 @@ async fn the_form_offers_the_programs_klopf_found() {
     // page without the token.
     let html = w.form("write", &[("program", "claude"), ("words", "  ")]).await;
     assert!(card(&html, "write").contains(text::WRITE_NEEDS_WORDS), "{html}");
+    // A click before there are words chooses the program all the same, and the field waits.
+    let html = w.form("write", &[("program", "codex"), ("words", "")]).await;
+    let write = card(&html, "write");
+    assert!(write.contains(text::WRITE_NEEDS_WORDS) && write.contains(" data-focus>"), "{write}");
+    assert!(write.contains(r#"pill--primary" name="program" value="codex""#), "{write}");
+    assert!(write.find("Write it with Claude Code") < write.find("Write it with Codex"), "same places: {write}");
+    assert_eq!(write.matches("pill--primary").count(), 1, "{write}");
     let long = "x".repeat(2_001);
     let html = w.form("write", &[("program", "claude"), ("words", &long)]).await;
     assert!(card(&html, "write").contains(text::WRITE_TOO_LONG), "{html}");
@@ -262,7 +271,7 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(w.ben.shared().store.all_writes(10).unwrap().is_empty());
 
     // A run with Codex: its arguments, Klopf's rules before the words on standard input,
-    // and Codex comes first from then on.
+    // and Codex stands out from then on.
     w.stand_in("codex", docker().to_string().as_bytes(), "");
     let html = w.write("codex", WORDS).await;
     assert!(card(&html, "draft").contains("Codex wrote 1 thing. Read it before you send it."), "{html}");
@@ -292,7 +301,8 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(!w.noted("codex", "env").contains("CLAUDE_CODE_DISABLE_CLAUDE_MDS"));
     assert_eq!(w.draft().written_by["docker_ps"].program, "codex");
     let write = card(&html, "write");
-    assert!(write.find("Write it with Codex") < write.find("Write it with Claude Code"), "{write}");
+    assert!(write.contains(r#"pill--primary" name="program" value="codex""#), "{write}");
+    assert!(write.find("Write it with Claude Code") < write.find("Write it with Codex"), "same places: {write}");
     assert!(card(&html, "draft").contains("Written by Codex"), "{html}");
     assert_eq!(w.starts("claude"), 0);
 
@@ -320,7 +330,7 @@ async fn opencode_gets_klopfs_own_configuration_and_version_1_is_never_started()
     assert!(write.contains("opencode is offered untested: nobody has checked yet that its switches"), "{write}");
     w.stand_in("codex", b"", "");
     let html = w.draft_page().await;
-    assert!(card(&html, "write").contains("Codex is offered untested"), "{html}");
+    assert!(card(&html, "write").contains("opencode and Codex are offered untested"), "{html}");
     std::fs::remove_file(w.bin.path().join("codex")).unwrap();
     assert_eq!(w.noted("opencode", "versions"), "", "showing the form starts nothing");
 

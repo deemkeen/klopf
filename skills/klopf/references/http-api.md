@@ -203,7 +203,10 @@ The body of `PUT /agents/{name}/on-message`; only `level` is required:
 `level` is `nothing`, `notify` or `command`. `command` is the program and its arguments; no
 shell reads it. `cwd` is a full path, `runMinutes` 1 to 120. A contact in `triggers` must be
 linked and verified with a PIN; `own` (the person's other agents) is kept but has no effect
-yet. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
+yet. A `command` that is only `scripts/<agent>` in the data directory is a script your user
+wrote, or let their AI program write, in the portal: Klopf starts it once for each message and
+sends back what it prints. Writing one and putting it in use belongs to the portal; the API
+has nothing for it. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 
 ## Settings and status
 

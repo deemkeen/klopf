@@ -781,7 +781,7 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 #write textarea { min-height: 5.5em; }
 #write .hint + .hint { margin-top: var(--s1); }
 #write .replies { margin-bottom: var(--s3); }
-#write form .feedback[role="status"] { display: block; margin: 0 0 var(--s3); font-size: inherit; }
+#write form .feedback[role="status"] { display: block; margin: var(--s2) 0 var(--s3); font-size: inherit; }
 #write form > .pill { align-self: flex-start; }
 .writing { display: flex; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); font-weight: 600; }
 .writing__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--look); animation: writing 1.2s ease-in-out infinite; }
@@ -1067,6 +1067,22 @@ label.work-value textarea { min-width: 18em; }
 .draft-more > form { align-self: flex-start; }
 .feedback.said { color: var(--ink); background: var(--sunk); border-radius: var(--s2); padding: var(--s2) var(--s3); overflow-wrap: anywhere; }
 form .feedback.said[role="status"], .improve .feedback[role="status"] { display: block; margin: var(--s2) 0; }
+/* The page of an agent's script: the toolbox's cards, with who may start it. */
+.to-script { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: var(--s3) 0 0; overflow-wrap: anywhere; }
+.script #draft, .script #used { scroll-margin-top: var(--s3); }
+.script .started-by { margin: 0 0 var(--s3); padding: 0; border: none; }
+.script .started-by legend { font-weight: 600; padding: 0; }
+.script-use, .script-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.script-state > p { margin: 0; }
+.script-state summary { cursor: pointer; font-weight: 600; }
+.script-state #script-who form { margin-top: var(--s2); }
+.runs-of-script { min-width: 0; max-width: 100%; }
+.runs-of-script h4 { margin: 0 0 var(--s1); font-size: 14px; }
+.runs-of-script .runs { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.runs-of-script .run.bad { color: var(--bad); }
+.runs-of-script .run-log { margin-top: var(--s2); }
+.runs-of-script .run-log pre { max-height: 20em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 8px 10px; border-radius: var(--radius-s); background: var(--sunk); font: 13px/1.45 var(--mono); }
+textarea.script-text { width: 100%; font: 13px/1.45 var(--mono); }
 .work-task__end { padding-top: var(--s2); border-top: 0; }
 /* The program of a thing: the file field for a folder, the text field for "Written here". */
 .work-program .work-text, .work-program:has(option[value="written-here"]:checked) .work-share { display: none; }

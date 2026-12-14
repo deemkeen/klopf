@@ -213,8 +213,8 @@ that agent's inbox and, on its computer, in Activity.
 **Work on Ben's computer.** When Ben lets you propose tasks ("may propose tasks" on
 Ben's side) and you checked each other with a PIN, the head of Ben's conversation offers "Work on
 Ben's computer". As long as you may do nothing there, the page starts with one field, "What should Ben's computer do?", and one
-button that lets your AI program write it from your words (see "Written with your AI"
-below). Under "Other ways" are your other AI programs, "Write it yourself" and "A new task".
+button for each AI program Klopf found, which writes it from your words (see "Written with
+your AI" below). Under "Other ways" are "Write it yourself" and "A new task".
 
 What you put together is a draft, "What goes to Ben", which stays at the top of the page
 until "Send to Ben"; "Remove from draft" takes one part out, "Throw away the whole draft"
@@ -412,6 +412,32 @@ sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
 at most 1 MiB); Agents under Advanced shows its last 20 lines under "Output of the last run".
 
+**A script your AI writes.** You need not write the command yourself: "Let your AI write what
+it does" under Advanced, in Agents, opens a page for the agent that works like "On Ben's
+computer". Say in at most 2,000 characters what the agent should do with a message ("Answer
+disk with how full the disk is.") and click "Write it with Claude Code". Your AI program runs
+once, as described under "Written with your AI", with its tools turned off. What it wrote
+waits under "Not in use yet" with its text, whether it looks, changes or deletes, and what it
+assumed about your computer; "What should be different?" lets it write the script anew, and
+"Change" opens it in a form. Nothing of it runs until you tick who may start it and click
+"Use this script". Klopf then uses exactly the text you read; if it changed meanwhile, it
+says so and uses nothing.
+
+Such a script differs from a command of your own: it knows neither the inbox nor `klopf`.
+Klopf starts it once for each message, with the text of the message on standard input, and
+sends back what it prints, at most 16,384 bytes. When it fails or prints nothing, the sender
+gets "That did not work. Please try again later." and never the reason; that is in the log.
+It runs as you, with your environment and in the agent's folder, so it can do everything you
+can: read it before you use it. A message counts as read before the script starts, so none
+runs it twice. Messages that waited in the inbox are answered at the next start too. Klopf
+passes over, without an answer, messages from a contact who may not start it, an agent's
+answer to a message (two programs would write to each other without end) and those of a
+conversation past the limit. The time limit of the run counts for all messages of a run
+together. "Stop using it" turns it off and keeps it; a new text in use is a change of the
+command, recorded and told like any other. The script is the file `scripts/<agent>` in the
+data directory. Only these pages of the portal write or use a script; no CLI command, MCP
+tool or API call does.
+
 To start Claude Code, use `claude -p` with the prompt first and the Klopf tools allowed
 after it. Without `--allowedTools` every Klopf tool call is refused, because no person is
 there to allow it. With the prompt after `--allowedTools`, Claude Code reads the prompt as a
@@ -494,8 +520,8 @@ service keeps the `PATH` it was installed with: after you install one of the pro
 **Written with your AI.** When Klopf finds Claude Code, opencode or Codex on this computer, the
 page "On Ben's computer" lets it write what you ask for: you describe in at
 most 2,000 characters what Ben's computer should do ("Show which Docker containers run and how
-long they have been up.") and click "Write it with Claude Code". The button names the program
-you used last; the others are under "Other ways". Klopf then starts that
+long they have been up.") and click "Write it with Claude Code". With several programs each has
+its button, and the one you chose last stands out. Klopf then starts that
 program once, on this computer, with your login in it; your words go to its provider, and
 the run may cost you. Klopf starts it without a shell, in a new empty folder under
 `write/` in the data directory that it removes afterwards, with the program's tools
@@ -535,8 +561,8 @@ changed this way: what Ben approved is told by Ben's computer, and goes to no AI
 "Change" opens it in the form; once you save a change it reads "Written by Claude Code, changed by you". Nothing
 goes to Ben until you click "Send to Ben", and Ben approves it like any other proposal.
 
-Activity lists each run: which program wrote, for whose computer, how long, and how it
-ended. It holds neither your words nor what the program wrote. What the program printed
+Activity lists each run: which program wrote, for whose computer or for which of your
+agents, how long, and how it ended. It holds neither your words nor what the program wrote. What the program printed
 as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
 only. Codex and opencode are offered untested: nobody has checked yet that their switches
 keep them from running commands or reading files, and the form says so. Codex still runs
@@ -600,6 +626,20 @@ toolbox: the tools that contact may use here, each one approved by you.
   repeated request gets the stored answer and does not run again. The limit (`klopf
   settings`) also counts calls: at most that many programs per hour for each task, and for
   the diagnosis per contact; past it calls get `rate_limited`.
+- **A program that needs a login** does not find it by itself, because `HOME` is that
+  folder and not the owner's home: it starts as if nobody had ever logged in. Claude Code,
+  for example, answers "Not logged in · Please run /login", although the owner is logged
+  in. The tool's program has to name the place, with the owner's real home folder in it.
+  For Claude Code on Linux:
+
+  ```sh
+  export CLAUDE_CONFIG_DIR=/home/ben/.claude
+  /home/ben/.local/bin/claude -p --tools "" --setting-sources project --no-session-persistence
+  ```
+
+  Say so when you let your AI program write such a tool; it does not know that computer.
+  Whoever may run the tool then uses the owner's account and what it costs, so the
+  sentence the owner approves should say that.
 - **The timeline.** Every call, with its values, the version of the program that ran and
   its output, and every decision, is in Ben's conversation, in the task's record and in
   `klopf task show <agent>`. A call is one line in a fixed frame, with the tool's label:

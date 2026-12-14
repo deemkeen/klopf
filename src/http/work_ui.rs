@@ -49,36 +49,36 @@ use crate::{
 #[derive(Default)]
 pub(super) struct View {
     /// Klopf's answer: the card it belongs to, and whether it is good news.
-    note: Option<(&'static str, String, bool)>,
+    pub(super) note: Option<(&'static str, String, bool)>,
     /// "End the task" asked for this task.
-    ask_end: Option<String>,
+    pub(super) ask_end: Option<String>,
     /// "Throw away the whole draft" asked.
-    ask_discard: bool,
+    pub(super) ask_discard: bool,
     /// The place on the page where something happened: the id the page goes to.
-    at: Option<String>,
+    pub(super) at: Option<String>,
     /// The fields of a form that is shown again: the card and what was typed.
-    typed: Option<(&'static str, HashMap<String, String>)>,
+    pub(super) typed: Option<(&'static str, HashMap<String, String>)>,
 }
 
 impl View {
-    fn said(card: &'static str, m: impl Into<String>, ok: bool) -> View {
+    pub(super) fn said(card: &'static str, m: impl Into<String>, ok: bool) -> View {
         View { note: Some((card, m.into(), ok)), at: Some(card.into()), ..Default::default() }
     }
 
-    fn at(place: impl Into<String>) -> View {
+    pub(super) fn at(place: impl Into<String>) -> View {
         View { at: Some(place.into()), ..Default::default() }
     }
 
-    fn again(card: &'static str, m: impl Into<String>, f: &HashMap<String, String>) -> View {
+    pub(super) fn again(card: &'static str, m: impl Into<String>, f: &HashMap<String, String>) -> View {
         View { note: Some((card, m.into(), false)), typed: Some((card, f.clone())), ..Default::default() }
     }
 
-    fn typed(&self, card: &str) -> Option<&HashMap<String, String>> {
+    pub(super) fn typed(&self, card: &str) -> Option<&HashMap<String, String>> {
         self.typed.as_ref().filter(|(c, _)| *c == card).map(|(_, f)| f)
     }
 }
 
-fn note_for(view: &View, card: &str) -> String {
+pub(super) fn note_for(view: &View, card: &str) -> String {
     match &view.note {
         Some((c, m, ok)) if *c == card => {
             format!(r#"<p class="feedback {}" role="status">{}</p>"#, if *ok { "ok" } else { "bad" }, esc(m))
@@ -87,12 +87,12 @@ fn note_for(view: &View, card: &str) -> String {
     }
 }
 
-fn hidden(fields: &[(&str, &str)]) -> String {
+pub(super) fn hidden(fields: &[(&str, &str)]) -> String {
     fields.iter().map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v))).collect()
 }
 
 /// A button in a form of its own.
-fn button(action: &str, token: &str, label: &str, class: &str, fields: &[(&str, &str)]) -> String {
+pub(super) fn button(action: &str, token: &str, label: &str, class: &str, fields: &[(&str, &str)]) -> String {
     form(action, token, &format!(r#"{}<button class="pill {class}">{}</button>"#, hidden(fields), esc(label)))
 }
 
@@ -113,18 +113,18 @@ fn time(t: &str) -> String {
 }
 
 /// The sign before a sentence next to its icon: only deleting has one, the icon tells the rest.
-fn sign(kind: Kind) -> &'static str {
+pub(super) fn sign(kind: Kind) -> &'static str {
     if kind == Kind::Delete { "⚠️ " } else { "" }
 }
 
-fn icon(kind: Kind) -> &'static str {
+pub(super) fn icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Read => r#"<span class="sheet-icon sheet-icon--look" aria-hidden="true"></span>"#,
         _ => r#"<span class="sheet-icon sheet-icon--change" aria-hidden="true"></span>"#,
     }
 }
 
-fn kind_of(s: &str) -> Kind {
+pub(super) fn kind_of(s: &str) -> Kind {
     match s {
         "change" => Kind::Change,
         "delete" => Kind::Delete,
@@ -991,7 +991,7 @@ async fn place_written(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Option<
 }
 
 /// The program text of the form, as it is kept.
-fn text_of(f: &HashMap<String, String>) -> String {
+pub(super) fn text_of(f: &HashMap<String, String>) -> String {
     written::clean(f.get("text").map(String::as_str).unwrap_or_default())
 }
 
@@ -1234,7 +1234,10 @@ fn draft_card(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<Strin
                 };
                 let several = d.written_by.len() > 1;
                 let improve = improve_form(shared, &new, &t.name, m, view, now.as_ref(), last.as_ref(), several);
-                format!("{changed}{}{program}{improve}", written_by(m, t, d.texts.get(&t.name).map(String::as_str)))
+                format!(
+                    "{changed}{}{program}{improve}",
+                    written_by(m, t.kind, d.texts.get(&t.name).map(String::as_str))
+                )
             }
             None => program,
         };
@@ -1327,7 +1330,7 @@ fn draft_card(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<Strin
 
 /// What an AI program wrote: who, from which words, what it is and what it assumed, with the
 /// hint words the other person will see.
-fn written_by(m: &work::WrittenBy, t: &Tool, program: Option<&str>) -> String {
+pub(super) fn written_by(m: &work::WrittenBy, kind: Kind, program: Option<&str>) -> String {
     let by = Program::parse(&m.program).map(Program::shown).unwrap_or(&m.program);
     let line = |class: &str, text: String| {
         if text.is_empty() { String::new() } else { format!(r#"<p class="{class}">{}</p>"#, esc(&text)) }
@@ -1338,7 +1341,7 @@ fn written_by(m: &work::WrittenBy, t: &Tool, program: Option<&str>) -> String {
         program = esc(&m.program),
         by = line("written-by__who", text::written_by(by, m.changed)),
         words = line("quiet", text::written_from(&m.words)),
-        kind = line("written-by__kind", text::written_kind(t.kind.sign(), t.kind.as_str())),
+        kind = line("written-by__kind", text::written_kind(kind.sign(), kind.as_str())),
         note = line("quiet", if m.note.is_empty() { String::new() } else { text::written_note(&m.note) }),
         uses = line("quiet", if uses.is_empty() { String::new() } else { text::written_uses(&uses) }),
     )
@@ -1347,7 +1350,7 @@ fn written_by(m: &work::WrittenBy, t: &Tool, program: Option<&str>) -> String {
 /// "What should be different?" under a thing an AI program wrote for this draft. The program
 /// that wrote it changes it. With several such things the field is folded (`fold`).
 #[allow(clippy::too_many_arguments)]
-fn improve_form(
+pub(super) fn improve_form(
     shared: &Shared,
     new: &str,
     name: &str,
@@ -1404,14 +1407,14 @@ fn improve_form(
 }
 
 /// An answer that is neither good nor bad news: the program's own words.
-fn answer(says: &str) -> String {
+pub(super) fn answer(says: &str) -> String {
     format!(r#"<p class="feedback said" role="status">{}</p>"#, esc(says))
 }
 
 // ---------- let your AI write it ----------
 
 /// "Claude Code is writing… 12 s" with "Stop".
-fn writing_line(new: &str, token: &str, n: &writing::Now, says: &str) -> String {
+pub(super) fn writing_line(new: &str, token: &str, n: &writing::Now, says: &str) -> String {
     format!(
         r#"<p class="writing" role="status" data-program="{}"><span class="writing__dot" aria-hidden="true"></span>{} <span class="quiet" aria-hidden="true" data-secs="{secs}" data-unit="{}">{}</span></p><p class="hint">{}</p>{}"#,
         n.program.command(),
@@ -1456,20 +1459,41 @@ fn write_card(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<Strin
             esc(text::ONE_MORE_THING)
         ))
     };
-    let programs: Vec<Program> = writers::offered(shared).into_iter().map(|(p, _)| p).collect();
-    let Some(first) = writing::choice(shared).filter(|p| programs.contains(p)).or(programs.first().copied()) else {
-        let body = format!(
-            r##"<p class="quiet">{} <a href="/advanced#writers-card">{}</a></p>{}<div class="replies replies--left">{}{new_task}</div>"##,
-            esc(text::WRITE_NONE_FOUND),
-            esc(text::WRITE_WHERE_KLOPF_LOOKS),
-            note_for(view, "write"),
-            by_hand("pill--primary small"),
-        );
-        return Ok(fold(!note_for(view, "write").is_empty(), body));
-    };
-    // What the person typed, or the words of a run that kept nothing.
     let last = if view.note.is_none() { shared.writing.last(&c.device_id) } else { None };
-    let (words, note, again) = match (view.typed("write"), &last) {
+    let (words, note, again) = last_words(view, last.as_ref());
+    let ask = Ask {
+        action: format!("{new}/write"),
+        label: text::what_should_do(&who),
+        example: text::WRITE_WORDS_EXAMPLE,
+        draft_hint: text::WRITE_HINT_DRAFT,
+        words,
+        note,
+        again,
+        other: format!("{}{new_task}", by_hand("small")),
+    };
+    Ok(match ask_form(shared, &ask) {
+        Some(form) => fold(!ask.note.is_empty(), form),
+        None => {
+            let note = note_for(view, "write");
+            let open = !note.is_empty();
+            fold(open, none_found(&note, &format!("{}{new_task}", by_hand("pill--primary small"))))
+        }
+    })
+}
+
+/// Klopf found no AI program it can start: where it looks, and the ways that need none.
+pub(super) fn none_found(note: &str, other: &str) -> String {
+    format!(
+        r##"<p class="quiet">{} <a href="/advanced#writers-card">{}</a></p>{note}<div class="replies replies--left">{other}</div>"##,
+        esc(text::WRITE_NONE_FOUND),
+        esc(text::WRITE_WHERE_KLOPF_LOOKS),
+    )
+}
+
+/// What the field shows: the words the person typed, or those of a run that kept nothing,
+/// with the answer to them and whether the buttons offer to try again.
+pub(super) fn last_words(view: &View, last: Option<&Ended>) -> (String, String, bool) {
+    match (view.typed("write"), last) {
         (Some(f), _) => (f.get("words").cloned().unwrap_or_default(), note_for(view, "write"), false),
         (None, Some(Ended::Failed { words, of: None, why, .. })) => {
             (words.clone(), super::html::feedback(why, false), true)
@@ -1478,40 +1502,62 @@ fn write_card(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<Strin
             (words.clone(), answer(&text::write_refused(program.shown(), why)), true)
         }
         _ => (String::new(), String::new(), false),
+    }
+}
+
+/// The question to the person's AI program, for things to do and for an agent's script.
+pub(super) struct Ask {
+    /// Where the form goes.
+    pub action: String,
+    pub label: String,
+    pub example: &'static str,
+    /// What becomes of what it writes, after the sentence about the program.
+    pub draft_hint: &'static str,
+    pub words: String,
+    pub note: String,
+    pub again: bool,
+    /// The links under "Other ways".
+    pub other: String,
+}
+
+/// The field with a button for each AI program Klopf found, or `None` when it found none.
+/// Every program is in sight and always in the same place; the last choice stands out.
+pub(super) fn ask_form(shared: &Shared, ask: &Ask) -> Option<String> {
+    let programs: Vec<Program> = writers::offered(shared).into_iter().map(|(p, _)| p).collect();
+    let first = writing::choice(shared).filter(|p| programs.contains(p)).or(programs.first().copied())?;
+    let buttons: String = programs
+        .iter()
+        .map(|p| {
+            let label = if ask.again { text::write_again_with(p.shown()) } else { text::write_with(p.shown()) };
+            let class = if *p == first { "pill pill--primary" } else { "pill" };
+            format!(r#"<button class="{class}" name="program" value="{}">{}</button>"#, p.command(), esc(&label))
+        })
+        .collect();
+    let names: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
+    let unchecked: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
+    let untested = if unchecked.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<p class="hint">{}</p>"#, esc(&text::write_untested(&unchecked)))
     };
-    let choose = |p: Program, class: &str| {
-        let label = if again { text::write_again_with(p.shown()) } else { text::write_with(p.shown()) };
-        format!(r#"<button class="pill {class}" name="program" value="{}">{}</button>"#, p.command(), esc(&label))
-    };
-    let untested = |programs: &[Program]| {
-        let names: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
-        if names.is_empty() {
-            String::new()
-        } else {
-            format!(r#"<p class="hint">{}</p>"#, esc(&text::write_untested(&names)))
-        }
-    };
-    let others: Vec<Program> = programs.into_iter().filter(|p| *p != first).collect();
-    let other_buttons: String = others.iter().map(|p| choose(*p, "small")).collect();
+    let missing = !ask.note.is_empty() && ask.words.trim().is_empty();
     let body = format!(
-        r#"<label for="write-words" class="visually-hidden">{label}</label><textarea id="write-words" name="words" rows="3" maxlength="{max}" placeholder="{example}">{words}</textarea>
-{note}<div class="replies replies--left">{button}</div>
+        r#"<label for="write-words" class="visually-hidden">{label}</label><textarea id="write-words" name="words" rows="3" maxlength="{max}" placeholder="{example}"{focus}>{words}</textarea>
+{note}<div class="replies replies--left">{buttons}</div>
 <p class="hint">{hint} {draft}</p>{untested}
-<details class="more" id="write-other"><summary>{other}</summary><div class="replies replies--left">{other_buttons}{by_hand}{new_task}</div>{others_untested}</details>"#,
-        label = esc(&text::what_should_do(&who)),
+<details class="more" id="write-other"><summary>{other_title}</summary><div class="replies replies--left">{other}</div></details>"#,
+        label = esc(&ask.label),
         max = crate::write::MAX_WORDS,
-        example = esc(text::WRITE_WORDS_EXAMPLE),
-        words = esc(&words),
-        button = choose(first, "pill--primary"),
-        hint = esc(&text::write_hint(&[first.shown()])),
-        draft = esc(text::WRITE_HINT_DRAFT),
-        untested = untested(&[first]),
-        other = esc(text::OTHER_WAYS),
-        by_hand = by_hand("small"),
-        others_untested = untested(&others),
+        example = esc(ask.example),
+        focus = if missing { " data-focus" } else { "" },
+        words = esc(&ask.words),
+        note = ask.note,
+        hint = esc(&text::write_hint(&names)),
+        draft = esc(ask.draft_hint),
+        other_title = esc(text::OTHER_WAYS),
+        other = ask.other,
     );
-    let open = !note.is_empty();
-    Ok(fold(open, form(&format!("{new}/write"), token, &body)))
+    Some(form(&ask.action, shared.token(), &body))
 }
 
 // ---------- a new thing to do ----------

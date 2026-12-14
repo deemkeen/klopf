@@ -46,7 +46,8 @@ each other with a PIN.
    network beyond its own provider. Klopf starts it in an empty folder and with the flags
    that turn its tools off.
 4. **What it writes is data.** Klopf parses it, checks it with the same rules as the form,
-   and stores it. Klopf never runs it on this computer.
+   and stores it. Klopf does not run it on this computer. The one exception is an agent's
+   script, and only once the person read that text and put it in use ("An agent's script").
 5. **Nothing a contact wrote goes into the instructions.** They hold Klopf's own rules, the
    person's words, and short names that fit `[a-z][a-z0-9_]{0,31}`.
 6. **Klopf itself still talks to no AI provider** and keeps no key or login. It starts a
@@ -395,10 +396,10 @@ then the list of that comes first. The draft comes before both once it holds som
 while a program writes, this card does.
 
 - A text field of at most 2,000 characters.
-- One button, "Write it with Claude Code", for the program used last, and under it: "Klopf
-  starts Claude Code on this computer once. Your words go to its provider, and it may cost
-  you." The other programs, each with its button, and "Write it yourself" are folded under
-  "Other ways".
+- A button for each program found, "Write it with Claude Code", always in the same order; the
+  one chosen last stands out. Under them: "Klopf starts Claude Code on this computer once. Your
+  words go to its provider, and it may cost you." "Write it yourself" and "A new task" are
+  folded under "Other ways".
 - While the program writes: its name, the seconds so far and "Stop".
 
 When Klopf found none it starts: "Klopf found neither Claude Code nor Codex on this
@@ -466,6 +467,47 @@ None. An agent that wants to propose a thing already can, with `klopf task propo
 `README.md`, `SECURITY.md` (what the AI program gets, and what it could do if its own
 switches failed), `AGENTS.md`, `skills/klopf/SKILL.md` section 10 ("Only in the web UI or
 the API"), `skills/klopf/references/http-api.md`, `CHANGELOG.md`.
+
+## An agent's script
+
+Asked for by the author on 14 December 2026, after 0.7.0: the script an agent runs when a
+message arrives can be written by the person's AI program too, with the functions and the look
+of the toolbox. It was under "Later" here, because it runs on the person's own computer and
+contacts start it. Its own rules:
+
+1. **Answering only.** The script turns one message into one answer: the text on standard
+   input, the answer on standard output. Klopf reads the inbox, sends, skips an agent's
+   answers and says "That did not work." when there is none. So the AI program writes the
+   short part a person can read in a minute, and cannot get the loop wrong.
+2. **Nothing unread runs.** What the AI program wrote is a draft. "Use this script" carries
+   the fingerprint of the text on the page; another text is refused. While a program writes,
+   nothing can be put in use.
+3. **Only the portal** writes a script and puts it in use. The API can still set a command, as
+   before; a change of the script's text is recorded and told like a change of the command.
+4. **The sender decides nothing but the text.** "Started by" holds for each message, not only
+   for the one that woke the script: what others wrote is passed over. The text never stands
+   in an argument or the environment.
+5. **At most once.** The message counts as read before the script starts.
+6. **The sender learns no reason.** Standard error goes to the log of the run.
+
+The page is `/agents/{name}/script`, with the parts of "On Ben's computer": the field with a
+button for each AI program, the running line with "Stop", the draft with "Written by …", the
+program text, "What should be different?" and "Change". New are "Who may start it" beside "Use this
+script", and "Show it to Ben" when someone who may start the agent does not see it, so that
+nobody has to look for either on another page. The entry is "Let your AI write what it does"
+in the agent's card under Advanced, in Agents, and after "Add agent".
+
+As built (`daemon::scripts`, `daemon::runner`, `http::script_ui`, `tests/scripts.rs`): the
+answer of the AI program is `{ "script": { "kind", "label", "program", "note" } }`, or
+`{ "script": null, "note": "why" }`. The draft and what is known of the script in use are the
+settings `script_draft:<agent>` and `script:<agent>`; the script itself is the file
+`scripts/<agent>` in the data directory, mode 0700, replaced in one step. Its first line names
+the interpreter by a full path. Runs of the AI program are rows of `writes` with
+`agent:<name>` in place of a contact.
+
+Known limits: Klopf cannot check what a script does, nor that it treats a message as data. No
+real AI program has written one yet; the tests use stand-ins. A run ended by the time limit
+leaves the messages after it in the inbox until the next start.
 
 ## Data model
 
@@ -707,9 +749,6 @@ code and fills in the taken short names.
 
 ## Later
 
-- An agent from one sentence: the command and the script that runs when a message
-  arrives. It runs on the person's own computer, started by contacts, so it needs its own
-  rules.
 - Changing an *approved* thing with the AI program (one in the draft can be changed). What the contact's computer told about
   it is the contact's text, so it may not go into the instructions as it is.
 - A command of the person's own for a fourth program.

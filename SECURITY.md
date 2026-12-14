@@ -50,12 +50,21 @@ Only the newest release gets security fixes.
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but
   it cannot judge its content. Give an agent that answers messages only the tools and
   folders it needs.
+- **An agent's script runs as you, started by others.** "Let your AI write what it does" lets
+  your AI program write a script that answers the messages for one of your agents. It runs only
+  after you read it and clicked "Use this script"; Klopf checks that the text is the one the page
+  showed you. From then on each message from a contact you ticked starts it, with your
+  account's rights and the message on its standard input. Klopf never puts a message into a
+  command line, and its rules tell the AI program never to run one, but Klopf cannot check
+  that the script keeps to it: a script that gives a message to a shell lets the sender run
+  commands as you. Read it, and tick only people you trust. What it prints goes to the sender;
+  why it failed does not.
 - **"Let your AI write it" starts your AI program.** Only a form of the web UI starts it,
   once per click, as you, with your login in it and the daemon's environment: Claude Code,
   opencode or Codex, in an empty folder of Klopf's, with the switches that turn its tools off (the
   reference lists them). It gets Klopf's rules, short names and your words, and nothing a
   contact wrote; what it prints is checked like the form's fields, goes into your draft
-  and is never run on your computer. Your words go to that program's provider. The
+  and is not run on your computer, except the script of an agent that you put in use. Your words go to that program's provider. The
   switches belong to the program: if a version of it ignores them or names them
   differently, it could read your files or run commands in that run, and Klopf cannot
   prevent that. Klopf has run Claude Code 2.1.345 this way and seen no tools; **Codex and

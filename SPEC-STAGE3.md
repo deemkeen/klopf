@@ -84,7 +84,7 @@ No level acts while a waiting inbox call of that agent is open. The message goes
 
 ### Rules for a run
 
-1. **It only wakes.** The command gets two environment variables: `KLOPF_AGENT` with the agent's name and `KLOPF_NEW` with the number of new messages. It never gets message text, a sender's name or a path, neither as an argument nor in the environment nor on standard input. The started agent fetches its messages itself.
+1. **It only wakes.** The command gets two environment variables: `KLOPF_AGENT` with the agent's name and `KLOPF_NEW` with the number of new messages. It never gets message text, a sender's name or a path, neither as an argument nor in the environment nor on standard input. The started agent fetches its messages itself. One exception since 14 December 2026: the agent's script (SPEC-WRITE, "An agent's script") gets the text of one message on standard input, and nothing in an argument or the environment.
 2. **A short wait.** The daemon waits 2 seconds after the message, so a burst gives one start.
 3. **One run per agent at a time.** Messages from senders who may start it that arrive during a run cause exactly one more run after it.
 4. **A time limit.** After the set minutes the daemon ends the process.

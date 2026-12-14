@@ -26,7 +26,7 @@ use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
-    Shared, runner,
+    Shared, runner, scripts,
     work::{self, WrittenBy},
     writers::{self, Program, Said},
     written,
@@ -67,6 +67,7 @@ pub enum Ended {
 
 #[derive(Debug)]
 struct Running {
+    /// The device ID of the contact, or [`scripts::key`] of an own agent.
     contact: String,
     program: Program,
     of: Option<String>,
@@ -156,6 +157,11 @@ pub fn start(
     of: Option<&str>,
 ) -> Result<Result<(), String>> {
     let words = words.trim();
+    // A click on a program chooses it, also before there are words: it is the first choice then.
+    let offered = Program::parse(program).and_then(|p| writers::offered(shared).into_iter().find(|(o, _)| *o == p));
+    if let Some((p, _)) = offered.as_ref().filter(|_| of.is_none()) {
+        shared.store.set_setting(CHOICE, p.command())?;
+    }
     if words.is_empty() {
         return Ok(Err(if of.is_some() { text::IMPROVE_NEEDS_WORDS } else { text::WRITE_NEEDS_WORDS }.into()));
     }
@@ -165,7 +171,7 @@ pub fn start(
     let Some(program) = Program::parse(program) else {
         return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
     };
-    let Some((_, path)) = writers::offered(shared).into_iter().find(|(p, _)| *p == program) else {
+    let Some((_, path)) = offered else {
         return Ok(Err(text::write_not_found(program.shown())));
     };
     let mut taken = taken(shared, &c.device_id)?;
@@ -183,22 +189,81 @@ pub fn start(
         }
         taken.remove(name);
     }
+    launch(shared, Start { key: c.device_id.clone(), program, path, words, prompt, of, job: Job::Things { taken } })
+}
+
+/// Starts a run that writes the script of the own agent `agent`, or changes `from`, the one
+/// that `of` names. `Err` is a sentence for the person; then nothing was started.
+pub fn start_script(
+    shared: &Arc<Shared>,
+    agent: &str,
+    program: &str,
+    words: &str,
+    of: Option<&str>,
+    from: Option<&scripts::Script>,
+) -> Result<Result<(), String>> {
+    let words = words.trim();
+    let offered = Program::parse(program).and_then(|p| writers::offered(shared).into_iter().find(|(o, _)| *o == p));
+    if let Some((p, _)) = offered.as_ref().filter(|_| of.is_none()) {
+        shared.store.set_setting(CHOICE, p.command())?;
+    }
+    if words.is_empty() {
+        return Ok(Err(if of.is_some() { text::IMPROVE_NEEDS_WORDS } else { text::WRITE_NEEDS_WORDS }.into()));
+    }
+    if words.chars().count() > write::MAX_WORDS {
+        return Ok(Err(text::WRITE_TOO_LONG.into()));
+    }
+    let Some(program) = Program::parse(program) else {
+        return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
+    };
+    let Some((_, path)) = offered else {
+        return Ok(Err(text::write_not_found(program.shown())));
+    };
+    let prompt = match from {
+        Some(script) => write::change_script_words(script, words),
+        None => words.to_owned(),
+    };
+    if prompt.len() > write::MAX_ANSWER {
+        return Ok(Err(text::IMPROVE_TOO_LONG.into()));
+    }
+    let before = from.and_then(|s| s.by.as_ref()).map(|b| b.words.clone()).unwrap_or_default();
+    let job = Job::Script { agent: agent.to_owned(), before };
+    launch(shared, Start { key: scripts::key(agent), program, path, words, prompt, of, job })
+}
+
+/// What a run needs besides its place in the list of runs.
+struct Start<'a> {
+    key: String,
+    program: Program,
+    path: PathBuf,
+    words: &'a str,
+    prompt: String,
+    of: Option<&'a str>,
+    job: Job,
+}
+
+/// Starts the run unless another one is in progress.
+fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
+    let Start { key, program, path, words, prompt, of, job } = start;
     let stop = Arc::new(tokio::sync::Notify::new());
     {
         let mut now = shared.writing.now.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(running) = now.as_ref() {
+            if let Some(agent) = scripts::agent_of(&running.contact) {
+                return Ok(Err(text::still_writing_script(running.program.shown(), agent)));
+            }
             let who = shared.store.contact(&running.contact)?.map(|c| c.display_name()).unwrap_or_default();
             return Ok(Err(text::still_writing(running.program.shown(), &who)));
         }
         *now = Some(Running {
-            contact: c.device_id.clone(),
+            contact: key.clone(),
             program,
             of: of.map(str::to_owned),
             since: std::time::Instant::now(),
             stop: stop.clone(),
         });
     }
-    let seq = match shared.store.start_write(&c.device_id, program.command()) {
+    let seq = match shared.store.start_write(&key, program.command()) {
         Ok(seq) => seq,
         Err(e) => {
             *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -206,20 +271,11 @@ pub fn start(
         }
     };
     shared.store.set_setting(CHOICE, program.command())?;
-    shared.writing.forget(&c.device_id);
-    tracing::info!(program = program.command(), contact = %c.device_id, "a program starts to write");
+    shared.writing.forget(&key);
+    tracing::info!(program = program.command(), contact = %key, "a program starts to write");
     shared.bump();
-    let run = Run {
-        contact: c.device_id.clone(),
-        program,
-        path,
-        words: words.to_owned(),
-        prompt,
-        of: of.map(str::to_owned),
-        taken,
-        seq,
-        stop,
-    };
+    let run =
+        Run { contact: key, program, path, words: words.to_owned(), prompt, of: of.map(str::to_owned), job, seq, stop };
     let shared = shared.clone();
     tokio::spawn(async move { run.go(shared).await });
     Ok(Ok(()))
@@ -257,7 +313,26 @@ pub fn log_path(shared: &Shared) -> PathBuf {
     shared.data_dir.join(writers::DIR).join(LOG)
 }
 
+/// What a run writes.
+enum Job {
+    /// Things to do on a contact's computer. `taken` are the short names it must not use.
+    Things { taken: BTreeSet<String> },
+    /// The script of an own agent. `before` are the words of the one it changes.
+    Script { agent: String, before: String },
+}
+
+impl Job {
+    /// Klopf's rules for the program.
+    fn rules(&self) -> String {
+        match self {
+            Job::Things { taken } => write::rules(taken),
+            Job::Script { .. } => write::script_rules(),
+        }
+    }
+}
+
 struct Run {
+    /// The device ID of the contact, or [`scripts::key`] of an own agent.
     contact: String,
     program: Program,
     path: PathBuf,
@@ -267,7 +342,7 @@ struct Run {
     prompt: String,
     /// The thing of the draft it changes.
     of: Option<String>,
-    taken: BTreeSet<String>,
+    job: Job,
     seq: i64,
     stop: Arc<tokio::sync::Notify>,
 }
@@ -307,8 +382,7 @@ impl Run {
             }
             How::Stopped => (WriteResult::Stopped, None, 0, failed(text::write_stopped(shown))),
             How::Exited(code) if out.len() > write::MAX_ANSWER => {
-                let why = write::read_answer(&out, &self.taken).err().unwrap_or_default();
-                (WriteResult::BadAnswer, code, 0, failed(text::write_bad_answer(shown, &why)))
+                (WriteResult::BadAnswer, code, 0, failed(text::write_bad_answer(shown, write::TOO_LONG)))
             }
             How::Exited(Some(0)) => match self.keep(&shared, &out) {
                 // Nothing to write is an answer: the run went well and brought no thing.
@@ -355,7 +429,7 @@ impl Run {
         };
         // The short names of now, so that a thing added to the draft since the form was
         // sent is not named twice.
-        let rules = write::rules(&self.taken);
+        let rules = self.job.rules();
         let start = self.program.start(&rules, &self.prompt);
         // An opencode that is too old would run with all its tools: asked before each run.
         match writers::unusable(shared, self.program, &self.path, dir).await {
@@ -451,6 +525,9 @@ impl Run {
 
     /// Checks the answer and puts its things into the draft. `Err` is why it did not fit.
     fn keep(&self, shared: &Shared, out: &[u8]) -> Result<Result<Kept, String>> {
+        if let Job::Script { agent, before } = &self.job {
+            return self.keep_script(shared, agent, before, out);
+        }
         // The contact may be gone since the run started.
         if shared.store.contact(&self.contact)?.is_none() {
             return Ok(Err("The contact is gone.".into()));
@@ -495,6 +572,27 @@ impl Run {
         }
         work::save_draft(shared, &self.contact, &draft)?;
         Ok(Ok(Kept::Things { count, changed: None }))
+    }
+
+    /// Checks the answer and makes its script the agent's draft.
+    fn keep_script(&self, shared: &Shared, agent: &str, before: &str, out: &[u8]) -> Result<Result<Kept, String>> {
+        // The agent may be gone since the run started.
+        if shared.store.agent(agent)?.is_none() {
+            return Ok(Err(text::NO_SUCH_AGENT.into()));
+        }
+        let answer = match write::read_script(out) {
+            Ok(a) => a,
+            Err(why) => return Ok(Err(why)),
+        };
+        let Some((mut script, note)) = answer.script else { return Ok(Ok(Kept::Nothing(answer.why))) };
+        script.by = Some(WrittenBy {
+            program: self.program.command().to_owned(),
+            words: text::words_then(before, &self.words),
+            note,
+            changed: false,
+        });
+        scripts::save_draft(shared, agent, &script)?;
+        Ok(Ok(Kept::Things { count: 1, changed: self.of.clone() }))
     }
 
     /// Puts the changed thing where the old one `of` stands in the draft. It keeps its short

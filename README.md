@@ -101,7 +101,11 @@ agent's inbox), a notice for you, or a command that Klopf runs:
     klopf agent set books --on-message --cwd ~/books --from anna --minutes 15 \
       -- claude -p "New Klopf messages. Read them with klopf_inbox and handle them." --allowedTools mcp__klopf
 
-The folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`; `klopf
+Or let your own AI program write it: under Advanced, in Agents, "Let your AI write what it does"
+takes your words, and Claude Code, opencode or Codex writes a script that answers each message.
+You read it and click "Use this script"; nothing of it runs before.
+
+For the command above, the folder (`--cwd`) needs a `.mcp.json` that starts `klopf mcp --agent books`; `klopf
 agent connect books` prints its JSON. Claude Code needs `--allowedTools` after the prompt,
 because no person is there to allow anything: `mcp__klopf` for the Klopf tools, and every
 other tool the agent needs, such as `"Bash(cargo bench *)"` or `Write`. Anything not

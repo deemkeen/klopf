@@ -2,7 +2,9 @@
 //! from someone who may start it arrives.
 //!
 //! 1. It only wakes: the command gets `KLOPF_AGENT` and `KLOPF_NEW`, never message text, a
-//!    sender's name or a path. Standard input is empty.
+//!    sender's name or a path. Standard input is empty. The one exception is the agent's
+//!    script ([`super::scripts`]): it is started once for each message, with the text on
+//!    standard input, and Klopf sends back what it prints.
 //! 2. It waits 2 seconds after the message, so a burst gives one start.
 //! 3. One run per agent at a time. Messages during a run cause exactly one more after it.
 //! 4. After the set minutes the process is ended, with everything it started.
@@ -23,11 +25,12 @@ use std::{
 };
 
 use anyhow::Result;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
-    Shared,
+    Shared, messages,
     notices::{self, Cause},
+    scripts,
 };
 use crate::store::{Level, RunReason, RunResult};
 
@@ -304,8 +307,8 @@ pub fn program_name(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
-/// Starts the command without a shell, with its two variables, and waits for it within the
-/// time limit.
+/// Runs the agent's command within the time limit: once, or for the agent's script once for
+/// each message.
 async fn execute(
     shared: &Shared,
     agent: &str,
@@ -327,10 +330,118 @@ async fn execute(
         log.lock().unwrap_or_else(|e| e.into_inner()).note(NO_FOLDER);
         return (RunResult::NotStarted, None);
     };
+    if scripts::is_script(shared, agent, command) {
+        return answer_messages(shared, agent, &command[0], cwd, new, limit, &log).await;
+    }
+    let (result, code, _) = start(shared, agent, command, cwd, new, limit, &log, None).await;
+    (result, code)
+}
+
+/// Gives each new message of the agent to its script and sends back what it prints, within
+/// one time limit for all. A message counts as read before the script starts. The run
+/// failed if one answer did.
+async fn answer_messages(
+    shared: &Shared,
+    agent: &str,
+    script: &str,
+    cwd: &str,
+    new: u32,
+    limit: Duration,
+    log: &Arc<Mutex<Log>>,
+) -> (RunResult, Option<i32>) {
+    let until = tokio::time::Instant::now() + limit;
+    let note = |line: &str| log.lock().unwrap_or_else(|e| e.into_inner()).note(line);
+    let mut outcome = (RunResult::Ok, Some(0));
+    let next = || -> Result<Option<(crate::store::Agent, crate::store::Message)>> {
+        // The person may have changed the command meanwhile: the rest waits.
+        let Some(a) = shared.store.agent(agent)?.filter(|a| scripts::in_use(shared, a) && !a.on_message.paused) else {
+            return Ok(None);
+        };
+        let Some(m) = shared.store.inbox(agent, shared.store.inbox_cursor(agent)?, 1)?.pop() else { return Ok(None) };
+        if shared.store.advance_inbox_cursor(agent, m.inbox_pos.unwrap_or_default())? {
+            shared.bump();
+        }
+        Ok(Some((a, m)))
+    };
+    while tokio::time::Instant::now() < until {
+        let (a, m) = match next() {
+            Ok(Some(found)) => found,
+            Ok(None) => break,
+            Err(e) => {
+                tracing::error!(agent, "reading the inbox for a script: {e:#}");
+                return (RunResult::Failed, None);
+            }
+        };
+        match scripts::left_alone(shared, &a, &m) {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                note(&format!("message {}: {why}", m.id));
+                continue;
+            }
+            Err(e) => {
+                tracing::error!(agent, "a message for a script: {e:#}");
+                return (RunResult::Failed, None);
+            }
+        }
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        let input = Some(m.text.clone().into_bytes());
+        let command = [script.to_owned()];
+        let (result, code, printed) = start(shared, agent, &command, cwd, new, left, log, input).await;
+        if shared.endpoint.is_closed() {
+            return (RunResult::Failed, None);
+        }
+        let answer = scripts::answer(result == RunResult::Ok, &printed);
+        if answer.is_none() {
+            outcome = if result == RunResult::Ok { (RunResult::Failed, code) } else { (result, code) };
+        }
+        match scripts::reply(shared, agent, &m, answer.as_deref()) {
+            Ok(()) if answer.is_some() => note(&format!("message {}: answered", m.id)),
+            Ok(()) => note(&format!("message {}: no answer, so Klopf said that it did not work", m.id)),
+            Err(why) => {
+                note(&format!("message {}: the answer was not sent. {why}", m.id));
+                outcome = (RunResult::Failed, code);
+            }
+        }
+        if result == RunResult::NotStarted {
+            break;
+        }
+    }
+    outcome
+}
+
+/// Reads what a script prints to its end and keeps as much as a message holds.
+fn keep_output(
+    mut from: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    into: Arc<Mutex<Vec<u8>>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 16 * 1024];
+        while let Ok(n @ 1..) = from.read(&mut buf).await {
+            let mut kept = into.lock().unwrap_or_else(|e| e.into_inner());
+            let room = messages::MAX_TEXT.saturating_sub(kept.len()).min(n);
+            kept.extend_from_slice(&buf[..room]);
+        }
+    })
+}
+
+/// Starts a command without a shell, with its two variables, and waits for it within the
+/// time limit. With `input` it is a script: that goes to its standard input, and what it
+/// prints is returned instead of going to the log.
+#[allow(clippy::too_many_arguments)]
+async fn start(
+    shared: &Shared,
+    agent: &str,
+    command: &[String],
+    cwd: &str,
+    new: u32,
+    limit: Duration,
+    log: &Arc<Mutex<Log>>,
+    input: Option<Vec<u8>>,
+) -> (RunResult, Option<i32>, Vec<u8>) {
     let mut cmd = tokio::process::Command::new(&command[0]);
     cmd.args(&command[1..])
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -349,11 +460,23 @@ async fn execute(
                 format!("the command could not be started: {e}")
             };
             log.lock().unwrap_or_else(|e| e.into_inner()).note(&note);
-            return (RunResult::NotStarted, None);
+            return (RunResult::NotStarted, None, vec![]);
         }
     };
+    let printed = Arc::new(Mutex::new(Vec::new()));
+    let is_script = input.is_some();
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        tokio::spawn(async move {
+            // A script that does not read its input ends the pipe; that is its business.
+            let _ = stdin.write_all(&text).await;
+            let _ = stdin.shutdown().await;
+        });
+    }
     let readers: Vec<_> = [
-        child.stdout.take().map(|o| copy_output(o, log.clone())),
+        child
+            .stdout
+            .take()
+            .map(|o| if is_script { keep_output(o, printed.clone()) } else { copy_output(o, log.clone()) }),
         child.stderr.take().map(|e| copy_output(e, log.clone())),
     ]
     .into_iter()
@@ -385,7 +508,8 @@ async fn execute(
             abort.abort();
         }
     }
-    outcome
+    let printed = std::mem::take(&mut *printed.lock().unwrap_or_else(|e| e.into_inner()));
+    (outcome.0, outcome.1, printed)
 }
 
 /// The programs that can send a signal to a process group, without a shell.

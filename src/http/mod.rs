@@ -23,6 +23,7 @@ pub mod peer;
 pub mod receipts;
 pub mod remote;
 mod run_ui;
+mod script_ui;
 mod share;
 mod share_guide;
 mod sheet;

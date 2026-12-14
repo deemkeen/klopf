@@ -21,6 +21,7 @@ mod responder;
 pub mod runner;
 pub mod running;
 pub mod scanner;
+pub mod scripts;
 pub mod serve;
 pub mod settings;
 pub mod summary;

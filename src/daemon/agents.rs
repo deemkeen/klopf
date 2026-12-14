@@ -283,6 +283,14 @@ fn record_change(shared: &Shared, before: &OnMessage, after: &Agent, by: Changed
     Ok(())
 }
 
+/// The script in use got another text, under the same path: recorded and told like every
+/// change of the command.
+pub fn script_changed(shared: &Shared, name: &str) -> anyhow::Result<()> {
+    shared.store.record_command_change(name, ChangedBy::Page)?;
+    super::notices::notify(shared, super::notices::Cause::CommandChanged { agent: name.to_owned() });
+    Ok(())
+}
+
 /// Adds the agent if it does not exist yet. For `klopf mcp --agent <name>`.
 pub fn ensure(shared: &Shared, name: &str) -> anyhow::Result<Result<Agent, AddError>> {
     match shared.store.agent(name)? {
@@ -299,6 +307,7 @@ pub fn delete(shared: &Shared, name: &str) -> anyhow::Result<bool> {
     }
     let gone = shared.store.delete_agent(name)?;
     if gone {
+        super::scripts::forget(shared, name)?;
         tracing::info!(agent = name, "agent deleted");
         shared.bump();
     }
@@ -442,7 +451,7 @@ fn home() -> Option<String> {
 
 /// Resolves the contacts that may start a command. Only an accepted contact verified with a
 /// PIN can be chosen.
-fn checked_triggers(shared: &Shared, update: &TriggersUpdate) -> anyhow::Result<Result<Triggers, OnMessageError>> {
+pub fn check_triggers(shared: &Shared, update: &TriggersUpdate) -> anyhow::Result<Result<Triggers, OnMessageError>> {
     let mut contacts: Vec<String> = Vec::new();
     for reference in &update.contacts {
         let contact = match shared.store.find_contact(reference)? {
@@ -500,7 +509,7 @@ fn checked(
         }
     }
     if let Some(t) = &update.triggers {
-        match checked_triggers(shared, t)? {
+        match check_triggers(shared, t)? {
             Ok(t) => block.triggers = t,
             Err(e) => return Ok(Err(e)),
         }

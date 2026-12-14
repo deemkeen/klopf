@@ -85,6 +85,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/visibility", post(agent_visibility))
         .route("/agents/{name}/on-message", post(run_ui::save))
         .route("/agents/{name}/resume", post(run_ui::resume))
+        .route("/agents/{name}/script", get(super::script_ui::script_get))
+        .route("/agents/{name}/script/{action}", post(super::script_ui::script_post))
         .route("/agents/{name}/delete", post(delete_agent))
         .route("/tasks", get(super::tasks_ui::tasks))
         .route("/toolbox/remove", post(super::tasks_ui::remove_tool))
@@ -1390,6 +1392,8 @@ async fn handle_contact_action(
 pub(super) struct AgentsView {
     /// The answer to Add agent, and what was typed if it failed.
     pub added: Option<(String, bool)>,
+    /// The agent that was just added: what it should do is the next question.
+    pub new_agent: Option<String>,
     pub typed: Option<(String, String)>,
     /// What was typed under "When a message arrives" in Add agent, if it failed.
     pub typed_on_message: Option<run_ui::OnMessageForm>,
@@ -1414,7 +1418,7 @@ fn visibility_sentence(agent: &Agent, linked: &[Contact]) -> String {
     text::visible_to(agent.visible_to_all(), &names)
 }
 
-fn linked_contacts(shared: &Shared) -> anyhow::Result<Vec<Contact>> {
+pub(super) fn linked_contacts(shared: &Shared) -> anyhow::Result<Vec<Contact>> {
     Ok(shared.store.contacts()?.into_iter().filter(|c| c.state == ContactState::Accepted).collect())
 }
 
@@ -1512,7 +1516,14 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
     body.push_str(&limit_card(shared, token, view.limit.as_ref())?);
 
     let (typed_name, typed_description) = view.typed.clone().unwrap_or_default();
-    let added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    let mut added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    if let Some(name) = &view.new_agent {
+        added.push_str(&format!(
+            r#"<p><a class="pill small" href="/agents/{}/script">{}</a></p>"#,
+            esc(name),
+            esc(text::SCRIPT_LET_AI)
+        ));
+    }
     body.push_str(&format!(
         r#"<section class="card" id="add-agent">
 <h2>{title}</h2>
@@ -1543,7 +1554,9 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
                         minutes: crate::store::DEFAULT_RUN_MINUTES.to_string(),
                         ..Default::default()
                     }),
-                    &linked
+                    &linked,
+                    "",
+                    text::COMMAND_HINT,
                 ),
                 button = esc(text::ADD_AGENT_BUTTON),
             )
@@ -1595,7 +1608,11 @@ async fn add_agent(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Respon
         }
     };
     let view = match added {
-        Ok(Ok(a)) => AgentsView { added: Some((text::agent_added(&a.name), true)), ..Default::default() },
+        Ok(Ok(a)) => AgentsView {
+            added: Some((text::agent_added(&a.name), true)),
+            new_agent: (a.on_message.level != crate::store::Level::Command).then(|| a.name.clone()),
+            ..Default::default()
+        },
         Ok(Err(e)) => AgentsView {
             added: Some((e, false)),
             typed: Some((get("name").to_owned(), get("description").to_owned())),
@@ -1629,7 +1646,7 @@ async fn agent_visibility(State(shared): State<Arc<Shared>>, Path(name): Path<St
 }
 
 /// Returns false, and changes nothing, for an unknown agent or a contact that is not linked.
-fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: bool) -> anyhow::Result<bool> {
+pub(super) fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: bool) -> anyhow::Result<bool> {
     if shared.store.agent(agent)?.is_none() || shared.store.is_klopf_agent(agent)? {
         return Ok(false);
     }
@@ -1869,13 +1886,17 @@ fn activity_items(
             let events = shared.store.command_events(filter.agent.as_deref(), upto + 1)?;
             items.extend(events.into_iter().map(|e| ActivityItem::Command(Box::new(e))));
         }
-        // A program that wrote for the person belongs to no agent.
-        if filter.agent.is_none() {
+        // A program that wrote things for a contact's computer belongs to no agent.
+        {
             let writes = shared.store.all_writes(upto + 1)?;
             items.extend(
                 writes
                     .into_iter()
                     .filter(|w| filter.contact.as_deref().is_none_or(|c| c == w.contact))
+                    .filter(|w| {
+                        filter.agent.is_none()
+                            || filter.agent.as_deref() == crate::daemon::scripts::agent_of(&w.contact)
+                    })
                     .map(|w| ActivityItem::Write(Box::new(w))),
             );
         }
