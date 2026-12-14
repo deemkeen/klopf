@@ -29,6 +29,7 @@ use crate::{
         linking::{self, Invite, LinkError, LinkOutcome},
         messages, running,
         settings::{self, SettingsUpdate},
+        writers,
     },
     proto::link::{address_link, address_text, parse_device_id, parse_target},
     proto::msg::AgentInfo,
@@ -58,6 +59,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/link/have", post(super::link_ui::have))
         .route("/settings/invite-only", post(invite_only))
         .route("/settings/notify-waiting", post(notify_waiting))
+        .route("/advanced/programs/check", post(check_writers))
         .route("/settings/limit", post(set_limit))
         .route("/i", get(landing))
         .route("/c", get(landing))
@@ -282,6 +284,8 @@ struct ComputerView {
     notify_waiting_saved: bool,
     /// The device whose invite needs a PIN: the field shows under the link answer.
     pin_for: Option<String>,
+    /// "Check again" was clicked: the programs that write were asked just now.
+    writers_checked: bool,
 }
 
 /// Klopf's conversation after one of its buttons.
@@ -308,6 +312,10 @@ async fn home(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 async fn computer(State(shared): State<Arc<Shared>>) -> Response {
+    // Opening the page is opening the card "Programs that can write for you".
+    if linking::is_set_up(&shared).unwrap_or(false) {
+        writers::ask_if_due(&shared);
+    }
     render(&shared, computer_page(&shared, ComputerView::default()))
 }
 
@@ -418,6 +426,7 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
     let invite_only = current.invite_only;
     let saved = if view.invite_only_saved { feedback(text::SAVED, true) } else { String::new() };
     let notices_card = notices_card(token, &current, view.notify_waiting_saved);
+    let writers_card = writers_card(shared, token, view.writers_checked);
     let no_contacts = if shared.store.count_contacts(ContactState::Accepted)? == 0 {
         format!(r#"<p class="empty">{}</p>"#, esc(text::NO_CONTACTS_YET))
     } else {
@@ -457,6 +466,7 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
 {invite_only_form}
 </section>
 {notices_card}
+{writers_card}
 {no_contacts}"#,
             invite_title = esc(text::INVITE_TITLE),
             invite_lead = esc(text::INVITE_LEAD),
@@ -609,6 +619,68 @@ fn notices_card(token: &str, current: &settings::Settings, saved: bool) -> Strin
         format!(r#"<p class="hint">{}</p>"#, esc(text::NOTICES_NOT_AVAILABLE))
     };
     format!(r#"<section class="card" id="notices-card"><h2>{}</h2>{body}</section>"#, esc(text::NOTICES_TITLE))
+}
+
+/// The card "Programs that can write for you": each program Klopf knows, whether it is
+/// found, and what a found one said when Klopf asked it.
+fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
+    use writers::{Said, State};
+    let rows: String = writers::states(shared)
+        .into_iter()
+        .map(|(program, state)| {
+            let (class, label, sentence) = match &state {
+                State::NotFound => ("waiting", text::WRITER_NOT_FOUND, String::new()),
+                State::Asking(_) => ("done", text::WRITER_FOUND, text::WRITER_ASKING.to_owned()),
+                State::Said(_, said) => match said {
+                    Said::LoggedIn => ("done", text::WRITER_FOUND, text::WRITER_LOGGED_IN.to_owned()),
+                    Said::NotLoggedIn => ("done", text::WRITER_FOUND, text::WRITER_NOT_LOGGED_IN.to_owned()),
+                    Said::NoAnswer => ("done", text::WRITER_FOUND, text::WRITER_NO_ANSWER.to_owned()),
+                    Said::TooOld(version) => (
+                        "bad",
+                        text::WRITER_TOO_OLD,
+                        text::writer_too_old(program.shown(), version, writers::OPENCODE_FROM),
+                    ),
+                    Said::NoVersion => ("bad", text::WRITER_NOT_USED, text::WRITER_NO_VERSION.to_owned()),
+                },
+            };
+            let path = match &state {
+                State::NotFound => String::new(),
+                State::Asking(path) | State::Said(path, _) => {
+                    format!(r#"<span class="line muted small"><code>{}</code></span>"#, esc(&path.to_string_lossy()))
+                }
+            };
+            let sentence = if sentence.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<span class="line muted">{}</span>"#, esc(&sentence))
+            };
+            format!(
+                r#"<li class="row writer" data-program="{command}"><span class="rowtext"><span class="line"><strong>{shown}</strong></span>{sentence}{path}</span><span class="state {class}">{label}</span></li>"#,
+                command = esc(program.command()),
+                shown = esc(program.shown()),
+                label = esc(label),
+            )
+        })
+        .collect();
+    format!(
+        r#"<section class="card" id="writers-card"><h2>{title}</h2><p class="lead">{lead}</p><ul class="rows">{rows}</ul>{check}{checked}<p class="hint">{how}<br>{later} <code>klopf service install</code> {later_end}</p></section>"#,
+        title = esc(text::WRITERS_TITLE),
+        lead = esc(text::WRITERS_LEAD),
+        check = button_form("/advanced/programs/check", token, text::WRITERS_CHECK, "secondary small", &[]),
+        checked = if checked { feedback(text::WRITERS_CHECKED, true) } else { String::new() },
+        how = esc(text::WRITERS_HOW),
+        later = esc(text::WRITERS_INSTALLED_LATER.0),
+        later_end = esc(text::WRITERS_INSTALLED_LATER.1),
+    )
+}
+
+/// "Check again": asks the programs that write now, and answers with the page.
+async fn check_writers(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    writers::ask(&shared).await;
+    render(&shared, computer_page(&shared, ComputerView { writers_checked: true, ..Default::default() }))
 }
 
 async fn notify_waiting(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {

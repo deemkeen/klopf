@@ -656,6 +656,9 @@ does the local API described in `references/http-api.md`:
 - incoming asks for a folder (answer one by sharing with `klopf share`)
 - the history of all messages (Activity), marking an agent's messages there as read, and each
   conversation
+- "Programs that can write for you" under Advanced, in "This computer": which of Claude
+  Code, opencode and Codex Klopf finds on this computer. Only the web UI shows it; the
+  API and the CLI have nothing for it
 
 Point your user to the web UI for these unless they asked you to do it through the API.
 

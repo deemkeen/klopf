@@ -234,7 +234,8 @@ command can.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
 (creating an invite with or without a PIN, pasting a link, your address and "Only accept
-invites", and "Tell me when something waits for me"), Contacts, Agents, Records (each
+invites", "Tell me when something waits for me", and "Programs that can write for you"),
+Contacts, Agents, Records (each
 task's record and the toolbox) and Activity (every message, file and run). Activity names
 each agent of yours with messages it has not read yet; "Mark as read" there counts them as
 read, and the agent does not get them in its inbox any more. The messages of a deleted agent
@@ -453,6 +454,17 @@ contact's device ID>/` in the data directory, one file per thing, named by its s
 Klopf shares that folder with the contact's computer for tasks as `written-here`, without
 an end; it is the one folder of Klopf's own that is shared. Removing or blocking the
 contact deletes it.
+
+"Programs that can write for you", under Advanced in "This computer", lists the three AI
+programs Klopf knows: Claude Code (`claude`), opencode (`opencode`, from version 2) and
+Codex (`codex`). Klopf looks for them in the folders of its `PATH`, shows where it found
+each, and asks a found one whether it is logged in: `claude auth status`,
+`codex login status`, and for opencode `opencode --version` and
+`opencode auth list --format json`. It starts them in the empty folder `write/ask` in the
+data directory, which it removes afterwards, when you open the page, at most once in ten
+minutes, and when you click "Check again". Klopf keeps nothing of what they print. A
+service keeps the `PATH` it was installed with: after you install one of the programs, run
+`klopf service install` so that Klopf finds it.
 
 Links write the device ID and the invite secret in base58, so an invite link is about 88
 characters. Links in the earlier hex form still work.

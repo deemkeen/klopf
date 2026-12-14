@@ -67,7 +67,8 @@ pub fn sent(shared: &Shared, device_id: &str, name: &str) -> Option<String> {
     std::fs::read_to_string(dir(shared, device_id)?.join(name)).ok()
 }
 
-fn private_dir(path: &Path) -> Result<()> {
+/// Creates a folder that only this account can open, with the folders above it.
+pub(super) fn private_dir(path: &Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)

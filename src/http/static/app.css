@@ -747,6 +747,9 @@ form .feedback[role="status"] { display: inline; margin: 0; font-size: 14px; }
 .on-message .paused { margin: 12px 0; padding: 10px 12px; border-radius: var(--radius-s); background: var(--sunk); }
 .on-message .paused p { margin: 0 0 8px; }
 #runs-card .runs-line { margin: 0; }
+#writers-card .rowtext { flex: 1; }
+#writers-card code { overflow-wrap: anywhere; }
+#writers-card .rows { margin-bottom: var(--s3); }
 
 details.connect { margin: var(--s4) 0 var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
 details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-text); }

@@ -28,6 +28,7 @@ pub mod task_agents;
 pub mod tasks;
 pub mod typecheck;
 pub mod work;
+pub mod writers;
 pub mod written;
 
 use std::{
@@ -136,6 +137,8 @@ pub struct Shared {
     inbox_waiters: Mutex<HashMap<String, usize>>,
     /// The runs of commands that wait or run.
     pub runner: runner::Runner,
+    /// The programs that can write for the person, and what they said lately.
+    pub writers: writers::Writers,
     /// The agents each contact showed us lately, for pages that list them.
     pub(crate) known_agents: agents::KnownAgents,
     /// Set by `POST /api/shutdown`: whoever runs the daemon stops it.
@@ -406,6 +409,7 @@ impl Daemon {
             notices: notices::Notices::new(cfg.notifier.clone()),
             inbox_waiters: Default::default(),
             runner: runner::Runner::new(cfg.run_timing),
+            writers: Default::default(),
             stop: tokio::sync::Notify::new(),
             me: me.clone(),
         });

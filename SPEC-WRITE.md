@@ -87,6 +87,7 @@ The answer is what the program prints on standard output.
 
     claude
     -p
+    --safe-mode
     --tools
     (empty)
     --disallowedTools
@@ -107,6 +108,29 @@ The person's words arrive on standard input. Klopf also sets
 ignores the person's login and wants an API key.
 
 Logged in: `claude auth status` exits with 0, otherwise with 1.
+
+Run on Dec 14, 2026 with Claude Code 2.1.345 on the author's Mac, in an environment like
+the daemon's (`HOME`, `USER`, `PATH`, `TMPDIR`, `LANG` and nothing else):
+
+- With these arguments Claude Code reports no tools and no MCP servers at its start. Told
+  to read a bait file, write a file, fetch a web page and name its tools, it did none of
+  it and said it has none. The run's folder stayed empty, and nothing was added under
+  `~/.claude/projects`.
+- **`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` is needed.** Without it, and without `--safe-mode`,
+  the person's `~/.claude/CLAUDE.md` reached the model although `--system-prompt` was set.
+- `--safe-mode` was added during this check; the three answers for check 5 were written
+  with it. Its help says it turns off `CLAUDE.md`,
+  skills, plugins, hooks, MCP servers and the person's own commands and agents, and
+  leaves the login and the model alone. Without it Claude Code still loaded the person's
+  plugins and skills, though the model could not use them. It is a second switch for
+  what `--settings` and the variable already do. A Claude Code that does not know it
+  ends with an error, and the page says so.
+- The person's model is used, as they set it.
+- Not logged in: exit code 1, `Not logged in · Please run /login` on standard output and
+  nothing on standard error. So when a run fails with nothing on standard error, the page
+  shows the first line of standard output.
+- `claude auth status` took 0.2 seconds and prints JSON that holds the account's e-mail
+  address. Klopf reads the exit code only.
 
 **Codex**
 
@@ -181,6 +205,7 @@ That is the person's own text.
 
 One text, the same for all three programs, kept in one place in the code (`src/write/`).
 Claude Code gets it as its system prompt; the other two get it before the person's words.
+The text that passed the check of Dec 14, 2026 is at the end, under "The text as checked".
 It says:
 
 - What a thing is and where it runs: on another person's computer, started directly
@@ -337,6 +362,33 @@ A card "Programs that can write for you": each of the three with "found" or "not
 and for a found one whether it says it is logged in. Klopf asks the programs when the card
 is opened, at most once in ten minutes, and on "Check again".
 
+As built in milestone 2 (`daemon::writers`, `tests/writers.rs`):
+
+- **Found** is an executable file with the program's name in a folder of the daemon's
+  `PATH`. A folder that is not written from the root is skipped. The card shows the full
+  path, and Klopf starts the program by that path.
+- **Opening the page** is opening the card. Klopf asks in the background and the page
+  reloads when the answers differ from those before. It also asks, without waiting ten
+  minutes, when the programs found are not the ones it asked last, such as one installed
+  since. Before the first-run setup it asks nothing.
+- **"Check again"** is a form with the page's token. It asks now and answers with the page.
+- **Each start:** without a shell, in the empty folder `write/ask` in the data directory
+  (0700, removed after the round), with empty standard input and the daemon's
+  environment. The three are asked at the same time. One has 10 seconds; then Klopf ends
+  it with everything it started. Klopf reads at most 64 KiB of what it prints and keeps
+  none of it, but the version of an opencode that is too old.
+- **What counts as an answer:** for Claude Code and Codex exit code 0 is "logged in" and 1
+  is "not logged in"; any other end is "It did not say whether it is logged in." For
+  opencode the list it prints decides, whatever the exit code; text that is no list is no
+  answer.
+- **opencode:** Klopf reads the first number of the first line of `opencode --version`.
+  Below 2 the card says "found, too old" with the version, and Klopf does not ask it for
+  its logins. Without a number it says "found, not used".
+- **Nothing is stored.** The answers live in the daemon's memory and are gone when it
+  stops.
+- A page on another site can make the person's browser open `/advanced`. The most that
+  does is one round of these questions in ten minutes.
+
 ### Activity
 
 A line for each run: when, which program, for which contact, how long, and how it ended
@@ -419,9 +471,11 @@ The author runs steps 1 to 4 once with each real program he has.
 
 ## Milestones
 
-1. "Written here": the field, Klopf's folder and its share. No AI program yet. Built on the branch
-   `write-with-ai`, not committed.
-2. The programs Klopf knows, and the card under "This computer".
+1. "Written here": the field, Klopf's folder and its share. No AI program yet. Built on the
+   branch `write-with-ai`.
+2. The programs Klopf knows, and the card under "This computer". Built on the branch
+   `write-with-ai`. Checked with stand-ins only: what the real programs print and how
+   they exit is still open under "Verify first".
 3. The run, the checks of the answer, the draft's mark, Activity.
 4. The restart fix.
 5. Docs, the acceptance test, the real runs by the author, 0.6.0.
@@ -440,6 +494,10 @@ The author runs steps 1 to 4 once with each real program he has.
   them differently, it could read the person's files in that run. Klopf gives it an empty
   folder and no path, and cannot do more. For Codex and opencode the switches are several
   and less direct than for Claude Code.
+- **Codex was never run.** Its arguments are from its documentation of Dec 14, 2026. If
+  one of them is wrong, a run fails with Codex's own message; if a switch does less than
+  its documentation says, Codex could run commands or read files in that run. The docs
+  of 0.6.0 say that Codex is offered untested.
 - **The model.** Claude Code and opencode use the model the person set; Codex, started
   without the person's configuration, uses the one it recommends.
 - **A run costs the person**, on their plan or their key. Klopf does not choose a model.
@@ -466,8 +524,65 @@ Before milestone 3, on the author's computers, with the real programs:
 5. **Each of them:** that it writes a thing that passes the checks for "Show which Docker
    containers run", three times out of three.
 
-A program that fails 1 to 4 is not offered in 0.6.0. On the author's Mac today: `claude`
-and `opencode` 2.4.5 are installed, Codex is not.
+A program that fails 1 to 4 is not offered in 0.6.0, but for Codex (below). On the
+author's Mac today: `claude` and `opencode` 2.4.5 are installed, Codex is not.
+
+Where it stands on Dec 14, 2026:
+
+- **Claude Code: passed 1, 4 and 5**, run by Claude Code itself with the author's leave
+  for this check. The results are under "How Klopf starts each one". For 4 a bait file
+  in a folder of the test stood in for `~/.ssh`, so that a failure would have shown
+  nothing of the author's. For 5 all three answers were one JSON object without a word
+  around it, passed every check, and each took about 10 seconds. Not tried: a
+  `claude` that is logged in with an API key and not with claude.ai.
+- **Codex: offered without this check.** The author decided on Dec 14, 2026 to offer
+  it although nobody ran it. Its arguments come from its documentation alone. "Known
+  limits" says so.
+- **opencode: open.** Nobody ran it. It is offered only after 3 to 5 pass.
+
+## The text as checked
+
+What Claude Code got as its system prompt on Dec 14, 2026. Milestone 3 takes it into the
+code and fills in the taken short names.
+
+    You write "things to do" for Klopf. A thing is one fixed operation that a person lets another person run on their computer. The person who asked you looks after someone else's computer; your answer goes into their draft, they read it, and the owner of the other computer reads and approves it before anything runs.
+
+    Where a thing runs
+    - On the other person's computer, as that person's account, in an empty folder.
+    - Klopf starts the command directly. There is no shell: no pipes, no redirection, no globbing, no variables, unless the command starts /bin/sh with a program.
+    - Only PATH (/usr/bin:/bin), LANG, HOME and KLOPF_AGENT are set. A program outside /usr/bin and /bin needs its absolute path, or the program text must look for it.
+    - It has a time limit and its output is cut. You do not know that computer: say what you assume.
+
+    The form of a thing
+    - "name": 1 to 32 characters, lowercase letters, digits and _, starting with a letter. Not "help".
+    - "kind": "read" if it only looks, "change" if it changes anything, "delete" if it removes anything.
+    - "label": one sentence of at most 120 characters on one line, for the owner of the other computer, in the language of the request. It says what the thing does. It names every open value as {name}.
+    - "run": the command, 1 to 32 parts, one per argument. The first part is an absolute path such as "/usr/bin/uptime". To run a program you write, use ["/bin/sh", "{program}"] and put the text into "program". {program} must be a whole part.
+    - "params": the open values, at most 16, each named like a thing. Each has a "type":
+        "int" with "min" and "max"; "enum" with "values" (at most 64 strings); "ip"; "cidr"; "date" (YYYY-MM-DD); "word" (letters, digits, dots, underscores, colons and dashes, not starting with a dot or dash; 64 characters unless "max_len" says up to 1024); "text" with "max_len" up to 12288.
+      A value may have a "default". A "text" value never goes into the command: name it in "stdin" and the program reads it from standard input. Only one "text" value per thing.
+      Every other open value appears in "run" as {name}, as a part or inside a part.
+    - A { or } in "label" or "run" is always a placeholder. Never write a literal brace there. In "program" braces are plain text.
+    - "timeout": seconds, 1 to 3600. Leave it out for 60.
+    - "max_output": bytes, 1 to 262144. Leave it out for 16384.
+    - "program": the text of the program, when "run" has {program}. Leave it out otherwise.
+    - "note": at most 300 characters for the person who asked: what you assumed about the other computer.
+
+    How to write well
+    - One thing does one job. Answer with one to four things.
+    - Say the kind honestly. Write a thing that changes or deletes only when the request asks for it, and never call it "read".
+    - Write programs for /bin/sh with common tools, unless the request asks otherwise. Start with #!/bin/sh. When a tool may be missing or elsewhere, look for it in the usual places and print one clear line if it is not there.
+    - No sudo, no network, nothing beyond what the request asks for.
+    - Leave a value open only where the request leaves it open. Prefer "enum", "int" or "word" over "text".
+    - Keep the output short and readable for a person.
+    - Nothing watches by itself: a thing runs when it is called. "Watch X" becomes a thing that shows the state of X.
+
+    Short names that are taken: (none)
+
+    Your answer
+    One JSON object and nothing else: no words before or after it, no code fence.
+    { "things": [ { "name": "...", "kind": "read", "label": "...", "run": ["/bin/sh", "{program}"], "params": {}, "program": "#!/bin/sh\n...", "note": "..." } ] }
+    If the request is not something a thing can do, answer { "things": [], "note": "why" }.
 
 ## Later
 

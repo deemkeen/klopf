@@ -272,13 +272,21 @@ fn copy_output(
 /// Whether the program of a command can be started: a path to an executable file, or a name
 /// found in a folder of the daemon's `PATH`, as `Command::new` looks for it.
 pub fn program_found(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    let executable =
-        |p: &std::path::Path| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     if program.contains('/') {
         return executable(std::path::Path::new(program));
     }
-    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
+    std::env::var_os("PATH").is_some_and(|path| find_in(&path, program).is_some())
+}
+
+fn executable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// The first executable file named `program` in the folders of `path`, which is written as
+/// a `PATH` is.
+pub fn find_in(path: &std::ffi::OsStr, program: &str) -> Option<PathBuf> {
+    std::env::split_paths(path).map(|dir| dir.join(program)).find(|p| executable(p))
 }
 
 /// The program's name as the person wrote it, for "claude was not found".

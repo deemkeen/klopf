@@ -1483,6 +1483,30 @@ pub const NOTICES_TITLE: &str = "Notices";
 pub const NOTIFY_WAITING: &str = "Tell me when something waits for me";
 pub const NOTICES_NOT_AVAILABLE: &str = "Notices are not available on this system.";
 
+// ---------- the programs that can write (SPEC-WRITE) ----------
+
+pub const WRITERS_TITLE: &str = "Programs that can write for you";
+pub const WRITERS_LEAD: &str = "Klopf can start one of these on this computer to write a thing to do from your words. It uses the login you have in that program and keeps none itself.";
+pub const WRITER_FOUND: &str = "found";
+pub const WRITER_NOT_FOUND: &str = "not found";
+pub const WRITER_TOO_OLD: &str = "found, too old";
+pub const WRITER_NOT_USED: &str = "found, not used";
+pub const WRITER_ASKING: &str = "Klopf is asking whether it is logged in…";
+pub const WRITER_LOGGED_IN: &str = "It says it is logged in.";
+pub const WRITER_NOT_LOGGED_IN: &str =
+    "It says it is not logged in. Start it in a terminal and log in, then check again.";
+pub const WRITER_NO_ANSWER: &str = "It did not say whether it is logged in.";
+pub const WRITER_NO_VERSION: &str = "It did not say its version, so Klopf does not use it.";
+pub fn writer_too_old(program: &str, version: &str, from: u32) -> String {
+    format!("Version {version}. Klopf needs {program} {from} or newer.")
+}
+pub const WRITERS_CHECK: &str = "Check again";
+pub const WRITERS_CHECKED: &str = "Asked just now.";
+pub const WRITERS_HOW: &str = "Klopf looks in the folders of its PATH and starts a found program to ask whether it is logged in: when you open this page, at most once in ten minutes.";
+/// Around the command `klopf service install`.
+pub const WRITERS_INSTALLED_LATER: (&str, &str) =
+    ("Installed one after Klopf? Run", "in a terminal, so that Klopf looks where your terminal does.");
+
 // ---------- Stage 3: running a command ----------
 
 /// The notice and the line on Home when the brake paused a command.
