@@ -608,8 +608,14 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **It waits in Ben's conversation** and in `klopf approvals`, with each program as "new program, 84
   lines" or "changed program, 6 lines changed", [Show] for the text or the difference, and
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
-  `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
-  proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
+  `crontab`, `launchctl`, `systemctl`. Under each tool's sentence stands "runs:" with the
+  command the computer would start, each argument by itself, and one line per parameter; the
+  second step of a task shows it for each thing the task may do, and lists a tool the
+  proposal brings that the task does not use apart, under "Ben would also like these tools,
+  outside the task:". The sentence and its sign
+  are the proposer's words, the command is what runs: read it before you approve. A
+  character nobody can see is written as its number, such as `\u{202e}`. Klopf does not
+  check what a program does: the proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
   "Ben may look at this at any time" beside "Approve" is ticked for new tools that only read
   and are not part of the proposal's task, and puts them into the diagnosis (below) with the
   same click; `klopf allow <n> --looks` does it in the CLI, which without it does not. There

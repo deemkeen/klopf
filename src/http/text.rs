@@ -2180,6 +2180,10 @@ pub fn brings_programs(n: usize) -> String {
 pub fn ends_on(date: &str) -> String {
     format!("Ends {date}")
 }
+/// Above the tools a task's proposal brings that no operation of the task uses.
+pub fn tools_beside_task(who: &str) -> String {
+    format!("{who} would also like these tools, outside the task:")
+}
 pub fn may_do(who: &str) -> String {
     format!("In this task {who} may:")
 }

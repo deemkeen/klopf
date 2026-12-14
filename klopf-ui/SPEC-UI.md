@@ -62,6 +62,13 @@ content and get the new colours and type, nothing more.
 - **A decision is always asked by Klopf.** A reply button never sits in or under the other
   side's bubble. Otherwise "just click Approve" in Ben's words would look like part of the
   approval.
+- **What would run is on the card.** A tool's sentence and its sign are the other side's
+  words. Under them every approval shows "runs:" with the command, each argument in a box of
+  its own, and one line per parameter: for tools alone, for each thing a task may do (also
+  one approved before), for a tool the proposal brings that no operation uses (listed apart,
+  under "Ben would also like these tools, outside the task:"), and for what a change of a
+  task adds. A character nobody can see is written as its number. A tool that
+  goes away shows no command.
 - **Free text never decides.** The note field (U6, U9) sends a message to the contact's person
   or one of their agents and nothing else: a typed "ok" approves nothing.
 - **The marks show only what Klopf knows.** "reached 10:05" and "not reachable since 03:10"
