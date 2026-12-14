@@ -4097,3 +4097,22 @@ On 14 December 2026, at the author's word. The version set to 0.7.0 in `Cargo.to
 --all-targets -- -D warnings` and `cargo test --locked` (640 tests in 43 suites) pass on
 macOS. `cargo publish --dry-run --locked --allow-dirty`: 111 files, 916.2 KiB compressed. The
 code is that of 9393b49.
+
+## Released 0.7.0
+
+On 14 December 2026. GitHub had no arm64 Mac free: the macOS tests of CI runs 49303392781 and
+49305928834 were cancelled after 15 minutes each without a runner, and never ran. At the
+author's word the macOS tests and the build for `aarch64-apple-darwin` moved to
+`macos-15-intel` for this release (357e5f1) and back afterwards. On GitHub the tests for macOS
+therefore ran on Intel only; on arm64 they ran on the author's Mac.
+
+CI run 49316223678 on 357e5f1 passed in all five jobs, then the annotated tag `v0.7.0` on
+357e5f1 was pushed. In release run 49320334445 the build for `x86_64-apple-darwin` got no
+runner the first time; only that job was run again, and it passed. Before the approval in the
+environment `release`, the draft was checked: its text is the changelog's section, the four
+archives match SHA256SUMS and have attestations for 357e5f1, and the arm64 binary, which the
+pipeline could not start, says `klopf 0.7.0 (357e5f11935b)` on the author's Mac, has a valid
+signature, and its daemon served the portal. The approval was given with the author's
+go-ahead. The GitHub release v0.7.0 is the latest and no pre-release; crates.io has 0.7.0 as
+the newest version. `install.sh` from main, run with a throwaway HOME, installed `klopf 0.7.0
+(357e5f11935b)`. The Linux binaries and the one for Intel Macs ran only in CI.
