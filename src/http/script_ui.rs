@@ -392,7 +392,14 @@ fn write_card(shared: &Shared, a: &Agent, folded: bool, view: &View) -> String {
     if let Some(n) = shared.writing.now(&key) {
         // A change shows at the script it changes; a second start says here why it did not.
         let note = note_for(view, "write");
-        let line = work_ui::writing_line(&new, shared.token(), &n, &text::writing_now(n.program.shown()));
+        let line = work_ui::writing_line(
+            &new,
+            shared.token(),
+            &n,
+            &text::writing_now(n.program.shown()),
+            text::WRITING_NOW_HINT,
+            &[],
+        );
         return match (&n.of, note.is_empty()) {
             (Some(_), true) => String::new(),
             (Some(_), false) => card(note),

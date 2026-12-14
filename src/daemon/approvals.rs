@@ -186,6 +186,9 @@ pub fn decide_with(
     if !done {
         return Ok(Ok(None));
     }
+    if a.kind == "proposal" {
+        super::checks::decided(shared, &a.contact, seq)?;
+    }
     shared.bump();
     tracing::info!(seq, allow, kind = %a.kind, "approval decided");
     Ok(Ok(Some(match (allow, a.kind.as_str()) {

@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod asks;
+mod check_ui;
 mod conversation;
 pub mod files;
 mod files_ui;

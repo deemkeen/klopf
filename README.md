@@ -172,6 +172,10 @@ checks what it wrote and puts it into Ben's draft, marked "Written by Claude Cod
 reads it, changes what he likes and sends it; Anna approves it like any other proposal.
 The run uses Ben's login in that program and may cost him. Codex and opencode are offered untested.
 
+Not sure what a proposed program does? Where Klopf finds Claude Code, opencode or Codex, the
+conversation offers "Check with Claude Code": your own AI reads it and says what stands out. It
+gets no tools, and you still decide.
+
 [docs/reference.md](docs/reference.md#tasks) has the proposal file and every rule.
 
 ## Two uses

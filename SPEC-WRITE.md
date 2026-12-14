@@ -49,7 +49,9 @@ each other with a PIN.
    and stores it. Klopf does not run it on this computer. The one exception is an agent's
    script, and only once the person read that text and put it in use ("An agent's script").
 5. **Nothing a contact wrote goes into the instructions.** They hold Klopf's own rules, the
-   person's words, and short names that fit `[a-z][a-z0-9_]{0,31}`.
+   person's words, and short names that fit `[a-z][a-z0-9_]{0,31}`. The one exception is
+   the check of a proposal, where the contact's programs are what is read ("A check of a
+   proposal").
 6. **Klopf itself still talks to no AI provider** and keeps no key or login. It starts a
    program the person installed and logged in to. Without such a program nothing changes.
 7. **The other side decides as before.** A thing written by an AI program is a proposal
@@ -508,6 +510,49 @@ the interpreter by a full path. Runs of the AI program are rows of `writes` with
 Known limits: Klopf cannot check what a script does, nor that it treats a message as data. No
 real AI program has written one yet; the tests use stand-ins. A run ended by the time limit
 leaves the messages after it in the inbox until the next start.
+
+## A check of a proposal
+
+Asked for by the author on 14 December 2026: before the person approves what a contact wants
+to run here, their own AI program can read it, at a click and inside the conversation. The
+person decides afterwards as before. Any AI program Klopf found can do it, not only Claude
+Code; without one nothing is offered.
+
+1. **It decides nothing.** "Approve" and "Decline" are there before, during and after a
+   check. What it says ticks no box and locks no button. A decision ends a check that runs.
+2. **Klopf never says "safe".** The AI program says what the programs do and what stands out;
+   the headline is Klopf's: "found nothing that stands out" or "look at this first". A verdict
+   of its own in the answer is left out. Below stands that the contact wrote what it read,
+   and that an AI can be wrong or misled.
+3. **The contact's text is material, not instructions.** It comes after Klopf's rules, which
+   say so and have any sentence that speaks to the checker reported. Each line of a program has
+   its number in front, so that no line can pass for the end of it. A space follows each `@`,
+   because Claude Code reads a file whose path follows one, also without tools. Characters one
+   cannot see are written as their number.
+4. **The run is the one of "Let your AI write it"**: without tools, in an empty folder, one at a
+   time, 180 seconds at most, with "Stop".
+5. **What was said belongs to what was read.** It is kept with a fingerprint of the whole text,
+   shows only for the same text, and goes with the decision.
+6. **Only a click in the portal** starts it. No CLI command, MCP tool or API call does.
+
+It reads every thing of the proposal that is new or changed here: the sentence, the kind, the
+command, the values, the whole program, and what the contact wrote about the task; at most
+100,000 bytes, because opencode takes its message as one argument. The answer is `{ "does",
+"findings": [ { "thing", "line", "what" } ] }` with at most 8 findings. The portal shows the
+line itself from the program, not from the answer.
+
+In the conversation it stands between the proposal and the decision; in the guided approval
+of a task at step 2, after what the task may do and before the question about changes, and
+the page keeps the step.
+
+As built (`daemon::checks`, `write::check_rules`, `http::check_ui`, `tests/check.rs`): the
+result is the setting `check:<approval>:<contact>`, and a row of `writes` has the same name in
+place of a contact. Activity says "Claude Code read a proposal of Ben."
+
+Known limits: an AI program can overlook something, and a contact can write a program that
+misleads it. No real AI program has checked a proposal yet; the tests use stand-ins. With
+opencode and Codex, whose switches nobody has checked, a contact's text meets a program that
+may have tools; the hint at the button says that they are untested.
 
 ## Data model
 

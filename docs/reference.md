@@ -561,8 +561,19 @@ changed this way: what Ben approved is told by Ben's computer, and goes to no AI
 "Change" opens it in the form; once you save a change it reads "Written by Claude Code, changed by you". Nothing
 goes to Ben until you click "Send to Ben", and Ben approves it like any other proposal.
 
-Activity lists each run: which program wrote, for whose computer or for which of your
-agents, how long, and how it ended. It holds neither your words nor what the program wrote. What the program printed
+**Before you approve.** When a contact proposes something that would run here, and Klopf finds
+an AI program on this computer, the conversation offers "Check with Claude Code", and the same
+for opencode and Codex. Your program reads each thing that is new or changed, with its sentence,
+command and whole program, and says what it does and what stands out, with the line. It gets
+no tools. "Approve" and "Decline" stay where they are: you need not wait for a check, it
+decides nothing, and "found nothing that stands out" is no proof that a program is safe, because
+an AI can be wrong and the contact can try to mislead it. What was said goes with your
+decision, and never to the contact. Programs of more than 100,000 bytes together are too long
+for it. Only the conversation in the portal starts a check; `klopf allow` and `klopf watch` do
+not offer it.
+
+Activity lists each run: which program wrote or checked, for whose computer or for which of
+your agents, how long, and how it ended. It holds neither your words nor what the program wrote. What the program printed
 as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
 only. Codex and opencode are offered untested: nobody has checked yet that their switches
 keep them from running commands or reading files, and the form says so. Codex still runs

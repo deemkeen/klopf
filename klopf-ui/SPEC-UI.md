@@ -623,6 +623,17 @@ question "What should books do with a message?", which is folded once there is a
 **Done when** the person says what an agent should do, reads and uses the script, and a contact
 gets its answer, without the person opening another page in between.
 
+## U11 A check before the decision
+
+Decided by the author on 14 December 2026: at a proposal the person can have their AI program
+read it, inside the conversation, and decides afterwards as before (SPEC-WRITE, "A check of a
+proposal"). Klopf's bubble "Not sure? Let your AI read it first." has a small button for each
+AI program found. The click becomes the person's bubble, then comes the running line, then what
+the program said: Klopf's headline, what the programs do, each finding with its line of the
+program, and that this is no proof. "Check again" folds out the same buttons.
+
+**Done when** the decision is in sight below all of it, at every step of it.
+
 ## Known limits
 
 - **A chat invites typing.** Klopf does not answer free text and has no model on this side.

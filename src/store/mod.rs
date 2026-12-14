@@ -740,6 +740,14 @@ impl Store {
         Ok(())
     }
 
+    /// The keys that begin with `prefix`.
+    pub fn setting_keys(&self, prefix: &str) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT key FROM settings WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key")?;
+        let keys = stmt.query_map([prefix], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(keys)
+    }
+
     pub fn flag(&self, key: &str) -> Result<bool> {
         Ok(self.setting(key)?.as_deref() == Some("1"))
     }

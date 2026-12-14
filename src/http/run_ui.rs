@@ -21,7 +21,7 @@ use crate::{
     daemon::{
         Shared,
         agents::{self, OnMessageUpdate, TriggersUpdate},
-        runner, scripts,
+        checks, runner, scripts,
         writers::Program,
     },
     store::{Agent, ChangedBy, CommandEvent, Contact, Level, Message, Run, WriteRun},
@@ -424,10 +424,11 @@ pub(super) fn run_row(r: &Run, contacts: &[Contact]) -> String {
     )
 }
 
-/// A row of Activity for a run of the person's AI program that wrote things to do: when,
+/// A row of Activity for a run of the person's AI program that wrote or checked: when,
 /// which program, for whom and how it ended. Never the person's words or what it wrote.
 pub(super) fn write_row(w: &WriteRun, contacts: &[Contact]) -> String {
     let program = Program::parse(&w.program).map(Program::shown).unwrap_or(&w.program);
+    let check = checks::of_key(&w.contact);
     let secs = match (
         chrono::DateTime::parse_from_rfc3339(&w.started_at),
         w.ended_at.as_deref().map(chrono::DateTime::parse_from_rfc3339),
@@ -437,14 +438,23 @@ pub(super) fn write_row(w: &WriteRun, contacts: &[Contact]) -> String {
     };
     format!(
         r#"<li class="row run write"><span class="rowtext"><span class="line"><strong>{title}</strong></span><span class="line muted">{sentence}</span><span class="line muted small">{ago}</span></span><span class="state {class}">{label}</span></li>"#,
-        title = esc(&match scripts::agent_of(&w.contact) {
-            Some(agent) => text::wrote_script_for(program, agent),
-            None => text::wrote_for(program, &name_of(contacts, &w.contact)),
+        title = esc(&match (scripts::agent_of(&w.contact), check) {
+            (Some(agent), _) => text::wrote_script_for(program, agent),
+            (None, Some((_, contact))) => text::checked_for(program, &name_of(contacts, contact)),
+            (None, None) => text::wrote_for(program, &name_of(contacts, &w.contact)),
         }),
-        sentence = esc(&text::write_sentence(w.result.as_deref(), w.things, w.exit_code, secs)),
+        sentence = esc(&match (check, w.result.as_deref(), secs) {
+            (Some(_), Some("ok"), Some(secs)) => text::check_sentence(w.things, secs),
+            (Some(_), None, _) => text::CHECK_RUNS.to_owned(),
+            (_, result, secs) => text::write_sentence(result, w.things, w.exit_code, secs),
+        }),
         ago = esc(&ago(&w.started_at)),
         class = run_class(w.result.as_deref()),
-        label = esc(text::write_label(w.result.as_deref())),
+        label = esc(if check.is_some() && w.result.is_none() {
+            text::CHECK_LABEL
+        } else {
+            text::write_label(w.result.as_deref())
+        }),
     )
 }
 

@@ -7,7 +7,8 @@
 //!    folder under `write/`, with its tools turned off ([`Program::start`]). The folder is
 //!    removed after the run.
 //! 4. It gets Klopf's rules and the person's words, and nothing a contact wrote but short
-//!    names that fit `[a-z][a-z0-9_]{0,31}`.
+//!    names that fit `[a-z][a-z0-9_]{0,31}`. The one exception is a check of a proposal
+//!    ([`checks`]): there it reads what the contact wants to run, and writes nothing.
 //! 5. After 180 seconds, on "Stop" and when the daemon stops, it is ended with everything
 //!    it started.
 //! 6. What it prints is data: read, checked like the form's fields, and never run here.
@@ -26,7 +27,9 @@ use anyhow::Result;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
-    Shared, runner, scripts,
+    Shared,
+    checks::{self, Checked, Subject},
+    runner, scripts,
     work::{self, WrittenBy},
     writers::{self, Program, Said},
     written,
@@ -67,7 +70,8 @@ pub enum Ended {
 
 #[derive(Debug)]
 struct Running {
-    /// The device ID of the contact, or [`scripts::key`] of an own agent.
+    /// The device ID of the contact, [`scripts::key`] of an own agent or [`checks::key`]
+    /// of a proposal.
     contact: String,
     program: Program,
     of: Option<String>,
@@ -231,6 +235,25 @@ pub fn start_script(
     launch(shared, Start { key: scripts::key(agent), program, path, words, prompt, of, job })
 }
 
+/// Starts a run in which `program` reads a contact's proposal ([`checks::start`]).
+pub(super) fn start_check(
+    shared: &Arc<Shared>,
+    contact: &str,
+    seq: i64,
+    program: &str,
+    subject: Subject,
+) -> Result<Result<(), String>> {
+    let Some(program) = Program::parse(program) else {
+        return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
+    };
+    let Some((_, path)) = writers::offered(shared).into_iter().find(|(o, _)| *o == program) else {
+        return Ok(Err(text::write_not_found(program.shown())));
+    };
+    let prompt = subject.text.clone();
+    let job = Job::Check { contact: contact.to_owned(), seq, subject };
+    launch(shared, Start { key: checks::key(contact, seq), program, path, words: "", prompt, of: None, job })
+}
+
 /// What a run needs besides its place in the list of runs.
 struct Start<'a> {
     key: String,
@@ -252,8 +275,11 @@ fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
             if let Some(agent) = scripts::agent_of(&running.contact) {
                 return Ok(Err(text::still_writing_script(running.program.shown(), agent)));
             }
-            let who = shared.store.contact(&running.contact)?.map(|c| c.display_name()).unwrap_or_default();
-            return Ok(Err(text::still_writing(running.program.shown(), &who)));
+            let check = checks::of_key(&running.contact).map(|(_, contact)| contact);
+            let contact = shared.store.contact(check.unwrap_or(&running.contact))?;
+            let who = contact.map(|c| c.display_name()).unwrap_or_default();
+            let says = if check.is_some() { text::still_checking } else { text::still_writing };
+            return Ok(Err(says(running.program.shown(), &who)));
         }
         *now = Some(Running {
             contact: key.clone(),
@@ -305,6 +331,7 @@ pub fn startup(shared: &Shared) -> Result<()> {
 pub fn prune(shared: &Shared) -> Result<usize> {
     let before = (chrono::Utc::now() - chrono::Duration::days(runner::RUNS_KEPT_DAYS))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    checks::prune(shared)?;
     shared.store.prune_writes(&before)
 }
 
@@ -319,6 +346,8 @@ enum Job {
     Things { taken: BTreeSet<String> },
     /// The script of an own agent. `before` are the words of the one it changes.
     Script { agent: String, before: String },
+    /// Nothing: it reads the proposal `seq` of a contact and says what stands out.
+    Check { contact: String, seq: i64, subject: Subject },
 }
 
 impl Job {
@@ -327,12 +356,13 @@ impl Job {
         match self {
             Job::Things { taken } => write::rules(taken),
             Job::Script { .. } => write::script_rules(),
+            Job::Check { .. } => write::check_rules(),
         }
     }
 }
 
 struct Run {
-    /// The device ID of the contact, or [`scripts::key`] of an own agent.
+    /// As in [`Running`].
     contact: String,
     program: Program,
     path: PathBuf,
@@ -527,6 +557,19 @@ impl Run {
     fn keep(&self, shared: &Shared, out: &[u8]) -> Result<Result<Kept, String>> {
         if let Job::Script { agent, before } = &self.job {
             return self.keep_script(shared, agent, before, out);
+        }
+        if let Job::Check { contact, seq, subject } = &self.job {
+            let (does, findings) = match write::read_check(out, subject) {
+                Ok(said) => said,
+                Err(why) => return Ok(Err(why)),
+            };
+            let count = findings.len();
+            let program = self.program.command().to_owned();
+            let checked = Checked { sha256: subject.sha256(), program, does, findings };
+            if !checks::keep(shared, contact, *seq, &checked)? {
+                return Ok(Err(text::CHECK_GONE.into()));
+            }
+            return Ok(Ok(Kept::Things { count, changed: None }));
         }
         // The contact may be gone since the run started.
         if shared.store.contact(&self.contact)?.is_none() {

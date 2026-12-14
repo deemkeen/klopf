@@ -98,6 +98,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/activity/{seq}", get(activity_item))
         .route("/activity/{seq}/continue", post(run_ui::continue_conversation))
         .route("/approvals/{seq}/{decision}", post(approval_action))
+        .route("/approvals/{seq}/check", post(super::check_ui::check))
+        .route("/approvals/{seq}/check/stop", post(super::check_ui::stop))
         .route("/waiting/{kind}/{key}/{decision}", post(waiting_ui::waiting_action))
         .route("/receipts/{id}", get(files_ui::receipt_page))
         .route("/receipts/{id}/export", get(files_ui::receipt_export))
@@ -1892,7 +1894,10 @@ fn activity_items(
             items.extend(
                 writes
                     .into_iter()
-                    .filter(|w| filter.contact.as_deref().is_none_or(|c| c == w.contact))
+                    .filter(|w| {
+                        let contact = crate::daemon::checks::of_key(&w.contact).map_or(w.contact.as_str(), |(_, c)| c);
+                        filter.contact.as_deref().is_none_or(|c| c == contact)
+                    })
                     .filter(|w| {
                         filter.agent.is_none()
                             || filter.agent.as_deref() == crate::daemon::scripts::agent_of(&w.contact)

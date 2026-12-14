@@ -1588,6 +1588,62 @@ pub fn still_writing(program: &str, who: &str) -> String {
 pub fn still_writing_script(program: &str, agent: &str) -> String {
     format!("{program} is still writing a script for {agent}.")
 }
+pub fn still_checking(program: &str, who: &str) -> String {
+    format!("{program} is still reading what {who} proposed.")
+}
+// A check of a proposal by the person's AI program (SPEC-WRITE, "A check of a proposal").
+/// Before the decision, above a button for each program.
+pub const CHECK_ASK: &str = "Not sure? Let your AI read it first. You still decide.";
+pub fn check_with(program: &str) -> String {
+    format!("Check with {program}")
+}
+pub fn check_hint(who: &str, programs: &[&str]) -> String {
+    let which = match programs {
+        [one] => (*one).to_owned(),
+        _ => "The program you choose".to_owned(),
+    };
+    format!("{which} gets {who}'s programs to read and no tools. They go to its provider, and it may cost you.")
+}
+pub fn checking_now(program: &str) -> String {
+    format!("{program} is reading it…")
+}
+pub const CHECKING_HINT: &str = "This takes about ten seconds to a minute. You need not wait for it.";
+/// Klopf's words for the outcome. Never "safe": the AI program can be wrong or misled.
+pub fn check_found(program: &str, findings: usize) -> String {
+    match findings {
+        0 => format!("{program} found nothing that stands out"),
+        1 => format!("{program} says: look at this first"),
+        n => format!("{program} says: look at these {n} things first"),
+    }
+}
+pub fn check_line(line: usize) -> String {
+    format!("Line {line}")
+}
+pub fn check_caution(who: &str) -> String {
+    format!("{who} wrote what it read, and an AI can be wrong or misled. This is no proof that it is safe. You decide.")
+}
+pub const CHECK_AGAIN: &str = "Check again";
+pub const CHECK_NOTHING_NEW: &str = "This proposal brings nothing new to run.";
+pub const CHECK_TOO_LONG: &str = "These programs are too long to be checked in one go. Read them yourself.";
+pub const CHECK_GONE: &str = "The proposal changed or was decided meanwhile.";
+/// A check, in Activity.
+pub fn checked_for(program: &str, who: &str) -> String {
+    if who.is_empty() {
+        format!("{program} read a proposal of a contact that is gone.")
+    } else {
+        format!("{program} read a proposal of {who}.")
+    }
+}
+pub const CHECK_RUNS: &str = "It is reading now.";
+pub const CHECK_LABEL: &str = "Reading";
+/// How a check that ended well came out, in Activity.
+pub fn check_sentence(findings: u32, secs: i64) -> String {
+    let after = duration_words(secs);
+    match findings {
+        0 => format!("Found nothing that stands out, in {after}."),
+        n => format!("Pointed out {} in {after}.", plural(u64::from(n), "thing", "things")),
+    }
+}
 pub fn wrote(program: &str, things: usize) -> String {
     if things == 1 {
         format!("{program} wrote 1 thing. Read it before you send it.")

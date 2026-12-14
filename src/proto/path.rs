@@ -44,7 +44,8 @@ pub fn valid_segment(segment: &str) -> bool {
     !RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem))
 }
 
-fn invisible(c: char) -> bool {
+/// Whether `c` is an invisible character or a direction mark.
+pub fn invisible(c: char) -> bool {
     INVISIBLE.iter().any(|&(first, last)| (first..=last).contains(&c))
 }
 

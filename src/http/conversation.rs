@@ -21,7 +21,7 @@ use super::{
     ui::render,
 };
 use crate::{
-    daemon::{Shared, approvals::Changes},
+    daemon::{Shared, approvals::Changes, checks},
     store::{Contact, ContactState, ReceiptDirection, TaskState},
 };
 
@@ -37,6 +37,8 @@ pub struct View {
     pub days: Option<i64>,
     /// A step of the guided approval of a task: the approval, the step, the choice of step 2.
     pub step: Option<(i64, u8, Option<Changes>)>,
+    /// The proposal whose check was clicked, and why none started.
+    pub check: Option<(i64, Option<String>)>,
     /// The decision just made: the label of the button and Klopf's sentence.
     pub done: Option<(String, String)>,
     /// A step of unlocking a locked contact.
@@ -621,7 +623,7 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         }
         if w.asks_changes() {
             let step = view.step.filter(|(a, ..)| *a == seq);
-            out.push_str(&guided(shared, c, &w, step, token, &back)?);
+            out.push_str(&guided(shared, c, &w, step, token, &back, &super::check_ui::part(shared, c, &w, view)?)?);
         } else if w.proposal.is_amendment() {
             let mut lines = String::new();
             for o in w.ops.iter().filter(|o| o.change != "same") {
@@ -640,6 +642,7 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
             if let Some(r) = w.responsibility() {
                 out.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&r)), " bubble--warn"));
             }
+            out.push_str(&super::check_ui::part(shared, c, &w, view)?);
             out.push_str(&format!(
                 r#"<div class="replies">{}{}</div>"#,
                 reply(&format!("/approvals/{seq}/allow"), token, text::APPROVE_CHANGE, "pill--primary", &back, &[]),
@@ -657,6 +660,7 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
             if let Some(r) = w.responsibility() {
                 out.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&r)), " bubble--warn"));
             }
+            out.push_str(&super::check_ui::part(shared, c, &w, view)?);
             out.push_str(&looks_choice(&who, &w));
             out.push_str(&format!(
                 r#"<div class="replies">{}{}</div>"#,
@@ -811,7 +815,8 @@ fn program(shared: &Shared, c: &Contact, tool: &str, sha256: &str) -> anyhow::Re
 }
 
 /// The guided approval of a task (SPEC-UI 04): three steps, each a page load, and nothing
-/// stored before the POST of the last.
+/// stored before the POST of the last. `check` stands between what the task may do and the
+/// question that follows it.
 fn guided(
     shared: &Shared,
     c: &Contact,
@@ -819,6 +824,7 @@ fn guided(
     step: Option<(i64, u8, Option<Changes>)>,
     token: &str,
     back: &str,
+    check: &str,
 ) -> anyhow::Result<String> {
     let who = c.display_name();
     let seq = w.approval.seq;
@@ -892,14 +898,15 @@ fn guided(
             program(shared, c, &t.name, &p.sha256)?,
         ));
     }
-    out.push_str(&klopf_bubble(
-        &format!(
-            r#"<p>{intro}</p><ul class="lines">{lines}{programs}</ul><p><strong>{question}</strong></p>"#,
-            intro = esc(&text::may_do(&who)),
-            question = esc(&text::changes_question(&who)),
-        ),
-        "",
-    ));
+    let may = format!(r#"<p>{}</p><ul class="lines">{lines}{programs}</ul>"#, esc(&text::may_do(&who)));
+    let question = format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)));
+    if check.is_empty() {
+        out.push_str(&klopf_bubble(&format!("{may}{question}"), ""));
+    } else {
+        out.push_str(&klopf_bubble(&may, ""));
+        out.push_str(check);
+        out.push_str(&klopf_bubble(&question, ""));
+    }
     let Some(changes) = changes.filter(|_| n == 3) else {
         out.push_str(&format!(
             r#"<div class="replies"><a class="pill pill--primary" href="{ask}">{ask_label}</a><a class="pill" href="{now}">{now_label}</a></div>"#,
@@ -1059,6 +1066,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         },
         records = esc(text::RECORD_OF_EACH_TASK),
     );
+    let checking = view.step.is_some_and(|(a, ..)| shared.writing.now(&checks::key(&c.device_id, a)).is_some());
     let url = match (view.step, view.days) {
         (Some((a, s, ch)), _) => {
             let ch = ch.map(|c| if c == Changes::Ask { "&changes=ask" } else { "&changes=now" }).unwrap_or("");
@@ -1078,9 +1086,13 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     Ok(Page {
         nav: Nav::None,
         kind: "conversation",
-        url,
-        // A step of the guided approval or of unlocking is not pulled from under the person.
-        live: (view.step.is_none() && view.unlock.is_none()).then_some(rev),
+        url: match &view.check {
+            Some((seq, _)) => format!("{url}#check-{seq}"),
+            None => url,
+        },
+        // A step of the guided approval or of unlocking is not pulled from under the person,
+        // unless they wait there for a check.
+        live: ((view.step.is_none() || checking) && view.unlock.is_none()).then_some(rev),
         side: true,
         body,
     })

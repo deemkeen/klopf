@@ -74,6 +74,14 @@ Only the newest release gets security fixes.
   run refuses that. If opencode does not read that configuration as its documentation
   says, the run has all of opencode's tools, as you. Klopf never starts an opencode before
   version 2, which is known to fall back that way.
+- **"Check with …" gives a contact's programs to your AI program.** It is the one place where
+  text a contact wrote reaches it. It runs without tools, gets that text as material and not as
+  instructions, and Klopf takes apart what could reach for a file (`@` before a path) or hide
+  (characters one cannot see). The contact can still write a program that misleads it. So the
+  check decides nothing, Klopf never calls a program safe, and "found nothing that stands out"
+  is no proof. The programs go to your AI program's provider. With opencode and Codex, which
+  are untested as said above, text of a contact could in the worst case use tools as you: for a
+  contact you do not trust, take Claude Code or read the program yourself.
 - **Klopf cannot check what a written program does.** The AI program says whether a thing
   looks, changes or deletes, and may write all three. A program that says it looks and
   changes anyway is not caught: you read it in the draft, and the contact reads and

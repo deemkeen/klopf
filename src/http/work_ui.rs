@@ -1363,7 +1363,11 @@ pub(super) fn improve_form(
     let token = shared.token();
     if let Some(n) = now {
         let mine = n.of.as_deref() == Some(name);
-        return if mine { writing_line(new, token, n, &text::changing_now(n.program.shown())) } else { String::new() };
+        return if mine {
+            writing_line(new, token, n, &text::changing_now(n.program.shown()), text::WRITING_NOW_HINT, &[])
+        } else {
+            String::new()
+        };
     }
     let offered = writers::offered(shared);
     let program = Program::parse(&mark.program)
@@ -1414,15 +1418,22 @@ pub(super) fn answer(says: &str) -> String {
 // ---------- let your AI write it ----------
 
 /// "Claude Code is writing… 12 s" with "Stop".
-pub(super) fn writing_line(new: &str, token: &str, n: &writing::Now, says: &str) -> String {
+pub(super) fn writing_line(
+    new: &str,
+    token: &str,
+    n: &writing::Now,
+    says: &str,
+    hint: &str,
+    fields: &[(&str, &str)],
+) -> String {
     format!(
         r#"<p class="writing" role="status" data-program="{}"><span class="writing__dot" aria-hidden="true"></span>{} <span class="quiet" aria-hidden="true" data-secs="{secs}" data-unit="{}">{}</span></p><p class="hint">{}</p>{}"#,
         n.program.command(),
         esc(says),
         esc(&text::seconds(0)),
         esc(&text::seconds(n.secs)),
-        esc(text::WRITING_NOW_HINT),
-        button(&format!("{new}/stop"), token, text::WRITE_STOP, "small", &[]),
+        esc(hint),
+        button(&format!("{new}/stop"), token, text::WRITE_STOP, "small", fields),
         secs = n.secs,
     )
 }
@@ -1439,7 +1450,7 @@ fn write_card(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<Strin
     if let Some(n) = shared.writing.now(&c.device_id) {
         // A change shows at the thing it changes; a second start says here why it did not.
         let note = note_for(view, "write");
-        let line = writing_line(&new, token, &n, &text::writing_now(n.program.shown()));
+        let line = writing_line(&new, token, &n, &text::writing_now(n.program.shown()), text::WRITING_NOW_HINT, &[]);
         return Ok(match (&n.of, note.is_empty()) {
             (Some(_), true) => String::new(),
             (Some(_), false) => card(note),

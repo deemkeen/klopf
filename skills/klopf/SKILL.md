@@ -59,7 +59,8 @@ write programs into the folder `tools` that your user already shares with that c
 - whether a contact may run a tool that only reads at any time (`klopf allow <n> --looks`);
 - let their own AI program write or change a thing to do ("What should Ben's computer do?" in
   the web UI) or the script that answers messages for one of their agents ("Let your AI write
-  what it does", under Advanced, in Agents), and put that script in use: it
+  what it does", under Advanced, in Agents), and put that script in use; or have it read what a
+  contact proposed before they decide ("Check with …" in the conversation): it
   starts Claude Code, opencode or Codex under their login and may cost them. No command, tool or API
   call does it; you propose a thing with `klopf task propose`, as before;
 - stop the daemon, install or remove the service;
@@ -671,6 +672,8 @@ does the local API described in `references/http-api.md`:
   have nothing for it. You need no second AI to propose a thing: use `klopf task propose`
   (section 11)
 
+- "Check with Claude Code", or opencode or Codex, at a proposal in the conversation: your user's AI
+  program reads what the contact wants to run and says what stands out. It decides nothing
 - "Let your AI write what it does" under Advanced, in Agents: your user says what one of their
   agents should do with a message, their AI program writes a script, they read it and put it in
   use. Klopf then starts it once for each message, with the text on standard input, and sends

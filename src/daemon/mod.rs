@@ -5,6 +5,7 @@ pub mod agents;
 pub mod approvals;
 pub mod asks;
 pub mod calls;
+pub mod checks;
 pub mod diagnosis;
 pub mod documents;
 pub mod fetches;
