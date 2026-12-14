@@ -72,7 +72,8 @@ The three differ in how well their tools can be turned off. Claude Code has one 
 it. Codex has a switch for commands and a sandbox that refuses writes. opencode has no
 switch at all: by default it may run commands and change files, and only a configuration
 that Klopf brings along refuses that. What follows is from each program's documentation of
-Dec 14, 2026 and has not been run. "Verify first" says which of the three were run; 0.6.0 offers all three, two of them untested.
+Dec 14, 2026 and has not been run. "Verify first" says which of the three were run; 0.6.0
+offers all three, two of them untested.
 
 Klopf cannot see from outside whether the person is logged in. Each program has a command
 that says so; Klopf runs it only for the list under "This computer" (see "Every surface"),

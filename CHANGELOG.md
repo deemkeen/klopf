@@ -3,13 +3,13 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.6.0 - 2026-12-14
 
 You can describe a thing to do in your own words and let your own AI program write it, and
 `klopf service restart` works on Linux.
 
-The database moves to version 19; going back to 0.5.1 needs a copy of the data directory
-from before. Contacts can stay on 0.5.1.
+After the update, run `klopf service restart` once. The database moves to version 19; going
+back to 0.5.1 needs a copy of the data directory from before. Contacts can stay on 0.5.1.
 
 **Let your AI write it**
 

@@ -4037,3 +4037,15 @@ Codex and opencode were never run; both are offered all the same, by the author'
 of that day. For opencode that means: nobody has seen that it reads Klopf's configuration
 and runs without tools. Nothing ran on Linux. The restart was not tried with a real systemd or
 launchd, and the lines that read `/proc/<pid>/stat` were compiled only on their own.
+
+## 0.6.0 prepared
+
+On 14 December 2026, at the author's word. The version set to 0.6.0 in `Cargo.toml` and
+`Cargo.lock`, and the changelog's section dated. `scripts/release-version.sh v0.6.0` prints
+`version=0.6.0`, `prerelease=false`. `cargo fmt --check`, `cargo clippy --locked
+--all-targets -- -D warnings` and `cargo test --locked` (632 tests in 42 suites) pass on
+macOS. `cargo publish --dry-run --locked --allow-dirty`: 111 files, 897.7 KiB compressed. The code
+is that of 1cc6d8a, whose CI run 49256097490 passed on Linux and macOS.
+
+Not checked: the real Claude Code through the form, Codex and opencode at all, and `klopf
+service restart` with a real systemd.
