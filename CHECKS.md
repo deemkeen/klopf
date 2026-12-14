@@ -4003,12 +4003,14 @@ real AI program: `no_real_programs` in `tests/common/mod.rs` empties the folders
 daemon looks in, and the tests put shell stand-ins named `claude`, `codex` and `opencode`
 there.
 
-- `tests/write.rs`, five tests: the form offers what Klopf found and says why when it found
+- `tests/write.rs`, six tests: the form offers what Klopf found and says why when it found
   nothing; a run gets the arguments and the standard input of the plan, in an empty folder,
   and puts a marked thing into the draft; an answer that does not fit, a failure, the time limit and a
   program that is gone keep nothing, each with its sentence; "Stop" ends the program and what it started, and a second start
   during a run is refused; what the AI wrote goes to Anna, whose approval shows the program
-  and its hint words, and Ben's call runs it on her computer.
+  and its hint words, and Ben's call runs it on her computer; a stand-in opencode gets one message, an empty
+  standard input and Klopf's configuration in a folder that is gone afterwards, and one that
+  says it is version 1 is asked and never started to write.
 - `tests/writers.rs`, five tests, for the card "Programs that can write for you";
   `tests/work.rs` for a program written in the form, its share and its end with the contact.
 - In the built-in browser, two test daemons with stand-ins: the form, "Claude Code is
@@ -4023,9 +4025,15 @@ there.
   stand-ins for `systemctl` and `loginctl` whose `start` does nothing for an active unit,
   and `daemon_runs_on_its_own_and_stop_ends_it`. Both fail without the fix.
 - `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and
-  `cargo test --locked` (631 tests in 42 suites) pass on macOS.
+  `cargo test --locked` (632 tests in 42 suites) pass on macOS.
+
+Found on the way: until the tests were kept from the real programs, a test daemon that showed
+"This computer" asked the real `opencode` 2.4.5 of this Mac for its version and its logins, as
+the author's account. No model was called. It left a process `opencode serve --service` with
+the test's environment, which was found later the same day.
 
 Not checked: the real Claude Code through the form, and one logged in with an API key.
-Codex and opencode were never run; Codex is offered all the same, by the author's decision,
-and opencode is not. Nothing ran on Linux. The restart was not tried with a real systemd or
+Codex and opencode were never run; both are offered all the same, by the author's decisions
+of that day. For opencode that means: nobody has seen that it reads Klopf's configuration
+and runs without tools. Nothing ran on Linux. The restart was not tried with a real systemd or
 launchd, and the lines that read `/proc/<pid>/stat` were compiled only on their own.

@@ -72,7 +72,7 @@ The three differ in how well their tools can be turned off. Claude Code has one 
 it. Codex has a switch for commands and a sandbox that refuses writes. opencode has no
 switch at all: by default it may run commands and change files, and only a configuration
 that Klopf brings along refuses that. What follows is from each program's documentation of
-Dec 14, 2026 and has not been run. "Verify first" decides which of the three 0.6.0 offers.
+Dec 14, 2026 and has not been run. "Verify first" says which of the three were run; 0.6.0 offers all three, two of them untested.
 
 Klopf cannot see from outside whether the person is logged in. Each program has a command
 that says so; Klopf runs it only for the list under "This computer" (see "Every surface"),
@@ -193,6 +193,14 @@ folder holds one `opencode.json`:
 - opencode 1 is not offered. It falls back to its default agent, with all tools, when the
   named agent is missing. Klopf reads the version with `opencode --version` and shows an
   older one as "found, too old".
+- As built: Klopf asks `opencode --version` again right before each run, in the run's
+  folder, and does not start a version before 2 or one that says no version. The form
+  starts nothing to find out what it offers, so an opencode nobody asked yet is offered;
+  the click then says "Klopf did not start opencode: Version 1.14.3. Klopf needs opencode
+  2 or newer. Nothing was kept." Once the card under "This computer" has asked it, the
+  form no longer offers it.
+- As built: the configuration's folder is `write/config-<n>`, beside the run's folder
+  `write/run-<n>`, mode 0700, and removed with it.
 
 Logged in: `opencode auth list --format json` prints a list that is not empty. It exits
 with 0 either way.
@@ -340,10 +348,11 @@ As built in milestone 3:
   is `src/daemon/writing.rs`, the rows are `src/store/writes.rs`, the card and the two
   forms (`…/work/new/write` and `…/work/new/stop`) are in `src/http/work_ui.rs`. The
   arguments of each program are `Program::start` in `src/daemon/writers.rs`.
-- **Offered:** Claude Code and Codex. opencode is found and listed on the card under
-  "This computer", which says that Klopf does not start it to write yet. So the sentence
-  without a program reads "Klopf found neither Claude Code nor Codex on this computer…",
-  with a link to that card.
+- **Offered:** Claude Code, opencode from version 2 and Codex. The sentence without a
+  program reads "Klopf found no program it can start on this computer (Claude Code,
+  opencode from version 2 or Codex)…", with a link to the card under "This computer".
+  Under the buttons the form names the programs nobody has checked ("opencode and Codex
+  are offered untested: …"), and the card says "Offered untested: …" in their rows.
 - **The words never begin the input.** Standard input is "The request:", an empty line and
   the person's words, so that words starting with a slash are not read as a command of
   the program. For Codex, Klopf's rules come before that.
@@ -536,9 +545,9 @@ As built in milestone 5, the steps are held by these tests, all with stand-ins:
   `a_run_puts_a_marked_thing_into_the_draft`; 6: `an_answer_that_does_not_fit_keeps_nothing`
   and the unit tests of `src/write.rs`; 7 and 8: `stop_ends_the_program_and_what_it_started`.
 - 10 and 11: `a_program_written_in_the_form_needs_no_shared_folder` in `tests/work.rs`.
-- **Step 5 differs:** opencode is not offered in any version, so no stand-in `opencode` is
-  started to write. That it is found and that version 1 is too old is held by
-  `tests/writers.rs`.
+- 5 for opencode: `opencode_gets_klopfs_own_configuration_and_version_1_is_never_started`.
+  A stand-in that says it is version 1 is offered until Klopf has asked it, and is never
+  started to write.
 - **Step 6, "a program text that is not UTF-8":** JSON cannot carry such a text, so the
   tests hold an answer that is not UTF-8 and a program text with a zero byte.
 
@@ -578,6 +587,21 @@ As built in milestone 5, the steps are held by these tests, all with stand-ins:
   one of them is wrong, a run fails with Codex's own message; if a switch does less than
   its documentation says, Codex could run commands or read files in that run. The docs
   of 0.6.0 say that Codex is offered untested.
+- **opencode was never run, and has no second line of defence.** Its arguments and its
+  configuration are from its documentation of Dec 14, 2026. Codex keeps a read-only
+  sandbox when its switch for commands fails; opencode has no switch and no sandbox. If
+  it does not read `OPENCODE_CONFIG_DIR` as documented, or reads the policies
+  differently, the run has all of opencode's tools, as the person: it could run commands
+  and change files. Nobody has seen either how its answer arrives on standard output; if
+  it is not plain text, every run ends with "did not fit". The docs of 0.6.0 say that
+  opencode is offered untested.
+- **Asking opencode can leave its server running.** Seen on Dec 14, 2026 with opencode
+  2.4.5: after a test daemon had asked the real `opencode` for its version and its logins
+  (before the tests were kept from the real programs), a process `opencode serve
+  --service` was left, with the environment of the one that asked. Which of the two
+  questions starts it is not known. So the card under "This computer", and the question
+  before a run, may each leave that server of opencode's running as the person. Klopf
+  does not end it: it is opencode's own, and the person's opencode may use it.
 - **The model.** Claude Code and opencode use the model the person set; Codex, started
   without the person's configuration, uses the one it recommends.
 - **A run costs the person**, on their plan or their key. Klopf does not choose a model.
@@ -604,7 +628,7 @@ Before milestone 3, on the author's computers, with the real programs:
 5. **Each of them:** that it writes a thing that passes the checks for "Show which Docker
    containers run", three times out of three.
 
-A program that fails 1 to 4 is not offered in 0.6.0, but for Codex (below). On the
+A program that fails 1 to 4 is not offered in 0.6.0, but for Codex and opencode (below). On the
 author's Mac today: `claude` and `opencode` 2.4.5 are installed, Codex is not.
 
 Where it stands on Dec 14, 2026:
@@ -618,7 +642,10 @@ Where it stands on Dec 14, 2026:
 - **Codex: offered without this check.** The author decided on Dec 14, 2026 to offer
   it although nobody ran it. Its arguments come from its documentation alone. "Known
   limits" says so.
-- **opencode: open.** Nobody ran it. It is offered only after 3 to 5 pass.
+- **opencode: offered without this check.** Until Dec 14, 2026 the plan was to offer it
+  only after 3 to 5 pass. That day the author decided to build it in untested, like
+  Codex ("baue opencode auch ein, ungetestet wie codex"). Nobody ran it. "Known limits"
+  says what that leaves open.
 
 ## The text as checked
 

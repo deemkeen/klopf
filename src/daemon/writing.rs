@@ -28,7 +28,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::{
     Shared, runner,
     work::{self, WrittenBy},
-    writers::{self, Program},
+    writers::{self, Program, Said},
     written,
 };
 use crate::{
@@ -108,7 +108,7 @@ impl Writing {
 
 /// The program the person chose last, if Klopf still offers it.
 pub fn choice(shared: &Shared) -> Option<Program> {
-    shared.store.setting(CHOICE).ok().flatten().and_then(|c| Program::parse(&c)).filter(|p| p.offered())
+    shared.store.setting(CHOICE).ok().flatten().and_then(|c| Program::parse(&c))
 }
 
 /// The short names a new thing cannot have: those of the draft and of what the contact
@@ -131,7 +131,7 @@ pub fn start(shared: &Arc<Shared>, c: &Contact, program: &str, words: &str) -> R
     if words.chars().count() > write::MAX_WORDS {
         return Ok(Err(text::WRITE_TOO_LONG.into()));
     }
-    let Some(program) = Program::parse(program).filter(|p| p.offered()) else {
+    let Some(program) = Program::parse(program) else {
         return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
     };
     let Some((_, path)) = writers::offered(shared).into_iter().find(|(p, _)| *p == program) else {
@@ -210,6 +210,8 @@ struct Run {
 enum How {
     Exited(Option<i32>),
     NotStarted,
+    /// Klopf did not start it, with the sentence that says why.
+    NotUsed(String),
     Timeout,
     Stopped,
     /// The daemon stops: nothing is stored.
@@ -219,8 +221,10 @@ enum How {
 impl Run {
     async fn go(self, shared: Arc<Shared>) {
         let dir = shared.data_dir.join(writers::DIR).join(format!("run-{}", self.seq));
-        let (how, out) = self.program_run(&shared, &dir).await;
+        let config = shared.data_dir.join(writers::DIR).join(format!("config-{}", self.seq));
+        let (how, out) = self.program_run(&shared, &dir, &config).await;
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&config);
         let shown = self.program.shown();
         let failed = |why: String| Ended::Failed { program: self.program, words: self.words.clone(), why };
         let (result, code, things, ended) = match how {
@@ -229,6 +233,7 @@ impl Run {
                 return;
             }
             How::NotStarted => (WriteResult::NotStarted, None, 0, failed(text::write_not_started(shown))),
+            How::NotUsed(why) => (WriteResult::NotStarted, None, 0, failed(text::write_not_used(shown, &why))),
             How::Timeout => {
                 let secs = shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner()).as_secs();
                 (WriteResult::Timeout, None, 0, failed(text::write_timeout(shown, secs)))
@@ -263,8 +268,9 @@ impl Run {
 
     /// Starts the program and waits for it. Returns how it ended and what it printed, at
     /// most one byte more than an answer may have.
-    async fn program_run(&self, shared: &Shared, dir: &Path) -> (How, Vec<u8>) {
+    async fn program_run(&self, shared: &Shared, dir: &Path, config: &Path) -> (How, Vec<u8>) {
         let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(config);
         let log = match written::private_dir(dir).and_then(|()| open_log(shared)) {
             Ok(file) => runner::Log::into_file(Some(file)),
             Err(e) => {
@@ -275,8 +281,25 @@ impl Run {
         // The short names of now, so that a thing added to the draft since the form was
         // sent is not named twice.
         let rules = write::rules(&self.taken);
-        let Some(start) = self.program.start(&rules, &self.words) else { return (How::NotStarted, vec![]) };
+        let start = self.program.start(&rules, &self.words);
+        // An opencode that is too old would run with all its tools: asked before each run.
+        match writers::unusable(shared, self.program, &self.path, dir).await {
+            Some(Said::TooOld(version)) => {
+                let why = text::writer_too_old(self.program.shown(), &version, writers::OPENCODE_FROM);
+                return (How::NotUsed(why), vec![]);
+            }
+            Some(_) => return (How::NotUsed(text::WRITER_NO_VERSION.to_owned()), vec![]),
+            None => {}
+        }
         let mut cmd = tokio::process::Command::new(&self.path);
+        if let Some(c) = &start.config {
+            let written = written::private_dir(config).and_then(|()| Ok(std::fs::write(config.join(c.file), &c.text)?));
+            if let Err(e) = written {
+                tracing::warn!("cannot write the configuration of a program that writes: {e:#}");
+                return (How::NotStarted, vec![]);
+            }
+            cmd.env(c.var, config);
+        }
         cmd.args(&start.args)
             .current_dir(dir)
             .stdin(Stdio::piped())
@@ -426,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_start_names_every_switch() {
-        let claude = Program::Claude.start("RULES", "show the uptime").unwrap();
+        let claude = Program::Claude.start("RULES", "show the uptime");
         assert_eq!(
             claude.args,
             [
@@ -450,8 +473,9 @@ mod tests {
         );
         assert_eq!(claude.stdin, b"The request:\n\nshow the uptime\n");
         assert_eq!(claude.env, [("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")]);
+        assert_eq!(claude.config, None);
 
-        let codex = Program::Codex.start("RULES", "show the uptime").unwrap();
+        let codex = Program::Codex.start("RULES", "show the uptime");
         assert_eq!(
             codex.args,
             [
@@ -474,12 +498,35 @@ mod tests {
             ]
         );
         assert_eq!(codex.stdin, b"RULES\nThe request:\n\nshow the uptime\n");
-        assert!(codex.env.is_empty());
+        assert!(codex.env.is_empty() && codex.config.is_none());
+
+        // opencode: one message, nothing on standard input, and a configuration of
+        // Klopf's own in which its agent and everyone else may do nothing.
+        let opencode = Program::Opencode.start("RULES", "show the uptime");
+        assert_eq!(
+            opencode.args,
+            ["run", "--standalone", "--agent", "klopf-write", "--archived", "RULES\nThe request:\n\nshow the uptime\n"]
+        );
+        assert!(opencode.stdin.is_empty());
+        assert_eq!(opencode.env, [("OPENCODE_DISABLE_PROJECT_CONFIG", "1"), ("OPENCODE_DISABLE_CLAUDE_CODE", "1")]);
+        let config = opencode.config.unwrap();
+        assert_eq!((config.var, config.file), ("OPENCODE_CONFIG_DIR", "opencode.json"));
+        let json: serde_json::Value = serde_json::from_str(&config.text).unwrap();
+        let deny = |action: &str| serde_json::json!({ "action": action, "resource": "*", "effect": "deny" });
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "agents": { "klopf-write": { "mode": "primary", "steps": 1, "permissions": [deny("*")] } },
+                "policies": [deny("tool.use"), deny("mcp.use"), deny("skill.use"), deny("plugin.use")],
+            })
+        );
+        // Klopf's rules begin the message: no words of the person make it an option.
+        let rules = write::rules(&BTreeSet::new());
+        assert!(!rules.starts_with('-') && !rules.starts_with('/'));
 
         // The person's words never begin the input, whatever they start with.
-        assert!(Program::Claude.start("R", "/login").unwrap().stdin.starts_with(b"The request:"));
-        assert_eq!(Program::Opencode.start("R", "x"), None, "not offered");
-        assert!(!Program::Opencode.offered() && Program::Claude.offered() && Program::Codex.offered());
+        assert!(Program::Claude.start("R", "/login").stdin.starts_with(b"The request:"));
+        assert!(Program::Claude.checked() && !Program::Opencode.checked() && !Program::Codex.checked());
         assert_eq!(Program::parse("codex"), Some(Program::Codex));
         assert_eq!(Program::parse("vim"), None);
     }

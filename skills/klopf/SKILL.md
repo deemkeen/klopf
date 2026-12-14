@@ -57,7 +57,7 @@ write programs into the folder `tools` that your user already shares with that c
   contact may propose;
 - a contact's diagnosis, and locking or unlocking everything from a contact;
 - let their own AI program write a thing to do ("Let your AI write it" in the web UI): it
-  starts Claude Code or Codex under their login and may cost them. No command, tool or API
+  starts Claude Code, opencode or Codex under their login and may cost them. No command, tool or API
   call does it; you propose a thing with `klopf task propose`, as before;
 - stop the daemon, install or remove the service;
 - open the web UI of their Klopf on another computer (`klopf open <computer>`, such as a
@@ -663,7 +663,7 @@ does the local API described in `references/http-api.md`:
   Code, opencode and Codex Klopf finds on this computer. Only the web UI shows it; the
   API and the CLI have nothing for it
 - "Let your AI write it" in the draft for a contact's computer: your user describes a
-  thing to do, and Klopf starts their Claude Code or Codex once, with its tools turned
+  thing to do, and Klopf starts their Claude Code, opencode or Codex once, with its tools turned
   off, to write it into the draft. Only that form starts a run; the API, the CLI and MCP
   have nothing for it. You need no second AI to propose a thing: use `klopf task propose`
   (section 11)

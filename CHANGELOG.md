@@ -27,9 +27,10 @@ from before. Contacts can stay on 0.5.1.
 - What the program prints is checked like the fields of the form and is never run on your
   computer. An answer that does not pass keeps nothing; the page says why, keeps your words
   and offers "Try again".
-- Klopf starts Claude Code and Codex. **Codex is offered untested:** nobody has checked yet
-  that its switches keep it from running commands or reading files. opencode is found and
-  listed, and not started yet.
+- Klopf starts Claude Code, opencode from version 2 and Codex. **Codex and opencode are
+  offered untested:** nobody has checked yet that their switches keep them from running
+  commands or reading files, and the form says so. Codex still has its read-only sandbox;
+  for opencode only the configuration Klopf brings along keeps its tools off.
 - "Programs that can write for you", under Advanced in "This computer", shows which of the
   three Klopf finds and whether each says it is logged in. A service keeps the `PATH` it
   was installed with: after you install one of them, run `klopf service install`.

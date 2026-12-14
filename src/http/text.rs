@@ -1503,8 +1503,8 @@ pub fn writer_too_old(program: &str, version: &str, from: u32) -> String {
 pub const WRITERS_CHECK: &str = "Check again";
 pub const WRITERS_CHECKED: &str = "Asked just now.";
 pub const WRITERS_HOW: &str = "Klopf looks in the folders of its PATH and starts a found program to ask whether it is logged in: when you open this page, at most once in ten minutes.";
-pub const WRITER_NOT_OFFERED: &str =
-    "Klopf does not start it to write yet: nobody has checked that it runs without tools.";
+pub const WRITER_UNTESTED: &str =
+    "Offered untested: nobody has checked yet that its switches keep it from running commands or reading files.";
 
 // ---------- "Let your AI write it" (SPEC-WRITE) ----------
 
@@ -1526,9 +1526,20 @@ pub fn write_hint(programs: &[&str]) -> String {
     format!("Klopf starts {which} on this computer once. Your words go to its provider, and it may cost you.")
 }
 pub const WRITE_HINT_DRAFT: &str = "It gets no tools: it cannot read your files or run anything here. What it writes goes into the draft, and nothing is sent until you send it.";
-pub const WRITE_CODEX_UNTESTED: &str = "Codex is offered untested: nobody has checked yet that its switches keep it from running commands or reading files.";
-pub const WRITE_NONE_FOUND: &str =
-    "Klopf found neither Claude Code nor Codex on this computer, so it cannot write a thing from your words.";
+/// Under the buttons, when a program is offered that nobody has run with Klopf's switches.
+pub fn write_untested(programs: &[&str]) -> String {
+    match programs {
+        [one] => format!(
+            "{one} is offered untested: nobody has checked yet that its switches keep it from running commands or reading files."
+        ),
+        [rest @ .., last] => format!(
+            "{} and {last} are offered untested: nobody has checked yet that their switches keep them from running commands or reading files.",
+            rest.join(", ")
+        ),
+        [] => String::new(),
+    }
+}
+pub const WRITE_NONE_FOUND: &str = "Klopf found no program it can start on this computer (Claude Code, opencode from version 2 or Codex), so it cannot write a thing from your words.";
 pub const WRITE_WHERE_KLOPF_LOOKS: &str = "See where Klopf looks";
 pub fn writing_now(program: &str) -> String {
     format!("{program} is writing…")
@@ -1553,6 +1564,10 @@ pub fn write_not_found(program: &str) -> String {
 }
 pub fn write_not_started(program: &str) -> String {
     format!("{program} could not be started. Nothing was kept.")
+}
+/// `why` is a whole sentence, such as [`writer_too_old`].
+pub fn write_not_used(program: &str, why: &str) -> String {
+    format!("Klopf did not start {program}: {why} Nothing was kept.")
 }
 pub fn write_bad_answer(program: &str, why: &str) -> String {
     format!("What {program} wrote did not fit: {why} Nothing was kept.")

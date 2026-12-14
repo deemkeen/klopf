@@ -1107,10 +1107,11 @@ fn write_form(shared: &Shared, c: &Contact, token: &str, new: &str, view: &View)
         })
         .collect();
     let shown: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
-    let untested = if programs.contains(&Program::Codex) {
-        format!(r#"<p class="hint">{}</p>"#, esc(text::WRITE_CODEX_UNTESTED))
-    } else {
+    let unchecked: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
+    let untested = if unchecked.is_empty() {
         String::new()
+    } else {
+        format!(r#"<p class="hint">{}</p>"#, esc(&text::write_untested(&unchecked)))
     };
     let body = format!(
         r#"<label for="write-words">{label}</label><textarea id="write-words" name="words" rows="3" maxlength="{max}" placeholder="{example}">{words}</textarea>

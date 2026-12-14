@@ -61,15 +61,16 @@ impl Program {
         Program::ALL.into_iter().find(|p| p.command() == command)
     }
 
-    /// Whether Klopf starts it to write. opencode is not offered: nobody has checked yet
-    /// that it runs without tools (SPEC-WRITE, "Verify first").
-    pub fn offered(self) -> bool {
-        !matches!(self, Program::Opencode)
+    /// Whether somebody has run it with Klopf's switches and seen that it gets no tools
+    /// (SPEC-WRITE, "Verify first"). Codex and opencode are offered without that check,
+    /// and the form says so.
+    pub fn checked(self) -> bool {
+        matches!(self, Program::Claude)
     }
 
     /// How Klopf starts it to write (SPEC-WRITE, "How Klopf starts each one"), with its
     /// tools turned off. `rules` is Klopf's text, `words` the person's.
-    pub fn start(self, rules: &str, words: &str) -> Option<Start> {
+    pub fn start(self, rules: &str, words: &str) -> Start {
         // A first line of Klopf's, so that the person's words never begin the input: a
         // program may read a line that starts with a slash as a command of its own.
         let request = format!("The request:\n\n{words}\n");
@@ -93,9 +94,14 @@ impl Program {
                 args.push(rules.to_owned());
                 args.extend(owned(&["--no-session-persistence", "--output-format", "text"]));
                 // Without the variable the person's CLAUDE.md reaches the model.
-                Some(Start { args, stdin: request.into_bytes(), env: vec![("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")] })
+                Start {
+                    args,
+                    stdin: request.into_bytes(),
+                    env: vec![("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")],
+                    config: None,
+                }
             }
-            Program::Codex => Some(Start {
+            Program::Codex => Start {
                 args: owned(&[
                     "exec",
                     "--skip-git-repo-check",
@@ -116,8 +122,39 @@ impl Program {
                 ]),
                 stdin: format!("{rules}\n{request}").into_bytes(),
                 env: vec![],
-            }),
-            Program::Opencode => None,
+                config: None,
+            },
+            Program::Opencode => {
+                // An agent of Klopf's own that may do nothing, and no tool, MCP server,
+                // skill or plugin for anyone. `--standalone`: not a server that already
+                // runs for the person, with the person's configuration.
+                let config = serde_json::json!({
+                    "agents": { OPENCODE_AGENT: {
+                        "mode": "primary",
+                        "steps": 1,
+                        "permissions": [{ "action": "*", "resource": "*", "effect": "deny" }],
+                    } },
+                    "policies": [
+                        { "action": "tool.use", "resource": "*", "effect": "deny" },
+                        { "action": "mcp.use", "resource": "*", "effect": "deny" },
+                        { "action": "skill.use", "resource": "*", "effect": "deny" },
+                        { "action": "plugin.use", "resource": "*", "effect": "deny" },
+                    ],
+                });
+                let mut args = owned(&["run", "--standalone", "--agent", OPENCODE_AGENT, "--archived"]);
+                // Klopf's rules begin the one message, so it is never read as an option.
+                args.push(format!("{rules}\n{request}"));
+                Start {
+                    args,
+                    stdin: vec![],
+                    env: vec![("OPENCODE_DISABLE_PROJECT_CONFIG", "1"), ("OPENCODE_DISABLE_CLAUDE_CODE", "1")],
+                    config: Some(Config {
+                        var: "OPENCODE_CONFIG_DIR",
+                        file: "opencode.json",
+                        text: format!("{config:#}\n"),
+                    }),
+                }
+            }
         }
     }
 
@@ -138,11 +175,24 @@ pub struct Start {
     pub args: Vec<String>,
     pub stdin: Vec<u8>,
     pub env: Vec<(&'static str, &'static str)>,
+    /// A configuration of Klopf's own for this run.
+    pub config: Option<Config>,
+}
+
+/// A file Klopf writes into a folder of the run, and the variable that names the folder to
+/// the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub var: &'static str,
+    pub file: &'static str,
+    pub text: String,
 }
 
 /// The first version of opencode Klopf uses. An older one falls back to its default agent,
 /// with all tools, when the agent Klopf names is missing.
 pub const OPENCODE_FROM: u32 = 2;
+/// The agent Klopf gives opencode for a run: it may do nothing.
+const OPENCODE_AGENT: &str = "klopf-write";
 /// Klopf asks the programs at most this often by itself.
 pub const ASK_EVERY: Duration = Duration::from_secs(600);
 /// How long one program may take to answer.
@@ -250,10 +300,35 @@ impl Writers {
     }
 }
 
-/// The programs the form offers, each with the path Klopf starts: found, and one Klopf
-/// starts to write. Nothing is started to find this out.
+/// The programs the form offers, each with the path Klopf starts: found, and not known to
+/// be one Klopf does not use. Nothing is started to find this out, so an opencode Klopf
+/// has not asked yet is offered too; [`unusable`] asks it before a run.
 pub fn offered(shared: &Shared) -> Vec<(Program, PathBuf)> {
-    shared.writers.found().into_iter().filter(|(p, _)| p.offered()).filter_map(|(p, path)| Some((p, path?))).collect()
+    states(shared)
+        .into_iter()
+        .filter_map(|(program, state)| match state {
+            State::NotFound | State::Said(_, Said::TooOld(_) | Said::NoVersion) => None,
+            State::Asking(path) | State::Said(path, _) => Some((program, path)),
+        })
+        .collect()
+}
+
+/// Asked right before a run: why Klopf does not start this program to write, if so. An
+/// opencode before [`OPENCODE_FROM`] would run with all its tools.
+pub(super) async fn unusable(shared: &Shared, program: Program, path: &Path, dir: &Path) -> Option<Said> {
+    too_old(program, path, dir, shared.writers.limit()).await
+}
+
+async fn too_old(program: Program, path: &Path, dir: &Path, limit: Duration) -> Option<Said> {
+    if program != Program::Opencode {
+        return None;
+    }
+    let printed = answer(path, &["--version"], dir, limit).await;
+    match printed.as_ref().and_then(|(_, out)| version(out)) {
+        None => Some(Said::NoVersion),
+        Some((major, version)) if major < OPENCODE_FROM => Some(Said::TooOld(version)),
+        Some(_) => None,
+    }
 }
 
 /// The three programs as the card shows them.
@@ -340,13 +415,8 @@ async fn round(shared: &Shared) {
 }
 
 async fn ask_one(program: Program, path: &Path, dir: &Path, limit: Duration) -> Said {
-    if program == Program::Opencode {
-        let printed = answer(path, &["--version"], dir, limit).await;
-        match printed.as_ref().and_then(|(_, out)| version(out)) {
-            None => return Said::NoVersion,
-            Some((major, version)) if major < OPENCODE_FROM => return Said::TooOld(version),
-            Some(_) => {}
-        }
+    if let Some(said) = too_old(program, path, dir, limit).await {
+        return said;
     }
     let logged_in = match (program, answer(path, program.login_args(), dir, limit).await) {
         (_, None) => None,

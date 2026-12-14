@@ -5,7 +5,11 @@
 
 mod common;
 
-use std::{collections::BTreeSet, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use common::*;
 use klopf::{
@@ -72,11 +76,31 @@ impl World {
     /// after the other, each ended by a zero byte), its folder, what the folder holds, its
     /// standard input and its environment. Then it prints `<name>.answer` and runs `body`.
     fn stand_in(&self, name: &str, answer: &[u8], body: &str) {
+        self.stand_in_with(name, "", answer, body);
+    }
+
+    /// A stand-in for opencode: asked for its version it prints `version` and nothing
+    /// else; started to write, it also notes the configuration Klopf gave it.
+    fn opencode(&self, version: &str, answer: &[u8]) {
+        let first = format!(
+            "if [ \"$*\" = \"--version\" ]; then echo asked >> '{}'; echo '{version}'; exit 0; fi",
+            self.note("opencode", "versions").display()
+        );
+        let body = format!(
+            "cat \"$OPENCODE_CONFIG_DIR/opencode.json\" > '{}'\nls -A \"$OPENCODE_CONFIG_DIR\" > '{}'",
+            self.note("opencode", "config").display(),
+            self.note("opencode", "config-ls").display()
+        );
+        self.stand_in_with("opencode", &first, answer, &body);
+    }
+
+    /// As [`World::stand_in`]; `first` runs before anything is noted.
+    fn stand_in_with(&self, name: &str, first: &str, answer: &[u8], body: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(self.note(name, "answer"), answer).unwrap();
         let n = |what: &str| self.note(name, what).display().to_string();
         let script = format!(
-            "#!/bin/sh\necho start >> '{starts}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > '{args}'\npwd -P > '{dir}'\nls -A > '{ls}'\nenv > '{env}'\ncat > '{stdin}'\ncat '{answer}'\n{body}\n",
+            "#!/bin/sh\n{first}\necho start >> '{starts}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > '{args}'\npwd -P > '{dir}'\nls -A > '{ls}'\nenv > '{env}'\ncat > '{stdin}'\ncat '{answer}'\n{body}\n",
             starts = n("starts"),
             args = n("args"),
             dir = n("dir"),
@@ -180,17 +204,12 @@ fn alive(pid: &str) -> bool {
 async fn the_form_offers_the_programs_klopf_found() {
     let w = world().await;
 
-    // None found, and opencode alone is not offered.
-    for only_opencode in [false, true] {
-        if only_opencode {
-            w.stand_in("opencode", b"", "");
-        }
-        let html = w.draft_page().await;
-        let write = card(&html, "write");
-        assert!(write.contains(text::WRITE_NONE_FOUND), "{write}");
-        assert!(write.contains(r##"href="/advanced#writers-card""##), "{write}");
-        assert!(!write.contains("<textarea") && !write.contains("<button"), "{write}");
-    }
+    // None found.
+    let html = w.draft_page().await;
+    let write = card(&html, "write");
+    assert!(write.contains(text::WRITE_NONE_FOUND), "{write}");
+    assert!(write.contains(r##"href="/advanced#writers-card""##), "{write}");
+    assert!(!write.contains("<textarea") && !write.contains("<button"), "{write}");
 
     // Claude Code alone.
     w.stand_in("claude", b"", "");
@@ -210,7 +229,7 @@ async fn the_form_offers_the_programs_klopf_found() {
     let write = card(&html, "write");
     assert!(write.find("Write it with Claude Code") < write.find("Write it with Codex"), "{write}");
     assert!(write.contains("Klopf starts the program you choose on this computer once."), "{write}");
-    assert!(write.contains(text::WRITE_CODEX_UNTESTED), "{write}");
+    assert!(write.contains("Codex is offered untested: nobody has checked yet that its switches keep it"), "{write}");
 
     // What does not start a run: no words, too many, a program Klopf does not start, a
     // page without the token.
@@ -220,10 +239,12 @@ async fn the_form_offers_the_programs_klopf_found() {
     let html = w.form("write", &[("program", "claude"), ("words", &long)]).await;
     assert!(card(&html, "write").contains(text::WRITE_TOO_LONG), "{html}");
     assert!(card(&html, "write").contains(&long), "the words stay in the field");
-    for program in ["opencode", "vim", ""] {
+    for program in ["vim", ""] {
         let html = w.form("write", &[("program", program), ("words", WORDS)]).await;
         assert!(card(&html, "write").contains(text::WRITE_NO_SUCH_PROGRAM), "{program}: {html}");
     }
+    let html = w.form("write", &[("program", "opencode"), ("words", WORDS)]).await;
+    assert!(card(&html, "write").contains(&text::write_not_found("opencode")), "{html}");
     let (_, html) =
         post_form(&w.ben, &format!("{}/write", w.draft_url()), &[("program", "claude"), ("words", WORDS)]).await;
     assert!(!html.contains("is writing…"), "{html}");
@@ -267,9 +288,96 @@ async fn the_form_offers_the_programs_klopf_found() {
     assert!(card(&html, "draft").contains("Written by Codex"), "{html}");
     assert_eq!(w.starts("claude"), 0);
 
-    // The card under "This computer" says why opencode is not among them.
+    // The card under "This computer" says of Codex, and not of Claude Code, that nobody
+    // has checked it.
     let (_, advanced) = page(&w.ben, "/advanced").await;
-    assert!(card(&advanced, "writers-card").contains(text::WRITER_NOT_OFFERED), "{advanced}");
+    let writers = card(&advanced, "writers-card");
+    assert_eq!(writers.matches(text::WRITER_UNTESTED).count(), 1, "{writers}");
+    assert!(writers.find(r#"data-program="codex""#) < writers.find(text::WRITER_UNTESTED), "{writers}");
+}
+
+/// opencode from version 2 is started with one message, nothing on standard input, and a
+/// configuration of Klopf's own in a folder that is gone afterwards. Before each run Klopf
+/// asks its version: an older one would run with all its tools and is never started.
+#[tokio::test]
+async fn opencode_gets_klopfs_own_configuration_and_version_1_is_never_started() {
+    let w = world().await;
+    let ben = w.ben.shared();
+    w.opencode("2.4.5", docker().to_string().as_bytes());
+
+    // Offered, and the page says that nobody has checked it. With Codex beside it, both.
+    let html = w.draft_page().await;
+    let write = card(&html, "write");
+    assert!(write.contains(r#"name="program" value="opencode">Write it with opencode</button>"#), "{write}");
+    assert!(write.contains("opencode is offered untested: nobody has checked yet that its switches"), "{write}");
+    w.stand_in("codex", b"", "");
+    let html = w.draft_page().await;
+    assert!(card(&html, "write").contains("opencode and Codex are offered untested"), "{html}");
+    std::fs::remove_file(w.bin.path().join("codex")).unwrap();
+    assert_eq!(w.noted("opencode", "versions"), "", "showing the form starts nothing");
+
+    let html = w.write("opencode", WORDS).await;
+    assert!(card(&html, "write").contains("opencode wrote 1 thing. Read it before you send it."), "{html}");
+    assert!(card(&html, "draft").contains("Written by opencode</p>"), "{html}");
+    assert_eq!(w.draft().written_by["docker_ps"].program, "opencode");
+    assert_eq!(w.last_run(), (Some("ok".into()), 1, Some(0)));
+
+    // How it was started.
+    let rules = klopf::write::rules(&BTreeSet::new());
+    assert_eq!(
+        w.arguments("opencode"),
+        ["run", "--standalone", "--agent", "klopf-write", "--archived", &format!("{rules}\nThe request:\n\n{WORDS}\n")]
+    );
+    assert_eq!(w.noted("opencode", "stdin"), "", "nothing on standard input");
+    assert_eq!(w.noted("opencode", "ls"), "", "an empty folder");
+    assert_eq!(w.noted("opencode", "versions").lines().count(), 1, "asked for its version before the run");
+    let env = w.noted("opencode", "env");
+    let config_dir = env.lines().find_map(|l| l.strip_prefix("OPENCODE_CONFIG_DIR=")).expect("the folder's name");
+    assert!(Path::new(config_dir).starts_with(ben.data_dir.join("write")), "{config_dir}");
+    assert_ne!(config_dir.trim_end(), w.noted("opencode", "dir").trim_end(), "not the folder it runs in");
+    assert!(env.contains("OPENCODE_DISABLE_PROJECT_CONFIG=1\n"), "{env}");
+    assert!(env.contains("OPENCODE_DISABLE_CLAUDE_CODE=1\n"), "{env}");
+    assert_eq!(w.noted("opencode", "config-ls"), "opencode.json\n");
+    let config: Value = serde_json::from_str(&w.noted("opencode", "config")).unwrap();
+    assert_eq!(config["agents"]["klopf-write"]["steps"], 1, "{config}");
+    assert_eq!(
+        config["agents"]["klopf-write"]["permissions"],
+        json!([{ "action": "*", "resource": "*", "effect": "deny" }])
+    );
+    let denied: Vec<&str> =
+        config["policies"].as_array().unwrap().iter().map(|p| p["action"].as_str().unwrap()).collect();
+    assert_eq!(denied, ["tool.use", "mcp.use", "skill.use", "plugin.use"]);
+    assert!(config["policies"].as_array().unwrap().iter().all(|p| p["effect"] == "deny" && p["resource"] == "*"));
+    assert!(!Path::new(config_dir).exists() && w.run_dirs().iter().all(|d| d == "last.log"), "{:?}", w.run_dirs());
+
+    // Version 1, and one that does not say its version: asked, and not started to write.
+    for (version, why) in [
+        ("1.14.3", "Klopf did not start opencode: Version 1.14.3. Klopf needs opencode 2 or newer. Nothing was kept."),
+        (
+            "no idea",
+            "Klopf did not start opencode: It did not say its version, so Klopf does not use it. Nothing was kept.",
+        ),
+    ] {
+        let starts = w.starts("opencode");
+        w.opencode(version, docker().to_string().as_bytes());
+        let html = w.write("opencode", "Show the uptime.").await;
+        let write = card(&html, "write");
+        assert!(write.contains(why), "{version}: {write}");
+        assert!(write.contains("Show the uptime.</textarea>"), "the words stay: {write}");
+        assert_eq!(w.starts("opencode"), starts, "{version}: started to write");
+        assert_eq!(w.last_run(), (Some("not_started".into()), 0, None));
+        assert_eq!(w.draft().tools.len(), 1, "nothing was added");
+        assert!(w.run_dirs().iter().all(|d| d == "last.log"), "{:?}", w.run_dirs());
+    }
+
+    // Once Klopf has asked it under "This computer", the form no longer offers it.
+    let token = ben.token().to_owned();
+    let (status, advanced) = post_form(&w.ben, "/advanced/programs/check", &[("token", token.as_str())]).await;
+    assert_eq!(status, StatusCode::OK, "{advanced}");
+    assert!(card(&advanced, "writers-card").contains(text::WRITER_NO_VERSION), "{advanced}");
+    let html = w.draft_page().await;
+    assert!(!card(&html, "write").contains("<button"), "{html}");
+    assert!(card(&html, "write").contains(text::WRITE_NONE_FOUND), "{html}");
 }
 
 /// A run puts a marked thing into the draft: started without a shell with exactly Klopf's

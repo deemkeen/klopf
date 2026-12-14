@@ -471,7 +471,7 @@ minutes, and when you click "Check again". Klopf keeps nothing of what they prin
 service keeps the `PATH` it was installed with: after you install one of the programs, run
 `klopf service install` so that Klopf finds it.
 
-**Written with your AI.** When Klopf finds Claude Code or Codex on this computer, the
+**Written with your AI.** When Klopf finds Claude Code, opencode or Codex on this computer, the
 draft has "Let your AI write it" above the form "A new thing to do": you describe in at
 most 2,000 characters what the thing should do ("Show which Docker containers run and how
 long they have been up.") and click "Write it with Claude Code". Klopf then starts that
@@ -484,7 +484,13 @@ turned off: for Claude Code `claude -p --safe-mode --tools "" --disallowedTools 
 `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, and for Codex `codex exec --skip-git-repo-check
 --ephemeral --ignore-user-config --ignore-rules --sandbox read-only -c
 features.shell_tool=false -c 'web_search="disabled"' -c 'approval_policy="never"' --color
-never -`. It gets Klopf's rules for a thing to do, the short names that are taken, and
+never -`, and for opencode `opencode run --standalone --agent klopf-write --archived
+<Klopf's rules, then your words>` with `OPENCODE_DISABLE_PROJECT_CONFIG=1`,
+`OPENCODE_DISABLE_CLAUDE_CODE=1` and `OPENCODE_CONFIG_DIR` set to a folder Klopf writes
+for the run and removes afterwards. Its `opencode.json` names the agent `klopf-write`,
+which may do nothing, and refuses every tool, MCP server, skill and plugin. Before each
+run Klopf asks `opencode --version` and does not start a version before 2, which would
+run with all its tools. It gets Klopf's rules for a thing to do, the short names that are taken, and
 your words, and nothing a contact wrote. One program writes at a time. The page says
 "Claude Code is writing…" and shows the result by itself; "Stop" ends the program and
 everything it started, and so does Klopf after 180 seconds or when the daemon stops.
@@ -505,9 +511,10 @@ goes to Ben until you click "Send to Ben", and Ben approves it like any other pr
 Activity lists each run: which program wrote, for whose computer, how long, and how it
 ended. It holds neither your words nor what the program wrote. What the program printed
 as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
-only. Codex is offered untested: nobody has checked yet that its switches keep it from
-running commands or reading files. opencode is found and listed, and Klopf does not start
-it to write yet. No CLI command, MCP tool or API call starts a run; an agent that wants
+only. Codex and opencode are offered untested: nobody has checked yet that their switches
+keep them from running commands or reading files, and the form says so. Codex still runs
+in its own read-only sandbox. opencode has no switch and no sandbox of its own: only the
+configuration Klopf brings along keeps its tools off. No CLI command, MCP tool or API call starts a run; an agent that wants
 to propose a thing uses `klopf task propose`.
 
 Links write the device ID and the invite secret in base58, so an invite link is about 88

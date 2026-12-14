@@ -654,9 +654,11 @@ fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
             } else {
                 format!(r#"<span class="line muted">{}</span>"#, esc(&sentence))
             };
-            // Found, and not one Klopf starts to write: the row says so.
-            let sentence = if !program.offered() && !matches!(state, State::NotFound) {
-                format!(r#"{sentence}<span class="line muted">{}</span>"#, esc(text::WRITER_NOT_OFFERED))
+            // Found, and one nobody has run with Klopf's switches: the row says so.
+            // One Klopf does not use is not offered at all.
+            let used = !matches!(state, State::NotFound | State::Said(_, Said::TooOld(_) | Said::NoVersion));
+            let sentence = if !program.checked() && used {
+                format!(r#"{sentence}<span class="line muted">{}</span>"#, esc(text::WRITER_UNTESTED))
             } else {
                 sentence
             };

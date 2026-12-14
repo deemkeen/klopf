@@ -162,10 +162,10 @@ Ben, the operator's side, shares the folder with his programs and proposes:
 Without an agent Ben does the same in the web UI, under "Work on Anna's computer". There
 he can write a program into the form ("Written here"), or describe the thing in his own
 words: "Show which Docker containers run and how long they have been up." With "Let your
-AI write it", Klopf starts Ben's own Claude Code or Codex once, with its tools turned off,
+AI write it", Klopf starts Ben's own Claude Code, opencode or Codex once, with its tools turned off,
 checks what it wrote and puts it into Ben's draft, marked "Written by Claude Code". Ben
 reads it, changes what he likes and sends it; Anna approves it like any other proposal.
-The run uses Ben's login in that program and may cost him. Codex is offered untested.
+The run uses Ben's login in that program and may cost him. Codex and opencode are offered untested.
 
 [docs/reference.md](docs/reference.md#tasks) has the proposal file and every rule.
 
