@@ -18,6 +18,7 @@
 
 pub mod about;
 pub mod agent_making;
+pub mod guide;
 pub mod making;
 pub mod understand;
 pub mod words;
@@ -28,6 +29,7 @@ use super::writers::Program;
 use crate::proto::msg::{Entry, EntryKind};
 
 pub use agent_making::{AgentAct, AgentAt, AgentMaking, AgentNow, UseOutcome};
+pub use guide::Goto;
 pub use making::{Act, Making, Outcome};
 use words::{Read, Reading};
 pub use words::{Reason, Way};
@@ -61,11 +63,17 @@ pub enum Intent {
     Use,
     /// The person's tasks on a contact's computer.
     Tasks,
+    /// What is not read yet: messages the agents did not fetch, notes the person did not see.
+    Unread,
+    /// The agents a contact shows the person.
+    TheirAgents,
+    /// The person's own agents, as a list.
+    MyAgents,
 }
 
 impl Intent {
     /// Every intent.
-    pub const ALL: [Intent; 10] = [
+    pub const ALL: [Intent; 13] = [
         Intent::Contacts,
         Intent::Files,
         Intent::Access,
@@ -76,6 +84,9 @@ impl Intent {
         Intent::Pending,
         Intent::Use,
         Intent::Tasks,
+        Intent::Unread,
+        Intent::TheirAgents,
+        Intent::MyAgents,
     ];
 
     /// The shortcuts, in the order of their buttons.
@@ -95,6 +106,9 @@ impl Intent {
             Intent::Pending => "pending",
             Intent::Use => "use",
             Intent::Tasks => "tasks",
+            Intent::Unread => "unread",
+            Intent::TheirAgents => "their-agents",
+            Intent::MyAgents => "my-agents",
         }
     }
 
@@ -113,6 +127,7 @@ impl Intent {
                 | Intent::Tool
                 | Intent::Use
                 | Intent::Tasks
+                | Intent::TheirAgents
         )
     }
 
@@ -157,6 +172,9 @@ pub enum Said {
         op: String,
         values: std::collections::BTreeMap<String, String>,
     },
+    /// "Mark as read" beside the messages of an agent: each agent with the place in its
+    /// inbox the card showed. What came after that stays new.
+    MarkRead(Vec<(String, i64)>),
     Words(String),
 }
 
@@ -269,6 +287,9 @@ pub enum Step {
     /// Beside a contact's conversation, the words name other contacts (their device IDs):
     /// Klopf names the way to their conversations. Nothing went to anyone.
     Elsewhere(Vec<String>),
+    /// Klopf has no card for this, but a page that exists: what it holds and the way to it.
+    /// For a page of one contact, whose (a device ID), where the words say so.
+    Guide(Goto, Option<String>),
 }
 
 /// What was asked for while something else is in the making.
@@ -456,6 +477,7 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
         Said::Pick(place, file) => return Step::File(place.clone(), file.clone()),
         // The card it stands in, again: there it says what came of it.
         Said::Run { who, .. } => return Step::Show(Intent::Use, Some(who.clone()).filter(exists)),
+        Said::MarkRead(_) => return Step::Show(Intent::Unread, None),
         // The buttons of the tool in the making go through [`making::turn`].
         Said::Make(_) => return Step::Show(Intent::Tool, None),
         Said::Agent(_) => return Step::Show(Intent::Agent, None),
@@ -484,6 +506,11 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
             several => return Step::WhichFile(place.clone(), several.to_vec()),
         }
     }
+    // "Which agents does Ben have?" is about Ben's, "Which agents do I have?" about the
+    // person's; neither makes one.
+    if let Some(intent) = agents_asked(&read, contacts) {
+        return step_for(intent, find(&read, contacts));
+    }
     match &read.reading {
         Reading::Blocked(reason) => Step::NotUnderstood(*reason),
         Reading::Help => Step::Help,
@@ -499,6 +526,11 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
         },
         // No wish in the words. They may answer what Klopf asked last.
         Reading::Nothing => {
+            // No card, but a page that exists: the way to it.
+            let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
+            if let Some(page) = guide::page(&read.tokens, named) {
+                return guide_to(page, &read, contacts);
+            }
             let Some(open) = open(last) else { return Step::NotUnderstood(Reason::Unknown) };
             let way = |w: Way| if w == Way::Here { Intent::AccessHere } else { Intent::AccessThere };
             if let (Intent::Access, Some(w)) = (open.intent, read.way)
@@ -519,6 +551,34 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
                 found => step_for(open.intent, found),
             }
         }
+    }
+}
+
+/// Which agents the words ask about, where they ask and make none.
+fn agents_asked(read: &Read, contacts: &[Known]) -> Option<Intent> {
+    if !matches!(read.reading, Reading::Topics(_)) {
+        return None;
+    }
+    words::agents_asked(&read.tokens, contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens)))
+}
+
+/// The way to a page: for a contact's page with the contact, where the words name one.
+fn guide_to(page: Goto, read: &Read, contacts: &[Known]) -> Step {
+    let who = match find(read, contacts) {
+        Found::One(id) if page.of_a_contact() => Some(id),
+        _ => None,
+    };
+    Step::Guide(page, who)
+}
+
+/// Where what the words order is done, for the card that says Klopf takes no order: the
+/// page, and the contact the words name (a device ID).
+pub fn place_of_order(typed: &str, contacts: &[Known]) -> Option<(Goto, Option<String>)> {
+    let read = words::read(typed);
+    let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
+    match guide_to(guide::page(&read.tokens, named)?, &read, contacts) {
+        Step::Guide(page, who) => Some((page, who)),
+        _ => None,
     }
 }
 
@@ -570,6 +630,8 @@ struct Kept {
     larger: Option<String>,
     /// Why "Do it" sent nothing, for the card it stands in. Gone with the next turn.
     not_done: Option<String>,
+    /// What a button of the last turn did, for the card it stands in.
+    done: Option<String>,
     /// The sentence a program that leads reads now: its number, and what the portal held
     /// when it was typed.
     lead: Option<(u64, Now)>,
@@ -627,6 +689,7 @@ fn turn(
         let read = words::read(typed);
         if matches!(&read.reading, Reading::Topics(topics) if topics[..] == [Intent::Agent])
             && contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens))
+            && agents_asked(&read, contacts).is_none()
         {
             let who = match find(&read, contacts) {
                 Found::One(id) => Some(id),
@@ -668,6 +731,7 @@ fn turn(
 impl Kept {
     fn keep(&mut self, turn: Turn) {
         self.not_done = None;
+        self.done = None;
         if self.turns.len() == KEEP {
             self.turns.pop_front();
         }
@@ -964,6 +1028,23 @@ impl Talk {
 
     pub fn tell_not_done(&self, why: String) {
         self.lock().not_done = Some(why);
+    }
+
+    /// What a button of the last turn did: the card says so until the next turn.
+    pub fn done(&self) -> Option<String> {
+        self.lock().done.clone()
+    }
+
+    pub fn tell_done(&self, what: String) {
+        self.lock().done = Some(what);
+    }
+
+    /// Takes back the sentence the rules did not understand, to have it read anew: the
+    /// person turned on a program that leads, from the card under it.
+    pub fn take_open_words(&self) -> Option<String> {
+        let words = self.open_words()?;
+        self.lock().turns.pop_back();
+        Some(words)
     }
 
     /// Why "Get" did not start, beside the list Klopf holds.

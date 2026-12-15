@@ -297,6 +297,10 @@ pub(super) fn typed_in(
     let read = words::read(typed);
     let has = |list: &[&str]| read.tokens.iter().any(|t| list.contains(&t.as_str()));
     let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
+    // "Which agents does Ben have?" is a question, not what this one shall do.
+    if super::agents_asked(&read, contacts).is_some() {
+        return None;
+    }
     let short = read.tokens.len() <= 3;
     // Klopf asked what the agent shall do, and nothing says it yet.
     let awaits = m.words.is_empty()

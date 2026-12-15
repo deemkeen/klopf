@@ -1835,6 +1835,20 @@ async fn activity(State(shared): State<Arc<Shared>>, Query(q): Query<ActivityQue
     render(&shared, activity_page(&shared, &q, None))
 }
 
+/// Counts the messages of an agent up to `upto` as read. False where nothing changed: they
+/// were read meanwhile, or the agent is gone.
+pub(super) fn mark_up_to(shared: &Shared, agent: &str, upto: i64) -> anyhow::Result<bool> {
+    let unread = shared.store.unread_by_agent()?.into_iter().find(|u| u.agent == agent);
+    let done = match unread {
+        Some(u) if upto > 0 => shared.store.advance_inbox_cursor(agent, upto.min(u.upto))?,
+        _ => false,
+    };
+    if done {
+        shared.bump();
+    }
+    Ok(done)
+}
+
 /// "Mark as read": what an agent had not fetched when the page was made counts as read. What
 /// arrived since stays new.
 async fn mark_read(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
@@ -1844,14 +1858,7 @@ async fn mark_read(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Respon
     let page = (|| -> anyhow::Result<Page> {
         let agent = f.get("agent").map(String::as_str).unwrap_or_default();
         let upto = f.get("upto").and_then(|v| v.parse::<i64>().ok()).unwrap_or_default();
-        let unread = shared.store.unread_by_agent()?.into_iter().find(|u| u.agent == agent);
-        let done = match unread {
-            Some(u) if upto > 0 => shared.store.advance_inbox_cursor(agent, upto.min(u.upto))?,
-            _ => false,
-        };
-        if done {
-            shared.bump();
-        }
+        let done = mark_up_to(&shared, agent, upto)?;
         activity_page(&shared, &ActivityQuery::default(), done.then(|| text::marked_as_read(agent)))
     })();
     render(&shared, page)

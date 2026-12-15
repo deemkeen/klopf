@@ -2234,7 +2234,7 @@ pub const CHAT_DO_CONTACTS: &str = "Contacts";
 pub const CHAT_DO_FILES: &str = "Find files";
 pub const CHAT_DO_ACCESS: &str = "Permissions";
 pub const CHAT_DO_TOOL: &str = "New tool";
-pub const CHAT_DO_AGENT: &str = "Own agent";
+pub const CHAT_DO_AGENT: &str = "New agent";
 pub const CHAT_FIELD: &str = "Ask Klopf";
 pub const CHAT_PLACEHOLDER: &str = "Ask Klopf …";
 pub const CHAT_ASK: &str = "Ask";
@@ -2258,7 +2258,7 @@ pub const CHAT_QUOTED_NEXT: &str = "Ask without quotation marks, or choose:";
 pub const CHAT_NOT_UNDERSTOOD: &str = "Klopf did not understand this. Nothing happened.";
 
 // "Understand with …": a program of the person's reads one sentence (C4).
-pub const CHAT_UNDERSTAND_ASK: &str = "Or let one of your AI programs read this one sentence:";
+pub const CHAT_UNDERSTAND_ASK: &str = "Or only this one sentence";
 pub fn chat_understand_with(program: &str) -> String {
     format!("Understand with {program}")
 }
@@ -2358,9 +2358,12 @@ pub fn chat_examples(who: Option<&str>) -> Vec<String> {
         all.push(format!("What may {who} do here?"));
         all.push(format!("Was darf ich bei {who}?"));
         all.push(format!("What can I run on {who}'s computer?"));
+        all.push(format!("Which agents does {who} have?"));
         all.push(format!("Meine Aufgaben bei {who}"));
         all.push(format!("New tool for {who}"));
     }
+    all.push("Mark messages as read".to_owned());
+    all.push("Where are the settings?".to_owned());
     all.push("Create an agent".to_owned());
     all.push("Was wartet?".to_owned());
     all
@@ -2845,7 +2848,7 @@ pub fn chat_agent_in_use(name: &str) -> String {
 }
 pub fn chat_agent_leave_hint(name: &str) -> String {
     format!(
-        "“Leave it for now” keeps {name} and its script as they are; “Own agent” finds it again. Words that are in no script yet are dropped."
+        "“Leave it for now” keeps {name} and its script as they are; you find it again under “Which agents do I have?”. Words that are in no script yet are dropped."
     )
 }
 pub const CHAT_AGENT_LEAVE_NEW_HINT: &str =
@@ -3001,7 +3004,92 @@ pub fn chat_about_back(who: &str) -> String {
 pub const CHAT_ABOUT_BACK_HINT: &str = "Only you see it.";
 pub const CHAT_BACK_HINT: &str = "You opened this from a card there.";
 
+// What is not read yet, and the way to a page that exists (CHAT-SPEC, section 12).
+pub const CHAT_DO_UNREAD: &str = "Not read yet";
+pub const CHAT_UNREAD_TITLE: &str = "Not read yet";
+// Agents that exist: a contact's, and the person's own.
+pub const CHAT_DO_THEIR_AGENTS: &str = "Their agents";
+pub const CHAT_DO_MY_AGENTS: &str = "My agents";
+pub const CHAT_VIEW: &str = "View";
+pub const CHAT_MANAGE_AGENTS: &str = "Manage agents";
+pub const CHAT_MY_AGENTS: &str = "Your agents on this computer";
+/// The heading of the card. The name follows.
+pub const CHAT_AGENTS_OF: &str = "Agents of";
+pub const CHAT_AGENTS_WHOSE: &str = "Whose agents?";
+pub const CHAT_AGENT_NO_WORDS: &str = "no description";
+pub fn chat_agents_known(who: &str) -> String {
+    format!(
+        "The agents {who} shows you; {who} may have more. For this card Klopf asks {who}'s computer for the list again by itself, at most once a minute."
+    )
+}
+pub fn chat_agents_wait(who: &str) -> String {
+    format!(
+        "Klopf is asking {who}'s computer which agents it shows you, and has no answer yet. This card shows them when the answer comes. While {who}'s computer is off, none comes."
+    )
+}
+pub fn chat_agents_what(who: &str) -> String {
+    format!("Your agents can write to them, and they answer your agent. A note of your own goes to {who}.")
+}
+pub fn chat_agents_klopfs(who: &str) -> String {
+    format!("Klopf's own on {who}'s computer. “Use a tool” and “Tasks” go through them:")
+}
+pub const CHAT_MARK_ALL: &str = "Mark all as read";
+pub const CHAT_MARK_WHAT: &str = "These are messages to your agents. Once marked, the agent does not get them as new messages anymore; they stay in Activity.";
+pub const CHAT_NOTES_TITLE: &str = "Notes to you";
+pub fn chat_notes_new(n: u64) -> String {
+    if n == 1 { "1 note you have not seen, from".to_owned() } else { format!("{n} notes you have not seen, from") }
+}
+pub const CHAT_NOTES_WHAT: &str = "Opening the conversation marks its notes as seen.";
+pub const CHAT_ALL_READ: &str = "Nothing is unread.";
+pub const CHAT_OPEN_ACTIVITY: &str = "Open Activity";
+pub fn chat_also_unread(n: u64) -> String {
+    format!("Not a decision, but not read yet: {}.", plural(n, "message", "messages"))
+}
+pub fn chat_open_page(name: &str) -> String {
+    format!("Open “{name}”")
+}
+pub fn chat_showed_way(name: &str) -> String {
+    format!("Klopf showed the way to “{name}”.")
+}
+pub const CHAT_PAGE_ONLY_LEADS: &str =
+    "That is done on a page of its own. Klopf changed nothing; this is the way there.";
+pub const CHAT_ORDER_DONE_THERE: &str = "What you typed is done here, with a button:";
+pub const CHAT_PAGE_WHOSE: &str = "Each contact has their own. Whose?";
+pub const CHAT_PAGE_CONTACT: &str = "What a contact may do";
+pub const CHAT_PAGE_NOTE: &str = "The conversation with a contact";
+pub fn chat_page_note_with(who: &str) -> String {
+    format!("The conversation with {who}")
+}
+pub const CHAT_PAGE_CONTACT_MORE: &str = "Nickname, block and remove are under";
+pub const CHAT_PAGE_CONTACT_ADVANCED: &str = "Advanced";
+pub const CHAT_PAGE_COMPUTER_HOLDS: &str = "This computer's settings: your address, who may ask to link with you, the notices, and the AI programs Klopf finds.";
+pub const CHAT_PAGE_LINK_HOLDS: &str = "Link with someone: you send an invite, or you use one you got.";
+pub const CHAT_PAGE_CONTACT_HOLDS: &str = "What one contact may do on this computer, and where you take it back: permissions, shared folders, the lock, and the end of the link.";
+pub const CHAT_PAGE_SHARE_HOLDS: &str = "Here you choose a folder, for how long, and who may read it.";
+pub const CHAT_PAGE_NOTE_HOLDS: &str = "Here you write a note to them. Opening it marks their notes as seen.";
+pub const CHAT_PAGE_AGENTS_HOLDS: &str =
+    "The agents on this computer: who sees them, what starts when a message arrives, and where you delete one.";
+pub const CHAT_PAGE_RECORDS_HOLDS: &str =
+    "What contacts ran on this computer, step by step, and the tools you approved for them.";
+pub const CHAT_PAGE_ACTIVITY_HOLDS: &str =
+    "Every message your agents sent and got, every file, and what is not read yet.";
+
+// What a program did with an earlier sentence.
+pub fn chat_earlier_read_as(program: &str, what: &str) -> String {
+    format!("{program} read this as “{what}”, and Klopf showed it.")
+}
+pub fn chat_earlier_no_view(program: &str) -> String {
+    format!("{program} read the sentence and found no view of Klopf’s for it. Nothing happened.")
+}
+pub fn chat_earlier_said(program: &str, said: &str) -> String {
+    format!("{program} said: “{said}”")
+}
+
 // A program that leads (CHAT-SPEC, section 11).
+pub const CHAT_LEAD_OFFER: &str = "Klopf's own rules miss a lot. One of your AI programs understands far more, if you let it read what you type here:";
+pub fn chat_lead_this(program: &str) -> String {
+    format!("Let {program} read this and every sentence")
+}
 pub const CHAT_LEAD_SUMMARY: &str = "Let an AI program read what you type here";
 pub const CHAT_LEAD_WHY: &str = "Klopf reads typed words with fixed rules, and they miss a lot. One of your AI programs understands far more. This is off until you turn it on.";
 pub fn chat_lead_what(program: &str) -> String {

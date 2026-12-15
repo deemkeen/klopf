@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use super::{
-    chat_ui::{At, Kind, card, items, there_leads, who_html, wishes_at},
+    chat_ui::{At, Kind, also, card, items, there_leads_and, who_html},
     html::{esc, feedback},
     sheet::day,
     text, work_ui,
@@ -60,12 +60,14 @@ pub(super) fn uses(shared: &Shared, at: &At, c: &Contact, all: &[Contact]) -> an
         rest.push_str(&format!(r#"<p class="quiet">{}</p>"#, esc(&text::approved_as_of(&name, at))));
     }
     // The page that asks the contact's computer, and the two ways on.
-    rest.push_str(&there_leads(shared, at, c, "pill")?);
-    rest.push_str(&format!(
-        r#"<p class="quiet">{}</p>{}"#,
-        esc(&text::chat_use_new(&name)),
-        wishes_at(&at.action, token, &[Intent::Tasks, Intent::Tool], Some(&c.device_id))
-    ));
+    rest.push_str(&there_leads_and(
+        shared,
+        at,
+        c,
+        "pill",
+        &text::chat_use_new(&name),
+        &also(&at.action, token, &[Intent::Tasks, Intent::Tool], Some(&c.device_id)),
+    )?);
     Ok(card(
         Kind::Shows,
         &format!("{} {}", esc(text::CHAT_USE_OF), who_html(c, all)),
@@ -127,10 +129,9 @@ pub(super) fn tasks(shared: &Shared, at: &At, c: &Contact, all: &[Contact]) -> a
         &format!("{} {}", esc(text::CHAT_TASKS_OF), who_html(c, all)),
         &[text::CHAT_KNOWN_EARLIER],
         &format!(
-            r#"{list}<p class="quiet">{}</p>{}{}"#,
+            r#"{list}<p class="quiet">{}</p>{}"#,
             esc(&text::chat_tasks_what(&name)),
-            there_leads(shared, at, c, "pill")?,
-            wishes_at(&at.action, token, &[Intent::Use], Some(&c.device_id))
+            there_leads_and(shared, at, c, "pill", "", &also(&at.action, token, &[Intent::Use], Some(&c.device_id)))?
         ),
     ))
 }

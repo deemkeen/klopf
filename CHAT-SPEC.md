@@ -327,3 +327,19 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - Mit Stellvertreter-Programmen getestet: gültige Antwort, „gehört zu dem, was offen ist“, ungültige Antwort, Fehler, Zeitüberschreitung, „Stopp“, Weitertippen während des Lesens.
 - Ein Satz des Programms wird als solcher gezeigt, ohne Markup und ohne Links, und löst nichts aus.
 - Nach dem Ausschalten startet kein Programm mehr ohne Knopf.
+
+## 12. Nachtrag vom 15. Dezember 2026: Ungelesenes und der Weg zu jeder Seite
+
+**Beobachtung.** Der Autor tippte auf beiden Testinstanzen viermal, dass Aktivitäten als gelesen markiert werden sollen. Klopf verstand es nie, und auch Claude Code fand nichts, weil die Liste nichts dafür enthielt. Die Seite versprach „Für alles andere führt Klopf zur Seite“ und tat es nicht. Das führende Programm war aus, sein Schalter stand zugeklappt unter dem Feld. Im Verlauf stand nach einem Lauf nur „Klopf did not understand this“.
+
+**Entscheidung des Autors.** Diese Lücken werden geschlossen.
+
+- **Weg H, „Was ist ungelesen?“** Eine Karte zeigt, wie viele Nachrichten auf welchen eigenen Agenten warten, je mit „Mark as read“, bei mehreren auch für alle zusammen, und die ungesehenen Notizen mit dem Weg zur Unterhaltung. Markiert wird nur mit dem Knopf und nur, was die Karte zeigte. Getippte Worte markieren nichts. „Was wartet?“ nennt Ungelesenes, aber nicht als Entscheidung.
+- **Weg I, „Welche Agenten hat Ben?“** Eine Karte zeigt die Agenten, die Bens Klopf der Person zeigt, mit Namen und Beschreibung, und getrennt davon Klopfs eigene. „Welche Agenten habe ich?“ zeigt die eigenen als Liste. Beides fing vorher einen neuen Agenten an oder führte zur Seite mit den eigenen; der Autor hat es beim Testen gemerkt. Für diese Karte fragt Klopf Bens Computer von selbst im Hintergrund, höchstens einmal in der Minute, wie jede Seite, die diese Liste braucht. Namen für die Programme: `their_agents`, `my_agents`.
+- **Wegweiser.** Wo Klopf keine Karte hat, führt der Satz zu einer Seite, die es gibt: aus einer geschlossenen Liste von acht (`page_computer`, `page_link`, `page_contact`, `page_share`, `page_note`, `page_agents`, `page_records`, `page_activity`). Die Karte sagt, was auf der Seite ist, und öffnet sie nicht. Bei der Seite eines Kontakts ohne Namen im Satz steht ein Link je Kontakt.
+- **Ein Befehl** („blockiere Ben“) bleibt keiner. Die Karte sagt weiter, dass Klopf aus getippten Worten keinen Befehl annimmt, und nennt jetzt die Seite, auf der es geht.
+- **Die Liste für die Programme** bekommt `unread` und die acht Seiten, beim führenden Programm und beim Knopf für einen Satz. Dort kommen auch `use` und `tasks` dazu. `order` gilt nur noch, wo kein anderer Name der Ort dafür ist. Die Messung vor C4 galt der ersten Fassung der Regeln; diese Fassung ist nicht gemessen.
+- **Der Schalter** für das führende Programm steht in voller Länge unter einem nicht verstandenen Satz, vor dem Knopf für diesen einen Satz. Dort eingeschaltet, liest das Programm auch diesen Satz.
+- **Der Verlauf** sagt, welches Programm einen früheren Satz gelesen hat und was daraus wurde: als welche Ansicht, mit welchem eigenen Satz, ohne Fund oder warum es ausfiel.
+
+**Abnahme.** Die Sätze der Beobachtung führen mit und ohne Programm zur Karte; kein getippter Satz markiert, öffnet oder ändert etwas; jede Seite der Liste gibt es; ein Programm, das eine Seite nennt, bestimmt nicht, wessen.

@@ -172,7 +172,7 @@ does not read free text there: it asks, and you answer with a button.
 
 **Ask Klopf, a preview (branch `chatdev` only, in no release).** The side list has the row
 "Ask Klopf", which opens `/chat`: seven shortcuts (Contacts, Find files, Permissions, Use a
-tool, Tasks, New tool, Own agent) and a field for a question. The answer is a card made from what this
+tool, Tasks, New tool, New agent) and a field for a question. The answer is a card made from what this
 computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
 what a contact may do on this computer, what you may do on theirs as far as earlier answers
 told, the folders a contact shares with you, your draft of tools for their computer, your
@@ -190,7 +190,13 @@ an agent", "What is waiting?", "help", and in an open folder the name of a file 
 CSV". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
 file?". Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
 "approve", no "fetch it" and no "run it" from them, and says so. "Run a tool at Ben's" and
-"my tasks at Ben's" lead to the two cards above, not to a new tool. Where the rules do not understand a
+"my tasks at Ben's" lead to the two cards above, not to a new tool. "Mark messages as read"
+shows what is not read yet: the messages your agents have not fetched, with "Mark as read"
+for each agent, and the notes you have not seen. Only the button marks, and only what the
+card showed. "Which agents does Ben have?" shows the agents Ben shows you, "Which agents do I
+have?" your own. Where Klopf has no card, it names the page that has it ("Where are the
+settings?", "an invite", "the records") with a link; "block Ben" is still no order, but the
+card says on which page you do it. Where the rules do not understand a
 sentence, the card offers "Understand with Claude Code" (or opencode), if Klopf finds that
 program: one click starts it once, without tools, with that one sentence and Klopf's fixed
 rules, and nothing else. The sentence goes to that program's provider and may cost you; the
@@ -244,7 +250,7 @@ On the other side nothing is new: the proposal waits in the conversation with yo
 waits?" with a link to that decision, and typing "approve" or "yes" there decides nothing:
 the card says where the decision is made.
 
-**An agent of your own, made in Ask Klopf.** "Own agent" names the agents you have, each
+**An agent of your own, made in Ask Klopf.** "New agent" names the agents you have, each
 with "View", and asks for a name and for what the new one should do with a message; you
 type both in the card or in the field (one word is taken as the name, a sentence as what it
 should do). The card says in one sentence what an agent is and what a tool is, and "an agent
@@ -872,6 +878,11 @@ The rules for a tool and the parameter types are in the skill.
 ## Test
 
     cargo test
+    scripts/test.py
+
+`cargo test` runs one test program after the other. `scripts/test.py` runs the same ones
+eight at a time, which is several times faster; `scripts/test.py chat` runs only those with
+"chat" in their name, and `-j 4` fewer at once.
 
 The tests start several daemons in one process. They find each other through an
 in-memory address table, so they need no internet connection.

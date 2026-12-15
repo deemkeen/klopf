@@ -456,7 +456,11 @@ async fn typed_words_lead_to_a_card_or_to_a_question_back() {
         assert_eq!(last(), Step::NotUnderstood(reason), "{words}");
         let main = main_of(&html);
         assert!(main.contains("ask-card--nothing") && main.contains(&esc(says)), "{words}");
-        assert!(main.contains(text::CHAT_NOTHING_HAPPENED) && !main.contains(r#"href="/contacts/"#), "{words}");
+        assert!(main.contains(text::CHAT_NOTHING_HAPPENED), "{words}");
+        // The one link is the way to where an order is done: Carla's page, and nobody else's.
+        let links = main.matches(r#"href="/contacts/"#).count();
+        let carlas = main.matches(&format!(r#"href="/contacts/{c}/"#)).count();
+        assert_eq!((links, carlas > 0), (carlas, words == "Lösch Carla"), "{words}");
     }
     assert_eq!(anna.shared().store.contacts().unwrap().len(), 3, "Carla is still there");
 }

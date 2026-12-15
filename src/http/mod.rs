@@ -13,6 +13,8 @@ pub mod api;
 pub mod asks;
 mod chat_about;
 mod chat_agent;
+mod chat_agents;
+mod chat_guide;
 mod chat_tool;
 mod chat_ui;
 mod chat_use;

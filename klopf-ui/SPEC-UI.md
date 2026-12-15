@@ -645,7 +645,8 @@ program, and that this is no proof. "Check again" folds out the same buttons.
 ## U12 Ask Klopf, a preview
 
 On the branch `chatdev` only. [CHAT-SPEC.md](../CHAT-SPEC.md) is the plan; this is what its
-steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
+steps C1 to C7 and its sections 11 and 12 (an AI program leads, three more ways, and the
+way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
 
 - **A page of its own, `/chat`.** The side list has the row "Ask Klopf · Preview · only for
   you". Klopf's conversation at `/` is as before, with its sentence "Klopf does not read free
@@ -657,7 +658,7 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
   buttons do more (opening a folder of a contact, "Get", "Send to …", and the buttons of an
   agent, one thing each); that Klopf keeps the conversation in memory only, and that this
   is a preview.
-- **Seven shortcuts:** Contacts, Find files, Permissions, Use a tool, Tasks, New tool, Own
+- **Seven shortcuts:** Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New
   agent. A shortcut and a question go the same way and end in a card.
 - **An AI program leads, once turned on (CHAT-SPEC, section 11).** The rules below miss too
   much: a person looking for a way to run a tool that exists ended at "New tool" every time,
@@ -668,7 +669,9 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
     computers), what never goes (a note or message of a contact, a file or its name, a tool,
     a script, a record), that the provider gets it and it may cost, and the fallback; then
     one button for each program Klopf lets read ("Let Claude Code read every sentence").
-    Off by default. On, the page says so in its first sentence and under the field, with
+    Off by default. Under a sentence the rules did not understand the same choice stands
+    open, before "Or only this one sentence"; turned on there, the program reads that
+    sentence too, and the one under the field is left out. On, the page says so in its first sentence and under the field, with
     "Turn off". The choice is the setting `chat.lead`, the one thing of this page that is
     kept. A program that is chosen and not found is named, and the rules read.
   - *What starts it.* A sentence typed in the field of `/chat`, and nothing else: no button,
@@ -679,7 +682,7 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
     characters and sentences to 160; no ID goes along. One program at a time: while one
     writes a tool, the rules read.
   - *The answer* is one line of JSON with `intent`, `contact_hint` and `say`, at most 1,024
-    bytes, read as strictly as in C4. `intent` is a view (now also `use` and `tasks`),
+    bytes, read as strictly as in C4. `intent` is a view (now also `use`, `tasks`, `unread` and the pages),
     `continue`, `order`, `help` or `none`. `say` counts only with `none` and `help`, as
     plain text of at most 280 characters; with a view it is thrown away.
   - *What Klopf does with it.* A view: the card, with "Claude Code read your sentence as …";
@@ -708,6 +711,32 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
   "führe ein Werkzeug bei Anna aus" lead to "Use a tool"; "my tasks at Ben's", "Aufgaben bei
   Anna" to "Tasks"), so that the fallback does not end at "New tool" either. "New", "create"
   and the like still mean a new tool.
+- **Not read yet (way H).** For each agent of the person's, how many messages it has not
+  fetched, with "Mark as read"; with several agents also "Mark all as read"; and the notes
+  the person has not seen, each with the conversation as the way to it. The button marks
+  what the card showed, as the one in Activity does, so what arrived since stays new; the
+  card says before the click that the agent then does not get them as new. Typed words mark
+  nothing. "What waits for you" names what is unread below the decisions and leads here.
+- **Agents that exist (way I).** "Which agents does Ben have?" shows "Agents of Ben": name and
+  description of each agent Ben's Klopf shows the person, then apart from them Klopf's own
+  there (tasks, diagnose, one for each task), and the way to "What Ben shows you". The list
+  is the one Klopf keeps in memory; the card asks for it again in the background, at most
+  once a minute, says so, and follows the answer. "Which agents do I have?" lists the
+  person's own and starts none. "Which agents does Ben see?" is a permission. "New agent" and
+  "an agent for Ben" are as before.
+- **Buttons of these cards.** What belongs to one row (an agent, a message count) is a small
+  button at the end of that row. What one can do next stands once at the foot of the card,
+  in one line and of one size.
+- **The way to a page that exists.** Where Klopf has no card, the words may name one of
+  eight pages (`src/daemon/chat/guide.rs`): This computer, Link with someone new, what a
+  contact may do, Share a folder, the conversation, Agents, Records, Activity. The card says
+  what the page holds and has the link; it opens nothing. A contact's page with no name in
+  the words: a link for each contact. Beside a conversation it is that contact's. An order
+  ("block Ben") stays the card "Klopf takes no order", now with the page where it is done.
+  A program names a page by its key, and Klopf finds whose.
+- **Earlier lines tell who read.** "Claude Code read this as “Tasks”, and Klopf showed it.",
+  "Claude Code read the sentence and found no view of Klopf's for it.", the program's own
+  sentence in quotes, or why it failed and that the rules read instead.
 - **Four kinds of card.** The welcome. A card that shows what this computer holds, and
   leads on to the page that changes it. It says before the click whether opening that page
   asks another computer, and a contact one cannot propose to is named with the reason. A
@@ -751,7 +780,7 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
     draft" opens the form, which stays on this computer; "See the draft" is the page that
     sends it, and the card says that opening it asks the other computer. Without a draft:
     "Open your draft for Ben's computer".
-  - *Own agent:* the agents that exist, each with who sees it, what it does with a message
+  - *New agent:* the agents that exist, each with who sees it, what it does with a message
     and "View", and the fields for a new one. See "An agent in the making" below.
 - **The question field** is a form of its own: its own box, label "Ask Klopf" and button
   "Ask". It posts to `/chat` alone. Typed words are shown as the person's bubble.
@@ -852,7 +881,7 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
   in use for each agent); the conversation keeps only the name, the words typed and words
   about a change, in memory (`src/daemon/chat/agent_making.rs`). The cards are made from the
   agent and its script at that moment (`src/http/chat_agent.rs`).
-  - *Name and task.* "Own agent" asks for a name and "What should it do with a message?".
+  - *Name and task.* "New agent" asks for a name and "What should it do with a message?".
     One word typed is the name, a sentence is the task, more sentences are more of it. The
     card says in one sentence what an agent is and what a tool is; "an agent for Anna" is a
     card with that sentence and both ways.
@@ -910,7 +939,7 @@ steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built
     along. A button here is about Ben whatever it
     names.
   - *What is not done here.* Nothing is made and no AI program reads beside a conversation:
-    "New tool" and "Own agent" are cards with one named button, "Make a tool for Ben in Ask
+    "New tool" and "New agent" are cards with one named button, "Make a tool for Ben in Ask
     Klopf", and "Understand with …" is not offered, with the link to Ask Klopf. What waits
     from Ben is named with "Show it in the conversation": the decision is above, where it
     was.
@@ -1051,8 +1080,8 @@ question counts as one):
 | Fetch one file | 4 | 5, or 4 with a question |
 | Start a new tool | 3: contact, "Work on Ben's computer", "Write it yourself" (the second asks that computer) | 4: row, "New tool", contact, the form; asks nobody |
 | A tool written by an AI program, sent | 4 and the words: contact, "Work on Ben's computer", "Write it with …", "Send to Ben" | 6 and the words: row, "New tool", contact, "Write it with …", "Check the whole proposal", "Send to Ben"; the whole proposal is read before it goes |
-| Add an agent | 2 and the form: Advanced, Agents | 2 and the form: row, "Own agent" |
-| An agent with a script by an AI program, in use and shown to a contact | 8 and the words: Advanced, Agents, "Add agent", "Let your AI write what it does", "Write it with …", the contact's box, "Use this script", "Show it to Anna" | 8 and the words: row, "Own agent", "Add agent", "Write it with …", "Read it before it is used", the contact's box, "Use this script", "Show it to Anna"; the whole script is read before it is used, and each step says what it does not do |
+| Add an agent | 2 and the form: Advanced, Agents | 2 and the form: row, "New agent" |
+| An agent with a script by an AI program, in use and shown to a contact | 8 and the words: Advanced, Agents, "Add agent", "Let your AI write what it does", "Write it with …", the contact's box, "Use this script", "Show it to Anna" | 8 and the words: row, "New agent", "Add agent", "Write it with …", "Read it before it is used", the contact's box, "Use this script", "Show it to Anna"; the whole script is read before it is used, and each step says what it does not do |
 
 With several contacts a question that names one saves the choice. The preview is not
 shorter in clicks for what the side list and a contact's page already show; it is one place

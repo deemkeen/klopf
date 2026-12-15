@@ -34,6 +34,7 @@ use axum::{
 };
 
 use super::{
+    chat_agents, chat_guide,
     chat_ui::{self, At, Kind, card, wishes_at},
     conversation::{self, View, klopf_bubble, waiting_count},
     html::esc,
@@ -109,6 +110,9 @@ async fn take(shared: &Arc<Shared>, c: &Contact, said: Said) -> anyhow::Result<(
             super::chat_use::run(shared, &talk, &said)?;
         }
         return Ok(());
+    }
+    if let Said::MarkRead(marks) = &said {
+        return chat_guide::mark(shared, &talk, marks);
     }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
@@ -221,8 +225,9 @@ fn pending(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
     ))
 }
 
-/// Why Klopf does nothing with the words. No program is offered to read them here.
-fn nothing(shared: &Shared, at: &At, c: &Contact, reason: Reason) -> anyhow::Result<String> {
+/// Why Klopf does nothing with the words, and `way`, where what they order is done. No
+/// program is offered to read them here.
+fn nothing(shared: &Shared, at: &At, c: &Contact, reason: Reason, way: &str) -> anyhow::Result<String> {
     let (what, next) = chat_ui::reason_words(reason);
     // "Approve" and "yes" decide nothing. Where a decision waits, the card says where.
     let waits = if reason == Reason::Decides && waiting_count(shared, c)? > 0 {
@@ -235,7 +240,7 @@ fn nothing(shared: &Shared, at: &At, c: &Contact, reason: Reason) -> anyhow::Res
         &esc(what),
         &[],
         &format!(
-            r#"<p>{}</p><p class="quiet">{}</p>{}{waits}<p class="quiet">{}</p><div class="replies replies--left">{}</div>"#,
+            r#"<p>{}</p><p class="quiet">{}</p>{}{way}{waits}<p class="quiet">{}</p><div class="replies replies--left">{}</div>"#,
             esc(text::CHAT_NOTHING_HAPPENED),
             esc(next),
             wishes_at(&at.action, shared.token(), &SHORTCUTS, None),
@@ -252,7 +257,13 @@ fn answer(shared: &Shared, at: &At, c: &Contact, all: &[Contact], turn: &Turn) -
     let here = |intents: &[Intent]| wishes_at(&at.action, token, intents, None);
     Ok(match &turn.step {
         Step::Elsewhere(ids) => elsewhere(c, all, ids),
-        Step::NotUnderstood(reason) => nothing(shared, at, c, *reason)?,
+        Step::NotUnderstood(reason) => {
+            let way = chat_guide::way_of_order(shared, at, turn, Some(&c.device_id), all)?;
+            nothing(shared, at, c, *reason, &way)?
+        }
+        Step::Guide(page, who) => chat_guide::way(at, *page, who.as_deref(), all),
+        Step::Show(Intent::Unread, _) => chat_guide::unread(shared, at, all)?,
+        Step::Show(Intent::MyAgents, _) => chat_agents::mine(shared, at, all)?,
         Step::Help => {
             let examples: String =
                 text::chat_about_examples(&name).iter().map(|e| format!("<li>{}</li>", esc(e))).collect();
@@ -323,7 +334,7 @@ fn answer(shared: &Shared, at: &At, c: &Contact, all: &[Contact], turn: &Turn) -
         Step::Show(intent, _) => chat_ui::about(shared, at, *intent, c, all)?,
         // The steps of something in the making and of a program that reads do not come
         // about here.
-        _ => nothing(shared, at, c, Reason::Unknown)?,
+        _ => nothing(shared, at, c, Reason::Unknown, "")?,
     })
 }
 
@@ -360,7 +371,7 @@ fn panel(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
     for (i, t) in turns.iter().enumerate() {
         let last = i + 1 == turns.len();
         stream.push_str(&chat_ui::said_bubble(shared, &t.said, last));
-        stream.push_str(&if last { answer(shared, &at, c, &all, t)? } else { chat_ui::earlier(&t.step) });
+        stream.push_str(&if last { answer(shared, &at, c, &all, t)? } else { chat_ui::earlier(t) });
     }
 
     let mut foot = format!(

@@ -122,23 +122,37 @@ fn words_field(label: &str, words: &str) -> String {
     )
 }
 
-/// "An agent of your own", with no agent chosen: the ones that exist, each with "View", and
-/// the fields for a new one. A name that is taken is shown, never overwritten.
-fn describe(shared: &Shared, m: &AgentMaking, linked: &[Contact]) -> anyhow::Result<String> {
-    let token = shared.token();
+/// The person's own agents, a row each: who sees it and what it does with a message. With
+/// `view`, the button that shows one; it is "Ask Klopf"'s.
+pub(super) fn own_rows(shared: &Shared, linked: &[Contact], view: bool) -> anyhow::Result<String> {
     let mut rows = String::new();
     for a in shared.store.agents()? {
         if shared.store.is_klopf_agent(&a.name)? {
             continue;
         }
+        // The row names the agent; read aloud, the button names it too.
+        let press = format!(
+            r#"<button class="pill small" name="agent" value="view:{}" aria-label="{}">{}</button>"#,
+            esc(&a.name),
+            esc(&text::chat_agent_view(&a.name)),
+            esc(text::CHAT_VIEW)
+        );
         rows.push_str(&format!(
-            r#"<li><span class="choices__who"><code>{name}</code></span><span class="quiet"><bdi>{sees} · {state}</bdi></span>{view}</li>"#,
+            r#"<li class="choices__row"><span class="choices__text"><span class="choices__who"><code>{name}</code></span><span class="quiet"><bdi>{sees} · {state}</bdi></span></span>{view}</li>"#,
             name = esc(&a.name),
             sees = esc(&super::ui::visibility_sentence(&a, linked)),
             state = esc(&state(shared, &a)?),
-            view = form(token, "shortcuts", &button(&format!("view:{}", a.name), &text::chat_agent_view(&a.name), " small")),
+            view = if view { form(shared.token(), "", &press) } else { String::new() },
         ));
     }
+    Ok(rows)
+}
+
+/// "An agent of your own", with no agent chosen: the ones that exist, each with "View", and
+/// the fields for a new one. A name that is taken is shown, never overwritten.
+fn describe(shared: &Shared, m: &AgentMaking, linked: &[Contact]) -> anyhow::Result<String> {
+    let token = shared.token();
+    let rows = own_rows(shared, linked, true)?;
     let yours = if rows.is_empty() {
         quiet(text::CHAT_NO_AGENTS)
     } else {

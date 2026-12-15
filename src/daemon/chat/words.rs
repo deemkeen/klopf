@@ -335,6 +335,10 @@ const MAKES: &[&str] = &[
     "vorschlagen",
 ];
 const TASKS: &[&str] = &["task", "tasks", "aufgabe", "aufgaben"];
+/// "Unread messages", "ungelesene Nachrichten"; "mark as read" is told by its two words.
+const UNREAD: &[&str] = &["unread", "ungelesen", "ungelesene", "ungelesenen", "ungelesenes"];
+const AS: &[&str] = &["as", "als"];
+const READ: &[&str] = &["read", "gelesen"];
 const AGENT: &[&str] =
     &["agent", "agenten", "agents", "assistent", "assistenten", "assistant", "helfer", "helper", "bot"];
 const PENDING: &[&str] = &[
@@ -719,6 +723,42 @@ const OPEN_WHAT: &[&str] = &[
 ];
 const FROM: &[&str] = &["from", "von", "vom"];
 
+/// Asking for a list of agents: "which", "show", "what are they called".
+const WHICH: &[&str] = &[
+    "welche", "welcher", "welchen", "which", "was", "what", "whats", "viele", "many", "zeig", "zeige", "show", "list",
+    "liste", "heißen", "heissen", "names", "namen", "called", "gibt", "there",
+];
+/// Making an agent, beyond [`MAKES`].
+const SETS_UP: &[&str] = &["einrichten", "richte", "set", "add", "hinzufügen", "setup", "eigenen", "own"];
+const THEY: &[&str] = &["er", "sie", "he", "she", "they"];
+const FOR: &[&str] = &["für", "for"];
+
+/// Which agents the words ask about: [`Intent::TheirAgents`] for a contact's,
+/// [`Intent::MyAgents`] for the person's own, [`Intent::AccessHere`] for "Which agents does
+/// Ben see?", since who sees what is a permission. `None` where they name no agent, or make
+/// one. `named` says whether a contact's name stands in the words.
+pub fn agents_asked(tokens: &[String], named: bool) -> Option<Intent> {
+    let has = |list: &[&str]| tokens.iter().any(|t| is(list, t));
+    if !has(AGENT) || has(TOOL) || has(MAKES) || has(SETS_UP) {
+        return None;
+    }
+    let asks = tokens.iter().any(|t| is(ASKS, t)) || has(WHICH);
+    let several = tokens.iter().any(|t| t == "agenten" || t == "agents");
+    let theirs = named || has(THEIRS) || has(THEY) || has(CONTACTS);
+    if theirs && (asks || (several && !has(FOR))) {
+        let sees = has(&["sieht", "sees"]) || (has(&["see", "sehen"]) && !says_mine(tokens));
+        return Some(if named && sees { Intent::AccessHere } else { Intent::TheirAgents });
+    }
+    let i_have = tokens.windows(2).any(|w| is(&["habe", "hab"], &w[0]) && w[1] == "ich");
+    let mine = several && has(MINE);
+    (!theirs && (has(WHICH) || i_have || mine)).then_some(Intent::MyAgents)
+}
+
+/// "I", "my": the words are about the person.
+pub fn says_mine(tokens: &[String]) -> bool {
+    tokens.iter().any(|t| is(I, t) || is(MINE, t))
+}
+
 fn is(list: &[&str], word: &str) -> bool {
     list.contains(&word)
 }
@@ -863,6 +903,9 @@ pub fn read(words: &str) -> Read {
         Reading::Blocked(Reason::Negated)
     } else if asks_what_waits {
         Reading::Topics(vec![Intent::Pending])
+    } else if has(UNREAD) || pair(AS, READ) {
+        // "Mark activities as read" marks nothing: the card has the button.
+        Reading::Topics(vec![Intent::Unread])
     } else if (has(TOOL) || has(PROGRAM)) && (has(RUNS) || has(EXISTING)) && !has(MAKES) {
         // "Run the docker tool at Ben's", "can I execute an existing program?": the card of
         // what can be done there, where the button is. The words run nothing.
@@ -954,6 +997,44 @@ mod tests {
         match read(words).reading {
             Reading::Topics(t) => t,
             other => panic!("{words:?} read as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_question_about_agents_that_exist_is_no_wish_for_a_new_one() {
+        let asked = |words: &str, named: bool| agents_asked(&read(words).tokens, named);
+        for words in [
+            "welche agenten hat ben",
+            "was hat ben für agenten",
+            "hat ben agenten?",
+            "wie heißen bens agenten?",
+            "Bens Agenten",
+            "Which agents does Ben have?",
+            "show me Ben's agents",
+            "what agents can I reach at Ben's",
+        ] {
+            assert_eq!(asked(words, true), Some(Intent::TheirAgents), "{words}");
+        }
+        for words in ["welche Agenten hat er?", "what are their agents called", "which agents do my contacts have"] {
+            assert_eq!(asked(words, false), Some(Intent::TheirAgents), "{words}");
+        }
+        for words in ["welche agenten habe ich?", "zeig meine Agenten", "which agents do I have", "my agents"] {
+            assert_eq!(asked(words, false), Some(Intent::MyAgents), "{words}");
+        }
+        assert_eq!(asked("welche Agenten sieht Ben?", true), Some(Intent::AccessHere));
+        assert_eq!(asked("which agents can Ben see", true), Some(Intent::AccessHere));
+        // Making one, for oneself or "for" somebody, stays what it was.
+        for (words, named) in [
+            ("neuer Agent", false),
+            ("ich will einen eigenen Agenten haben", false),
+            ("How do I create my own agent?", false),
+            ("can you add an agent on my computer", false),
+            ("Agent für Ben", true),
+            ("Kannst du einen Agenten für Ben einrichten?", true),
+            ("Tool oder Agent für Ben?", true),
+            ("wer ist verbunden", false),
+        ] {
+            assert_eq!(asked(words, named), None, "{words}");
         }
     }
 

@@ -14,7 +14,7 @@ use std::{path::PathBuf, time::Duration};
 use common::*;
 use klopf::{
     daemon::{
-        chat::{Intent, Reason, Said, Step, understand},
+        chat::{Goto, Intent, Reason, Said, Step, understand},
         work::{self, CallOutcome, Draft, TaskState},
         writers::Program,
         writing,
@@ -525,4 +525,271 @@ async fn a_tool_that_exists_is_used_from_its_card_and_only_by_its_button() {
     let (status, _) = post_form(&ben, &beside, &fields).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(calls(), 2);
+}
+
+/// Sends a message from Ben's agent to `agent` at Anna's, and waits until it is there.
+async fn message_to(anna: &TestDaemon, ben: &TestDaemon, agent: &str, words: &str) {
+    let before = anna.shared().store.unread().unwrap();
+    let body = json!({ "from": "books", "to": format!("{}/{agent}", anna.id()), "text": words });
+    let (status, sent) = api(ben, Method::POST, "/messages", Some(body)).await;
+    assert!(status.is_success(), "{sent}");
+    assert!(eventually(10, || anna.shared().store.unread().unwrap() > before).await, "{words} did not arrive");
+}
+
+/// The observation that led to section 12: "mark activities as read" found no way. Now a
+/// card shows what is unread, and only its button marks it.
+#[tokio::test]
+async fn unread_messages_have_a_card_and_only_its_button_marks_them() {
+    let (anna, ben, _lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Office Mac");
+    set_up(&ben, "Ben", "Bürorechner");
+    link_by_invite(&anna, &ben).await;
+    for (d, agent) in [(&anna, "probe"), (&anna, "docs"), (&ben, "books")] {
+        klopf::daemon::agents::add(d.shared(), agent, "").unwrap().unwrap();
+        klopf::daemon::agents::set_visibility(d.shared(), agent, &[klopf::store::ALL.into()]).unwrap();
+    }
+    let shared = anna.shared();
+    let unread = || shared.store.unread().unwrap();
+
+    // Nothing is unread: the card says so and has no button.
+    let sentences = [
+        "mark activities as read",
+        "mark everything as read",
+        "i see an unread activity, how to mark it as read?",
+        "Nachrichten als gelesen markieren",
+        "habe ich ungelesene Nachrichten?",
+    ];
+    for words in sentences {
+        clear(&anna).await;
+        let html = ask(&anna, words).await;
+        assert_eq!(last(&anna).step, Step::Show(Intent::Unread, None), "{words}");
+        let main = main_of(&html);
+        assert!(main.contains(text::CHAT_ALL_READ) && !main.contains(text::MARK_AS_READ), "{words}: {main}");
+        assert!(main.contains(r#"href="/activity""#));
+    }
+
+    message_to(&anna, &ben, "probe", "one").await;
+    message_to(&anna, &ben, "probe", "two").await;
+    message_to(&anna, &ben, "docs", "three").await;
+    let html = ask(&anna, sentences[0]).await;
+    assert_eq!(unread(), 3, "typed words mark nothing");
+    let main = main_of(&html);
+    assert!(
+        main.contains(&esc(&text::not_read_yet("probe", 2))) && main.contains(&esc(&text::not_read_yet("docs", 1)))
+    );
+    assert!(main.contains(text::CHAT_MARK_ALL) && main.contains(&esc(text::CHAT_MARK_WHAT)));
+    // "What waits" names it, without calling it a decision.
+    let html = press(&anna, &[("do", "pending")]).await;
+    assert!(main_of(&html).contains(&esc(&text::chat_also_unread(3))) && html.contains(r#"value="unread""#));
+
+    // What arrived after the card was made stays new.
+    let upto = |agent: &str| {
+        let all = shared.store.unread_by_agent().unwrap();
+        all.iter().find(|u| u.agent == agent).expect("unread").upto.to_string()
+    };
+    let probe = upto("probe");
+    message_to(&anna, &ben, "probe", "four").await;
+    let html = press(&anna, &[("read", "1"), ("m-probe", &probe)]).await;
+    assert_eq!(unread(), 2);
+    let main = main_of(&html);
+    assert!(main.contains(&esc(&text::marked_as_read("probe"))), "{main}");
+    assert!(main.contains(&esc(&text::chat_did_for(text::MARK_AS_READ, "probe"))));
+    assert!(main.contains(&esc(&text::not_read_yet("probe", 1))));
+    // An agent nobody has, or a place that makes no sense, marks nothing.
+    press(&anna, &[("read", "1"), ("m-nobody", "9")]).await;
+    press(&anna, &[("read", "1"), ("m-docs", "-4")]).await;
+    assert_eq!(unread(), 2);
+    // All at once, beside the conversation with Ben too.
+    let (probe, docs) = (upto("probe"), upto("docs"));
+    let beside = format!("/contacts/{}/klopf", ben.id());
+    let token = shared.token();
+    let (_, html) = post_form(&anna, &beside, &[("token", token), ("q", "mark messages as read")]).await;
+    assert!(html.contains(text::CHAT_MARK_ALL) && html.contains(&format!(r#"action="{beside}""#)));
+    let all = [("token", token), ("read", "1"), ("m-probe", probe.as_str()), ("m-docs", docs.as_str())];
+    let (_, html) = post_form(&anna, &beside, &all).await;
+    assert_eq!(unread(), 0);
+    assert!(html.contains(text::CHAT_ALL_READ));
+}
+
+/// Where Klopf has no card, the sentence leads to the page that exists; an order says where
+/// it is done. Nothing of it happens by typing.
+#[tokio::test]
+async fn a_sentence_without_a_card_leads_to_the_page_that_exists() {
+    let (anna, ben, _lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Office Mac");
+    set_up(&ben, "Ben", "Bürorechner");
+    link_by_invite(&anna, &ben).await;
+    let id = ben.id().to_string();
+
+    for (words, page_, who, href) in [
+        ("where are the settings?", Goto::Computer, None, "/advanced".to_owned()),
+        ("ich brauche eine Einladung", Goto::Link, None, "/link".to_owned()),
+        ("show me the activity", Goto::Activity, None, "/activity".to_owned()),
+        ("wo ist das Protokoll", Goto::Records, None, "/tasks".to_owned()),
+        ("a note for Ben", Goto::Note, Some(id.clone()), format!("/contacts/{id}")),
+        ("a nickname for someone", Goto::Contact, None, format!("/contacts/{id}/sheet?from=chat")),
+    ] {
+        clear(&anna).await;
+        let html = ask(&anna, words).await;
+        assert_eq!(last(&anna).step, Step::Guide(page_, who), "{words}");
+        let main = main_of(&html);
+        assert!(main.contains(&format!(r#"href="{href}""#)) && main.contains(&esc(text::CHAT_PAGE_ONLY_LEADS)));
+        let (status, _) = page(&anna, &href).await;
+        assert_eq!(status, StatusCode::OK, "{href} exists");
+    }
+    // An order: still none from typed words, and where it is done.
+    for (words, href) in [
+        ("block Ben", format!("/contacts/{id}/sheet?from=chat")),
+        ("remove Ben from my contacts please", format!("/contacts/{id}/sheet?from=chat")),
+        ("share my documents with Ben", format!("/contacts/{id}/share")),
+        ("stop the agent", "/agents".to_owned()),
+    ] {
+        clear(&anna).await;
+        let html = ask(&anna, words).await;
+        assert_eq!(last(&anna).step, Step::NotUnderstood(Reason::Decides), "{words}");
+        let main = main_of(&html);
+        assert!(main.contains(&esc(text::CHAT_ORDER_DONE_THERE)), "{words}: {main}");
+        assert!(main.contains(&format!(r#"href="{href}""#)), "{words}: {main}");
+    }
+    let c = anna.shared().store.contact(&id).unwrap().unwrap();
+    assert!(c.state == klopf::store::ContactState::Accepted && !c.locked);
+    // "Send it" and "yes" have no place: the card leads nowhere.
+    for words in ["send it to Ben now", "yes"] {
+        clear(&anna).await;
+        assert!(!ask(&anna, words).await.contains(&esc(text::CHAT_ORDER_DONE_THERE)), "{words}");
+    }
+    // Beside Ben's conversation it is Ben's page, named or not.
+    let beside = format!("/contacts/{id}/klopf");
+    let fields = [("token", anna.shared().token()), ("q", "wo ist die Einstellung für den Spitznamen")];
+    let (_, html) = post_form(&anna, &beside, &fields).await;
+    assert!(html.contains(&format!(r#"href="/contacts/{id}/sheet?from=klopf""#)), "{html}");
+
+    // A program names a page, for one sentence and when it leads; the contact is Klopf's to find.
+    let programs = Programs::for_daemon(&anna);
+    programs.claude(r#"{"intent":"page_share","contact_hint":"Ben"}"#, "");
+    clear(&anna).await;
+    let words = "ben soll an meine Urlaubsbilder ran";
+    ask(&anna, words).await;
+    press(&anna, &[("understand", "claude")]).await;
+    idle(&anna).await;
+    assert_eq!(last(&anna).step, Step::Guide(Goto::Share, Some(id.clone())));
+    lead(&anna, "claude").await;
+    clear(&anna).await;
+    let html = ask(&anna, words).await;
+    assert_eq!(last(&anna).step, Step::Guide(Goto::Share, Some(id.clone())));
+    assert!(main_of(&html).contains(&esc(&text::chat_read_as(SHOWN, text::SHARE_A_FOLDER))));
+}
+
+/// Under a sentence the rules did not understand the choice to let a program lead stands in
+/// full, and turning it on there has that sentence read. Earlier lines say what a program
+/// did.
+#[tokio::test]
+async fn the_choice_stands_where_it_is_needed_and_earlier_lines_tell_what_happened() {
+    let (anna, ben, _lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Office Mac");
+    set_up(&ben, "Ben", "Bürorechner");
+    link_by_invite(&anna, &ben).await;
+    let programs = Programs::for_daemon(&anna);
+    programs.claude(r#"{"intent":"none","contact_hint":""}"#, "");
+    let words = "was liegt bei ben zum abholen";
+    let html = ask(&anna, words).await;
+    let main = main_of(&html);
+    assert!(main.contains(&esc(text::CHAT_LEAD_OFFER)) && main.contains(&esc(&text::chat_lead_this(SHOWN))), "{main}");
+    assert!(main.contains(&esc(&text::chat_lead_what(SHOWN))) && main.contains(&esc(text::CHAT_LEAD_CLAUDE)));
+    assert!(!main.contains(&esc(text::CHAT_LEAD_SUMMARY)), "once, not twice");
+    assert_eq!(programs.starts("claude"), 0);
+
+    // Read once and nothing found: the earlier line says who read it.
+    press(&anna, &[("understand", "claude")]).await;
+    idle(&anna).await;
+    let html = ask(&anna, words).await;
+    assert!(main_of(&html).contains(&esc(&text::chat_earlier_no_view(SHOWN))), "{html}");
+
+    // Turned on from the card: the same sentence is read, and stands there once.
+    programs.claude(r#"{"intent":"files","contact_hint":"ben","say":""}"#, "");
+    let turns = anna.shared().chat.turns().len();
+    let fields = [("token", anna.shared().token()), ("lead", "claude"), ("this", "1")];
+    let (status, _) = post_form(&anna, "/chat/lead", &fields).await;
+    assert_eq!(status, StatusCode::OK);
+    idle(&anna).await;
+    assert_eq!(programs.starts("claude"), 2);
+    assert_eq!(anna.shared().chat.turns().len(), turns);
+    assert_eq!(last(&anna).step, Step::Show(Intent::Files, Some(ben.id().to_string())));
+    // With nothing open the button only turns it on.
+    post_form(&anna, "/chat/lead", &fields).await;
+    assert_eq!(programs.starts("claude"), 2);
+
+    programs.claude(r#"{"intent":"none","say":"Das <b>weiß</b> ich nicht."}"#, "");
+    ask(&anna, "wie wird das wetter").await;
+    programs.claude("", "echo 'Not logged in' >&2\nexit 3");
+    ask(&anna, "und morgen").await;
+    let html = press(&anna, &[("do", "contacts")]).await;
+    let main = main_of(&html);
+    for line in [
+        text::chat_earlier_read_as(SHOWN, text::CHAT_DO_FILES),
+        text::chat_earlier_said(SHOWN, "Das <b>weiß</b> ich nicht."),
+        text::chat_lead_fell(&text::chat_failed(SHOWN, Some(3), "Not logged in")),
+    ] {
+        assert!(main.contains(&esc(&line)), "{line}: {main}");
+    }
+}
+
+/// "Which agents does Ben have?" led to the person's own agents. Now it shows the ones Ben's
+/// Klopf shows, and "Which agents do I have?" lists one's own.
+#[tokio::test]
+async fn the_agents_of_a_contact_and_ones_own_have_a_card_each() {
+    let (anna, ben, _lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Office Mac");
+    set_up(&ben, "Ben", "Bürorechner");
+    link_by_invite(&anna, &ben).await;
+    let id = ben.id().to_string();
+    let add = |d: &TestDaemon, name: &str, what: &str| {
+        klopf::daemon::agents::add(d.shared(), name, what).unwrap().unwrap();
+    };
+    add(&anna, "probe", "");
+    add(&ben, "books", "Knows the <b>invoices</b>");
+    add(&ben, "secret", "Nobody sees this");
+    klopf::daemon::agents::set_visibility(ben.shared(), "books", &[anna.id().to_string()]).unwrap();
+    let known = || klopf::daemon::agents::known_agents(anna.shared(), ben.id()).is_some_and(|l| !l.is_empty());
+
+    // Not known yet: the card says that it asks, and the page follows.
+    let html = ask(&anna, "welche agenten hat ben").await;
+    assert_eq!(last(&anna).step, Step::Show(Intent::TheirAgents, Some(id.clone())));
+    assert!(html.contains("data-live"));
+    klopf::daemon::agents::ask_again(anna.shared(), ben.id());
+    assert!(eventually(10, known).await);
+
+    for words in ["was hat ben für agenten", "hat ben agenten?", "wie heißen bens agenten?"] {
+        let html = ask(&anna, words).await;
+        assert_eq!(last(&anna).step, Step::Show(Intent::TheirAgents, Some(id.clone())), "{words}");
+        let main = main_of(&html);
+        assert!(main.contains("books") && main.contains("Knows the &lt;b&gt;invoices"), "{main}");
+        assert!(!main.contains("secret") && !main.contains("probe"), "{main}");
+        assert!(main.contains(&format!(r#"href="/contacts/{id}/advanced#what-they-show""#)));
+    }
+    // Beside Ben's conversation, with no name.
+    let beside = format!("/contacts/{id}/klopf");
+    let token = anna.shared().token();
+    let (_, html) = post_form(&anna, &beside, &[("token", token), ("q", "welche Agenten gibt es?")]).await;
+    assert!(html.contains("books") && html.contains(text::CHAT_AGENTS_OF), "{html}");
+
+    // One's own: the list, and nothing in the making.
+    let html = ask(&anna, "welche agenten habe ich?").await;
+    assert_eq!(last(&anna).step, Step::Show(Intent::MyAgents, None));
+    let main = main_of(&html);
+    assert!(main.contains(text::CHAT_MY_AGENTS) && main.contains("probe") && !main.contains("books"), "{main}");
+    assert!(anna.shared().chat.agent().is_none());
+    // The button of a row names its agent when read aloud; what comes next is one line.
+    assert!(main.contains(r#"value="view:probe" aria-label="View probe">View</button>"#), "{main}");
+    let foot = &main[main.find("card-row").expect("the row at the foot")..];
+    let foot = &foot[..foot.find("</div>").unwrap()];
+    assert!(foot.contains(text::CHAT_DO_AGENT) && foot.contains(text::CHAT_MANAGE_AGENTS), "{foot}");
+
+    // A program names both cards.
+    let programs = Programs::for_daemon(&anna);
+    programs.claude(r#"{"intent":"their_agents","contact_hint":"Ben","say":""}"#, "");
+    lead(&anna, "claude").await;
+    let html = ask(&anna, "wen kann ich bei Ben anschreiben lassen").await;
+    assert_eq!(last(&anna).step, Step::Show(Intent::TheirAgents, Some(id)));
+    assert!(main_of(&html).contains("books"));
 }

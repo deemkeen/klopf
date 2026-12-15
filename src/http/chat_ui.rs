@@ -46,7 +46,7 @@ use axum::{extract::State, response::Response};
 use chrono::Local;
 
 use super::{
-    chat_agent, chat_tool, chat_use,
+    chat_agent, chat_agents, chat_guide, chat_tool, chat_use,
     conversation::{klopf_bubble, waiting_count, work_link_from, you_bubble},
     folders_ui::{active, clean_dir, day_of, list_theirs},
     html::{Nav, Page, esc, short},
@@ -152,6 +152,9 @@ pub(super) fn said(f: &HashMap<String, String>) -> Option<Said> {
     }
     if f.contains_key("run") {
         return chat_use::said(f);
+    }
+    if f.contains_key("read") {
+        return chat_guide::said(f);
     }
     if let Some(make) = f.get("make") {
         return act(make, f).map(Said::Make);
@@ -301,7 +304,16 @@ pub(super) async fn chat_lead(State(shared): State<Arc<Shared>>, axum::Form(f): 
     if chosen.is_none() && shared.chat.waits_for().is_some() {
         stop_reading(&shared).await;
     }
-    match set {
+    // Turned on from the card under a sentence the rules did not understand: the program
+    // reads that sentence first.
+    let read = match &set {
+        Ok(()) if chosen.is_some() && f.contains_key("this") => match shared.chat.take_open_words() {
+            Some(words) => take(&shared, Said::Words(words)).await,
+            None => Ok(()),
+        },
+        _ => Ok(()),
+    };
+    match set.and(read) {
         Ok(()) => render(&shared, page(&shared)),
         Err(e) => render(&shared, Err(e)),
     }
@@ -431,6 +443,9 @@ async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()> {
     if let Said::Run { .. } = &said {
         return chat_use::run(shared, &shared.chat, &said);
     }
+    if let Said::MarkRead(marks) = &said {
+        return chat_guide::mark(shared, &shared.chat, marks);
+    }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
         Said::Open(_) => list(shared, &shared.chat, place).await?,
@@ -509,6 +524,9 @@ pub(super) fn label(intent: Intent) -> &'static str {
         Intent::Pending => text::CHAT_DO_PENDING,
         Intent::Use => text::CHAT_DO_USE,
         Intent::Tasks => text::CHAT_DO_TASKS,
+        Intent::Unread => text::CHAT_DO_UNREAD,
+        Intent::TheirAgents => text::CHAT_DO_THEIR_AGENTS,
+        Intent::MyAgents => text::CHAT_DO_MY_AGENTS,
     }
 }
 
@@ -530,6 +548,17 @@ pub(super) fn wishes_at(action: &str, token: &str, intents: &[Intent], who: Opti
         esc(action),
         esc(token)
     )
+}
+
+/// Buttons of other cards for a row that has links too ([`row`]): the same buttons as
+/// [`wishes_at`], with no box of their own, so that all of them stand in one line.
+pub(super) fn also(action: &str, token: &str, intents: &[Intent], who: Option<&str>) -> String {
+    wishes_at(action, token, intents, who).replacen(r#" class="shortcuts""#, "", 1)
+}
+
+/// The row at the foot of a card: what one can do next, side by side and of one size.
+pub(super) fn row(inner: &str) -> String {
+    format!(r#"<div class="replies replies--left card-row">{inner}</div>"#)
 }
 
 /// The shortcuts.
@@ -605,7 +634,7 @@ pub(super) fn nobody() -> String {
 }
 
 /// A link named after a contact. The name is one piece of text inside the button.
-fn who_link(c: &Contact, all: &[Contact], href: &str) -> String {
+pub(super) fn who_link(c: &Contact, all: &[Contact], href: &str) -> String {
     format!(r#"<a class="pill" href="{}"><span>{}</span></a>"#, esc(href), who_html(c, all))
 }
 
@@ -821,15 +850,31 @@ pub(super) fn there(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
 /// Where the state of now on the contact's computer is: the page that asks it, or why the
 /// person cannot work there.
 pub(super) fn there_leads(shared: &Shared, at: &At, c: &Contact, class: &str) -> anyhow::Result<String> {
+    there_leads_and(shared, at, c, class, "", "")
+}
+
+/// As [`there_leads`], with one more sentence (`says`) and more buttons ([`also`]) in the
+/// same row.
+pub(super) fn there_leads_and(
+    shared: &Shared,
+    at: &At,
+    c: &Contact,
+    class: &str,
+    says: &str,
+    more: &str,
+) -> anyhow::Result<String> {
+    let says = if says.is_empty() { String::new() } else { format!(r#"<p class="quiet">{}</p>"#, esc(says)) };
     // The page knows the way back to the card.
     let work = work_link_from(shared, c, class, Some(at.from))?;
     Ok(if work.is_empty() {
         let reason = no_tool(shared, c)?.unwrap_or_else(|| esc(&text::locked_banner(&c.display_name())));
-        format!(r#"<p class="quiet">{reason}</p>"#)
+        let more = if more.is_empty() { String::new() } else { row(more) };
+        format!(r#"<p class="quiet">{reason}</p>{says}{more}"#)
     } else {
         format!(
-            r#"<p class="quiet">{}</p><div class="replies replies--left">{work}</div>"#,
-            esc(&text::chat_there_asks(&c.display_name()))
+            r#"<p class="quiet">{}</p>{says}{}"#,
+            esc(&text::chat_there_asks(&c.display_name())),
+            row(&format!("{work}{more}"))
         )
     })
 }
@@ -1201,7 +1246,10 @@ pub(super) fn about(shared: &Shared, at: &At, intent: Intent, c: &Contact, all: 
         ),
         Intent::Use => chat_use::uses(shared, at, c, all)?,
         Intent::Tasks => chat_use::tasks(shared, at, c, all)?,
-        Intent::Tool | Intent::Agent | Intent::Pending => unreachable!("a card of its own"),
+        Intent::TheirAgents => chat_agents::theirs(shared, c, all)?,
+        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents => {
+            unreachable!("a card of its own")
+        }
     })
 }
 
@@ -1242,10 +1290,19 @@ fn pending_rows(shared: &Shared, all: &[Contact]) -> anyhow::Result<String> {
 fn pending(shared: &Shared, all: &[Contact]) -> anyhow::Result<String> {
     let rows = pending_rows(shared, all)?;
     let title = esc(text::CHAT_PENDING_TITLE);
+    // What is unread is no decision: named, with the way to its card.
+    let unread = match shared.store.unread()? + super::notes::open_notes(shared)?.iter().map(|o| o.new).sum::<u64>() {
+        0 => String::new(),
+        n => format!(
+            r#"<p class="quiet">{}</p>{}"#,
+            esc(&text::chat_also_unread(n)),
+            wishes(shared.token(), &[Intent::Unread], None)
+        ),
+    };
     Ok(if rows.is_empty() {
-        card(Kind::Shows, &title, &[text::NOTHING_WAITS], "")
+        card(Kind::Shows, &title, &[text::NOTHING_WAITS], &unread)
     } else {
-        card(Kind::Shows, &title, &[text::CHAT_PENDING_HINT], &format!(r#"<ul class="choices">{rows}</ul>"#))
+        card(Kind::Shows, &title, &[text::CHAT_PENDING_HINT], &format!(r#"<ul class="choices">{rows}</ul>{unread}"#))
     })
 }
 
@@ -1304,12 +1361,21 @@ fn whose(shared: &Shared, intent: Intent, all: &[Contact]) -> anyhow::Result<Str
             &[text::CHAT_TYPE_NAME],
             &pick(token, intent, &everyone, all),
         ),
-        Intent::Tool | Intent::Agent | Intent::Pending => unreachable!("a card of its own"),
+        Intent::TheirAgents => card(
+            Kind::Asks,
+            &esc(text::CHAT_AGENTS_WHOSE),
+            &[text::CHAT_TYPE_NAME],
+            &pick(token, intent, &everyone, all),
+        ),
+        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents => {
+            unreachable!("a card of its own")
+        }
     })
 }
 
-/// "Understand with …", under a sentence the rules did not understand: a button for each
-/// program that may read it, and before the click what goes where and what it may cost.
+/// Under a sentence the rules did not understand: first the button that lets a program read
+/// this and every sentence from now on ([`chat_lead`]), then, closed, "Understand with …"
+/// for this one sentence. Before each click stands what goes where and what it may cost.
 /// Nothing where Klopf finds no such program.
 fn understand_offer(shared: &Shared, words: &str) -> String {
     let programs: Vec<Program> =
@@ -1344,11 +1410,50 @@ fn understand_offer(shared: &Shared, words: &str) -> String {
     }
     lines.push(text::CHAT_UNDERSTAND_ONLY_CARD.to_owned());
     let lines: String = lines.iter().map(|l| format!(r#"<p class="quiet">{}</p>"#, esc(l))).collect();
+    let token = esc(shared.token());
+    let lead: String = programs
+        .iter()
+        .map(|p| {
+            format!(
+                r#"<button class="pill{}" name="lead" value="{}">{}</button>"#,
+                if p.checked() { " pill--primary" } else { "" },
+                p.command(),
+                esc(&text::chat_lead_this(p.shown()))
+            )
+        })
+        .collect();
+    let what: String = lead_lines(&programs).iter().map(|l| format!(r#"<p class="quiet">{}</p>"#, esc(l))).collect();
     format!(
-        r#"<div class="understand"><p>{}</p><form method="post" action="/chat" class="shortcuts"><input type="hidden" name="token" value="{}">{buttons}</form>{lines}</div>"#,
+        r#"<div class="understand"><p>{}</p><form method="post" action="/chat/lead" class="shortcuts"><input type="hidden" name="token" value="{token}"><input type="hidden" name="this" value="1">{lead}</form>{what}<details class="askbox__more"><summary>{}</summary><form method="post" action="/chat" class="shortcuts"><input type="hidden" name="token" value="{token}">{buttons}</form>{lines}</details></div>"#,
+        esc(text::CHAT_LEAD_OFFER),
         esc(text::CHAT_UNDERSTAND_ASK),
-        esc(shared.token()),
     )
+}
+
+/// What letting a program read every sentence means: what goes where, what never goes, what
+/// it may do, what it may cost, and what happens where it fails.
+fn lead_lines(programs: &[Program]) -> Vec<String> {
+    let names: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
+    let mut lines = vec![
+        text::chat_lead_what(if let [one] = names[..] { one } else { "the program you choose" }),
+        text::CHAT_LEAD_NEVER.to_owned(),
+        text::CHAT_LEAD_ONLY.to_owned(),
+    ];
+    for p in programs {
+        lines.push(
+            match p {
+                Program::Claude => text::CHAT_LEAD_CLAUDE,
+                _ => text::CHAT_UNDERSTAND_OPENCODE,
+            }
+            .to_owned(),
+        );
+    }
+    let untested: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
+    if !untested.is_empty() {
+        lines.push(text::write_untested(&untested));
+    }
+    lines.push(text::chat_lead_fallback(understand::LIMIT.as_secs()));
+    lines
 }
 
 /// A program reads the sentence: who, until when, and "Stop". Where none reads any more and
@@ -1435,27 +1540,8 @@ fn lead_part(shared: &Shared) -> String {
     if programs.is_empty() {
         return String::new();
     }
-    let names: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
-    let mut lines = vec![
-        text::CHAT_LEAD_WHY.to_owned(),
-        text::chat_lead_what(if let [one] = names[..] { one } else { "the program you choose" }),
-        text::CHAT_LEAD_NEVER.to_owned(),
-        text::CHAT_LEAD_ONLY.to_owned(),
-    ];
-    for p in &programs {
-        lines.push(
-            match p {
-                Program::Claude => text::CHAT_LEAD_CLAUDE,
-                _ => text::CHAT_UNDERSTAND_OPENCODE,
-            }
-            .to_owned(),
-        );
-    }
-    let untested: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
-    if !untested.is_empty() {
-        lines.push(text::write_untested(&untested));
-    }
-    lines.push(text::chat_lead_fallback(understand::LIMIT.as_secs()));
+    let mut lines = vec![text::CHAT_LEAD_WHY.to_owned()];
+    lines.extend(lead_lines(&programs));
     let lines: String = lines.iter().map(|l| format!(r#"<p class="quiet">{}</p>"#, esc(l))).collect();
     let buttons: String = programs
         .iter()
@@ -1561,6 +1647,7 @@ fn answer(shared: &Shared, turn: &Turn) -> anyhow::Result<String> {
                 Step::Show(intent, _) | Step::Choose(intent, _, _) => {
                     text::chat_read_as(by.program.shown(), label(*intent))
                 }
+                Step::Guide(page, _) => text::chat_read_as(by.program.shown(), &chat_guide::name(*page, None)),
                 _ => String::new(),
             };
             let above = klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&read_as)), "");
@@ -1569,7 +1656,9 @@ fn answer(shared: &Shared, turn: &Turn) -> anyhow::Result<String> {
         // "Approve" and "yes" decide nothing. Where a decision waits, the card says where
         // it is made.
         (Step::NotUnderstood(Reason::Decides), None) => {
-            let rows = pending_rows(shared, &contacts(shared)?)?;
+            let all = contacts(shared)?;
+            let rows = pending_rows(shared, &all)?;
+            let way = chat_guide::way_of_order(shared, &At::klopf(shared), turn, None, &all)?;
             let more = if rows.is_empty() {
                 String::new()
             } else {
@@ -1578,7 +1667,7 @@ fn answer(shared: &Shared, turn: &Turn) -> anyhow::Result<String> {
                     esc(text::CHAT_DECIDES_WAITING)
                 )
             };
-            nothing(token, Reason::Decides, &more)
+            nothing(token, Reason::Decides, &format!("{way}{more}"))
         }
         (step, None) => shows(shared, step)?,
     })
@@ -1633,6 +1722,9 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
         Step::File(place, name) => file(shared, at, place, name, &all)?,
         Step::WhichFile(place, names) => which_file(shared, at, place, names, &all)?,
         Step::Show(Intent::Pending, _) => pending(shared, &all)?,
+        Step::Show(Intent::Unread, _) => chat_guide::unread(shared, at, &all)?,
+        Step::Show(Intent::MyAgents, _) => chat_agents::mine(shared, at, &all)?,
+        Step::Guide(page, who) => chat_guide::way(at, *page, who.as_deref(), &all),
         Step::Left => card(Kind::Shows, &esc(text::CHAT_LEFT), &[text::CHAT_LEFT_WHAT], &shortcuts(token)),
         Step::Unsure(words, wishes_read, who) => {
             chat_tool::unsure(shared, words, wishes_read, who.as_ref().and_then(find).map(|c| c.device_id.as_str()))
@@ -1683,8 +1775,28 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
 
 /// An earlier turn's answer: one line that says what Klopf showed. Its links are not kept:
 /// what is shown in full is always made from the state of now.
-pub(super) fn earlier(step: &Step) -> String {
-    klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&earlier_words(step))), "")
+pub(super) fn earlier(turn: &Turn) -> String {
+    klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&earlier_line(turn))), "")
+}
+
+/// The line of an earlier turn: what Klopf showed, and where a program read the sentence,
+/// that it did and what came of it.
+fn earlier_line(turn: &Turn) -> String {
+    let did = earlier_words(&turn.step);
+    let Some(by) = &turn.by else { return did };
+    let program = by.program.shown();
+    match (&by.failed, &turn.step) {
+        (Some(why), _) if by.rules => format!("{} {did}", text::chat_lead_fell(why)),
+        (Some(why), _) => format!("{why} {}", text::CHAT_NOTHING_HAPPENED),
+        (None, _) if by.rules => did,
+        (None, Step::NotUnderstood(Reason::Unknown) | Step::Help) if by.said.is_some() => {
+            text::chat_earlier_said(program, by.said.as_deref().unwrap_or_default())
+        }
+        (None, Step::NotUnderstood(Reason::Unknown)) => text::chat_earlier_no_view(program),
+        (None, Step::Show(intent, _)) => text::chat_earlier_read_as(program, label(*intent)),
+        (None, Step::Guide(page, _)) => text::chat_earlier_read_as(program, &chat_guide::name(*page, None)),
+        (None, _) => did,
+    }
 }
 
 /// What Klopf did for an earlier turn, as a sentence.
@@ -1692,6 +1804,7 @@ fn earlier_words(step: &Step) -> String {
     match step {
         Step::Elsewhere(_) => text::CHAT_ABOUT_SAID_ELSEWHERE.to_owned(),
         Step::Show(intent, _) => text::chat_showed(label(*intent)),
+        Step::Guide(page, _) => text::chat_showed_way(&chat_guide::name(*page, None)),
         Step::Choose(..) => text::CHAT_ASKED_WHOM.to_owned(),
         Step::Several(..) => text::CHAT_ASKED_WHICH.to_owned(),
         Step::Help => text::CHAT_SHOWED_HELP.to_owned(),
@@ -1737,6 +1850,10 @@ pub(super) fn said_bubble(shared: &Shared, said: &Said, last: bool) -> String {
         Said::Get(_, file) => text::chat_get_said(file),
         Said::Understand(program) => text::chat_understand_with(program.shown()),
         Said::Run { .. } => chat_use::run_words(shared, said),
+        Said::MarkRead(marks) => {
+            let agents: Vec<&str> = marks.iter().map(|(agent, _)| agent.as_str()).collect();
+            text::chat_did_for(text::MARK_AS_READ, &agents.join(", "))
+        }
         Said::Make(act) => {
             let name = |id: &String| shared.store.contact(id).ok().flatten().map(|c| c.display_name());
             match act {
@@ -1833,7 +1950,7 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
     for (i, t) in turns.iter().enumerate() {
         let last = i + 1 == turns.len();
         stream.push_str(&said_bubble(shared, &t.said, last));
-        stream.push_str(&if last { answer(shared, t)? } else { earlier(&t.step) });
+        stream.push_str(&if last { answer(shared, t)? } else { earlier(t) });
     }
 
     // The question field: a form of its own, with its own button and its own words.
@@ -1849,7 +1966,11 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
             None => text::CHAT_FIELD_HINT.to_owned(),
         }),
     );
-    foot.push_str(&lead_part(shared));
+    // The card under a sentence nobody understood has the same choice, in full.
+    let offered = lead.is_none() && understand::lead_chosen(shared).is_none() && shared.chat.open_words().is_some();
+    if !offered {
+        foot.push_str(&lead_part(shared));
+    }
     // A tool in the making stays one click away while the conversation is about something else.
     foot.push_str(&chat_tool::go_on(shared, &contacts(shared)?)?);
     foot.push_str(&chat_agent::go_on(shared)?);
@@ -1874,7 +1995,7 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
             Some(Step::Folder(place) | Step::File(place, _)) if fetching(shared, place) => Some(shared.rev()),
             Some(Step::Asked(_)) if shared.writing.now(understand::KEY).is_some() => Some(shared.rev()),
             // What a contact's computer answers to "Do it" appears by itself.
-            Some(Step::Show(Intent::Use, Some(_))) => Some(shared.rev()),
+            Some(Step::Show(Intent::Use | Intent::TheirAgents, Some(_))) => Some(shared.rev()),
             // A program writes for the draft, or what was sent waits for its answer.
             Some(Step::Show(Intent::Tool, _) | Step::Change | Step::Review | Step::Sent(_)) => {
                 match making_contact(shared)? {

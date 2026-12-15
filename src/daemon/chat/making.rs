@@ -252,7 +252,10 @@ fn typed_in(typed: &str, last: Option<&Step>, m: &mut Making, contacts: &[Known]
             if awaits
                 && named.is_empty()
                 && topics.iter().all(|t| {
-                    matches!(t, Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere)
+                    matches!(
+                        t,
+                        Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere | Intent::Unread
+                    )
                 }) =>
         {
             Some(Step::Unsure(clean(typed), topics.clone(), None))

@@ -26,7 +26,9 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
     };
     let here = || Some(about.to_owned());
     match said {
-        Said::Button(Intent::Agent, _) => return Step::Show(Intent::Agent, None),
+        Said::Button(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents), _) => {
+            return Step::Show(*intent, None);
+        }
         Said::Button(intent, _) => return Step::Show(*intent, here()),
         Said::Open(place) | Said::Back(place) | Said::Pick(place, _) | Said::Get(place, _) if place.who != about => {
             return Step::Show(Intent::Files, here());
@@ -35,6 +37,7 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
         // "Do it" of a card about someone else that an old page still shows: nothing is
         // done, and the card of this contact is shown.
         Said::Run { .. } => return Step::Show(Intent::Use, here()),
+        Said::MarkRead(_) => return Step::Show(Intent::Unread, None),
         Said::Words(typed) => {
             // Someone else named: this before anything the words may mean, also "send it to
             // Anna" and "not to Anna". Another contact of the same name is not someone else
@@ -55,7 +58,12 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
     }
     // The rules of "Ask Klopf", as if this contact were the only one.
     match route(said, last, seen, std::slice::from_ref(this)) {
-        Step::Show(Intent::Agent, _) => Step::Show(Intent::Agent, None),
+        // "Which agents are there?" beside Ben's conversation means Ben's.
+        Step::Show(Intent::MyAgents, _) if matches!(said, Said::Words(w) if !words::says_mine(&words::read(w).tokens)) => {
+            Step::Show(Intent::TheirAgents, here())
+        }
+        Step::Show(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents), _) => Step::Show(intent, None),
+        Step::Guide(page, _) => Step::Guide(page, here().filter(|_| page.of_a_contact())),
         Step::Show(intent, _) => Step::Show(intent, here()),
         Step::Several(wishes, _) => Step::Several(wishes, here()),
         step => step,

@@ -571,7 +571,12 @@ impl Run {
         let read = answer.is_ok();
         let (verdict, failed) = match answer {
             Ok(understand::Led::Wish(intent, hint)) => {
-                (chat::Verdict::Step(understand::led_step(intent, &hint, &self.words, &known)), None)
+                let wish = understand::Proposal::Wish(intent, hint);
+                (chat::Verdict::Step(understand::step(&wish, &self.words, &known)), None)
+            }
+            Ok(understand::Led::Page(page)) => {
+                let page = understand::Proposal::Page(page);
+                (chat::Verdict::Step(understand::step(&page, &self.words, &known)), None)
             }
             Ok(understand::Led::Help(said)) => (chat::Verdict::Said(chat::Step::Help, said), None),
             Ok(understand::Led::Nothing(said)) => {

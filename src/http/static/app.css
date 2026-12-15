@@ -1314,3 +1314,14 @@ p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap
 .stream .chat-use { display: flex; flex-direction: column; gap: var(--s3); margin: var(--s3) 0; }
 .stream .chat-tasks { list-style: none; margin: var(--s3) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
 .stream .chat-task p { margin: var(--s1) 0; }
+.stream .understand details > * + * { margin-top: var(--s2); }
+.stream .understand details.askbox__more summary { padding: 0; }
+/* A row with its own button at the end, and the one line of buttons at the foot of a card. */
+.stream .choices li.choices__row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.stream .choices li.choices__row:first-child { border-top: 0; }
+.stream .choices__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.stream .choices li.choices__row .pill { flex: none; align-self: center; white-space: nowrap; }
+.stream .choices li.choices__row > a.pill { white-space: normal; max-width: 50%; }
+.stream .bubble .card-row { align-items: center; margin-top: var(--s3); }
+.stream .bubble .card-row .pill { min-height: var(--target); height: auto; padding-top: 4px; padding-bottom: 4px; }
+.stream .bubble .card-row form { display: contents; }

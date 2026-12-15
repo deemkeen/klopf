@@ -305,7 +305,10 @@ fn a_port_that_does_not_answer_is_reported() {
             std::thread::sleep(Duration::from_millis(100));
         };
         let status = status.unwrap_or_else(|| panic!("klopf {args:?} did not return within 20 seconds"));
-        assert!(!status.success(), "klopf {args:?}");
+        let took = started.elapsed();
+        let mut said = String::new();
+        child.0.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+        assert!(!status.success(), "klopf {args:?} on port {} succeeded after {took:?}: {said}", own.port);
         let mut err = String::new();
         child.0.stderr.take().unwrap().read_to_string(&mut err).unwrap();
         assert!(err.contains(&own.port.to_string()), "klopf {args:?} names the port: {err}");
