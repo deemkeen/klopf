@@ -3,6 +3,11 @@
 Everything a coding agent needs to rebuild Klopf's local web UI as a conversation.
 Written on 11 December 2026 against Klopf 0.4.1.
 
+> Done. U0 to U11 are built and in the releases; U6 was decided and built as well. U12, "Ask
+> Klopf", is a preview on the branch `chatdev`. `SPEC-UI.md` is kept up to date with what was
+> built. The screens, the pictures and the prompt below are as they were on that day: do not run
+> the prompt again.
+
 ## What is in here
 
 | Path | What it is | How to use it |

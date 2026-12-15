@@ -62,10 +62,9 @@ impl Program {
     }
 
     /// Whether somebody has run it with Klopf's switches and seen that it gets no tools
-    /// (SPEC-WRITE, "Verify first"). Codex and opencode are offered without that check,
-    /// and the form says so.
+    /// (SPEC-WRITE, "Verify first"). Codex is offered without that check, and the form says so.
     pub fn checked(self) -> bool {
-        matches!(self, Program::Claude)
+        matches!(self, Program::Claude | Program::Opencode)
     }
 
     /// How Klopf starts it to write (SPEC-WRITE, "How Klopf starts each one"), with its

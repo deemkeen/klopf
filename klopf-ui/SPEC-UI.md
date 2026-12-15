@@ -1,6 +1,7 @@
 # Klopf UI: build spec
 
-Dec 11, 2026 · draft · written against Klopf 0.4.1, commit `b16876f`
+Dec 11, 2026 · written against Klopf 0.4.1, commit `b16876f` · U0 to U11 are built and
+released, U12 is a preview on the branch `chatdev`
 
 The local web UI becomes a conversation. Each contact is one row in a side list and one
 stream of messages; Klopf asks, and the person answers with a button. This spec changes how
@@ -171,6 +172,10 @@ Each exists as a class in `reference/portal.css` and once in `reference/componen
   already has ("Online. Others can reach this computer." / "Offline. Messages wait in the
   outbox.").
 - **Foot:** "Link with someone new", then "Advanced".
+- **The browser tab** has Klopf's icon and names this Klopf: "Klopf (Ben@dabox)", the name and
+  the computer's name, with the number of what waits before it: "(2) Klopf (Ben@dabox)". A tab
+  shows little, so of a name over 12 characters the first word stays, and a computer's name is
+  cut at 16. Before the first start it is "Klopf". The title follows a change of either name.
 
 ## A conversation
 
@@ -269,12 +274,13 @@ Three questions, then a summary:
 
 1. "Which folder should Carla be able to read?" The folder chooser of today.
 2. "For how long?" 30 days, 90 days, until a date.
-3. "Should Carla ask you before she reads some of the files?" No, or a list to tick.
+3. "Should Carla ask you before reading some of the files?" No, or a list to tick.
 4. Summary: folder, with whom, until when, what asks first. "Share", "Start over".
 
 The label for the other side is made from the folder's name by today's rule and shown in
-the summary. Sharing without an end date, and hiding files, stay on the Advanced page and
-in the CLI. Uses: `GET` and `POST /contacts/{id}/share`.
+the summary. Sharing without an end date, and hiding files, stay under "More choices" and
+in the CLI; the folders window (U8) also shares without an end date.
+Uses: `GET` and `POST /contacts/{id}/share`.
 
 ### 09 The sheet of one contact
 
@@ -654,8 +660,9 @@ program, and that this is no proof. "Check again" folds out the same buttons.
 ## U12 Ask Klopf, a preview
 
 On the branch `chatdev` only. [CHAT-SPEC.md](../CHAT-SPEC.md) is the plan; this is what its
-steps C1 to C7 and its sections 11 and 12 (an AI program leads, three more ways, and the
-way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
+steps C1 to C9 and its sections 11 to 14 (an AI program leads, three more ways, the way to
+every page, what a restart keeps, and the first goal) built. The inventory before it is
+[CHAT-C0.md](../CHAT-C0.md).
 
 - **A page of its own, `/chat`.** The side list has the row "Ask Klopf · Preview · only for
   you". Klopf's conversation at `/` is as before, with its sentence "Klopf does not read free
@@ -689,8 +696,8 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
     Off by default. Under a sentence the rules did not understand the same choice stands
     open, before "Or only this one sentence"; turned on there, the program reads that
     sentence too, and the one under the field is left out. On, the page says so in its first sentence and under the field, with
-    "Turn off". The choice is the setting `chat.lead`, the one thing of this page that is
-    kept. A program that is chosen and not found is named, and the rules read.
+    "Turn off". The choice is the setting `chat.lead` and is kept over a restart.
+    A program that is chosen and not found is named, and the rules read.
   - *What starts it.* A sentence typed in the field of `/chat`, and nothing else: no button,
     no shortcut, and no question beside a contact's conversation.
   - *The run* is the run of C4 with other rules (`understand::LEAD_RULES`) and a longer
@@ -803,9 +810,9 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
   "Ask". It posts to `/chat` alone. Typed words are shown as the person's bubble.
 - **Typed words are read by rules on this computer** (`src/daemon/chat/words.rs`), in English
   and German. Typing starts no AI program. The rules know whole words only and a closed set of
-  wishes: contacts, files a contact shares, permissions here, permissions there, a new
-  tool, an agent of one's own, what waits, and help. "What may Anna do?" is about this
-  computer, "What may I do at Anna's?" about hers; named as a thing ("Anna's permissions")
+  wishes: contacts, files a contact shares, permissions here, permissions there, using a tool,
+  tasks, a new tool, an agent of one's own, the agents that exist, what waits, what is not
+  read yet, the way to a page, and help. "What may Anna do?" is about this computer, "What may I do at Anna's?" about Anna's; named as a thing ("Anna's permissions")
   the card shows both ways, and "here" or "there" chooses.
 - **Whatever is typed, the result is something to look at.** Words that would decide ("yes",
   "OK", "send it", "approve", "delete"), a "not", quoted words and words no rule knows end
@@ -823,8 +830,7 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
   - *Before the click* the card says: which program, the sentence it gets in full, that
     nothing else goes along (no contact, no file, nothing else of the conversation), that
     the sentence goes to the program's provider and may cost, which model Klopf asks for
-    and what a question cost when measured, that opencode is offered untested, and that the
-    answer only names a view.
+    and what a question cost when measured, and that the answer only names a view.
   - *The run* is a run of SPEC-WRITE with one more job: tools off, an empty folder, one run
     at a time on this computer, "Stop", ended with the daemon. Its time limit is 30 seconds.
     The program gets Klopf's fixed rules (`src/daemon/chat/understand.rs`, the text that was
@@ -976,9 +982,10 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
   made from the state of now. No card opens a second copy of a big form.
 - **Only the last answer is a card.** An earlier one is a line, "Klopf showed “Contacts”.",
   "Klopf showed a folder.": a card is always made from the state of now.
-- **Nothing is stored.** The turns live in the daemon's memory, 30 at most, a question 500
-  characters at most, and one folder list. They are in no file and no log, and gone after a
-  restart. "Clear this conversation" forgets them at once and changes nothing else: a draft,
+- **Typed words are not stored.** The turns live in the daemon's memory, 30 at most, a question
+  500 characters at most, and one folder list. The words and the list are in no file and no
+  log, and gone after a restart; which cards were shown is kept for seven days (C8, above).
+  "Clear this conversation" forgets all of it at once and changes nothing else: a draft,
   an agent and a fetched file stay.
 - **What the preview adds to Klopf:** nothing between computers. The list of a folder and
   "Get" are the calls of the folders window, with the same line in the contact's activity;
@@ -1115,8 +1122,9 @@ button there), Jev or any reader that needs a key of its own.
 
 ## Known limits
 
-- **A chat invites typing.** Klopf does not answer free text and has no model on this side.
-  The designs say so once, in Klopf's own conversation.
+- **A chat invites typing.** In the released portal Klopf does not answer free text and has no
+  model on this side. The designs say so once, in Klopf's own conversation. "Ask Klopf" (U12)
+  is the preview of another answer.
 - **Three places are enough for one person and a few providers.** A person with forty
   contacts needs a search, which is not here.
 - **The portal is this computer's.** A server without a screen keeps `klopf watch`.

@@ -12,7 +12,6 @@ default, and answers only to the account the daemon runs as: any other, root inc
 | --- | --- |
 | macOS | `~/Library/Application Support/klopf` |
 | Linux | `~/.local/share/klopf` |
-| Windows | `%APPDATA%\klopf\data` |
 
 `--data-dir` or `KLOPF_DATA_DIR` overrides it. The token lets anyone act as this
 computer's owner: read it from the file inside the command, as below, and never print

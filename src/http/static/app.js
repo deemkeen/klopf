@@ -6,7 +6,9 @@
 
   document.documentElement.classList.add('js');
   const token = document.querySelector('meta[name="klopf-token"]')?.content || '';
-  const brand = document.title.replace(/^\(\d+\) /, '');
+  // The title without its number. It names this Klopf, so it changes with the name.
+  const unnumbered = (title) => title.replace(/^\(\d+\) /, '');
+  let brand = unnumbered(document.title);
 
   const api = (path, init = {}) =>
     fetch('/api' + path, {
@@ -155,6 +157,7 @@
     else document.getElementById('main').replaceWith(main);
     if (side && oldSide) oldSide.replaceWith(side);
     document.title = doc.title;
+    brand = unnumbered(doc.title);
     // The address without the place on the page: that place is shown below.
     const [url, place] = (main.dataset.url || '').split('#');
     if (url && url + (hash || '') !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
@@ -322,6 +325,10 @@
     const at = location.pathname + location.search;
     const r = await fetch(at, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    if (doc.title) {
+      brand = unnumbered(doc.title);
+      document.title = doc.title;
+    }
     const freshSide = doc.getElementById('side');
     if (side && freshSide) {
       const top = side.scrollTop;

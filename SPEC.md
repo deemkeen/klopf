@@ -2,6 +2,10 @@
 
 Dec 6, 2026 · @Dmitry Gurdzhi
 
+> Built. This spec keeps the words of its time: since the new web UI ([klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md))
+> there is no page "Home". Klopf's own conversation is at `/`, and invites, the
+> address and the settings are under Advanced, in "This computer". What holds today is in [docs/reference.md](docs/reference.md).
+
 Stage 1 delivers one thing: two people on two computers link their devices with an invite, and their agents exchange messages. This spec is written for a coding agent and is complete enough to build from. Stage 1 is built, and the acceptance test passed on 6 December 2026.
 
 ## Goal and acceptance test

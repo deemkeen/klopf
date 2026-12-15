@@ -1,8 +1,8 @@
 # Klopf Chat – „Was möchtest du tun?“
 
-**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachtrag vom 15. Dezember 2026 in Abschnitt 11
+**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachträge vom 15. Dezember 2026 in den Abschnitten 11 bis 14
 
-**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. Zunächst nur C0–C3 bauen und mit Nutzern vergleichen.
+**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. C0 bis C9 sind auf `chatdev` gebaut (Stand 15. Dezember 2026), dazu die Nachträge in den Abschnitten 11 bis 14. Offen ist C10 mit dem Vergleich durch Nutzer. Was die Seite genau tut, steht in [SPEC-UI](klopf-ui/SPEC-UI.md), U12.
 
 > Der Mensch beschreibt sein Vorhaben. Klopf zeigt die passende Oberfläche. Der Mensch entscheidet.
 
@@ -30,7 +30,7 @@ Kein neues P2P-Protokoll, keine neue Berechtigung, keine zusätzliche öffentlic
 
 ## 3. Die fünf Abnahmeszenarien
 
-> Seit dem Nachtrag in Abschnitt 11 kommen zwei Wege hinzu: F „Werkzeug benutzen“ und G „Aufgaben“.
+> Seit dem Nachtrag in Abschnitt 11 kommen zwei Wege hinzu: F „Werkzeug benutzen“ und G „Aufgaben“. Abschnitt 12 ergänzt H „Ungelesenes“ und I „Agenten“.
 
 Für Tests zwei isolierte Instanzen mit fiktiven Kontakten und Beispieldaten verwenden. Ben und Anna bezeichnen Rollen, nicht bestimmte Konten. Gegenproben zusätzlich mit gleichnamigen Kontakten und einem nicht erreichbaren Rechner. Keine echten Kontakte, privaten Dateien oder kostenpflichtigen KI-Läufe in automatisierten Tests.
 
@@ -287,7 +287,7 @@ Ziel: Mindestens 80 % erledigen den gewählten Erstablauf ohne Hilfe des Autors.
 ### Einmalige Zustimmung statt Knopf pro Satz
 
 - Die Person schaltet auf der Seite „Klopf fragen“ ein, dass eines ihrer KI-Programme liest, was sie dort tippt. Vor dem Klick steht, welches Programm es ist, was es bekommt, dass der Text an dessen Anbieter geht und dass es kosten kann. Ausgeschaltet ist die Voreinstellung.
-- Solange es eingeschaltet ist, steht das am Eingabefeld, mit „Ausschalten“ daneben. Die Wahl ist die einzige Angabe des Chats, die Klopf über einen Neustart behält.
+- Solange es eingeschaltet ist, steht das am Eingabefeld, mit „Ausschalten“ daneben. Die Wahl behält Klopf über einen Neustart; was sonst bleibt, steht in Abschnitt 13.
 - Ohne passendes Programm, ausgeschaltet oder neben der Unterhaltung mit einem Kontakt (C7) lesen die Regeln wie bisher.
 
 ### Reihenfolge, wenn ein Programm führt

@@ -4,6 +4,30 @@
 // ---------- top bar ----------
 
 pub const BRAND: &str = "Klopf";
+/// The title of a browser tab: "Klopf (Ben@dabox)", so that the tabs of two Klopfs can be told
+/// apart. A tab shows little: of a long name the first word stays, and what is still too long
+/// is cut. The side list has both in full.
+pub fn tab_title(name: Option<&str>, device: Option<&str>) -> String {
+    const NAME: usize = 12;
+    const DEVICE: usize = 16;
+    let cut = |s: &str, max: usize| {
+        if s.chars().count() <= max {
+            return s.to_owned();
+        }
+        format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+    };
+    let given = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let name = given(name).map(|n| {
+        let short = if n.chars().count() > NAME { n.split_whitespace().next().unwrap_or(&n) } else { &n };
+        cut(short, NAME)
+    });
+    let device = given(device).map(|d| cut(&d, DEVICE));
+    match (name, device) {
+        (Some(n), Some(d)) => format!("{BRAND} ({n}@{d})"),
+        (Some(one), None) | (None, Some(one)) => format!("{BRAND} ({one})"),
+        (None, None) => BRAND.to_owned(),
+    }
+}
 pub const NAV_COMPUTER: &str = "This computer";
 pub const NAV_CONTACTS: &str = "Contacts";
 pub const NAV_AGENTS: &str = "Agents";
@@ -104,7 +128,8 @@ pub fn call_held(to: &str, from: &str, id: &str) -> String {
 pub fn klopf_agent_visibility(agent: &str) -> String {
     format!(
         "Klopf runs {agent} and sets who sees it: tasks from \"may propose tasks\", diagnose from a \
-         contact's diagnosis, a task agent from its task. Change those on the contact page."
+         contact's diagnosis, a task agent from its task. Change those on the contact's sheet in the web UI, or with \
+         `klopf contact tasks` and `klopf contact diagnose`."
     )
 }
 /// How the refusal of an approval that no longer fits ends, as `watch` recognizes it.
@@ -4182,6 +4207,20 @@ pub fn fm_asked_first(who: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tab_names_this_klopf_and_stays_short() {
+        let t = |n: &str, d: &str| super::tab_title(Some(n), Some(d));
+        assert_eq!(t("Ben", "dabox"), "Klopf (Ben@dabox)");
+        assert_eq!(t("Anna Meier", "Office Mac"), "Klopf (Anna Meier@Office Mac)");
+        // A long name keeps its first word, and what is still too long is cut.
+        assert_eq!(t("Maximilian Mustermann", "Maximilians MacBook Pro"), "Klopf (Maximilian@Maximilians Mac…)");
+        assert_eq!(t("Wolfeschlegelstein", "Büro"), "Klopf (Wolfeschleg…@Büro)");
+        // Before the first start, and with only one of the two.
+        assert_eq!(super::tab_title(None, None), "Klopf");
+        assert_eq!(t(" ", ""), "Klopf");
+        assert_eq!(super::tab_title(Some("Ben"), None), "Klopf (Ben)");
+    }
+
     #[test]
     fn a_call_that_printed_nothing_says_so() {
         let a = |output: &str| crate::tasks::call::CallAnswer {

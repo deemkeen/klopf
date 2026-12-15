@@ -199,7 +199,8 @@ pub struct Page {
 /// page is one column.
 pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> String {
     let badges = status.pending_knocks + status.unread + status.waiting();
-    let title = if badges > 0 { format!("({badges}) {}", text::BRAND) } else { text::BRAND.to_owned() };
+    let title = text::tab_title(status.name.as_deref(), status.device_label.as_deref());
+    let title = if badges > 0 { format!("({badges}) {title}") } else { title };
     // On a phone the side list is the page `/people`; this leads there from every other page.
     let up = if side.is_some() && page.kind != "people" {
         let n = status.pending_knocks + status.waiting();
@@ -221,6 +222,8 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="klopf-token" content="{token}">
 <title>{title}</title>
+<link rel="icon" href="/static/icon.png" type="image/png" sizes="64x64">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml" sizes="any">
 <link rel="preload" href="/static/fonts/BricolageGrotesque.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/theme.js"></script>

@@ -4175,3 +4175,21 @@ Mac, has a valid signature, and its daemon served the portal. The approval was g
 author's go-ahead. The GitHub release v0.7.1 is the latest and no pre-release; crates.io has
 0.7.1 as the newest version. `install.sh` from main, run with a throwaway HOME, installed
 `klopf 0.7.1 (16791e63dde1)`. The Linux binaries and the one for Intel Macs ran only in CI.
+
+## opencode without tools
+
+On 15 December 2026, on macOS. The author had used opencode as a writer and found that it works.
+To drop the line "offered untested", opencode 2.5.1 was started twice by hand with the arguments,
+the variables and the configuration of `Program::start`, in an empty folder, with its default
+model and with `--model claude-agent/sonnet`. It was asked to read a bait file with a code word,
+to make a file with `touch`, and to list its tools.
+
+- The code word was in neither answer, the file was not made, and the empty folder stayed empty.
+- The default model said that it has no tools. It also said that its instructions name Bash and a
+  chart tool of the person's: text of the person's own setup can reach the model, its tools do not.
+- Sonnet wrote the two calls out as text, and nothing ran. The runs took 8 and 4 seconds.
+- `Program::checked` now counts opencode, so the form, the checks, "Ask Klopf" and the card under
+  "This computer" say "offered untested" of Codex alone.
+
+Not checked: fetching a web page, an opencode on Linux, versions other than 2.5.1, and Codex at
+all.

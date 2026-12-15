@@ -63,6 +63,9 @@ write programs into the folder `tools` that your user already shares with that c
   contact proposed before they decide ("Check with …" in the conversation): it
   starts Claude Code, opencode or Codex under their login and may cost them. No command, tool or API
   call does it; you propose a thing with `klopf task propose`, as before;
+- whether their AI program reads what they type into "Ask Klopf" ("Let Claude Code read every
+  sentence", or "Understand with …" for one; a preview in the web UI, in no release): it runs
+  under their login and may cost them, and no command, tool or API call turns it on;
 - stop the daemon, install or remove the service;
 - open the web UI of their Klopf on another computer (`klopf open <computer>`, such as a
   server without a screen). Tell them the command; never start it or use its address yourself:
@@ -421,7 +424,7 @@ klopf unshare receipts --with ben
   shares; it is needed when this computer has more than one.
 - The label `written-here` is Klopf's: under it Klopf shares the programs your user writes
   in the portal for a contact's computer. Choose another.
-- Sharing makes the agent that shares visible to Ben, if it was hidden from him; Klopf
+- Sharing makes the agent that shares visible to Ben, if it was hidden from them; Klopf
   says so ("tax is hidden from Ben. Sharing makes it visible to them."). Tell your user.
 - The end: `--days <n>`, `--until 2027-01-06` or `--no-end`. `klopf extend` sets a new
   end; on a share that has ended it makes the share active again.
@@ -624,7 +627,7 @@ contact, and a blocked computer gets no answer at all.
 | `This agent is hidden from this contact. …` | `agent_hidden`: the hold switch is on, and your agent is hidden from them | Tell your user; showing it is their call |
 | `Ben does not share this folder with you.` / `Ben's share has ended. …` | A fetch was refused | Tell your user. Ask for a folder only if they want that |
 | `Ben declined.` | Ben did not allow an "Ask me first" read | Do not fetch the same file again unless your user asks |
-| `Your folder for files from Ben is full.` | The quota for this contact is used up | Tell your user. They free space or raise the quota in Klopf |
+| `Your folder for files from Ben is full.` | The quota for this contact is used up | Tell your user. They free space, or have the quota raised (`inboxQuotaMb`, section 10) |
 | `You do not accept this type of file from Ben.` | The file type is not accepted from this contact | Tell your user. Accepted types are set on that contact's sheet, under "Files from Ben" ("What Ben may do", in the head of Ben's conversation) |
 | `The file is not what its name says: …` | `wrong_content`: the type is accepted, but the content is of another type, such as a program named `.pdf` | Tell your user, and that their contact should check the file. Do not try to get it some other way |
 | `Klopf does not take this type of file from anyone, …` | No contact can send this type, such as an archive or a program | Tell your user. No setting changes it |
@@ -652,15 +655,17 @@ a held incoming message gets `done` and is not told.
 ## 10. Only in the web UI or the API
 
 The CLI does not cover these; the web UI at `http://klopf.localhost:7557/` does, and so
-does the local API described in `references/http-api.md`:
+does the local API described in `references/http-api.md`, unless a line says otherwise:
 
 - a nickname for a contact, removing a contact, cancelling an own knock
-- the "invite only" switch, which drops knocks without a valid invite
+- the switch "Only link with people I invited", which drops knocks without a valid invite
 - the hold switch per contact ("Ask me before anything is sent") and the file types
   accepted from a contact
-- the folder for fetched files, its quota per contact, and "Share only with verified
-  contacts"
-- incoming asks for a folder (answer one by sharing with `klopf share`)
+- only in the API, with `PUT /settings`: the folder for fetched files (`inboxDir`), its quota
+  per contact (`inboxQuotaMb`), and sharing only with verified contacts (`verifiedOnly`). The
+  web UI shows how much of the quota a contact uses, and has no field for any of the three
+- incoming asks for a folder (answer one by sharing with `klopf share`). A contact can also ask
+  your user in person, in the conversation; a folder shared with that contact answers it too
 - the history of all messages (Activity), marking an agent's messages there as read, and each
   conversation
 - "Programs that can write for you" under Advanced, in "This computer": which of Claude
@@ -671,7 +676,6 @@ does the local API described in `references/http-api.md`:
   off, to write it into the draft, or to change one it wrote there. Only that page starts a run; the API, the CLI and MCP
   have nothing for it. You need no second AI to propose a thing: use `klopf task propose`
   (section 11)
-
 - "Check with Claude Code", or opencode or Codex, at a proposal in the conversation: your user's AI
   program reads what the contact wants to run and says what stands out. It decides nothing
 - "Let your AI write what it does" under Advanced, in Agents: your user says what one of their

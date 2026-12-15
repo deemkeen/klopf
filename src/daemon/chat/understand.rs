@@ -46,7 +46,7 @@ pub const MAX_ANSWER: usize = 512;
 const MAX_HINT: usize = 64;
 
 /// The setting that names the program that reads every sentence typed in "Ask Klopf": its
-/// command, or empty. The one thing of the conversation that Klopf keeps.
+/// command, or empty.
 pub const LEAD: &str = "chat.lead";
 
 /// The longest answer of a program that leads, in bytes: the line, with its sentence.

@@ -148,6 +148,10 @@ it the portal asks once what you want to do first: link with someone, share a fo
 agent of your own, or look around. "Not now" ends the question; sharing a folder waits until
 you are linked with someone.
 
+The browser tab shows Klopf's icon and names this Klopf, such as "Klopf (Ben@dabox)", so that
+the tabs of two computers can be told apart. The number before it counts what waits for you and
+what is unread. Long names are shortened there; the side list has them in full.
+
 ## Klopf's conversation
 
 The web UI opens with Klopf's own conversation: what belongs to no contact. Each contact's
@@ -186,8 +190,9 @@ that does it, and says before the
 click whether opening that page asks another computer. Three buttons do more, and say so:
 "Open “folder”" asks the contact's computer for the list of that folder, as the folders
 window does, "Get" beside a file fetches it, and "Do it on Ben's computer" sends that one
-call once, as "Do it" on the work page does; the answer appears in the card. Typed words are read by rules on this computer, in English and German; typing
-starts no AI program. They understand a few plain wishes: "Who is connected?", "What has Ben shared
+call once, as "Do it" on the work page does; the answer appears in the card. Typed words are
+read by rules on this computer, in English and German; unless you let a program lead (below),
+typing starts no AI program. The rules understand a few plain wishes: "Who is connected?", "What has Ben shared
 with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Anna", "Create
 an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
 CSV". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
@@ -221,11 +226,11 @@ short sentence that Klopf shows as the program's own and did not check. Klopf ma
 card itself, and sending, running, approving and changing stay buttons. If the program
 fails, answers anything else, takes longer than 30 seconds or you press "Stop", Klopf's
 rules read the sentence and the card says why. Buttons start no program, and beside a
-contact's conversation no program reads. Which program you chose is the one thing of that
-page Klopf keeps over a restart.
+contact's conversation no program reads. Klopf keeps which program you chose, also over a
+restart.
 
-Apart from that, "Understand with …" and "Write it with …" and "Let … change it" below, what you type there goes to no contact, no
-agent and no AI program. What you type is kept in memory only and is gone when Klopf
+Apart from that, "Understand with …", and "Write it with …" and "Let … change it" below, what
+you type there goes to no contact, no agent and no AI program. What you type is kept in memory only and is gone when Klopf
 restarts. Which cards you saw, of whom and when, Klopf keeps on this computer for 7 days, at
 most 30 of them: after a restart they are still there, each shown as things are now, and a
 tool or an agent you were making goes on with its draft. "Show it now" beside an earlier card
@@ -301,8 +306,9 @@ are back.
 
 A contact's conversation also holds what waits for your OK from that contact: a message or
 an ask for a folder held before it is sent, a message from them held before your agents get
-it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an
-ask from them for a folder, with "Share a folder" and "Dismiss".
+it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), an ask
+of one of their agents for a folder, with "Share a folder" and "Dismiss", and an ask of their
+own, with "Choose a folder" and "Not now".
 
 **Who shares.** A folder you share from Klopf's page is yours, under your name alone: Ben's
 agents find it as `ben`, not `ben/<agent>`, and a file from it lands in
@@ -383,8 +389,8 @@ or left open. Ben approves it as an agent's proposal. Only the portal does this 
 agent, API call or CLI command can.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
-(creating an invite with or without a PIN, pasting a link, your address and "Only accept
-invites", "Tell me when something waits for me", and "Programs that can write for you"),
+(creating an invite with or without a PIN, pasting a link, your address and "Only link
+with people I invited", "Tell me when something waits for me", and "Programs that can write for you"),
 Contacts, Agents, Records (each
 task's record and the toolbox) and Activity (every message, file and run). Activity names
 each agent of yours with messages it has not read yet; "Mark as read" there counts them as
@@ -419,20 +425,21 @@ ready to choose one. "Share a folder" on an ask from Ben's agent asks three ques
 folder, for how long (30 days, 90 days or until a date) and whether some files ask first,
 ticked from a list of the folder's files or typed. A summary names the folder, the person,
 the last day, what asks first and the name the other side sees; nothing is stored before
-"Share". The share is for all of the contact's agents; with more than one agent of yours,
-the first shares, and the summary names it. Sharing without an end date, hiding files and
+"Share". The share is for all of the contact's agents. The agent of yours that was asked
+shares it. Without an ask, the guide first asks "Who shares it with Ben?" if you have agents
+(see "Who shares" above). Sharing without an end date, hiding files and
 choosing the agents are under "More choices" and in `klopf share`.
 
 **A contact's sheet,** "What Ben may do" in the head of Ben's conversation
-(`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools he may
-run at any time, everything you approved for him with "Take away" (asked once more; first end
-the task that uses it), whether he may propose tasks and for how many days at most, and each
-folder you share with him, with "30 more days" and "Stop sharing" (which asks once). Under
-"Files from Ben" are the folder his files land in, how much of the quota they use, and the
-types you accept from him. "The record" leads to his tasks. "If something feels wrong"
-locks everything from him, or ends the link (asked once; as `klopf remove`). Until a PIN was
+(`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools Ben may
+run at any time, everything you approved with "Take away" (asked once more; first end
+the task that uses it), whether Ben may propose tasks and for how many days at most, and each
+folder you share with Ben, with "30 more days" and "Stop sharing" (which asks once). Under
+"Files from Ben" are the folder those files land in, how much of the quota they use, and the
+types you accept. "The record" leads to the tasks. "If something feels wrong" locks
+everything from Ben, or ends the link (asked once; the CLI has no command for it). Until a PIN was
 checked, the sheet starts with "Show a PIN" and a field for the PIN Ben tells you. The
-nickname, his agents, the folders he shares with you and blocking are under "Advanced"
+nickname, Ben's agents, the folders Ben shares with you and blocking are under "Advanced"
 (`/contacts/<id>/advanced`).
 
 **A locked contact** shows a dark line under the head of the conversation: everything from
@@ -540,7 +547,7 @@ next ones start nothing until you continue it: "Continue" on its page,
 The other settings have no CLI command. "Only link with people I invited" and "Tell me when something
 waits for me" are under Advanced, in "This computer"; the folder for received files, its space per contact and
 sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`,
-`inboxQuotaMb`, `verifiedOnly`). All of them also go through `PUT /api/settings`.
+`inboxQuotaMb`, `verifiedOnly`). The switches also go through `PUT /api/settings`.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
 at most 1 MiB); Agents under Advanced shows its last 20 lines under "Output of the last run".
 
@@ -650,8 +657,8 @@ service keeps the `PATH` it was installed with: after you install one of the pro
 `klopf service install` so that Klopf finds it.
 
 **Written with your AI.** When Klopf finds Claude Code, opencode or Codex on this computer, the
-page "On Ben's computer" lets it write what you ask for: you describe in at
-most 2,000 characters what Ben's computer should do ("Show which Docker containers run and how
+page "On Ben's computer" lets it write what you ask for: in at most 2,000 characters you
+describe what Ben's computer should do ("Show which Docker containers run and how
 long they have been up.") and click "Write it with Claude Code". With several programs each has
 its button, and the one you chose last stands out. Klopf then starts that
 program once, on this computer, with your login in it; your words go to its provider, and
@@ -707,8 +714,8 @@ not offer it.
 Activity lists each run: which program wrote or checked, for whose computer or for which of
 your agents, how long, and how it ended. It holds neither your words nor what the program wrote. What the program printed
 as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
-only. Codex and opencode are offered untested: nobody has checked yet that their switches
-keep them from running commands or reading files, and the form says so. Codex still runs
+only. Codex is offered untested: nobody has checked yet that its switches
+keep it from running commands or reading files, and the form says so. Codex still runs
 in its own read-only sandbox. opencode has no switch and no sandbox of its own: only the
 configuration Klopf brings along keeps its tools off. No CLI command, MCP tool or API call starts a run; an agent that wants
 to propose a thing uses `klopf task propose`.
@@ -754,7 +761,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   is no such choice for a tool that changes or deletes.
   A proposal that only removes tools waits for nobody: Ben gives rights back, Klopf takes
   them out at once, and your conversation says "Ben gave back: …".
-  without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
+  Without an answer a proposal expires after 7 days. The proposer gets `approved`, `declined`,
   `refused` or `expired`; an end is answered with `done`.
 - **The toolbox** is under Advanced, in Records, and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A

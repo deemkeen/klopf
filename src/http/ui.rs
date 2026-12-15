@@ -41,6 +41,10 @@ pub(super) type Fields = Form<HashMap<String, String>>;
 const CSS: &str = include_str!("static/app.css");
 const JS: &str = include_str!("static/app.js");
 const THEME_JS: &str = include_str!("static/theme.js");
+/// The icon of the browser tab, the same as on the website, and as a picture for a browser
+/// that takes no SVG.
+const ICON: &str = include_str!("static/icon.svg");
+const ICON_PNG: &[u8] = include_bytes!("static/icon.png");
 /// The two fonts of the portal, served from this computer: no request leaves it (SPEC-UI).
 const FONT_TEXT: &[u8] = include_bytes!("static/fonts/BricolageGrotesque-opsz-wdth-wght.ttf");
 const FONT_MONO: &[u8] = include_bytes!("static/fonts/JetBrainsMono-wght.ttf");
@@ -112,8 +116,10 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/static/app.css", get(|| async { asset("text/css; charset=utf-8", CSS) }))
         .route("/static/app.js", get(|| async { asset("text/javascript; charset=utf-8", JS) }))
         .route("/static/theme.js", get(|| async { asset("text/javascript; charset=utf-8", THEME_JS) }))
-        .route("/static/fonts/BricolageGrotesque.ttf", get(|| async { font(FONT_TEXT) }))
-        .route("/static/fonts/JetBrainsMono.ttf", get(|| async { font(FONT_MONO) }))
+        .route("/static/icon.svg", get(|| async { asset("image/svg+xml", ICON) }))
+        .route("/static/icon.png", get(|| async { kept("image/png", ICON_PNG) }))
+        .route("/static/fonts/BricolageGrotesque.ttf", get(|| async { kept("font/ttf", FONT_TEXT) }))
+        .route("/static/fonts/JetBrainsMono.ttf", get(|| async { kept("font/ttf", FONT_MONO) }))
         .route(
             "/static/fonts/OFL-BricolageGrotesque.txt",
             get(|| async { asset("text/plain; charset=utf-8", FONT_TEXT_LICENSE) }),
@@ -128,9 +134,9 @@ fn asset(content_type: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }
 
-/// A font changes only with a new Klopf, so the browser may keep it for a day.
-fn font(body: &'static [u8]) -> Response {
-    ([(header::CONTENT_TYPE, "font/ttf"), (header::CACHE_CONTROL, "max-age=86400")], body).into_response()
+/// A font or a picture changes only with a new Klopf, so the browser may keep it for a day.
+fn kept(content_type: &'static str, body: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "max-age=86400")], body).into_response()
 }
 
 // ---------- rendering ----------

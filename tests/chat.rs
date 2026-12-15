@@ -1100,14 +1100,14 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     understand_with(&anna, "claude").await;
     assert_eq!(anna.shared().chat.turns()[1].step, Step::Show(Intent::Files, Some(ben_id.clone())));
 
-    // opencode: offered as untested, with Sonnet where it lists it and its own model otherwise.
+    // opencode: with Sonnet where it lists it and its own model otherwise.
     std::fs::remove_file(programs.bin.path().join("claude")).unwrap();
     programs.opencode("openai/gpt\nclaude-agent/sonnet\n", r#"{"intent":"access_there","contact_hint":"Ben"}"#);
     clear(&anna).await;
     let html = ask(&anna, "wie weit komme ich bei ben").await;
     let main = main_of(&html);
     assert!(main.contains(&understand_button(Program::Opencode)) && !main.contains(r#"value="claude""#));
-    assert!(main.contains(&esc(&text::write_untested(&["opencode"]))), "{main}");
+    assert!(!main.contains("offered untested"), "{main}");
     assert!(main.contains(&esc(text::CHAT_UNDERSTAND_OPENCODE)));
     understand_with(&anna, "opencode").await;
     let args = programs.args("opencode");

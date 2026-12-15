@@ -1005,7 +1005,7 @@ mod tests {
 
         // The person's words never begin the input, whatever they start with.
         assert!(Program::Claude.start("R", "/login").stdin.starts_with(b"The request:"));
-        assert!(Program::Claude.checked() && !Program::Opencode.checked() && !Program::Codex.checked());
+        assert!(Program::Claude.checked() && Program::Opencode.checked() && !Program::Codex.checked());
         assert_eq!(Program::parse("codex"), Some(Program::Codex));
         assert_eq!(Program::parse("vim"), None);
     }

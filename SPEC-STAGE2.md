@@ -2,6 +2,10 @@
 
 Dec 7, 2026 · @Dmitry Gurdzhi
 
+> Built. This spec keeps the words of its time: since the new web UI ([klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md))
+> there is no page "Home". What waits stands in the conversation with the contact or in Klopf's
+> own, and the contact page is now the contact's sheet. What holds today is in [docs/reference.md](docs/reference.md).
+
 Stage 2 delivers one thing: a person shares a folder with a contact's agent, read-only and until a date, and that agent lists and fetches the files. This spec is written for a coding agent. It builds on Stage 1 as it stands in the repository, and it changes nothing in Stage 1 unless it says so.
 
 ## Goal and acceptance test

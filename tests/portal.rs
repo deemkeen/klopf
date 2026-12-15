@@ -124,6 +124,33 @@ async fn the_fonts_and_the_stylesheet_come_from_this_computer() {
 }
 
 #[tokio::test]
+async fn the_tab_has_the_icon_and_the_name_of_this_klopf() {
+    let (ben, _anna, _l) = start_pair().await;
+    let (_, first) = page(&ben, "/").await;
+    assert!(first.contains("<title>Klopf</title>"), "{first:.600}");
+    set_up(&ben, "Ben <b>", "dabox");
+    let (_, html) = page(&ben, "/activity").await;
+    assert!(html.contains("<title>Klopf (Ben &lt;b&gt;@dabox)</title>"), "{html:.600}");
+
+    for (path, kind) in [("/static/icon.svg", "image/svg+xml"), ("/static/icon.png", "image/png")] {
+        for p in [&first, &html] {
+            assert!(p.contains(&format!(r#"<link rel="icon" href="{path}" type="{kind}""#)), "{path}");
+        }
+        let port = ben.http_port();
+        let r = klopf::client::local_http_client()
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header(reqwest::header::HOST, format!("klopf.localhost:{port}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{path}");
+        assert_eq!(r.headers()[reqwest::header::CONTENT_TYPE], kind);
+    }
+    // The portal and the website show the same icon.
+    assert_eq!(include_str!("../src/http/static/icon.svg"), include_str!("../docs/assets/klopf-icon.svg"));
+}
+
+#[tokio::test]
 async fn names_from_another_computer_are_escaped_in_the_side_list() {
     let (ben, anna, _l) = start_pair().await;
     set_up(&ben, "Ben", "Office Mac");

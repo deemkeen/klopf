@@ -246,7 +246,7 @@ async fn contacts_page_actions() {
     let (_, html) = page(&ben, "/contacts").await;
     assert!(html.contains(text::KNOCKING_TITLE));
     assert!(html.contains("Anna") && html.contains("Eve"));
-    assert!(html.contains("<title>(2) Klopf</title>"));
+    assert!(html.contains("<title>(2) Klopf (Ben@Mac)</title>"));
 
     // Open Anna.
     let anna_id = anna.id().to_string();
