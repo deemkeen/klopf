@@ -182,6 +182,12 @@ pub fn check_folder(path: &Path, protected: &Protected) -> Result<PathBuf, Forbi
     Ok(canonical)
 }
 
+/// Why the folder at `path` cannot be shared, if so: what a chooser says in place of its
+/// button, before anyone fills in a form for it.
+pub fn refusal(path: &Path, protected: &Protected) -> Option<&'static str> {
+    check_folder(path, protected).err().map(forbidden_sentence)
+}
+
 // ---------- errors ----------
 
 /// Why a grant cannot be made or changed. The local codes of SPEC-STAGE2 are `code()`.
@@ -518,6 +524,10 @@ pub fn create(shared: &Arc<Shared>, req: CreateGrant) -> Result<Result<Created, 
         Err(e) => return Ok(Err(e)),
     };
     push(shared, &grant);
+    // The contact's person asked for a folder: any one answers that, whoever shares it.
+    if store.answer_asks(&contact.device_id, PERSON, PERSON)? > 0 {
+        shared.bump();
+    }
     if req.ask_in_return && to != ALL_AGENTS && own != PERSON {
         let contact = store.contact(&contact.device_id)?.expect("linked");
         if let Err(e) = super::asks::ask_contact(shared, &own, &contact, to, super::asks::IN_RETURN_NOTE)? {

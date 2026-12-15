@@ -86,12 +86,12 @@ impl Current {
     }
 }
 
-struct Row {
-    contact: Contact,
-    mark: Mark,
-    waiting: u64,
+pub(super) struct Row {
+    pub contact: Contact,
+    pub mark: Mark,
+    pub waiting: u64,
     /// Notes to the person not seen yet.
-    new_notes: u64,
+    pub new_notes: u64,
     queued: u64,
     last: Option<String>,
 }
@@ -120,7 +120,7 @@ pub const KLOPF_ICON: &str = r#"<svg class="klopf-icon" viewBox="665.5 264.5 360
 const LOGO: &str = r#"<svg class="logo" viewBox="227 166 1323 554" role="img" aria-label="Klopf"><path class="ink" d="M287,226H373V406L462,317H571L453,435L575,574H462L373,470V574H287Z"/><path class="ink" d="M591,226H677V574H591Z"/><path class="ink" d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z"/><path class="ink" d="M1014,317H1100V660H1014ZM1177,313A126,132.5 0 1 1 1177,578A126,132.5 0 1 1 1177,313ZM1158,390A58,56 0 1 0 1158,502A58,56 0 1 0 1158,390Z"/><path class="ink" d="M1348,574V386H1313V322H1348V307A88,80 0 0 1 1436,227H1490V290H1437V322H1490V386H1434V574Z"/><circle class="look" cx="845.5" cy="387" r="25.5"/><circle class="change" cx="845.5" cy="443" r="25.5"/><circle class="refused" cx="845.5" cy="499" r="25.5"/></svg>"#;
 
 /// The rows below Klopf's, in their order: something waiting first, then the newest event.
-fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
+pub(super) fn rows(shared: &Shared) -> anyhow::Result<Vec<Row>> {
     let store = &shared.store;
     let reach = store.reach()?;
     let last = store.last_activity()?;
@@ -221,7 +221,6 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         badge: klopf_badge,
         badge_label: text::side_badge(klopf_badge),
     }));
-
     for r in rows {
         let c = &r.contact;
         let name = c.display_name();
@@ -249,7 +248,7 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         let last = if c.locked {
             text::side_locked(&name)
         } else if r.waiting > 0 {
-            text::side_waits(r.waiting)
+            text::side_waits(r.waiting, r.new_notes)
         } else if r.queued > 0 {
             text::side_queued(r.queued)
         } else {
@@ -407,6 +406,7 @@ mod tests {
     #[test]
     fn the_open_row_from_the_address() {
         assert_eq!(Current::of("/"), Current::Klopf);
+        assert_eq!(Current::of("/#last"), Current::Klopf);
         assert_eq!(Current::of("/contacts/abc"), Current::Contact("abc".into()));
         assert_eq!(Current::of("/contacts/abc/share?x=1"), Current::Contact("abc".into()));
         assert_eq!(Current::of("/contacts"), Current::None);

@@ -6,7 +6,9 @@
 
   document.documentElement.classList.add('js');
   const token = document.querySelector('meta[name="klopf-token"]')?.content || '';
-  const brand = document.title.replace(/^\(\d+\) /, '');
+  // The title without its number. It names this Klopf, so it changes with the name.
+  const unnumbered = (title) => title.replace(/^\(\d+\) /, '');
+  let brand = unnumbered(document.title);
 
   const api = (path, init = {}) =>
     fetch('/api' + path, {
@@ -49,16 +51,50 @@
 
   // ---------- forms answer in place ----------
 
+  // Under a conversation stand two fields: a note for the contact, and a question for
+  // Klopf. What happens in one changes nothing of the other. A note not sent yet stays as
+  // it is while Klopf is asked, with who gets it and the file it points to; a question not
+  // asked yet stays while a note is sent. Each stays in its own field.
+  function otherField(f) {
+    const path = location.pathname;
+    if (f.closest('.modes__pane--klopf')) {
+      const pane = document.querySelector('.modes__pane--write');
+      const q = new URLSearchParams(location.search);
+      return pane && { path, pane, to: q.get('to'), attach: q.get('attach') };
+    }
+    const asked = f.closest('.modes__pane--write') && document.getElementById('aside-text')?.value;
+    return asked ? { path, asked } : null;
+  }
+
+  function putBack(kept) {
+    // Only on the same conversation: a button that led elsewhere takes nothing along.
+    if (!kept || location.pathname !== kept.path) return;
+    if (kept.pane) {
+      const fresh = document.querySelector('.modes__pane--write');
+      if (!fresh) return;
+      fresh.replaceWith(kept.pane);
+      const q = new URLSearchParams(location.search);
+      if (kept.to) q.set('to', kept.to);
+      if (kept.attach) q.set('attach', kept.attach);
+      history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+    } else {
+      const field = document.getElementById('aside-text');
+      if (field && !field.value) field.value = kept.asked;
+    }
+  }
+
   document.addEventListener('submit', async (e) => {
     const f = e.target;
     if (!(f instanceof HTMLFormElement) || f.method.toLowerCase() !== 'post') return;
     e.preventDefault();
     // The button that was pressed sends its name and value, as without the script.
     const body = new URLSearchParams(new FormData(f, e.submitter));
+    const kept = otherField(f);
     f.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
       const r = await fetch(f.action, { method: 'POST', body });
       swap(await r.text());
+      putBack(kept);
     } catch {
       f.querySelectorAll('button').forEach((b) => (b.disabled = false));
     }
@@ -84,6 +120,16 @@
   // ---------- where the page stands ----------
 
   // Scrolls to `el` unless one sees its beginning already.
+  // A place inside something folded, or the fold itself, opens on the way there.
+  function unfold(el) {
+    for (let d = el?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+    return el;
+  }
+  function unfoldHash() {
+    const el = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (el?.closest('details:not([open])')) unfold(el).scrollIntoView({ block: 'start' });
+  }
+
   function show(el) {
     const r = el.getBoundingClientRect();
     const top = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
@@ -97,7 +143,8 @@
   // A conversation opens at what waits for a decision, or else at its end.
   function openAt() {
     const s = document.querySelector('[data-start]');
-    if (!s) return false;
+    // On a phone `/people` is the list: Klopf's conversation is there, but not shown.
+    if (!s || document.getElementById('main').dataset.page === 'people') return false;
     if (s.dataset.start === 'end') toEnd();
     else s.scrollIntoView({ block: 'start' });
     return true;
@@ -116,11 +163,15 @@
     const from = location.pathname;
     const app = doc.querySelector('.app');
     const oldApp = document.querySelector('.app');
+    // A PIN that shows once stays while one asks Klopf something below it.
+    const old = document.getElementById('main');
+    if (old?.dataset.page === 'home' && main.dataset.page === 'home') keepAnswers(old, main);
     // The frame changes (the first start has no side list): take the whole of it.
     if (app && oldApp && !side !== !oldSide) oldApp.replaceWith(app);
     else document.getElementById('main').replaceWith(main);
     if (side && oldSide) oldSide.replaceWith(side);
     document.title = doc.title;
+    brand = unnumbered(doc.title);
     // The address without the place on the page: that place is shown below.
     const [url, place] = (main.dataset.url || '').split('#');
     if (url && url + (hash || '') !== location.pathname + location.search + location.hash) history.replaceState(null, '', url);
@@ -142,10 +193,25 @@
     }
     init();
     // To where something happened.
-    if (there) show(there);
+    // In Klopf's conversation to what was just asked or pressed, with as much of the answer
+    // below it as fits; elsewhere only if one does not see it yet.
+    if (there && place && main.dataset.page === 'home') there.scrollIntoView({ block: 'start' });
+    else if (there) show(unfold(there));
     if (answer) show(answer);
     else if (!there && !openAt() && url && url.split('?')[0] !== from) scrollTo(0, 0);
   }
+
+  // ---------- a note, or a question for Klopf ----------
+
+  // Which of the two fields under a conversation shows is the person's choice. The address
+  // names it, so a reload and an update of the page keep it. No text moves.
+  document.addEventListener('change', (e) => {
+    if (!e.target.matches?.('.modes__radio')) return;
+    const q = new URLSearchParams(location.search);
+    if (e.target.value) q.set('klopf', '1');
+    else q.delete('klopf');
+    history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+  });
 
   // ---------- who gets a note ----------
 
@@ -168,6 +234,13 @@
     const field = document.getElementById('note-text');
     if (!a || !to || !field || ![...to.options].some((o) => o.value === a.dataset.answer)) return;
     e.preventDefault();
+    // "Answer" is the choice to write: the note field shows, also where the question for
+    // Klopf did.
+    const write = document.getElementById('mode-write');
+    if (write && !write.checked) {
+      write.checked = true;
+      write.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     to.value = a.dataset.answer;
     nameReceiver(to.value);
     a.parentElement.remove();
@@ -215,7 +288,7 @@
   // A field that holds something else than the page came with. What saves itself at once does
   // not count, nor who gets the note: the address names them.
   function changed(x) {
-    if (x.matches('[data-autosubmit], [type="hidden"], [readonly], .note__to')) return false;
+    if (x.matches('[data-autosubmit], [type="hidden"], [readonly], .note__to, .modes__radio')) return false;
     if (x.type === 'checkbox' || x.type === 'radio') return x.checked !== x.defaultChecked;
     if (x.tagName === 'SELECT') {
       const first = [...x.options].findIndex((o) => o.defaultSelected);
@@ -230,7 +303,7 @@
     // Under a window, only the window counts.
     const main = page.querySelector('.modal') || page;
     const a = document.activeElement;
-    const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
+    const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && !a.matches('.modes__radio');
     // Words in the note field stay, focused or not, also those the page came with.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
     const typed = [...main.querySelectorAll('input, textarea, select')].some(changed);
@@ -269,6 +342,10 @@
     const at = location.pathname + location.search;
     const r = await fetch(at, { headers: { 'X-Klopf-Live': '1' } });
     const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+    if (doc.title) {
+      brand = unnumbered(doc.title);
+      document.title = doc.title;
+    }
     const freshSide = doc.getElementById('side');
     if (side && freshSide) {
       const top = side.scrollTop;
@@ -289,9 +366,13 @@
     // What someone folded open stays open.
     const open = new Set([...main.querySelectorAll('details[open][id]')].map((d) => d.id));
     for (const d of fresh.querySelectorAll('details[id]')) if (open.has(d.id)) d.open = true;
+    // Something new above what one reads must not push it away: the answer stays in place.
+    const before = main.querySelector('#last')?.getBoundingClientRect().top;
     main.replaceWith(fresh);
     scrollBack(places);
+    const answer = fresh.querySelector('#last');
     if (follow) toEnd();
+    else if (answer && before !== undefined && before < innerHeight) scrollBy(0, answer.getBoundingClientRect().top - before);
     init();
     return true;
   }
@@ -591,6 +672,8 @@
   }, 1000);
 
   init();
+  unfoldHash();
+  window.addEventListener('hashchange', unfoldHash);
   // Only a page one goes to: after a reload and "back" the browser knows the place.
   if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate' && openAt()) {
     const at = scrollY;

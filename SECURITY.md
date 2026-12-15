@@ -59,29 +59,47 @@ Only the newest release gets security fixes.
   that the script keeps to it: a script that gives a message to a shell lets the sender run
   commands as you. Read it, and tick only people you trust. What it prints goes to the sender;
   why it failed does not.
-- **"Let your AI write it" starts your AI program.** Only a form of the web UI starts it,
-  once per click, as you, with your login in it and the daemon's environment: Claude Code,
+- **"Let your AI write it" starts your AI program.** Only a form of the web UI starts it to
+  write, once per click, as you, with your login in it and the daemon's environment: Claude Code,
   opencode or Codex, in an empty folder of Klopf's, with the switches that turn its tools off (the
   reference lists them). It gets Klopf's rules, short names and your words, and nothing a
   contact wrote; what it prints is checked like the form's fields, goes into your draft
   and is not run on your computer, except the script of an agent that you put in use. Your words go to that program's provider. The
   switches belong to the program: if a version of it ignores them or names them
   differently, it could read your files or run commands in that run, and Klopf cannot
-  prevent that. Klopf has run Claude Code 2.1.345 this way and seen no tools; **Codex and
-  opencode were never run, and are offered untested.** Codex keeps its own read-only
+  prevent that. Claude Code 2.1.345 and opencode 2.5.1 were run this way and had no tools: asked to
+  read a file and to run a command, neither did. **Codex was never run, and is offered
+  untested.** Codex keeps its own read-only
   sandbox if its switch for commands fails. opencode has nothing of the kind: by default
   it may run commands and change files, and only the configuration Klopf writes for the
   run refuses that. If opencode does not read that configuration as its documentation
   says, the run has all of opencode's tools, as you. Klopf never starts an opencode before
   version 2, which is known to fall back that way.
 - **"Check with …" gives a contact's programs to your AI program.** It is the one place where
-  text a contact wrote reaches it. It runs without tools, gets that text as material and not as
+  a contact's programs and descriptions reach it; a contact's name reaches it in "Ask Klopf"
+  too, see below. It runs without tools, gets that text as material and not as
   instructions, and Klopf takes apart what could reach for a file (`@` before a path) or hide
   (characters one cannot see). The contact can still write a program that misleads it. So the
   check decides nothing, Klopf never calls a program safe, and "found nothing that stands out"
-  is no proof. The programs go to your AI program's provider. With opencode and Codex, which
-  are untested as said above, text of a contact could in the worst case use tools as you: for a
-  contact you do not trust, take Claude Code or read the program yourself.
+  is no proof. The programs go to your AI program's provider. With Codex, which is untested as said above, text of a contact could in the worst case use
+  tools as you: for a contact you do not trust, take one of the other two or read the program
+  yourself.
+- **"Ask Klopf" can let your AI program read what you type there** (a preview, on the branch
+  `chatdev` only). It is off until you turn it on with "Let Claude Code read every sentence" (or
+  opencode); from then on every sentence typed in that field starts the program once, until
+  "Turn off". Without it, "Understand with …" starts it for one sentence, once per click. It runs
+  as for "Let your AI write it", without tools, with the same limits, and what it gets goes to its
+  provider. "Understand with …" sends the sentence alone. A program that reads every sentence also
+  gets your last sentences there, what Klopf showed for them, and the names of your contacts and
+  their computers. Those names the contacts chose themselves, so a contact can put words for the
+  program into one: Klopf cuts each at 40 characters and hands it over as data. The answer only
+  chooses which card Klopf shows; it sends, runs, approves and changes nothing. A note or message,
+  a file or its name, a tool, a script or a record never goes there.
+- **What a contact says a tool does is the contact's claim.** The sentence of a tool and its
+  sign (it looks, changes or deletes) are written by the one who proposes it. Klopf shows
+  them, and under them "runs:" with the command the computer would start and "Show the
+  program" for a program it brings. Klopf does not check that the two agree: read the
+  command before you approve, most of all before you let a contact run a thing at any time.
 - **Klopf cannot check what a written program does.** The AI program says whether a thing
   looks, changes or deletes, and may write all three. A program that says it looks and
   changes anyway is not caught: you read it in the draft, and the contact reads and

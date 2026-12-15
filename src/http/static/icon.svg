@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="665.5 264.5 360 360" width="360" height="360">
+  <title>Klopf</title>
+  <rect rx="80" x="665.5" y="264.5" width="360" height="360" fill="#121722"/>
+  <path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/>
+  <circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/>
+  <circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/>
+  <circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/>
+</svg>

@@ -100,7 +100,7 @@ fn day(t: &str) -> String {
     local(t).map(|t| t.format("%-d %B").to_string()).unwrap_or_default()
 }
 
-fn time(t: &str) -> String {
+pub(super) fn time(t: &str) -> String {
     local(t)
         .map(|t| {
             if t.date_naive() == Local::now().date_naive() {
@@ -117,11 +117,12 @@ pub(super) fn sign(kind: Kind) -> &'static str {
     if kind == Kind::Delete { "⚠️ " } else { "" }
 }
 
-pub(super) fn icon(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Read => r#"<span class="sheet-icon sheet-icon--look" aria-hidden="true"></span>"#,
-        _ => r#"<span class="sheet-icon sheet-icon--change" aria-hidden="true"></span>"#,
-    }
+pub(super) fn icon(kind: Kind) -> String {
+    let (class, path) = match kind {
+        Kind::Read => ("look", super::sheet::EYE),
+        _ => ("change", super::sheet::PENCIL),
+    };
+    format!(r#"<span class="sheet-icon sheet-icon--{class}" aria-hidden="true">{}</span>"#, super::sheet::icon(path))
 }
 
 pub(super) fn kind_of(s: &str) -> Kind {
@@ -133,7 +134,7 @@ pub(super) fn kind_of(s: &str) -> Kind {
 }
 
 /// A fixed value as the sentence shows it.
-fn shown(v: &Value) -> String {
+pub(super) fn shown(v: &Value) -> String {
     v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())
 }
 
@@ -151,7 +152,19 @@ fn head(c: &Contact, sub: &str) -> String {
     )
 }
 
-fn shell(c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+fn shell(shared: &Shared, c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+    // A tool for this contact is in the making in "Ask Klopf": the way back there.
+    let chat = if shared.chat.making().is_some_and(|m| m.who.as_deref() == Some(c.device_id.as_str())) {
+        format!(
+            r##"<p class="back back--chat"><a href="/#last">{}</a> <span class="quiet">{}</span></p>"##,
+            esc(text::BACK_TO_ASK_KLOPF),
+            esc(&text::chat_making_here(&c.display_name()))
+        )
+    } else {
+        String::new()
+    };
+    // A card led here: the way back to it.
+    let chat = format!("{chat}{}", super::chat_about::way_back(shared, c, !chat.is_empty()));
     Page {
         nav: Nav::None,
         kind: "sheet",
@@ -159,7 +172,7 @@ fn shell(c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: 
         live,
         side: true,
         body: format!(
-            r#"<div class="sheet work"><p class="back"><a href="{}">{}</a></p>{}{body}</div>"#,
+            r#"<div class="sheet work"><p class="back"><a href="{}">{}</a></p>{chat}{}{body}</div>"#,
             esc(back.0),
             esc(back.1),
             head(c, &text::work_sub(&c.display_name())),
@@ -173,19 +186,49 @@ fn contact_of(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
 
 /// Why the person cannot work on the contact's computer, or `None` if they can.
 pub(super) fn why_not(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
-    let who = c.display_name();
+    Ok(why(shared, c)?.map(|w| w.words(&c.display_name())))
+}
+
+/// Why the person cannot work on a contact's computer now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WhyNot {
+    /// No PIN check yet.
+    NotChecked,
+    /// The contact's Klopf is too old.
+    OldKlopf,
+    /// Klopf has not heard yet what the person may do there.
+    NotKnown,
+    /// The contact has not let the person propose.
+    NotAllowed,
+}
+
+impl WhyNot {
+    /// As the page "Work on Anna's computer" says it. That page asks the contact's computer
+    /// when it opens, so "not known" reads there as "Klopf asks".
+    pub(super) fn words(self, who: &str) -> String {
+        match self {
+            WhyNot::NotChecked => text::work_not_checked(who),
+            WhyNot::OldKlopf => text::work_old_klopf(who),
+            WhyNot::NotKnown => text::work_asking(who),
+            WhyNot::NotAllowed => text::work_not_allowed(who),
+        }
+    }
+}
+
+/// Reads only what this computer knows: it asks nobody.
+pub(super) fn why(shared: &Shared, c: &Contact) -> anyhow::Result<Option<WhyNot>> {
     Ok(if !c.verified {
-        Some(text::work_not_checked(&who))
+        Some(WhyNot::NotChecked)
     } else if shared.lacks_person(&c.device_id) {
-        Some(text::work_old_klopf(&who))
+        Some(WhyNot::OldKlopf)
     } else if work::may_work(shared, c)? {
         None
     } else if let Some(id) = crate::proto::link::parse_device_id(&c.device_id)
         && crate::daemon::agents::known_agents(shared, id).is_none()
     {
-        Some(text::work_asking(&who))
+        Some(WhyNot::NotKnown)
     } else {
-        Some(text::work_not_allowed(&who))
+        Some(WhyNot::NotAllowed)
     })
 }
 
@@ -207,7 +250,7 @@ fn show(shared: &Shared, id: &str, view: View, opened: bool) -> anyhow::Result<P
     let back = (format!("/contacts/{}", c.device_id), text::BACK_TO_CONVERSATION);
     if let Some(why) = why_not(shared, &c)? {
         let body = format!(r#"<section class="sheet-card"><p>{}</p></section>"#, esc(&why));
-        return Ok(shell(&c, base(&c), Some(rev), (&back.0, back.1), body));
+        return Ok(shell(shared, &c, base(&c), Some(rev), (&back.0, back.1), body));
     }
     work::ask_what_i_may(shared, &c, opened)?;
     let draft = draft_card(shared, &c, &view)?;
@@ -222,7 +265,7 @@ fn show(shared: &Shared, id: &str, view: View, opened: bool) -> anyhow::Result<P
         None => base(&c),
     };
     let body = if list_first { format!("{draft}{may}{write}") } else { format!("{draft}{write}{may}") };
-    Ok(shell(&c, url, (!asks).then_some(rev), (&back.0, back.1), body))
+    Ok(shell(shared, &c, url, (!asks).then_some(rev), (&back.0, back.1), body))
 }
 
 /// Whether the list holds a thing the person may do or got approved.
@@ -264,6 +307,9 @@ struct Known<'a> {
     /// The call answered last: only its output is open.
     newest: Option<String>,
     view: &'a View,
+    /// The rows stand in a card of "Ask Klopf": "Do it" posts to this address, with the
+    /// contact, and the rows have no other button.
+    chat: Option<&'a str>,
 }
 
 /// "What you may do on Anna's computer": what one may look at any time, each task with its
@@ -293,6 +339,7 @@ fn may_card(shared: &Shared, c: &Contact, view: &View, first: bool) -> anyhow::R
         tasks: work::tasks(shared, &c.device_id)?,
         newest,
         view,
+        chat: None,
     };
     let who = &k.who;
     let mut rows = String::new();
@@ -493,7 +540,7 @@ fn op_row(k: &Known, agent: &str, op: &OpSpec, running: bool) -> String {
     } else {
         String::new()
     };
-    let change = if tool.is_some() { change_link(k.c, &op.tool) } else { String::new() };
+    let change = if tool.is_some() && k.chat.is_none() { change_link(k.c, &op.tool) } else { String::new() };
     format!(
         r#"<div class="sheet-row work-op" id="{id}">{icon}<div class="grow"><span>{sign}{sentence}</span>{hint}</div>{doing}{change}{last}</div>"#,
         id = esc(&row_id(agent, &op.tool)),
@@ -521,7 +568,7 @@ fn look_row(k: &Known, l: &OpHelp) -> String {
         .unwrap_or_else(|| l.label.clone());
     let users: Vec<&str> =
         k.tasks.iter().filter(|t| t.open() && t.ops.iter().any(|o| o.tool == l.op)).map(|t| t.name.as_str()).collect();
-    let (give, used) = if !k.tools.contains_key(&l.op) {
+    let (give, used) = if !k.tools.contains_key(&l.op) || k.chat.is_some() {
         (String::new(), String::new())
     } else if users.is_empty() {
         (format!("{}{}", change_link(k.c, &l.op), give_back_button(k, &l.op)), String::new())
@@ -708,15 +755,143 @@ fn do_form(k: &Known, agent: &str, op: &str, inputs: &[Input]) -> String {
         .collect();
     let mine = typed.is_some();
     let note = if mine { note_for(k.view, "do") } else { String::new() };
+    // In a card of "Ask Klopf" the button says where: the card may stand far from the name.
+    let (action, says, more) = match k.chat {
+        Some(action) => {
+            (action.to_owned(), text::chat_do_it_on(&k.who), hidden(&[("run", "1"), ("who", k.c.device_id.as_str())]))
+        }
+        None => (format!("{}/do", base(k.c)), text::DO_IT.to_owned(), String::new()),
+    };
     form(
-        &format!("{}/do", base(k.c)),
+        &action,
         k.token,
         &format!(
-            r#"{}<div class="work-do">{fields}<button class="pill pill--primary small">{}</button></div>{note}"#,
+            r#"{}{more}<div class="work-do">{fields}<button class="pill pill--primary small">{}</button></div>{note}"#,
             hidden(&[("agent", agent), ("op", op)]),
-            esc(text::DO_IT)
+            esc(&says)
         ),
     )
+}
+
+/// What the person can do on a contact's computer now, for a card of "Ask Klopf": the rows
+/// of the looks at any time and of each running task, as the work page has them, with "Do
+/// it" posting to the card's own address. From what this computer holds: nobody is asked.
+pub(super) struct Usable {
+    /// The rows, or empty where nothing can be done now.
+    pub rows: String,
+    /// What is approved and in no running task: it lacks a task before it works.
+    pub idle: Vec<String>,
+    /// Tasks the contact has not decided on yet.
+    pub asked: Vec<String>,
+    /// Looks at any time are known from before, and the contact's computer has not said yet
+    /// since Klopf started whether they still stand.
+    pub looks_wait: bool,
+    /// When the contact's computer last told what is approved.
+    pub as_of: Option<String>,
+}
+
+pub(super) fn usable(shared: &Shared, c: &Contact, action: &str) -> anyhow::Result<Usable> {
+    let requests = work::requests(shared, &c.device_id)?;
+    let given = work::given_back(&requests);
+    let ending: BTreeSet<&str> = requests
+        .iter()
+        .filter(|r| r.outcome.is_none())
+        .filter_map(|r| if let work::Asked::End(name) = &r.asked { Some(name.as_str()) } else { None })
+        .collect();
+    let calls = work::calls(shared, &c.device_id)?;
+    let newest = calls
+        .iter()
+        .filter(|k| k.op != toolbox::HELP && k.answered_at.is_some())
+        .max_by_key(|k| k.answered_at.clone())
+        .map(|k| k.id.clone());
+    let view = View::default();
+    let k = Known {
+        c,
+        who: c.display_name(),
+        token: shared.token(),
+        tools: work::known_tools(shared, &c.device_id)?,
+        calls,
+        tasks: work::tasks(shared, &c.device_id)?,
+        newest,
+        view: &view,
+        chat: Some(action),
+    };
+    let mut rows = String::new();
+    // Whether the contact still shows the looks is known only once its computer was heard
+    // since Klopf started. Until then they are not offered, and not called task-only either.
+    let stored: Vec<OpHelp> =
+        work::looks(shared, &c.device_id)?.unwrap_or_default().into_iter().filter(|l| !given.contains(&l.op)).collect();
+    let looks: Vec<OpHelp> = if work::may_look(shared, c) { stored.clone() } else { vec![] };
+    let looks_wait = looks.is_empty() && !stored.is_empty();
+    if !looks.is_empty() {
+        rows.push_str(&group(text::AT_ANY_TIME, &text::look_why(&k.who), None));
+        for l in &looks {
+            rows.push_str(&look_row(&k, l));
+        }
+    }
+    for t in k.tasks.iter().filter(|t| t.state == TaskState::Running && !ending.contains(t.name.as_str())) {
+        let until = t.ends_at.as_deref().map(|e| text::task_until(&day(e))).unwrap_or_default();
+        rows.push_str(&group(&text::chat_in_task(&t.name), &until, None));
+        for op in &t.ops {
+            rows.push_str(&op_row(&k, t.agent.as_deref().unwrap_or_default(), op, true));
+        }
+    }
+    let in_task = |name: &str| {
+        k.tasks.iter().any(|t| (t.open() || t.state == TaskState::Asked) && t.ops.iter().any(|o| o.tool == name))
+    };
+    let idle = k
+        .tools
+        .values()
+        .filter(|t| !given.contains(&t.name) && !in_task(&t.name) && !stored.iter().any(|l| l.op == t.name))
+        .map(|t| format!("{}{}", sign(t.kind), t.sentence(&Default::default())))
+        .collect();
+    let asked = k.tasks.iter().filter(|t| t.state == TaskState::Asked).map(|t| t.name.clone()).collect();
+    let help = k.calls.iter().filter(|x| x.op == toolbox::HELP).filter_map(|x| x.answered_at.clone()).max();
+    let as_of = work::toolbox(shared, &c.device_id)?.map(|(at, _)| at).max(help).map(|at| time(&at));
+    Ok(Usable { rows, idle, asked, looks_wait, as_of })
+}
+
+/// "Do it" from a card of "Ask Klopf": the call of the work page, with its checks. `Err` is
+/// a sentence for the person; then nothing was sent.
+pub(super) fn do_call(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow::Result<Result<(), String>> {
+    if let Some(why) = why_not(shared, c)? {
+        return Ok(Err(why));
+    }
+    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
+    Ok(match values_of(shared, c, get("agent"), get("op"), f)? {
+        Err(why) => Err(why),
+        Ok(values) => match work::call(shared, c, get("agent"), get("op"), &values)? {
+            Ok(_) => Ok(()),
+            Err(e) => Err(text::draft_not_sent(&e.to_string())),
+        },
+    })
+}
+
+/// What a thing the person may do there is called, for the line that says what they pressed:
+/// the look's label, or the tool's sentence with the values typed (`typed`, by the names of
+/// the form's fields) and those the task fixes, as far as this computer knows it.
+pub(super) fn thing_words(
+    shared: &Shared,
+    c: &Contact,
+    agent: &str,
+    op: &str,
+    typed: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<String>> {
+    if agent == DIAGNOSE_AGENT
+        && let Some(l) = work::looks(shared, &c.device_id)?.unwrap_or_default().into_iter().find(|l| l.op == op)
+    {
+        return Ok(Some(l.label));
+    }
+    let mut values: BTreeMap<String, String> = typed
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("v-")?.to_owned(), v.trim().to_owned())))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let task = work::tasks(shared, &c.device_id)?.into_iter().find(|t| t.agent.as_deref() == Some(agent));
+    if let Some(o) = task.as_ref().and_then(|t| t.ops.iter().find(|o| o.tool == op)) {
+        values.extend(o.fix.iter().map(|(k, v)| (k.clone(), shown(v))));
+    }
+    Ok(work::known_tools(shared, &c.device_id)?.get(op).map(|t| t.sentence(&values)))
 }
 
 /// What came of the last time the person did this. Only the newest answer of the page is
@@ -755,8 +930,10 @@ fn last_call(who: &str, calls: &[work::Call], agent: &str, op: &str, newest: Opt
 pub(super) async fn work_get(
     State(shared): State<Arc<Shared>>,
     Path(id): Path<String>,
+    Query(came): Query<super::chat_about::Came>,
     headers: HeaderMap,
 ) -> Response {
+    came.keep(&shared, &id);
     if let Some(d) = crate::proto::link::parse_device_id(&id) {
         crate::daemon::agents::ask_soon(&shared, d);
     }
@@ -1173,7 +1350,7 @@ fn form_page(shared: &Shared, id: &str, which: Shown, mut view: View) -> anyhow:
             (url, task_form(&c, shared.token(), &new, &tools, &view, Some(&now), true))
         }
     };
-    Ok(shell(&c, url, None, (&base, text::BACK_TO_WORK), card))
+    Ok(shell(shared, &c, url, None, (&base, text::BACK_TO_WORK), card))
 }
 
 /// "Cancel" beside the button of a form.

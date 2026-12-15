@@ -2,6 +2,10 @@
 
 Dec 7, 2026 · @Dmitry Gurdzhi
 
+> Built. This spec keeps the words of its time: since the new web UI ([klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md))
+> there is no page "Home". What waits stands in the conversation with the contact or in Klopf's
+> own, and the contact page is now the contact's sheet. What holds today is in [docs/reference.md](docs/reference.md).
+
 Stage 2 delivers one thing: a person shares a folder with a contact's agent, read-only and until a date, and that agent lists and fetches the files. This spec is written for a coding agent. It builds on Stage 1 as it stands in the repository, and it changes nothing in Stage 1 unless it says so.
 
 ## Goal and acceptance test
@@ -195,6 +199,8 @@ Every Stage 2 message counts toward the limit of 60 per minute per contact, like
 A `result` that answers `grant.offer`, `grant.revoke`, `grant.ask` or `receipt.ack` carries the ID of what it answers and the state `done`. The one that answers `pin.confirm` carries `"id": "pin"`.
 
 `message.send` gains one optional field, `args.ref`, which points to a file in a folder the sender shares with the receiver: `{ "label": "results", "path": "report-2026.pdf" }`.
+
+A note from person to person may also carry `args.asksFolder: true` (SPEC-UI, U8): the sender asks the receiver for a folder. The receiver's Klopf keeps the text as the note it is and shows the question with a way to share a folder. It is left out when false, and ignored for and from agents. A Klopf that does not know it shows the note alone.
 
 ### Streams
 

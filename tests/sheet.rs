@@ -72,7 +72,7 @@ async fn the_sheet_does_what_the_contact_page_did() {
     for words in [
         text::BACK_TO_CONVERSATION.to_owned(),
         text::sheet_may_do("Anna"),
-        text::LOOK_ANY_TIME.to_owned(),
+        text::APPROVED_HERE.to_owned(),
         text::CHANGE_THINGS.to_owned(),
         text::read_your_folder("receipts"),
         text::files_from_title("Anna"),

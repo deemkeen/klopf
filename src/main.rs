@@ -349,7 +349,7 @@ enum Command {
     },
     /// Decline one waiting read, proposal or call. The number comes from `klopf approvals`.
     Deny { n: i64 },
-    /// Decide proposals and waiting calls in this console, one at a time, as on Home: for a
+    /// Decide proposals and waiting calls in this console, one at a time, as in the web UI: for a
     /// computer without a screen, through SSH. Needs a person at a terminal; Ctrl-C ends
     /// watching and decides nothing.
     Watch {

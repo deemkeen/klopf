@@ -352,12 +352,14 @@ impl KlopfMcp {
         Ok(json(&found.into_iter().map(|(_, c)| c).collect::<Vec<_>>()))
     }
 
-    #[tool(description = "Send a message from you to another person's agent. Returns the message `id` and its \
+    #[tool(
+        description = "Send a message from you to another person's agent, or to the person. Returns the message `id` and its \
         `state`: done (delivered), queued (their computer is offline; Klopf keeps trying until the deadline, \
         24 hours unless you pass deadline_minutes), \
         held, or rejected (with the reason). held means your user has to confirm it in Klopf. To answer a message from klopf_inbox, pass its id as reply_to. To hand over \
         a file, put it into a folder listed under `given` in klopf_shares for this receiver, then pass that \
-        folder's `share` as ref_share and the file's path in it as ref_path.")]
+        folder's `share` as ref_share and the file's path in it as ref_path."
+    )]
     async fn klopf_request(&self, Parameters(args): Parameters<RequestArgs>) -> Result<CallToolResult, McpError> {
         let client = match self.client().await {
             Ok(c) => c,
@@ -600,7 +602,7 @@ impl KlopfMcp {
     }
 
     #[tool(description = "New messages to you since your last call, oldest first. Each has `from` (contact/agent, \
-        use it as `to` to answer), `id` (use it as reply_to), `replyTo`, `text` and `deadline` (the sender's \
+        or the contact alone when that person wrote to you in person; use it as `to` to answer), `id` (use it as reply_to), `replyTo`, `text` and `deadline` (the sender's \
         deadline for delivery; a message past it may be stale). An item with `ref` points to a \
         file: pass its `from`, `share` and `path` to klopf_fetch. An empty list means nothing new; at most 100 \
         come at once, so with 100 call again. \

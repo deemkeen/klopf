@@ -1,6 +1,10 @@
 # Klopf Tasks: build spec
 
-Dec 10, 2026 · draft
+Dec 10, 2026 · built, released since 0.4.0
+
+> This spec keeps the words of its time. "Home" in it is now the conversation with the contact
+> in the web UI ([klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md)). What holds today is in
+> [docs/reference.md](docs/reference.md#tasks).
 
 A service provider does work on a customer's computers through Klopf. The provider's
 agent uses an LLM; the customer's side has none. The customer approves what may run,
@@ -571,8 +575,8 @@ pages and in the CLI, which work in the same SSH session.
 | Amend a task | `klopf task amend <contact>/<task name> <file>` | `klopf_task_amend` |
 | End a task | `klopf task end <contact>/<task name>` | `klopf_task_end` |
 | Call an operation, wait for the answer | `klopf task call <contact>/<agent> <op> [param=value …]`; the diagnosis is `<contact>/diagnose` | `klopf_task_call` |
-| My tasks at contacts and their states | `klopf tasks --sent` | `klopf_tasks` |
-| My record of a task | `klopf task show <contact>/<name>`, `klopf task export <contact>/<name>` | – |
+| My tasks at contacts and their states | – (not built: `klopf tasks --sent`, deferred) | – (not built: `klopf_tasks`, deferred) |
+| My record of a task | – (not built: `klopf task show`, `export` for `<contact>/<name>`, deferred) | – |
 
 A proposal held by "Ask me before anything is sent" is in `klopf held` and on Home, as
 held messages are today.

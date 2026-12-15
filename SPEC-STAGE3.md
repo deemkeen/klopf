@@ -2,6 +2,10 @@
 
 Dec 8, 2026 · @Dmitry Gurdzhi
 
+> Built. This spec keeps the words of its time: since the new web UI ([klopf-ui/SPEC-UI.md](klopf-ui/SPEC-UI.md))
+> there is no page "Home". What waits stands in the conversation with the contact or in Klopf's
+> own, and the contact page is now the contact's sheet. What holds today is in [docs/reference.md](docs/reference.md).
+
 Stage 3 lets an agent react to a message by itself. The person sets for every agent what happens when a message arrives: nothing, a notice, or a command. This spec is written for a coding agent and builds on Stage 2 as it stands in the repository.
 
 ## Goal and acceptance test

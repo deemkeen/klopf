@@ -64,9 +64,10 @@ fn tasks_page(shared: &Shared) -> anyhow::Result<Page> {
 fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
     let rev = shared.rev();
     let mut cards = String::new();
+    let contacts = shared.store.contacts()?;
     // Every contact, and a removed one whose tasks or diagnosis calls stay until removed.
     let mut whose: Vec<(String, String, bool)> =
-        shared.store.contacts()?.iter().map(|c| (c.device_id.clone(), c.display_name(), c.may_propose)).collect();
+        contacts.iter().map(|c| (c.device_id.clone(), c.display_name(), c.may_propose)).collect();
     let mut gone: Vec<String> = shared.store.tasks(None)?.into_iter().map(|t| t.contact).collect();
     gone.extend(
         super::tasks_api::timeline(shared, crate::tasks::DIAGNOSE_AGENT, None)?.into_iter().map(|l| l.entry.contact),
@@ -128,7 +129,7 @@ fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
         let runs = if timeline.is_empty() && diagnosis.is_empty() {
             String::new()
         } else {
-            let lines = timeline_list(&timeline);
+            let lines = timeline_list(&timeline, &device_id, false);
             format!(
                 r#"<div id="diagnosis-{id}"><h3>{title}</h3><p class="hint">{now}</p>{lines}</div>"#,
                 id = esc(&device_id),
@@ -138,16 +139,20 @@ fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
         };
         let mut tasks = String::new();
         for t in shared.store.tasks(Some(&device_id))? {
-            tasks.push_str(&task_card(shared, &t, view.ask_record.as_deref() == Some(t.agent.as_str()))?);
+            tasks.push_str(&task_card(shared, &t, view.ask_record.as_deref() == Some(t.agent.as_str()), false)?);
         }
         let note = match &view.note {
             Some((said, ok)) if view.contact == device_id => super::html::feedback(said, *ok),
             _ => String::new(),
         };
         cards.push_str(&format!(
-            r#"<section class="card" id="contact-{id}"><h2><a href="/contacts/{id}">{title}</a></h2>{note}{list}{tasks}{runs}</section>"#,
+            r#"<section class="card" id="contact-{id}"><h2><a href="/contacts/{id}">{title}</a>{apart}</h2>{note}{list}{tasks}{runs}</section>"#,
             id = esc(&device_id),
             title = esc(&text::toolbox_title(&name)),
+            apart = match contacts.iter().find(|c| c.device_id == device_id).and_then(|c| c.apart(&contacts)) {
+                Some(what) => format!(r#" <span class="muted small">{}</span>"#, esc(&what)),
+                None => String::new(),
+            },
         ));
     }
     if cards.is_empty() {
@@ -164,7 +169,7 @@ fn tasks_page_with(shared: &Shared, view: View) -> anyhow::Result<Page> {
 }
 
 /// The newest lines of a timeline, newest first, with outputs behind Show.
-fn timeline_list(timeline: &[TimelineLine]) -> String {
+fn timeline_list(timeline: &[TimelineLine], id: &str, open: bool) -> String {
     let lines: String = timeline
         .iter()
         .rev()
@@ -188,19 +193,24 @@ fn timeline_list(timeline: &[TimelineLine]) -> String {
             format!(
                 r#"<li class="row"><div class="grow">{sentence}<br><span class="muted small">{when}{version}</span>{output}</div></li>"#,
                 sentence = esc(&l.sentence),
-                when = esc(&super::ui::date(&l.entry.at)),
+                when = esc(&super::ui::when(&l.entry.at)),
             )
         })
         .collect();
     if lines.is_empty() {
         format!(r#"<p class="empty">{}</p>"#, esc(text::EMPTY_TIMELINE))
     } else {
-        format!(r#"<ul class="rows">{lines}</ul>"#)
+        format!(
+            r#"<details class="fold-in steps" id="steps-{id}"{open}><summary>{title}</summary><ul class="rows">{lines}</ul></details>"#,
+            id = esc(id),
+            open = if open { " open" } else { "" },
+            title = esc(&text::every_step(timeline.len())),
+        )
     }
 }
 
-/// One task: what it is, its buttons and its timeline.
-fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool) -> anyhow::Result<String> {
+/// One task: what it is, its buttons and its timeline, which stands open on its own page.
+fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool, alone: bool) -> anyhow::Result<String> {
     let view = super::tasks_api::task_view(shared, t)?;
     let timeline = super::tasks_api::timeline(shared, &t.agent, Some(&t.contact))?;
     let token = shared.token();
@@ -246,7 +256,7 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool) -> anyhow::R
         sentence = esc(&view.sentence),
         changes_label = esc(text::CHANGES),
         changes = esc(changes),
-        lines = timeline_list(&timeline),
+        lines = timeline_list(&timeline, &t.agent, alone),
     ))
 }
 
@@ -302,7 +312,7 @@ pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<
                 r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,
                 id = esc(&t.contact),
                 back = esc(&text::back_to_conversation(&who)),
-                card = task_card(&shared, &t, false)?,
+                card = task_card(&shared, &t, false, true)?,
             ),
         })
     })();

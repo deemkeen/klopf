@@ -647,7 +647,7 @@ fn option(value: &str, label: &str, selected: bool) -> String {
 
 /// The picker: the folder it shows, Up, its sub-folders, and its files when an exception is
 /// chosen. Every entry is a button of the form.
-fn picker(form: &ShareForm, browse: &str, notes: &Notes) -> String {
+fn picker(shared: &Shared, form: &ShareForm, browse: &str, notes: &Notes) -> String {
     let files = form.picking == Picking::Exception;
     let root = if files { form.root() } else { None };
     let listing = grants::list_folder(Some(browse), files)
@@ -655,6 +655,8 @@ fn picker(form: &ShareForm, browse: &str, notes: &Notes) -> String {
     let Some(l) = listing else {
         return format!(r#"<div class="picker">{}</div>"#, feedback(text::FOLDER_NOT_FOUND, false));
     };
+    // Below a folder already chosen, hiding a part of it, nothing is shared anew.
+    let why = if files { None } else { grants::refusal(FsPath::new(&l.path), &Protected::of(shared)) };
     let up = match (&l.parent, &root) {
         (Some(_), Some(r)) if l.path == *r => String::new(),
         (Some(p), _) => format!(
@@ -691,12 +693,19 @@ fn picker(form: &ShareForm, browse: &str, notes: &Notes) -> String {
     format!(
         r#"<div class="picker" role="group" aria-label="{label}">
 <p class="picker-path"><code>{path}</code></p>
-<div class="actions">{up}<button type="submit" class="small" name="op" value="use">{use_it}</button><button type="submit" class="secondary small" name="op" value="close">{close}</button></div>
-{list}{picker_note}
+<div class="actions">{up}{use_it}<button type="submit" class="secondary small" name="op" value="close">{close}</button></div>
+{why_not}{list}{picker_note}
 </div>"#,
+        why_not = why.map(|w| format!(r#"<p class="hint">{}</p>"#, esc(w))).unwrap_or_default(),
         label = esc(text::CHOOSE),
         path = esc(&l.path),
-        use_it = esc(text::USE_THIS_FOLDER),
+        use_it = match why {
+            Some(_) => String::new(),
+            None => format!(
+                r#"<button type="submit" class="small" name="op" value="use">{}</button>"#,
+                esc(text::USE_THIS_FOLDER)
+            ),
+        },
         close = esc(text::CLOSE_PICKER),
         picker_note = note(&notes.picker),
     )
@@ -734,7 +743,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
             choose = esc(text::CHOOSE),
             note = note(&notes.folder),
             picker = match browse {
-                Some(b) if form.picking == Picking::Folder => picker(form, b, &notes),
+                Some(b) if form.picking == Picking::Folder => picker(shared, form, b, &notes),
                 _ => String::new(),
             },
         )
@@ -848,7 +857,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         rows = if rows.is_empty() { String::new() } else { format!(r#"<ul class="rows">{rows}</ul>"#) },
         add = esc(text::ADD_EXCEPTION),
         picker = match browse {
-            Some(b) if form.picking == Picking::Exception => picker(form, b, &notes),
+            Some(b) if form.picking == Picking::Exception => picker(shared, form, b, &notes),
             _ => String::new(),
         },
         note = note(&notes.exceptions),
@@ -884,14 +893,14 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         String::new()
     } else if shared.store.flag(crate::store::keys::VERIFIED_ONLY)? {
         format!(
-            r##"<p class="hint warn">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            r##"<p class="hint warn">{} <a href="/contacts/{}/sheet#verify">{}</a></p>"##,
             esc(&text::verify_first(&name)),
             esc(&c.device_id),
             esc(text::VERIFY_WITH_PIN),
         )
     } else {
         format!(
-            r##"<p class="hint">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            r##"<p class="hint">{} <a href="/contacts/{}/sheet#verify">{}</a></p>"##,
             esc(&text::not_verified_yet(&name)),
             esc(&c.device_id),
             esc(text::VERIFY_WITH_PIN),

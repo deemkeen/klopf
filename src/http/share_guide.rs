@@ -308,10 +308,11 @@ fn replies(action: &str, token: &str, g: &Guide, buttons: &[(&str, &str, bool)])
 }
 
 /// The folder chooser inside Klopf's bubble: where it is, Up, the sub-folders, "Use this folder".
-fn chooser(action: &str, token: &str, g: &Guide, browse: &str) -> String {
+fn chooser(shared: &Shared, action: &str, token: &str, g: &Guide, browse: &str) -> String {
     let Some(l) = grants::list_folder(Some(browse), false) else {
         return klopf_bubble(&format!("<p>{}</p>", esc(text::FOLDER_NOT_FOUND)), "");
     };
+    let why = grants::refusal(FsPath::new(&l.path), &Protected::of(shared));
     let up = l
         .parent
         .as_ref()
@@ -335,10 +336,21 @@ fn chooser(action: &str, token: &str, g: &Guide, browse: &str) -> String {
         format!(r#"<ul class="picker-list">{items}</ul>"#)
     };
     let inner = format!(
-        r#"{hidden}<input type="hidden" name="browse" value="{path}"><p class="picker-path"><code>{path}</code></p>{list}<div class="replies replies--left">{up}<button class="pill pill--primary" name="op" value="use">{use_it}</button></div>"#,
+        r#"{hidden}<input type="hidden" name="browse" value="{path}"><p class="picker-path"><code>{path}</code></p>{list}{why_not}<div class="replies replies--left">{up}{use_it}</div>"#,
         hidden = g.hidden(),
         path = esc(&l.path),
-        use_it = esc(text::USE_THIS_FOLDER),
+        // An old page may still send "use", and is told the same.
+        why_not = why
+            .filter(|_| g.error.is_none())
+            .map(|w| format!(r#"<p class="quiet">{}</p>"#, esc(w)))
+            .unwrap_or_default(),
+        use_it = match why {
+            Some(_) => String::new(),
+            None => format!(
+                r#"<button class="pill pill--primary" name="op" value="use">{}</button>"#,
+                esc(text::USE_THIS_FOLDER)
+            ),
+        },
     );
     klopf_bubble(&form(action, token, &inner), " bubble--wide")
 }
@@ -408,7 +420,7 @@ pub(super) fn page(shared: &Shared, c: &Contact, g: &Guide) -> anyhow::Result<Pa
         match &g.browse {
             Some(b) => {
                 error(&mut s);
-                s.push_str(&chooser(&action, token, g, b));
+                s.push_str(&chooser(shared, &action, token, g, b));
             }
             None => s.push_str(&replies(&action, token, g, &[("choose", text::CHOOSE_A_FOLDER, true)])),
         }

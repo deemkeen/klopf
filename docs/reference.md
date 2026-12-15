@@ -143,12 +143,22 @@ still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens with `klopf setup` or in
 the web UI, where Klopf asks the two questions one after the other and stores nothing before
-the second answer.
+the second answer. After
+it the portal asks once what you want to do first: link with someone, share a folder, make an
+agent of your own, or look around. "Not now" ends the question; sharing a folder waits until
+you are linked with someone.
+
+The browser tab shows Klopf's icon and names this Klopf, such as "Klopf (Ben@dabox)", so that
+the tabs of two computers can be told apart. The number before it counts what waits for you and
+what is unread. Long names are shortened there; the side list has them in full.
 
 ## Klopf's conversation
 
-The web UI opens with Klopf's own conversation: what belongs to no contact. Each contact's
-decisions wait in their own conversation; Klopf's conversation names who has some.
+The web UI opens with Klopf's own conversation: what belongs to no contact, and what you ask
+Klopf in the field below it. Both stand in one stream, by time; the days before today fold
+under "Earlier days". Each contact's decisions wait in their own conversation; Klopf's
+conversation names who has some. What waits never folds: it stands at the end, or right above
+the answer to what you asked last, and then the field names it ("1 decision waits").
 
 - **A knock.** "Someone knocks. They call themselves Dana · Studio laptop. Klopf cannot
   know yet whether that is true." "Open the door" links (as `klopf accept`), "Not now"
@@ -167,13 +177,151 @@ decisions wait in their own conversation; Klopf's conversation names who has som
 - **An invite that failed**: its PIN was typed wrong three times, or a computer whose Klopf
   is too old tried it.
 
-What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
-does not read free text there: it asks, and you answer with a button.
+What you answered stays in the conversation as Klopf's message; a PIN never does. What you
+typed decides none of these: they are buttons.
+
+**Ask Klopf (branch `chatdev` only, in no release).** The start page has seven shortcuts
+(Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New agent) and the field "Ask
+Klopf". "What happens with what I type?" under it says where your words go. `/chat`, where
+this was a page of its own, leads to the start page. The answer is a card made from what this
+computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
+what a contact may do on this computer, what you may do on theirs as far as earlier answers
+told, the folders a contact shares with you, your draft of tools for their computer, your
+agents. "Use a tool" shows what you can do on a contact's computer now: the looks at any
+time and the things of your running tasks there, each with the button "Do it on Ben's
+computer"; "Tasks" shows your tasks there. To change something, the card leads to the page
+that does it, and says before the
+click whether opening that page asks another computer. Three buttons do more, and say so:
+"Open “folder”" asks the contact's computer for the list of that folder, as the folders
+window does, "Get" beside a file fetches it, and "Do it on Ben's computer" sends that one
+call once, as "Do it" on the work page does; the answer appears in the card. Typed words are
+read by rules on this computer, in English and German; unless you let a program lead (below),
+typing starts no AI program. The rules understand a few plain wishes: "Who is connected?", "What has Ben shared
+with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Anna", "Create
+an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
+CSV". They also go on from the card before: "and Carla?", "the other way round", "the second
+one". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
+file?". "My laptop" is always your own, also where a contact's computer is called Laptop;
+"Ben's laptop" tells two contacts named Ben apart. Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
+"approve", no "fetch it" and no "run it" from them, and says so. "Run a tool at Ben's" and
+"my tasks at Ben's" lead to the two cards above, not to a new tool. "Mark messages as read"
+shows what is not read yet: the messages your agents have not fetched, with "Mark as read"
+for each agent, and the notes you have not seen. Only the button marks, and only what the
+card showed. "Which agents does Ben have?" shows the agents Ben shows you, "Which agents do I
+have?" your own. Where Klopf has no card, it names the page that has it ("Where are the
+settings?", "an invite", "the records") with a link; "block Ben" is still no order, but the
+card says on which page you do it. Where the rules do not understand a
+sentence, the card offers "Understand with Claude Code" (or opencode), if Klopf finds that
+program: one click starts it once, without tools, with that one sentence and Klopf's fixed
+rules, and nothing else. The sentence goes to that program's provider and may cost you; the
+card says so before the click, and has "Stop" while the program reads. Klopf asks for the
+Sonnet model. The program only names one of Klopf's views; Klopf checks that answer, finds
+the contact itself and makes the card. A wrong or missing answer changes nothing.
+
+**An AI program can lead Ask Klopf.** The rules miss a lot, so under the field you can turn
+on, once, "Let Claude Code read every sentence" (or opencode). It is off until you do, and
+"Turn off" is beside it afterwards. While it is on, every sentence you type in that field
+goes to the program first, with Klopf's fixed rules, what Klopf waits for, up to four earlier
+questions with what Klopf showed for them, and the names of your contacts and their
+computers. The earlier questions are only those you typed since you turned it on: turning it
+off and on again, or choosing another program, starts anew, and so does a restart. What you
+typed before goes to no program, except the one sentence shown above "Let Claude Code read
+this and every sentence". Klopf adds no file, message, tool or script; if you type a filename
+or paste text into the field, the program reads that too. The program sends this to its
+provider, and it may cost you; the page says so before the click. The program answers with one line: a view from Klopf's list, that
+the sentence belongs to what is open (then Klopf's rules read it, as for a tool you are
+describing), that it is an order (then Klopf says where that is done), or no view, with one
+short sentence that Klopf shows as the program's own and did not check. Klopf makes every
+card itself, and sending, running, approving and changing stay buttons. If the program
+fails, answers anything else, takes longer than 30 seconds or you press "Stop", Klopf's
+rules read the sentence and the card says why. Buttons start no program, and beside a
+contact's conversation no program reads. Klopf keeps which program you chose, also over a
+restart.
+
+Apart from that, "Understand with …", and "Write it with …" and "Let … change it" below, what
+you type there goes to no contact, no agent and no AI program. What you type is kept in memory only and is gone when Klopf
+restarts. Which cards you saw, of whom and when, Klopf keeps on this computer for 7 days, at
+most 30 of them: after a restart they are still there, each shown as things are now, and a
+tool or an agent you were making goes on with its draft. When someone is a contact no more,
+the cards about them go within the hour, also without a restart, and drafts stay. "Show it now" beside an earlier card
+shows it again. "Clear my questions" forgets all of it and keeps your drafts.
+
+**A tool, made in Ask Klopf.** "New tool" asks what the computer should do and on whose
+computer; you type it or use the field, and choose the contact with a button or their name.
+The card then shows your draft for that contact, the same draft as on "Work on …'s
+computer", with "draft, not sent yet". Words you type while the tool is in front are more of
+what it should do; they are kept in memory and start nothing. Four buttons act, each as the
+draft's page does: "Write it with Claude Code" (or another program Klopf found) starts that
+program with your words and puts what it wrote into the draft, marked as written by it;
+"Let Claude Code change “…”" under words about a change sends that tool and those words to
+the program; "Stop" ends it; "Send to Anna" stands only under "The whole proposal", which
+names every part of the draft, with the command of each tool and the program it brings. It
+sends exactly the version you read: if the draft changed in another window, Klopf shows it
+again and sends nothing, and a second click sends nothing twice. Typing "send it" or
+"approve" only shows the whole proposal; "yes" does nothing. "Write it yourself", taking a
+part out and throwing the draft away are on the draft's page, which has "Back to Klopf".
+A question about something else pauses the tool: "Go on with: the tool for Anna" stays
+under the field while something of it is begun. A tool for another contact is a second one; Klopf asks which to go on
+with, and moves nothing from one draft to the other. "Cancel" asks what to leave: leaving
+the tool keeps the draft. After "Send", the card says where it stands, from the messages:
+not delivered yet, delivered and not decided, approved, declined. Approved is not run.
+
+On the other side nothing is new: the proposal waits in the conversation with you, with
+"Approve", "Decline" and the optional "Check with …". Their Ask Klopf names it under "What
+waits?" with a link to that decision, and typing "approve" or "yes" there decides nothing:
+the card says where the decision is made.
+
+**An agent of your own, made in Ask Klopf.** "New agent" names the agents you have, each
+with "View", and asks for a name and for what the new one should do with a message; you
+type both in the card or in the field (one word is taken as the name, a sentence as what it
+should do). The card says in one sentence what an agent is and what a tool is, and "an agent
+for Anna" typed offers both. Five buttons act, each one thing and each as the Agents page or
+the script's page does it. "Add agent" adds the agent hidden from every contact and with no
+script; a name that is taken adds nothing and shows the agent that exists. "Write it with
+Claude Code" (or another program Klopf found) starts that program with your words; what it
+writes is a draft, "Not in use yet", with who wrote it and what it assumed. Writing it
+starts nothing and shows the agent to nobody. "Let Claude Code change the draft" under
+words about a change sends the script and those words to the program. "Use this script"
+stands only under the whole script, with "Who may start it": it puts in use exactly the
+text you read, for the contacts you ticked (nobody is fine), and shows the agent to nobody.
+If the script changed since, Klopf shows it again and uses nothing; a second click does
+nothing twice. "Show it to Anna" and "Hide it from Anna" under "Who can reach …" change who
+sees the agent, and nothing else; that part names for each contact whether they see the
+agent and whether a message from them starts the script. Typing "use it", "yes" or "make it
+visible" does none of this: "use it" only shows the script. There is no button that runs a
+script to try it; a contact who sees the agent writes to it as to every agent. Naming a
+folder in your words shares no folder and does not keep a script inside it: a script runs
+as you. "Write it yourself", throwing a script away, stopping its use and deleting the agent
+are on the script's page and the Agents page, which have "Back to Klopf". One thing is
+in the making at a time: a tool asked for while an agent is begun, or an agent while a tool
+is, is a question ("One thing at a time"), whether Klopf's rules or an AI program read your
+words. What you said of it already stands in its card either way: the name in "a new agent
+named books", and what the tool shall do after "that" or a colon. The card names what you would lose, such as a name or words that are in no draft yet,
+and neither is dropped without your click.
+"Cancel" asks what to leave; leaving keeps the agent and its script as they are.
+
+**A question about one contact, beside their conversation.** Under a contact's conversation
+are two fields, and one shows at a time: "Write to Ben" and "Ask Klopf about Ben". The
+first is the note field: what you type there and send goes to Ben. The second is private:
+it has a dashed frame and says "Not to Ben. Only you see this.", its button is "Ask Klopf",
+and what you type there goes to nobody and is written nowhere. So "Was darf Ben?" under
+"Write to Ben" is a note that Ben reads, and the same words under "Ask Klopf about Ben" get
+a card that only you see. Klopf never switches the field for you, and switching moves no
+text. Here every question is about this contact: one that names nobody means them, and one
+that names somebody else gets a card that says so and names the way to that conversation,
+without taking your question along. The cards are those of Ask Klopf (what they may do
+here, what you may do there, their folders, a file and "Get", what waits from them). A tool
+or an agent is not made here, and no AI program reads here: the card has one button that
+opens Ask Klopf for it. Klopf keeps these questions as it keeps Ask Klopf, apart for each
+contact, until "Clear these questions". "Open larger", the sheet and the work page opened
+from a card show "Back to Klopf" or "Back to what you asked Klopf about Ben" until you
+are back.
 
 A contact's conversation also holds what waits for your OK from that contact: a message or
 an ask for a folder held before it is sent, a message from them held before your agents get
-it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an
-ask from them for a folder, with "Share a folder" and "Dismiss".
+it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), an ask
+of one of their agents for a folder, with "Share a folder" and "Dismiss", and an ask of their
+own, with "Choose a folder" and "Not now".
 
 **Who shares.** A folder you share from Klopf's page is yours, under your name alone: Ben's
 agents find it as `ben`, not `ben/<agent>`, and a file from it lands in
@@ -254,10 +402,14 @@ or left open. Ben approves it as an agent's proposal. Only the portal does this 
 agent, API call or CLI command can.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
-(creating an invite with or without a PIN, pasting a link, your address and "Only accept
-invites", "Tell me when something waits for me", and "Programs that can write for you"),
-Contacts, Agents, Records (each
-task's record and the toolbox) and Activity (every message, file and run). Activity names
+(the way into "Link with someone new", with the plain forms for an invite and a link folded
+under "Without questions", your address and "Only link
+with people I invited", "Tell me when something waits for me", and "Programs that can write for you"),
+Contacts, Agents (one line for each agent, which opens), Records (each
+task's record, with its steps folded, and the toolbox) and Activity (every message, file and
+run). What Klopf and a contact's Klopf send each other for tasks is told in the conversation
+and in Records; Activity shows it with "Show: Steps of tasks". Two contacts of the same name
+are told apart there, and in Agents, by their computer: "Ben · Laptop". Activity names
 each agent of yours with messages it has not read yet; "Mark as read" there counts them as
 read, and the agent does not get them in its inbox any more. The messages of a deleted agent
 stay in Activity and do not count as unread.
@@ -271,11 +423,14 @@ without a PIN is under Advanced and in `klopf invite`.
 **Folders,** in the head of a contact's conversation, opens a window over it
 (`/contacts/<id>/folders`), laid out like a file manager. On the left are the folders you
 share with Ben, each with ✕ to stop sharing it (asked once more), and "＋ Share a folder"
-below them: on the right you open folders of this computer as in a file manager, choose one,
+below them: on the right you open folders of this computer as in a file manager, choose one (a folder
+that cannot be shared, such as your home folder, says why instead),
 see what it holds, keep or change the name Ben sees, pick 7, 30 or 90 days or no end date,
 and "Share" (hiding files or asking first is under "More choices"). Then come the folders
 Ben shares with you, and "＋ Ask for a folder", a note to Ben written there, since another
-person is asked with words. On the right is
+person is asked with words. In Ben's conversation with you it also waits as a question, with
+"Choose a folder" and "Not now"; you are not told of "Not now". A Klopf from before this
+shows Ben the note alone. On the right is
 what is in the chosen folder: one of yours shows what Ben sees in it, by the same rules as
 Ben's reads, and one of Ben's is listed from Ben's computer, with "Get" for each file and,
 once it is here, "Show in folder". Folders come first; a click on one goes into it, and the
@@ -287,21 +442,28 @@ ready to choose one. "Share a folder" on an ask from Ben's agent asks three ques
 folder, for how long (30 days, 90 days or until a date) and whether some files ask first,
 ticked from a list of the folder's files or typed. A summary names the folder, the person,
 the last day, what asks first and the name the other side sees; nothing is stored before
-"Share". The share is for all of the contact's agents; with more than one agent of yours,
-the first shares, and the summary names it. Sharing without an end date, hiding files and
+"Share". The share is for all of the contact's agents. The agent of yours that was asked
+shares it. Without an ask, the guide first asks "Who shares it with Ben?" if you have agents
+(see "Who shares" above). Sharing without an end date, hiding files and
 choosing the agents are under "More choices" and in `klopf share`.
 
 **A contact's sheet,** "What Ben may do" in the head of Ben's conversation
-(`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools he may
-run at any time, everything you approved for him with "Take away" (asked once more; first end
-the task that uses it), whether he may propose tasks and for how many days at most, and each
-folder you share with him, with "30 more days" and "Stop sharing" (which asks once). Under
-"Files from Ben" are the folder his files land in, how much of the quota they use, and the
-types you accept from him. "The record" leads to his tasks. "If something feels wrong"
-locks everything from him, or ends the link (asked once; as `klopf remove`). Until a PIN was
+(`/contacts/<id>/sheet`), shows what Ben may do on this computer: everything you approved,
+in one list, with the box "At any time" beside each tool that only reads, and "Take away"
+(asked once more; first end
+the task that uses it), whether Ben may propose tasks and for how many days at most, and each
+folder you share with Ben, with "30 more days" and "Stop sharing" (which asks once).
+"The record" leads to the tasks. Folded under "Files from Ben" are the folder those files
+land in, how much of the quota they use, and the types you accept; under "Messages with your
+agents", once you have an agent, the two switches that let Klopf ask you before a message
+goes out or comes in. "If something feels wrong" locks
+everything from Ben, or ends the link (asked once; the CLI has no command for it). Until a PIN was
 checked, the sheet starts with "Show a PIN" and a field for the PIN Ben tells you. The
-nickname, his agents, the folders he shares with you and blocking are under "Advanced"
-(`/contacts/<id>/advanced`).
+nickname, the device ID, which agents Ben sees and shows, the folders in detail (through which
+agent, exceptions, ended ones) and blocking are under "Advanced" (`/contacts/<id>/advanced`).
+
+**Equal looks in a row,** such as a program of Ben's that reads the disk every minute, show
+once in the conversation: the last, with "The same 7 times before" above it, which opens.
 
 **A locked contact** shows a dark line under the head of the conversation: everything from
 Ben is locked, no call runs and no proposal is taken. Klopf asks whether to let Ben work
@@ -408,7 +570,7 @@ next ones start nothing until you continue it: "Continue" on its page,
 The other settings have no CLI command. "Only link with people I invited" and "Tell me when something
 waits for me" are under Advanced, in "This computer"; the folder for received files, its space per contact and
 sharing only with verified contacts are set with `PUT /api/settings` (`inboxDir`,
-`inboxQuotaMb`, `verifiedOnly`). All of them also go through `PUT /api/settings`.
+`inboxQuotaMb`, `verifiedOnly`). The switches also go through `PUT /api/settings`.
 What the command prints goes to `runs/<agent>.log` in the data directory (the newest run,
 at most 1 MiB); Agents under Advanced shows its last 20 lines under "Output of the last run".
 
@@ -518,8 +680,8 @@ service keeps the `PATH` it was installed with: after you install one of the pro
 `klopf service install` so that Klopf finds it.
 
 **Written with your AI.** When Klopf finds Claude Code, opencode or Codex on this computer, the
-page "On Ben's computer" lets it write what you ask for: you describe in at
-most 2,000 characters what Ben's computer should do ("Show which Docker containers run and how
+page "On Ben's computer" lets it write what you ask for: in at most 2,000 characters you
+describe what Ben's computer should do ("Show which Docker containers run and how
 long they have been up.") and click "Write it with Claude Code". With several programs each has
 its button, and the one you chose last stands out. Klopf then starts that
 program once, on this computer, with your login in it; your words go to its provider, and
@@ -575,8 +737,8 @@ not offer it.
 Activity lists each run: which program wrote or checked, for whose computer or for which of
 your agents, how long, and how it ended. It holds neither your words nor what the program wrote. What the program printed
 as errors is in `write/last.log` in the data directory, at most 1 MiB, for the newest run
-only. Codex and opencode are offered untested: nobody has checked yet that their switches
-keep them from running commands or reading files, and the form says so. Codex still runs
+only. Codex is offered untested: nobody has checked yet that its switches
+keep it from running commands or reading files, and the form says so. Codex still runs
 in its own read-only sandbox. opencode has no switch and no sandbox of its own: only the
 configuration Klopf brings along keeps its tools off. No CLI command, MCP tool or API call starts a run; an agent that wants
 to propose a thing uses `klopf task propose`.
@@ -608,15 +770,22 @@ toolbox: the tools that contact may use here, each one approved by you.
 - **It waits in Ben's conversation** and in `klopf approvals`, with each program as "new program, 84
   lines" or "changed program, 6 lines changed", [Show] for the text or the difference, and
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
-  `crontab`, `launchctl`, `systemctl`. Klopf does not check what a program does: the
-  proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
+  `crontab`, `launchctl`, `systemctl`. Under each tool's sentence stands "runs:" with the
+  command the computer would start, each argument by itself, and one line per parameter; the
+  second step of a task shows it for each thing the task may do (a task that only looks is
+  decided there, since it has no changes to ask about), and lists a tool the
+  proposal brings that the task does not use apart, under "Ben would also like these tools,
+  outside the task:". The sentence and its sign
+  are the proposer's words, the command is what runs: read it before you approve. A
+  character nobody can see is written as its number, such as `\u{202e}`. Klopf does not
+  check what a program does: the proposer is responsible for it. `klopf allow <n>` approves, `klopf deny <n>` declines;
   "Ben may look at this at any time" beside "Approve" is ticked for new tools that only read
   and are not part of the proposal's task, and puts them into the diagnosis (below) with the
   same click; `klopf allow <n> --looks` does it in the CLI, which without it does not. There
   is no such choice for a tool that changes or deletes.
   A proposal that only removes tools waits for nobody: Ben gives rights back, Klopf takes
   them out at once, and your conversation says "Ben gave back: …".
-  without an answer it expires after 7 days. The proposer gets `approved`, `declined`,
+  Without an answer a proposal expires after 7 days. The proposer gets `approved`, `declined`,
   `refused` or `expired`; an end is answered with `done`.
 - **The toolbox** is under Advanced, in Records, and in `klopf toolbox <contact>`. A new version of a
   program is a new SHA-256 and waits for approval; until then the approved one stays. A
@@ -749,6 +918,11 @@ The rules for a tool and the parameter types are in the skill.
 ## Test
 
     cargo test
+    scripts/test.py
+
+`cargo test` runs one test program after the other. `scripts/test.py` runs the same ones
+eight at a time, which is several times faster; `scripts/test.py chat` runs only those with
+"chat" in their name, and `-j 4` fewer at once.
 
 The tests start several daemons in one process. They find each other through an
 in-memory address table, so they need no internet connection.

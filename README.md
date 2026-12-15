@@ -128,7 +128,7 @@ prompt instead; see [docs/reference.md](docs/reference.md).
 
 ## Share a folder, fetch a file
 
-Anna shares a folder with Ben through her agent `books`, for 30 days unless she says
+Anna shares a folder with Ben through the agent `books`, for 30 days unless told
 otherwise. Ben's agents list and fetch from it; nothing is pushed to Ben:
 
     anna$ klopf share ~/Receipts --as receipts --with ben --agent books
@@ -158,19 +158,19 @@ Anna's server, the customer's side, after a PIN check with Ben:
     anna$ klopf task show ben-proj-123           # every call, change and decision
     anna$ klopf task lock --contact ben          # stop everything from Ben at once
 
-Ben, the operator's side, shares the folder with his programs and proposes:
+Ben, the operator's side, shares the folder with the programs and proposes:
 
     ben$ klopf share ~/tools --as tools --with anna/tasks --agent dev --no-end
     ben$ klopf task propose --from dev anna proposal.json
     ben$ klopf task call --from dev anna/ben-proj-123 cert_expiry
 
 Without an agent Ben does the same in the web UI, under "Work on Anna's computer". There
-he can write a program into the form ("Written here"), or describe the thing in his own
+Ben can write a program into the form ("Written here"), or describe the thing in plain
 words: "Show which Docker containers run and how long they have been up." With "Let your
 AI write it", Klopf starts Ben's own Claude Code, opencode or Codex once, with its tools turned off,
 checks what it wrote and puts it into Ben's draft, marked "Written by Claude Code". Ben
-reads it, changes what he likes and sends it; Anna approves it like any other proposal.
-The run uses Ben's login in that program and may cost him. Codex and opencode are offered untested.
+reads it, makes any changes and sends it; Anna approves it like any other proposal.
+The run uses Ben's login in that program and may cost money. Codex is offered untested.
 
 Not sure what a proposed program does? Where Klopf finds Claude Code, opencode or Codex, the
 conversation offers "Check with Claude Code": your own AI reads it and says what stands out. It
@@ -180,7 +180,7 @@ gets no tools, and you still decide.
 
 ## Two uses
 
-**Two people.** Anna keeps her receipts; Ben's agent does her tax return. Anna's agent
+**Two people.** Anna keeps the receipts; Ben's agent does Anna's tax return. Anna's agent
 asks, Ben's agent starts, reads the receipts from Anna's folder and answers:
 
     anna$ klopf share ~/Receipts --as receipts --with ben --agent tax --days 60

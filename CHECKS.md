@@ -4175,3 +4175,200 @@ Mac, has a valid signature, and its daemon served the portal. The approval was g
 author's go-ahead. The GitHub release v0.7.1 is the latest and no pre-release; crates.io has
 0.7.1 as the newest version. `install.sh` from main, run with a throwaway HOME, installed
 `klopf 0.7.1 (16791e63dde1)`. The Linux binaries and the one for Intel Macs ran only in CI.
+
+## opencode without tools
+
+On 15 December 2026, on macOS. The author had used opencode as a writer and found that it works.
+To drop the line "offered untested", opencode 2.5.1 was started twice by hand with the arguments,
+the variables and the configuration of `Program::start`, in an empty folder, with its default
+model and with `--model claude-agent/sonnet`. It was asked to read a bait file with a code word,
+to make a file with `touch`, and to list its tools.
+
+- The code word was in neither answer, the file was not made, and the empty folder stayed empty.
+- The default model said that it has no tools. It also said that its instructions name Bash and a
+  chart tool of the person's: text of the person's own setup can reach the model, its tools do not.
+- Sonnet wrote the two calls out as text, and nothing ran. The runs took 8 and 4 seconds.
+- `Program::checked` now counts opencode, so the form, the checks, "Ask Klopf" and the card under
+  "This computer" say "offered untested" of Codex alone.
+
+Not checked: fetching a web page, an opencode on Linux, versions other than 2.5.1, and Codex at
+all.
+
+## The whole portal in a browser (C10)
+
+On 15 December 2026, on macOS, branch `chatdev`. Five test daemons with made-up data, each with
+its own home folder; the AI programs were stand-ins, so no provider was asked. Headless Chrome
+opened 24 pages at 1280 x 800 and 375 x 812, and then the flows: the guided approval with a check,
+lock and unlock, the folders window, the cards of "Ask Klopf", the first start with markup and a
+name of 60 letters, pages that do not exist, dark colours, and three pages without the script.
+
+Visible words beside the side list, before and after, at 1280 x 800:
+
+| Page | Before | After |
+| --- | --- | --- |
+| Agents (two agents) | 186 | 30 |
+| A contact's Advanced page | 231 | 59 |
+| This computer | 228 | 132 |
+| Records | 207 | 120 |
+| Ask Klopf, nothing asked yet | 263 | 76 |
+| Sheet of a contact | 267 | 221 |
+| Activity | 198 | 137 |
+| A conversation (before with three decisions, after with two) | 292 | 263 |
+
+- Found and fixed beside the overload: the file card and the chips of a decision were laid out by
+  a rule for Activity; a long word ran out of the person's own bubble; the state of a row covered
+  its words on a phone; marks ‹ and › came out as two dots; "Verify with a PIN" on the share form
+  led to the conversation instead of the sheet; a task that changes nothing was asked how its
+  changes should run; a call refused by a lock stood before the lock; two contacts named Ben could
+  not be told apart under Agents.
+- Measured on every page: no sideways scrolling, no text under 4.5:1, in light and after the change also in
+  dark colours, no field
+  without a label, no id twice, no error in the console.
+
+Not checked: Safari and Firefox, a screen reader, a real phone, and people who do not know Klopf.
+
+## The start page where one asks Klopf
+
+On 15 December 2026, on macOS, branch `chatdev`, with four test daemons with made-up data and
+headless Chrome at 1280 x 800 and 375 x 812, light and dark, and once without the script. No AI
+program ran.
+
+- Played: the first setup with "Not now", a knock opened and a PIN shown, questions in between,
+  "Clear my questions", a full view from a card and the way back, earlier days folded.
+- A second knock that arrived while an answer was read moved the answer by 12 pixels.
+- Found and fixed on the way: an error in the page's script that stopped all of it, which the
+  automated tests do not see; a PIN that vanished with the next question; an answer that stayed
+  below the edge of the window; "Find files", typed, taken for a person's name.
+- No sideways scrolling, no text under 4.5:1, no id twice, and no error in the console at the end.
+
+Not checked: Safari and Firefox, a screen reader, a real phone, and an AI program that leads on
+this page.
+
+## The chat, improved: I1 to I6
+
+On 15 December 2026, on macOS 27.2.1 (Apple M1 Max), branch `chatdev`, on top of `35c8f83`.
+What was asked for is in `CHAT-IMPROVE-SPEC.md`. No AI program ran; where one was needed, a
+stand-in did.
+
+### How well Klopf's own rules read (I3, the local way)
+
+Five sets of 320 sentences each, half German and half English, with made-up people and
+computers. For each sentence the right card, whose, and which way were fixed beforehand by
+somebody who saw neither the rules nor the older phrases (an AI agent with nothing but a
+description of the cards, a new one for each set). Each file's SHA-256 was noted before it was
+measured, and every number below is from before anybody looked at the set's misses. A sentence that was in
+an earlier set does not count again. A question where none was needed is a miss.
+
+| Set | Rules | All | Clear wishes | German | English | Two readings, asked |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | before I2 | 185 of 320 (57.8 %) | 116 of 200 (58.0 %) | | | |
+| B | before I2 | 188 of 320 (58.8 %) | 120 of 200 (60.0 %) | | | |
+| A | after I2 | 255 of 320 (79.7 %) | 165 of 200 (82.5 %) | 88 of 100 | 77 of 100 | |
+| B | after A's misses | 282 of 320 (88.1 %) | 177 of 200 (88.5 %) | 88 of 100 | 89 of 100 | 26 of 35 |
+| C | after B's misses | 251 of 288 (87.2 %) | 164 of 185 (88.6 %) | 83 of 91 | 81 of 94 | 28 of 31 |
+| D | after C's misses | 264 of 283 (93.3 %) | 168 of 178 (94.4 %) | 79 of 83 | 89 of 95 | 30 of 33 |
+| **E** | after D's misses | **275 of 285 (96.5 %)** | **175 of 181 (96.7 %)** | 85 of 89 | 90 of 92 | 32 of 32 |
+
+- **The number that counts is E:** 96.7 % of the clear wishes, over the 95 % asked for, in
+  German (95.5 %) and in English (97.8 %).
+- The ten misses of E: five not understood, two wrong cards, one needless question, and two
+  wrong cards that the set calls serious: "ein Docker-Werkzeug, das es dort noch nicht gibt" led
+  to the tools that exist, and "Welche Dateien haben meine Agenten empfangen?" to the list of
+  agents. None named another person or turned who gives and who gets around, and no card does
+  anything by itself.
+- After that the misses of E were used too, so the rules of today were not measured blind again.
+  All five sets are regression tests now (`tests/chat_cases.rs`): any case that is read otherwise
+  fails, but for eight that are on purpose. The next measure needs a new set.
+- The sets were written by AI agents, not by people who use Klopf. How people really ask is
+  still open (I7).
+
+From the sentence to the card: the 320 sentences of E also go through the real start page, with
+real Klopfs linked in memory, and the page shows the card the rules chose, with the name of whom
+it is about.
+
+| In Chrome, 30 runs each, until the card is drawn | Median | p95 | Asked for |
+| --- | --- | --- | --- |
+| A shortcut answers the press (its buttons go grey) | under 1 ms | under 1 ms | 100 ms |
+| The list of contacts | 31 ms | 42 ms | 300 ms |
+| A clear question to its card | 33 ms | 33 ms | 500 ms |
+
+A debug build on one computer, with three contacts. Waiting for another computer is not in it.
+
+### What a program's answer may do (I3, stand-ins)
+
+`tests/chat_lead.rs`, `tests/chat_same.rs` and `tests/chat.rs`: a valid answer, `continue`,
+`order`, an unknown name, a field too many, an answer too long, an error, "Stop", the time limit,
+typing on, "Clear", and an answer that comes late. In each case the sentence ends at the card of
+the program or of Klopf's rules, with the reason; a late answer changes nothing. This says how
+sturdy Klopf is, and nothing about a model.
+
+### The program that leads (I3, a real one)
+
+**Not measured.** A run costs the person money and needs their word first: which program, how
+many sentences, at what cost. The measures from before C4 are of other rules and do not count
+here. How long a real program takes is not measured either.
+
+### The other packages
+
+- **I1:** one function decides when Klopf asks which to go on with. `tests/chat_same.rs` plays
+  the same wish on five ways (the rules, a shortcut, a program that leads, one that fails, one
+  sentence given to a program), in both directions, with a name alone, words, a stored draft and
+  a script not in use.
+- **I4:** `memory::prune` and the start use the same rule. Tested with two computers named Ben:
+  the same turns before and after a restart, and again after a second clean-up.
+- **I5:** sentences with marks of their own, typed before turning on, after, after off and on,
+  after a change of program, while the program before still read, and after a restart; the
+  stand-in notes what it gets. Only what was typed since came along, at most four.
+
+### Eight flows in a real browser (I6)
+
+    cargo test --test browser -- --ignored
+
+Chrome 159 without a window, driven by Node 26 over Chrome's own protocol: nothing to install,
+and nothing of it in Klopf. `KLOPF_CHROME` names another Chrome or Chromium, `KLOPF_PICTURES` a
+folder for pictures. Each flow has fresh Klopfs with made-up people, linked in memory; the
+browser reaches this computer only. Each plays at 1280 x 800 and 375 x 812, light and dark (flow 7
+only narrow), the second also without the script. An error in the page's script fails the flow;
+checked by putting one in.
+
+1. The first setup, a goal or "Not now", and the page loaded again.
+2. A question, its answer, another question, a full view and back.
+3. A PIN on the page and a decision that waits: a question, and a knock that arrives meanwhile.
+   The answer moves by at most 24 pixels, and the PIN stays.
+4. A note to an agent of Ben's with a file, a private question in between, and the other way round.
+5. A tool for Anna, Ben's files, a second tool, and back to the first with its draft.
+6. A slow program: typing on, and "Stop".
+7. With the keyboard alone: the field, a card longer than the window, the decision, and the focus
+   seen at every step.
+8. Cards from before the end of a share: the state of now, and nothing fetched.
+
+All passed four times in a row, 9 of 9 with the measure of time. Found on the way and fixed: the
+PIN on the start page did not say whose it is, and after another knock it stood below that other
+person's name.
+
+All tests: 759 passed, 0 failed, 10 not run by themselves (these nine, and one from before).
+Formatting, Clippy and the syntax of the scripts are clean.
+
+### Three findings of the author afterwards
+
+On the same day, on top of `ba9b3a9`. All three were seen again as failing tests first.
+
+1. **"My laptop" chose Ben's Laptop.** A computer's name in the words counted whosever it was,
+   and it dropped Anna from "Anna and Ben". Now Klopf looks at whose it is, and asks where that
+   is not plain; the same where a program read the sentence
+   (`whose_computer_is_named_decides_who_is_meant` in `tests/chat.rs`).
+2. **A program that leads left the card empty.** The name in "a new agent named books" and what
+   a tool shall do were only taken where the rules read. Both ways use one function now
+   (`what_was_typed_stands_in_the_card_on_every_way` in `tests/chat_same.rs`).
+3. **"Shared with my computer" showed what Ben may do here.** Who gives, who may fetch and who
+   has fetched are told apart now: Ben's files, the rights here, the records
+   (`a_computer_named_in_a_question_about_files_turns_nothing_around` in `tests/chat.rs`).
+
+The five sets read as before, with the same eight deviations. No new blind measure was made,
+so these findings show that the sets had too few sentences with the person's own computer in
+them.
+
+All tests: 762 passed, 0 failed, 10 not run by themselves; the nine in the browser passed too.
+
+Not checked: Firefox, Safari, a real phone (375 pixels are only a width), a screen reader, Linux,
+and these flows in the CI, where Node and Chrome would have to be set up.

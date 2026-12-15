@@ -199,6 +199,32 @@ impl Store {
         )?)
     }
 
+    /// The note with this `id` asks the contact for a folder, from person to person. It
+    /// travels as the note it is, so the row is `done` from the start: nothing sends it.
+    pub fn note_asks_folder(&self, id: &str, contact: &str) -> Result<()> {
+        let now = now();
+        self.conn().execute(
+            "INSERT OR IGNORE INTO asks (id, direction, contact, own_agent, peer_agent, note, state, created_at, decided_at)
+             VALUES (?1, 'out', ?2, ?3, ?3, '', 'done', ?4, ?4)",
+            params![id, contact, super::PERSON, now],
+        )?;
+        Ok(())
+    }
+
+    /// The note was refused and never leaves.
+    pub fn forget_folder_note(&self, id: &str) -> Result<()> {
+        self.conn().execute(
+            "DELETE FROM asks WHERE direction = 'out' AND id = ?1 AND own_agent = ?2",
+            params![id, super::PERSON],
+        )?;
+        Ok(())
+    }
+
+    /// Whether [`Store::note_asks_folder`] was said of an outgoing note.
+    pub fn is_folder_note(&self, id: &str) -> Result<bool> {
+        Ok(self.outgoing_ask(id)?.is_some_and(|a| a.own_agent == super::PERSON))
+    }
+
     /// Send or Discard for a held ask. Send starts its deadline. Returns false if it is not held.
     pub fn decide_held_ask(&self, seq: i64, send: bool, deadline: &str) -> Result<bool> {
         let now = now();

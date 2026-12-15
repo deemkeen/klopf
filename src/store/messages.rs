@@ -136,6 +136,8 @@ pub struct ActivityFilter {
     pub agent: Option<String>,
     /// A contact's device ID.
     pub contact: Option<String>,
+    /// Only what Klopf's own agents sent and received, the steps of tasks, or only the rest.
+    pub klopf: Option<bool>,
 }
 
 /// Sets `thread` for one stored message: the thread of the message it answers, or its own
@@ -662,11 +664,13 @@ impl Store {
                      -- The person's own notes live in the conversation with the contact.
                      AND NOT (direction = 'out' AND from_agent = '_person')
                      AND NOT (direction = 'in' AND to_agent = '_person')
+                     AND (?5 IS NULL OR ?5 = (CASE direction WHEN 'out' THEN from_agent ELSE to_agent END
+                                              IN (SELECT name FROM agents WHERE kind = 'klopf')))
                    GROUP BY thread) AS t ON m.seq = t.last
              ORDER BY m.seq DESC LIMIT ?3 OFFSET ?4"
         ))?;
         let mut rows = stmt
-            .query_map(params![filter.agent, filter.contact, limit + 1, offset], |r| {
+            .query_map(params![filter.agent, filter.contact, limit + 1, offset, filter.klopf], |r| {
                 Ok(ActivityRow { latest: from_row(r)?, count: r.get::<_, i64>(N_COLUMNS)? as u32 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1006,9 +1010,9 @@ mod tests {
         let (all, more) = s.activity(&ActivityFilter::default(), 0, 2).unwrap();
         assert_eq!(all.iter().map(|r| r.latest.id.as_str()).collect::<Vec<_>>(), ["i2", "i1"], "newest first");
         assert!(more);
-        let tax = ActivityFilter { agent: Some("tax".into()), contact: None };
+        let tax = ActivityFilter { agent: Some("tax".into()), contact: None, klopf: None };
         assert_eq!(s.activity(&tax, 0, 50).unwrap().0.len(), 2);
-        let carl = ActivityFilter { agent: None, contact: Some("carl".into()) };
+        let carl = ActivityFilter { agent: None, contact: Some("carl".into()), klopf: None };
         assert_eq!(s.activity(&carl, 0, 50).unwrap().0.len(), 1);
     }
 
@@ -1044,7 +1048,7 @@ mod tests {
         let rows = s.activity(&ActivityFilter::default(), 0, 50).unwrap().0;
         let rows: Vec<_> = rows.iter().map(|r| (r.latest.id.as_str(), r.count)).collect();
         assert_eq!(rows, [("01Y", 1), ("01X", 1), ("01W", 1), ("01V", 1), ("01U", 5)]);
-        let carl = ActivityFilter { agent: None, contact: Some("carl".into()) };
+        let carl = ActivityFilter { agent: None, contact: Some("carl".into()), klopf: None };
         assert_eq!(s.activity(&carl, 0, 50).unwrap().0.len(), 1);
 
         // A window of 3 around the open message.

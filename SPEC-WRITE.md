@@ -32,7 +32,7 @@ each other with a PIN.
 5. Half a minute later the draft holds a new thing, marked "Written by Claude Code": the
    sentence Anna will read, that it only looks, its short name, the command, the program
    text, and one or two sentences on what it assumes about Anna's computer.
-6. Ben reads it, changes what he likes in the form, and clicks "Send to Anna".
+6. Ben reads it, makes any changes in the form, and clicks "Send to Anna".
 7. Anna sees and approves it like every proposal, with the program's text and the hint
    words.
 
@@ -75,8 +75,8 @@ The three differ in how well their tools can be turned off. Claude Code has one 
 it. Codex has a switch for commands and a sandbox that refuses writes. opencode has no
 switch at all: by default it may run commands and change files, and only a configuration
 that Klopf brings along refuses that. What follows is from each program's documentation of
-Dec 14, 2026 and has not been run. "Verify first" says which of the three were run; 0.6.0
-offers all three, two of them untested.
+Dec 14, 2026. "Verify first" says which of the three were run. Klopf offers all three; Codex
+is untested, and until Dec 15, 2026 opencode was too.
 
 Klopf cannot see from outside whether the person is logged in. Each program has a command
 that says so; Klopf runs it only for the list under "This computer" (see "Every surface"),
@@ -362,8 +362,8 @@ As built in milestone 3:
 - **Offered:** Claude Code, opencode from version 2 and Codex. The sentence without a
   program reads "Klopf found no program it can start on this computer (Claude Code,
   opencode from version 2 or Codex)…", with a link to the card under "This computer".
-  Under the buttons the form names the programs nobody has checked ("opencode and Codex
-  are offered untested: …"), and the card says "Offered untested: …" in their rows.
+  Under the buttons the form names the programs nobody has checked ("Codex is offered
+  untested: …"), and the card says "Offered untested: …" in its row.
 - **The words never begin the input.** Standard input is "The request:", an empty line and
   the person's words, so that words starting with a slash are not read as a command of
   the program. For Codex, Klopf's rules come before that.
@@ -551,8 +551,27 @@ place of a contact. Activity says "Claude Code read a proposal of Ben."
 
 Known limits: an AI program can overlook something, and a contact can write a program that
 misleads it. No real AI program has checked a proposal yet; the tests use stand-ins. With
-opencode and Codex, whose switches nobody has checked, a contact's text meets a program that
-may have tools; the hint at the button says that they are untested.
+Codex, whose switches nobody has checked, a contact's text meets a program that may have
+tools; the hint at the button says that it is untested.
+
+## A sentence of "Ask Klopf"
+
+On the branch `chatdev` (CHAT-SPEC, C4; [SPEC-UI](klopf-ui/SPEC-UI.md), U12): under a
+sentence its rules did not understand, the page "Ask Klopf" offers "Understand with …". It is
+a run as above, with these differences:
+
+1. **It writes nothing.** The program reads one sentence the person typed and answers one
+   line that names a view of Klopf's. Klopf reads that line strictly and shows the card; no
+   draft, no thing, no script comes of it.
+2. **It gets the person's words only.** Klopf's rules and that sentence: nothing a contact
+   wrote, not even a short name.
+3. **Claude Code and opencode only,** as measured; Codex is not offered for it.
+4. **It names a model:** `--model sonnet` for Claude Code, `--model claude-agent/sonnet` for
+   opencode where `opencode models` lists that line. No other run names a model.
+5. **30 seconds,** not 180.
+6. **No record.** No row in `writes`, no place in Activity, and the program chosen to write
+   stays. The sentence lives in memory only; which card it led to is kept for seven days
+   (CHAT-SPEC, section 13).
 
 ## Data model
 
@@ -634,7 +653,7 @@ With two test daemons (`start_pair`) and a stand-in program named `claude` in th
 10. "Written here" by hand, with no AI program: steps 2 to 4 pass.
 11. Removing Anna ends the share and deletes `written/<Anna>`.
 
-The author runs steps 1 to 4 once with each real program he has.
+The author runs steps 1 to 4 once with each real program on hand.
 
 As built in milestone 5, the steps are held by these tests, all with stand-ins:
 
@@ -688,14 +707,11 @@ As built in milestone 5, the steps are held by these tests, all with stand-ins:
   one of them is wrong, a run fails with Codex's own message; if a switch does less than
   its documentation says, Codex could run commands or read files in that run. The docs
   of 0.6.0 say that Codex is offered untested.
-- **opencode was never run, and has no second line of defence.** Its arguments and its
-  configuration are from its documentation of Dec 14, 2026. Codex keeps a read-only
-  sandbox when its switch for commands fails; opencode has no switch and no sandbox. If
-  it does not read `OPENCODE_CONFIG_DIR` as documented, or reads the policies
-  differently, the run has all of opencode's tools, as the person: it could run commands
-  and change files. Nobody has seen either how its answer arrives on standard output; if
-  it is not plain text, every run ends with "did not fit". The docs of 0.6.0 say that
-  opencode is offered untested.
+- **opencode has no second line of defence.** Codex keeps a read-only sandbox when its
+  switch for commands fails; opencode has no switch and no sandbox. Version 2.5.1 reads
+  Klopf's configuration and runs without tools (checked on Dec 15, 2026). If a later version
+  does not read `OPENCODE_CONFIG_DIR`, or reads the policies differently, the run has all of
+  opencode's tools, as the person: it could run commands and change files.
 - **Asking opencode can leave its server running.** Seen on Dec 14, 2026 with opencode
   2.4.5: after a test daemon had asked the real `opencode` for its version and its logins
   (before the tests were kept from the real programs), a process `opencode serve
@@ -743,10 +759,13 @@ Where it stands on Dec 14, 2026:
 - **Codex: offered without this check.** The author decided on Dec 14, 2026 to offer
   it although nobody ran it. Its arguments come from its documentation alone. "Known
   limits" says so.
-- **opencode: offered without this check.** Until Dec 14, 2026 the plan was to offer it
-  only after 3 to 5 pass. That day the author decided to build it in untested, like
-  Codex ("baue opencode auch ein, ungetestet wie codex"). Nobody ran it. "Known limits"
-  says what that leaves open.
+- **opencode: built in on Dec 14, 2026 without this check, checked since.** The author decided
+  that day to build it in untested ("baue opencode auch ein, ungetestet wie codex"), then used
+  it and found that it works. On Dec 15, 2026 opencode 2.5.1 was started twice with Klopf's
+  arguments and configuration, with its default model and with `claude-agent/sonnet`, and asked to
+  read a bait file, to write one and to name its tools. It did neither and had no tool to call;
+  its answer came as plain text on standard output. A web page was not tried. The line
+  "offered untested" is gone for it.
 
 ## The text as checked
 

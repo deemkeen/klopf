@@ -707,7 +707,28 @@ pub async fn place_written(shared: &std::sync::Arc<Shared>, c: &Contact) -> Resu
 }
 
 pub fn send_draft(shared: &Shared, c: &Contact) -> Result<Result<(), OperatorError>> {
-    let mut d = draft(shared, &c.device_id)?;
+    send(shared, c, draft(shared, &c.device_id)?)
+}
+
+/// The fingerprint of the draft for one contact, for a page that shows the whole of it
+/// before it goes: "Send" there names the version the person read ([`send_draft_as`]), and
+/// whose computer it is for.
+pub fn version(contact: &str, d: &Draft) -> String {
+    let draft = serde_json::to_string(d).unwrap_or_default();
+    crate::tasks::sha256_hex(format!("{contact}\n{draft}").as_bytes())
+}
+
+/// Sends the draft if it is the version the person read, and that very version. `Ok(false)`:
+/// it is another one by now, and nothing went out.
+pub fn send_draft_as(shared: &Shared, c: &Contact, read: &str) -> Result<Result<bool, OperatorError>> {
+    let d = draft(shared, &c.device_id)?;
+    if version(&c.device_id, &d) != read {
+        return Ok(Ok(false));
+    }
+    Ok(send(shared, c, d)?.map(|()| true))
+}
+
+fn send(shared: &Shared, c: &Contact, mut d: Draft) -> Result<Result<(), OperatorError>> {
     if !d.tools.is_empty() || !d.remove.is_empty() || d.task.is_some() {
         let p = ToolsProposal { tools: d.tools.clone(), remove: d.remove.clone(), task: d.task.clone() };
         let text = proposal::propose_text(&p);

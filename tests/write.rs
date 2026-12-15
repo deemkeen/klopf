@@ -323,14 +323,16 @@ async fn opencode_gets_klopfs_own_configuration_and_version_1_is_never_started()
     let ben = w.ben.shared();
     w.opencode("2.4.5", docker().to_string().as_bytes());
 
-    // Offered, and the page says that nobody has checked it. With Codex beside it, both.
+    // Offered, without the line for a program nobody has checked. With Codex beside it, the
+    // line names Codex alone.
     let html = w.draft_page().await;
     let write = card(&html, "write");
     assert!(write.contains(r#"name="program" value="opencode">Write it with opencode</button>"#), "{write}");
-    assert!(write.contains("opencode is offered untested: nobody has checked yet that its switches"), "{write}");
+    assert!(!write.contains("offered untested"), "{write}");
     w.stand_in("codex", b"", "");
     let html = w.draft_page().await;
-    assert!(card(&html, "write").contains("opencode and Codex are offered untested"), "{html}");
+    let write = card(&html, "write");
+    assert!(write.contains("Codex is offered untested") && !write.contains("opencode and Codex"), "{html}");
     std::fs::remove_file(w.bin.path().join("codex")).unwrap();
     assert_eq!(w.noted("opencode", "versions"), "", "showing the form starts nothing");
 

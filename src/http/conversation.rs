@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     daemon::{Shared, approvals::Changes, checks},
-    store::{Contact, ContactState, ReceiptDirection, TaskState},
+    store::{Contact, ContactState, PERSON, ReceiptDirection, TaskState},
 };
 
 /// How many days a conversation shows before "Earlier".
@@ -51,6 +51,9 @@ pub struct View {
     pub draft: Option<String>,
     /// Why the note was not sent.
     pub notice: Option<String>,
+    /// Of the two fields under the conversation, the private one shows: "Ask Klopf about
+    /// …" (CHAT-SPEC, C7). The person chose it, or just asked there.
+    pub ask: bool,
 }
 
 /// The steps of unlocking (SPEC-UI 11), in the query: nothing is stored before "Yes, unlock".
@@ -83,6 +86,8 @@ pub struct Params {
     unlock: Option<String>,
     attach: Option<String>,
     to: Option<String>,
+    /// The private field shows: "Ask Klopf about …".
+    klopf: Option<String>,
 }
 
 pub(super) async fn conversation_get(
@@ -101,7 +106,8 @@ pub(super) async fn conversation_get(
     };
     let attach = q.attach.filter(|a| a.split_once('/').is_some_and(|(l, p)| !l.is_empty() && !p.is_empty()));
     let to = q.to.filter(|a| crate::store::valid_agent_name(a));
-    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, to, ..Default::default() }))
+    let ask = q.klopf.is_some();
+    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, to, ask, ..Default::default() }))
 }
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
@@ -154,6 +160,50 @@ struct Item {
     html: String,
     /// The plain line for the side list, where the markup has none to take.
     line: Option<String>,
+    /// A look: its sentence. Several in a row with the same one fold into the last.
+    look: Option<String>,
+}
+
+impl Item {
+    fn new(at: DateTime<Local>, html: String) -> Item {
+        Item { at, html, line: None, look: None }
+    }
+}
+
+/// From how many equal looks in a row the earlier ones fold.
+const SAME_LOOKS: usize = 3;
+
+/// The items of the stream, with a line for each day. Equal looks in a row, such as a program
+/// that reads the disk every minute, show once: the last, with the earlier ones folded above.
+fn stream_of(items: &[Item], today: NaiveDate) -> String {
+    let mut out = String::new();
+    let mut last_day: Option<NaiveDate> = None;
+    let mut i = 0;
+    while i < items.len() {
+        let day = items[i].at.date_naive();
+        if last_day != Some(day) {
+            out.push_str(&day_line(day, today));
+            last_day = Some(day);
+        }
+        let same = match &items[i].look {
+            Some(look) => {
+                items[i..].iter().take_while(|n| n.look.as_ref() == Some(look) && n.at.date_naive() == day).count()
+            }
+            None => 1,
+        };
+        if same >= SAME_LOOKS {
+            let earlier: String = items[i..i + same - 1].iter().map(|n| n.html.as_str()).collect();
+            out.push_str(&format!(
+                r#"<details class="again" id="again-{at}"><summary>{says}</summary>{earlier}</details>"#,
+                at = items[i].at.timestamp_millis(),
+                says = esc(&text::same_before(same - 1)),
+            ));
+            i += same - 1;
+        }
+        out.push_str(&items[i].html);
+        i += 1;
+    }
+    out
 }
 
 pub(super) fn local(t: &str) -> Option<DateTime<Local>> {
@@ -281,7 +331,8 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
                     .filter(|o| !o.trim().is_empty())
                     .map(|o| output_bubble(&text::program_said(&who), &o, &initial))
                     .unwrap_or_default();
-                items.push(Item { at, line: None, html: event(kind, &esc(rest), at, &output) });
+                let look = (kind == Kind::Look).then(|| rest.to_owned());
+                items.push(Item { look, ..Item::new(at, event(kind, &esc(rest), at, &output)) });
             } else {
                 // The end of a task has a bubble of its own. A lock is told once, by the
                 // diagnosis line; each open task's record keeps its own copy.
@@ -292,7 +343,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
                     "proposed" | "given_back" => Kind::Note,
                     _ => Kind::You,
                 };
-                items.push(Item { at, line: None, html: event(kind, &esc(&line.sentence), at, "") });
+                items.push(Item::new(at, event(kind, &esc(&line.sentence), at, "")));
             }
         }
     }
@@ -304,7 +355,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             "declined" => (Kind::You, text::read_declined(&who, &a.path)),
             _ => (Kind::Note, text::read_expired(&who, &a.path)),
         };
-        items.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
+        items.push(Item::new(at, event(kind, &esc(&sentence), at, "")));
     }
 
     // Oldest first, so that receipts of one second keep their order.
@@ -326,7 +377,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             esc(&r.id),
             esc(text::RECEIPT_SAVED)
         );
-        items.push(Item { at, line: None, html: event(Kind::Look, &sentence, at, "") });
+        items.push(Item::new(at, event(Kind::Look, &sentence, at, "")));
     }
 
     for t in tasks.iter().filter(|t| t.state == TaskState::Ended) {
@@ -340,7 +391,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             open = esc(text::OPEN_RECORD),
             export = esc(text::EXPORT_RECORD),
         );
-        items.push(Item { at, line: None, html: klopf_bubble(&inner, "") });
+        items.push(Item::new(at, klopf_bubble(&inner, "")));
     }
 
     // The person's own work on the contact's computer (SPEC-UI, U7).
@@ -356,11 +407,11 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
         if let Some(m) = shared.store.last_person_note(&c.device_id, since)?
             && let Some(at) = local(&m.created_at)
         {
-            items.push(Item { at, html: String::new(), line: Some(m.text) });
+            items.push(Item { line: Some(m.text), ..Item::new(at, String::new()) });
         }
     } else {
         for n in super::notes::history(shared, c, since, to)? {
-            items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
+            items.push(Item { line: Some(n.line), ..Item::new(n.at, n.html) });
         }
     }
 
@@ -409,7 +460,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
         if r.message.created_at.as_str() >= since
             && let Some(at) = local(&r.message.created_at)
         {
-            out.push(Item { at, line: None, html: event(Kind::You, &esc(&asked.0), at, "") });
+            out.push(Item::new(at, event(Kind::You, &esc(&asked.0), at, "")));
         }
         let (kind, sentence, when) = match &r.outcome {
             None => continue,
@@ -450,7 +501,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
         if when.as_str() >= since
             && let Some(at) = local(&when)
         {
-            out.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
+            out.push(Item::new(at, event(kind, &esc(&sentence), at, "")));
         }
     }
 
@@ -520,7 +571,9 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
             }
         };
         let below = output.map(|o| output_bubble(&text::computer_said(&who), &o, initial)).unwrap_or_default();
-        out.push(Item { at, line: None, html: event(kind, &esc(&format!("{did} {result}")), at, &below) });
+        let says = format!("{did} {result}");
+        let look = (kind == Kind::Look).then(|| says.clone());
+        out.push(Item { look, ..Item::new(at, event(kind, &esc(&says), at, &below)) });
     }
     Ok(out)
 }
@@ -626,8 +679,12 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
             out.push_str(&guided(shared, c, &w, step, token, &back, &super::check_ui::part(shared, c, &w, view)?)?);
         } else if w.proposal.is_amendment() {
             let mut lines = String::new();
+            // A tool the change brings says below how it runs; an operation of any other
+            // tool says it itself.
+            let brought = |name: &str| w.tools.iter().any(|t| t.name == name && t.change != "same");
             for o in w.ops.iter().filter(|o| o.change != "same") {
-                lines.push_str(&mark_line(&o.sentence));
+                let runs = if brought(&o.tool) { String::new() } else { runs_html(&op_run(shared, c, &w, o)?, &[]) };
+                lines.push_str(&mark_line(&o.sentence, &runs));
             }
             for t in w.tools.iter().filter(|t| t.change != "same") {
                 lines.push_str(&tool_line(shared, c, t)?);
@@ -726,6 +783,16 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
     // Asks for a folder from them.
     for a in shared.store.open_asks()?.into_iter().filter(|a| a.contact == c.device_id) {
         n += 1;
+        // Asked by the person, in a note that stands above: the folders window is the answer.
+        if a.own_agent == PERSON {
+            out.push_str(&klopf_bubble(&format!("<h3>{}</h3>", esc(&text::asks_you_for_folder(&who))), ""));
+            out.push_str(&format!(
+                r#"<div class="replies"><a class="pill pill--primary" href="{back}/folders?mode=share">{}</a>{}</div>"#,
+                esc(text::CHOOSE_A_FOLDER),
+                reply(&format!("/waiting/incoming/{}/dismiss", a.seq), token, text::NOT_NOW, "", &back, &[]),
+            ));
+            continue;
+        }
         if !a.note.is_empty() {
             out.push_str(&their_bubble(&text::they_wrote(&who), &format!("<p>{}</p>", esc(&a.note)), &initial));
         }
@@ -771,8 +838,47 @@ pub(super) fn waiting_count(shared: &Shared, c: &Contact) -> anyhow::Result<u64>
     Ok(decisions(shared, c, &View::default())?.0)
 }
 
-/// One line with its mark: an operation of a task, or "New:" for a change.
-fn mark_line(sentence: &str) -> String {
+/// How a thing runs, under its sentence: "runs:" and the command, then one line for each
+/// value a caller may pass. The sentence and its sign are the other side's words; this is what
+/// the computer would start. Each argument stands by itself, and a character nobody can see
+/// is written as its number, so that none hides a part of the command.
+pub(super) fn runs_html(run: &[String], params: &[String]) -> String {
+    let mut out = String::new();
+    if !run.is_empty() {
+        let args: Vec<String> = run
+            .iter()
+            .map(|arg| {
+                let mut shown = String::with_capacity(arg.len());
+                for ch in arg.chars() {
+                    if checks::unseen(ch) { shown.extend(ch.escape_unicode()) } else { shown.push(ch) }
+                }
+                format!("<code>{}</code>", esc(&shown))
+            })
+            .collect();
+        out.push_str(&format!(r#"<span class="runs">{} {}</span>"#, esc(text::RUNS), args.join(" ")));
+    }
+    for p in params {
+        out.push_str(&format!(r#"<span class="runs">{}</span>"#, esc(p)));
+    }
+    out
+}
+
+/// How the tool of an operation runs: as the proposal brings it, else as it was approved.
+fn op_run(
+    shared: &Shared,
+    c: &Contact,
+    w: &crate::daemon::tasks::WaitingProposal,
+    o: &crate::daemon::tasks::ProposedOp,
+) -> anyhow::Result<Vec<String>> {
+    if let Some(t) = w.tools.iter().find(|t| t.name == o.tool && t.change != "remove") {
+        return Ok(t.run.clone());
+    }
+    Ok(shared.store.approved_tool(&c.device_id, &o.tool)?.map(|t| t.tool.run).unwrap_or_default())
+}
+
+/// One line with its mark: an operation of a task, or "New:" for a change. `below` is how it
+/// runs; an operation that goes away shows none.
+fn mark_line(sentence: &str, below: &str) -> String {
     // A removed operation comes as "No longer: ✏️ …": the mark goes first, the words stay.
     let no_longer = text::remove_op("");
     let (removed, sentence) = match sentence.strip_prefix(&no_longer) {
@@ -781,22 +887,29 @@ fn mark_line(sentence: &str) -> String {
     };
     let (kind, rest) = split_sign(sentence);
     let words = if removed { text::remove_op(rest) } else { rest.to_owned() };
-    format!(r#"<li class="line">{}<span>{}</span></li>"#, kind.unwrap_or(Kind::Note).html(), esc(&words))
+    let below = if removed { "" } else { below };
+    format!(r#"<li class="line">{}<span>{}{below}</span></li>"#, kind.unwrap_or(Kind::Note).html(), esc(&words))
 }
 
-/// A tool of a proposal: its sentence, what comes with its program, and the program to show.
+/// A tool of a proposal: its sentence, what comes with its program, the program to show, and
+/// how it runs. A tool that goes away shows no command: nothing of it will run.
 fn tool_line(shared: &Shared, c: &Contact, t: &crate::daemon::tasks::ProposedTool) -> anyhow::Result<String> {
     let (kind, rest) = split_sign(&t.sentence);
     let mut below = String::new();
     if let Some(p) = t.program.as_ref().filter(|p| p.state != "same") {
-        below.push_str(&format!(r#"<span class="quiet">{}</span>"#, esc(&p.summary)));
+        let mut summary = p.summary.clone();
+        if !p.uses.is_empty() {
+            summary = format!("{summary} · {}", text::uses_words(&p.uses));
+        }
+        below.push_str(&format!(r#"<span class="quiet">{}</span>"#, esc(&summary)));
         below.push_str(&program(shared, c, &t.name, &p.sha256)?);
     }
     if let Some(u) = &t.used_by {
         below.push_str(&format!(r#" <span class="quiet">{}</span>"#, esc(u)));
     }
+    let runs = if t.change == "remove" { String::new() } else { runs_html(&t.run, &t.params) };
     Ok(format!(
-        r#"<li class="line">{}<span>{}{}</span></li>"#,
+        r#"<li class="line">{}<span>{}{}{runs}</span></li>"#,
         kind.unwrap_or(Kind::Note).html(),
         esc(rest),
         if below.is_empty() { String::new() } else { format!("<br>{below}") }
@@ -881,33 +994,58 @@ fn guided(
         return Ok(out);
     }
 
-    // Step 2: each thing it may do, and how changes run.
+    // Step 2: each thing it may do with how it runs, and how changes run.
     out.push_str(&you_bubble_at(text::TELL_ME_MORE, &format!("approval-{seq}-2")));
     let mut lines = String::new();
     for o in &w.ops {
-        lines.push_str(&mark_line(&o.sentence));
+        lines.push_str(&mark_line(&o.sentence, &runs_html(&op_run(shared, c, w, o)?, &[])));
+    }
+    // A tool the proposal brings that no operation of the task uses is approved with it: it
+    // is listed apart, since the task does not hold it.
+    let used = |name: &str| w.ops.iter().any(|o| o.tool == name);
+    let apart = |t: &crate::daemon::tasks::ProposedTool| t.change != "same" && !used(&t.name);
+    let mut beside = String::new();
+    for t in w.tools.iter().filter(|t| apart(t)) {
+        beside.push_str(&tool_line(shared, c, t)?);
     }
     let mut programs = String::new();
-    for t in w.tools.iter().filter(|t| t.program.as_ref().is_some_and(|p| p.state != "same")) {
+    for t in w.tools.iter().filter(|t| !apart(t) && t.program.as_ref().is_some_and(|p| p.state != "same")) {
         let Some(p) = t.program.as_ref() else { continue };
+        let mut summary = p.summary.clone();
+        if !p.uses.is_empty() {
+            summary = format!("{summary} · {}", text::uses_words(&p.uses));
+        }
         programs.push_str(&format!(
             r#"<li class="line">{}<span>{} <span class="quiet">{}</span>{}</span></li>"#,
             split_sign(&t.sentence).0.unwrap_or(Kind::Note).html(),
             esc(&text::program_of(&t.name)),
-            esc(&p.summary),
+            esc(&summary),
             program(shared, c, &t.name, &p.sha256)?,
         ));
     }
-    let may = format!(r#"<p>{}</p><ul class="lines">{lines}{programs}</ul>"#, esc(&text::may_do(&who)));
-    let question = format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)));
+    let mut may = format!(r#"<p>{}</p><ul class="lines">{lines}{programs}</ul>"#, esc(&text::may_do(&who)));
+    if !beside.is_empty() {
+        may.push_str(&format!(r#"<p>{}</p><ul class="lines">{beside}</ul>"#, esc(&text::tools_beside_task(&who))));
+    }
+    // A task that only looks has no changes to ask about: the decision comes at once. Should
+    // a change of it bring one later, that one asks each time.
+    let only_looks = changes_count + deletes_count == 0;
+    let question = if only_looks {
+        String::new()
+    } else {
+        format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)))
+    };
     if check.is_empty() {
         out.push_str(&klopf_bubble(&format!("{may}{question}"), ""));
     } else {
         out.push_str(&klopf_bubble(&may, ""));
         out.push_str(check);
-        out.push_str(&klopf_bubble(&question, ""));
+        if !only_looks {
+            out.push_str(&klopf_bubble(&question, ""));
+        }
     }
-    let Some(changes) = changes.filter(|_| n == 3) else {
+    let changes = if only_looks { Some(Changes::Ask) } else { changes.filter(|_| n == 3) };
+    let Some(changes) = changes else {
         out.push_str(&format!(
             r#"<div class="replies"><a class="pill pill--primary" href="{ask}">{ask_label}</a><a class="pill" href="{now}">{now_label}</a></div>"#,
             ask = esc(&link(3, Some("ask"))),
@@ -923,7 +1061,9 @@ fn guided(
         Changes::Ask => (text::ASK_EACH_TIME, "ask"),
         Changes::Now => (text::RUN_RIGHT_AWAY, "now"),
     };
-    out.push_str(&you_bubble_at(choice, &format!("approval-{seq}-3")));
+    if !only_looks {
+        out.push_str(&you_bubble_at(choice, &format!("approval-{seq}-3")));
+    }
     if new_programs > 0 {
         out.push_str(&klopf_bubble(
             &format!("<p>{}</p>", esc(&text::one_thing_before(&who, new_programs))),
@@ -980,20 +1120,29 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
 /// "Work on Anna's computer": the person's own work there (SPEC-UI, U7), once the contact lets
 /// the person propose. Who proposed there before keeps the way in: the page says why it does
 /// not work now.
-fn work_link(shared: &Shared, c: &Contact, class: &str) -> anyhow::Result<String> {
+pub(super) fn work_link(shared: &Shared, c: &Contact, class: &str) -> anyhow::Result<String> {
+    work_link_from(shared, c, class, None)
+}
+
+/// As [`work_link`], from a card: `from` says where the person comes from, so that the
+/// page can show the way back (CHAT-SPEC, C7).
+pub(super) fn work_link_from(shared: &Shared, c: &Contact, class: &str, from: Option<&str>) -> anyhow::Result<String> {
     let way_in =
         crate::daemon::work::may_work(shared, c)? || shared.store.wrote_to(&c.device_id, crate::tasks::TASKS_AGENT)?;
     if c.locked || !way_in {
         return Ok(String::new());
     }
     let says = text::work_on(&c.display_name());
-    Ok(format!(r#"<a class="{class}" href="/contacts/{}/work">{}</a>"#, esc(&c.device_id), esc(&says)))
+    let from = from.map(|f| format!("?from={}", esc(f))).unwrap_or_default();
+    Ok(format!(r#"<a class="{class}" href="/contacts/{}/work{from}">{}</a>"#, esc(&c.device_id), esc(&says)))
 }
 
 /// The conversation with one contact.
 pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     let rev = shared.rev();
     let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
+        // Who is a contact no more is asked about no more.
+        shared.asides.forget(id);
         return super::ui::contact_page(shared, id, Default::default());
     };
     let back = format!("/contacts/{}", c.device_id);
@@ -1016,15 +1165,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
             earlier = esc(text::EARLIER),
         ));
     }
-    let mut last_day: Option<NaiveDate> = None;
-    for item in history(shared, &c, &since, view.to.as_deref())? {
-        let day = item.at.date_naive();
-        if last_day != Some(day) {
-            stream.push_str(&day_line(day, today));
-            last_day = Some(day);
-        }
-        stream.push_str(&item.html);
-    }
+    stream.push_str(&stream_of(&history(shared, &c, &since, view.to.as_deref())?, today));
     if let Some((label, sentence)) = &view.done {
         stream.push_str(&format!(
             r#"<div id="answer" class="waiting" data-start="here">{}{}</div>"#,
@@ -1056,14 +1197,15 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     } else {
         String::new()
     };
+    // Two fields, one showing at a time: a note for the contact, or a question for Klopf
+    // that goes to nobody. The answer to a decision made here is about the conversation.
+    let ask = view.ask && view.done.is_none() && view.notice.is_none();
+    let field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? };
     let body = format!(
-        r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link" data-start="end">{work}<a href="/tasks">{records}</a></p>"#,
+        r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link" data-start="end"><a href="/tasks#contact-{id}">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
-        field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? },
-        work = match work_link(shared, &c, "")? {
-            w if w.is_empty() => w,
-            w => format!("{w} · "),
-        },
+        field = super::chat_about::modes(shared, &c, ask, &field)?,
+        id = esc(&c.device_id),
         records = esc(text::RECORD_OF_EACH_TASK),
     );
     let checking = view.step.is_some_and(|(a, ..)| shared.writing.now(&checks::key(&c.device_id, a)).is_some());
@@ -1076,6 +1218,12 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         (None, None) => match view.unlock {
             Some(Unlock::Ask) => format!("{back}?unlock=ask"),
             Some(Unlock::Kept) => format!("{back}?unlock=kept"),
+            // The private part shows: the address says so, and where the last question is.
+            None if ask => {
+                let url = super::notes::field_url(&back, view.attach.as_deref(), view.to.as_deref());
+                let and = if url.contains('?') { '&' } else { '?' };
+                format!("{url}{and}klopf=1{}", super::chat_about::place(shared, &c))
+            }
             None => super::notes::field_url(
                 &back,
                 view.attach.as_deref().filter(|_| view.notice.is_none()),

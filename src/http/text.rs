@@ -4,6 +4,30 @@
 // ---------- top bar ----------
 
 pub const BRAND: &str = "Klopf";
+/// The title of a browser tab: "Klopf (Ben@dabox)", so that the tabs of two Klopfs can be told
+/// apart. A tab shows little: of a long name the first word stays, and what is still too long
+/// is cut. The side list has both in full.
+pub fn tab_title(name: Option<&str>, device: Option<&str>) -> String {
+    const NAME: usize = 12;
+    const DEVICE: usize = 16;
+    let cut = |s: &str, max: usize| {
+        if s.chars().count() <= max {
+            return s.to_owned();
+        }
+        format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+    };
+    let given = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let name = given(name).map(|n| {
+        let short = if n.chars().count() > NAME { n.split_whitespace().next().unwrap_or(&n) } else { &n };
+        cut(short, NAME)
+    });
+    let device = given(device).map(|d| cut(&d, DEVICE));
+    match (name, device) {
+        (Some(n), Some(d)) => format!("{BRAND} ({n}@{d})"),
+        (Some(one), None) | (None, Some(one)) => format!("{BRAND} ({one})"),
+        (None, None) => BRAND.to_owned(),
+    }
+}
 pub const NAV_COMPUTER: &str = "This computer";
 pub const NAV_CONTACTS: &str = "Contacts";
 pub const NAV_AGENTS: &str = "Agents";
@@ -43,9 +67,6 @@ pub fn task_removed(agent: &str) -> String {
     format!("Removed {agent} and its timeline.")
 }
 pub const NO_SUCH_TASK: &str = "No such task here.";
-pub fn max_days_label(who: &str) -> String {
-    format!("The longest task {who} may propose, in days:")
-}
 pub const BAD_MAX_DAYS: &str = "The maximum is a number of days from 1 to 365.";
 pub fn max_days_set(who: &str, days: u32) -> String {
     format!("{who} may propose tasks of at most {days} days.")
@@ -104,7 +125,8 @@ pub fn call_held(to: &str, from: &str, id: &str) -> String {
 pub fn klopf_agent_visibility(agent: &str) -> String {
     format!(
         "Klopf runs {agent} and sets who sees it: tasks from \"may propose tasks\", diagnose from a \
-         contact's diagnosis, a task agent from its task. Change those on the contact page."
+         contact's diagnosis, a task agent from its task. Change those on the contact's sheet in the web UI, or with \
+         `klopf contact tasks` and `klopf contact diagnose`."
     )
 }
 /// How the refusal of an approval that no longer fits ends, as `watch` recognizes it.
@@ -190,16 +212,6 @@ pub fn diagnosis_set(who: &str, tools: &[String]) -> String {
 }
 pub fn not_in_diagnosis(tool: &str) -> String {
     format!("{tool} is not among the tools they may run at any time.")
-}
-pub const DIAGNOSIS: &str = "Diagnosis";
-pub const SEE_TIMELINE: &str = "See every call under Advanced, in Records";
-pub fn diagnosis_question(who: &str) -> String {
-    format!("What may {who} read at any time, without asking you?")
-}
-pub fn no_reads(who: &str) -> String {
-    format!(
-        "{who} has no read tool in your toolbox yet. Once you approve one, you can let {who} run it at any time here."
-    )
 }
 pub fn lock_task_label(task: &str) -> String {
     format!("Lock {task}")
@@ -417,6 +429,10 @@ pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
 pub const ADDRESS_KNOCK: &str = "Anyone with this address can ask to link with you.";
 pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
 pub const INVITE_ONLY: &str = "Only link with people I invited";
+/// The card on "This computer" for a new link: the guided way, and the plain forms behind it.
+pub const LINK_CARD_LEAD: &str = "Klopf leads you through it, one question at a time.";
+pub const LINK_CARD_GO: &str = "Start";
+pub const LINK_CARD_PLAIN: &str = "Without questions: create an invite or paste one";
 pub const INVITE_LEAD: &str =
     "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
 pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
@@ -477,7 +493,6 @@ pub const DECLINE: &str = "Decline";
 pub const BLOCK: &str = "Block";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
-pub const RENAME: &str = "Rename";
 pub const NICKNAME: &str = "Nickname";
 pub const NOBODY_YET: &str = "Nobody here yet. Link with someone new, at the foot of the side list.";
 
@@ -792,17 +807,34 @@ pub const FILTER_SHOW: &str = "Show";
 pub const SHOW_EVERYTHING: &str = "All";
 pub const SHOW_MESSAGES: &str = "Messages";
 pub const SHOW_FILES: &str = "Files";
+pub const SHOW_TASKS: &str = "Steps of tasks";
+/// What a message between two Klopfs says, in place of its JSON text.
+pub fn task_message(kind: &str, state: Option<&str>) -> String {
+    let says = match kind {
+        "task.propose" => "Asks to approve something.",
+        "task.amend" => "Asks for a change of a task.",
+        "task.end" => "Ends a task.",
+        "task.tools" => "Asks what may run there.",
+        _ => {
+            return match state {
+                Some(state) => format!("The answer: {state}."),
+                None => "A step of a task.".to_owned(),
+            };
+        }
+    };
+    says.to_owned()
+}
+pub fn task_call(op: &str, ok: Option<bool>) -> String {
+    match ok {
+        None => format!("Runs {op}."),
+        Some(true) => format!("{op}: done."),
+        Some(false) => format!("{op}: not done."),
+    }
+}
 pub const NO_FILES: &str = "No files yet. Ask your agent to fetch one from a folder someone shares with you.";
 
 pub fn files_from_title(name: &str) -> String {
     format!("Files from {name}")
-}
-/// "Files from Anna are in", followed by the path.
-pub fn files_are_in(name: &str) -> String {
-    format!("Files from {name} are in")
-}
-pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
-    format!("{used_mb} MiB of {quota_mb} MiB used.")
 }
 /// "tax fetched invoice-114.pdf from ben/books, receipts".
 pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
@@ -1336,13 +1368,7 @@ pub fn pin_wrong(left: u32) -> String {
 pub const INVITE_ENDED: &str = "This invite has ended. Ask for a new one.";
 pub const PIN_FAILED_THREE_TIMES: &str =
     "Someone tried a wrong PIN three times. Create a new invite and hand it over another way.";
-/// "Verified with a PIN on 7 December 2026".
-pub fn verified_on(date: &str) -> String {
-    format!("Verified with a PIN on {date}")
-}
-pub const NOT_VERIFIED: &str = "Not verified";
 pub const VERIFY_WITH_PIN: &str = "Verify with a PIN";
-pub const ENTER_PIN: &str = "Enter a PIN";
 pub const PIN_LABEL: &str = "PIN";
 pub const CHECK_PIN: &str = "Check";
 pub const VERIFIED_MARK: &str = "Verified";
@@ -1398,6 +1424,18 @@ pub const NOTE_TOO_LONG: &str = "The note is too long. Use at most 280 bytes.";
 pub fn hold_switch(name: &str) -> String {
     format!("Ask me before anything is sent to {name}")
 }
+/// On a contact's Advanced page, folded: which agent each folder goes through, what is left
+/// out of it, and the shares that ended.
+pub const FOLDERS_DETAIL: &str = "Folders in detail: through which agent, exceptions, ended ones";
+/// The two hold switches on the sheet of a contact.
+pub const HOLDS_TITLE: &str = "Messages with your agents";
+pub fn holds_line(on: usize) -> &'static str {
+    match on {
+        0 => "They go through without asking you.",
+        1 => "Klopf asks you before one direction.",
+        _ => "Klopf asks you before each of them.",
+    }
+}
 pub const HOLD_LINE: &str = "Messages from your agents wait until you click Send.";
 /// "books wants to send a message to anna/tax"
 pub fn held_message(own_agent: &str, to: &str) -> String {
@@ -1426,12 +1464,6 @@ pub fn may_propose(name: &str, on: bool) -> String {
     }
 }
 pub const MAY_PROPOSE_TITLE: &str = "Tasks";
-pub fn may_propose_label(name: &str) -> String {
-    format!("{name} may propose tasks")
-}
-pub fn may_propose_hint(name: &str) -> String {
-    format!("{name} can then propose tools and their programs. Nothing runs and nothing changes before you approve it.")
-}
 pub const MAY_PROPOSE_NEEDS_PIN: &str = "Check a PIN with this contact first.";
 
 pub fn holding_incoming(name: &str, on: bool) -> String {
@@ -1531,6 +1563,7 @@ pub fn writer_too_old(program: &str, version: &str, from: u32) -> String {
 }
 pub const WRITERS_CHECK: &str = "Check again";
 pub const WRITERS_CHECKED: &str = "Asked just now.";
+pub const WRITERS_WHERE: &str = "Where Klopf looks";
 pub const WRITERS_HOW: &str = "Klopf looks in the folders of its PATH and starts a found program to ask whether it is logged in: when you open this page, at most once in ten minutes.";
 pub const WRITER_UNTESTED: &str =
     "Offered untested: nobody has checked yet that its switches keep it from running commands or reading files.";
@@ -1590,6 +1623,9 @@ pub fn still_writing_script(program: &str, agent: &str) -> String {
 }
 pub fn still_checking(program: &str, who: &str) -> String {
     format!("{program} is still reading what {who} proposed.")
+}
+pub fn still_understanding(program: &str) -> String {
+    format!("{program} is still reading a sentence you typed to Klopf.")
 }
 // A check of a proposal by the person's AI program (SPEC-WRITE, "A check of a proposal").
 /// Before the decision, above a button for each program.
@@ -1952,8 +1988,11 @@ pub fn limit_line(limit: u32) -> String {
     format!("Limit      {limit} starts or calls an hour, and messages per conversation")
 }
 pub const LIMIT_TITLE: &str = "Limit";
+pub fn limit_an_hour(n: &str) -> String {
+    format!("{n} in an hour")
+}
 pub const LIMIT_LABEL: &str = "Starts of a command in an hour, messages of a conversation that can start it, and calls of each task, and of a contact's diagnosis, in an hour";
-pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it, a conversation starts nothing until you continue it, and calls get rate_limited until the hour is over.";
+pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it, a conversation starts nothing until you continue it, and calls are refused until the hour is over.";
 
 /// Seconds as "42 seconds" or "3 minutes".
 pub fn duration_words(secs: i64) -> String {
@@ -2017,17 +2056,13 @@ pub fn ran_command(agent: &str) -> String {
 // ---------- the portal (SPEC-UI) ----------
 
 pub const SIDE_HEADING: &str = "Who works with you";
-pub const KLOPF_ROW: &str = "On this computer";
+pub const KLOPF_ROW: &str = "Ask here, only for you";
 pub const ONLINE_WORD: &str = "online";
 pub const OFFLINE_WORD: &str = "offline";
 pub const NOTHING_WAITS: &str = "Nothing waits for you.";
 /// In Klopf's own conversation and its row, while contacts' conversations hold decisions.
 pub fn waits_elsewhere(n: u64) -> String {
-    if n == 1 {
-        "1 decision waits in a conversation.".into()
-    } else {
-        format!("{n} decisions wait in your conversations.")
-    }
+    if n == 1 { "1 decision waits".into() } else { format!("{n} decisions wait") }
 }
 pub const LOCKED_BY_YOU: &str = "locked by you";
 pub const LEGEND_REACHED: &str = "reached";
@@ -2060,8 +2095,12 @@ pub fn side_locked(who: &str) -> String {
 }
 
 /// The last line of a row with decisions open.
-pub fn side_waits(n: u64) -> String {
-    if n == 1 { "1 decision waits for you.".into() } else { format!("{n} decisions wait for you.") }
+pub fn side_waits(decisions: u64, notes: u64) -> String {
+    let notes = match notes {
+        0 => String::new(),
+        n => format!(", {}", plural(n, "new note", "new notes")),
+    };
+    waits_elsewhere(decisions) + &notes
 }
 
 /// The last line of a row with messages or asks in the outbox.
@@ -2078,7 +2117,15 @@ pub const RECEIPT_SAVED: &str = "Receipt saved.";
 pub const RECORD_HOLDS: &str = "Every step, every approval and every program are in its record.";
 pub const OPEN_RECORD: &str = "Open the record";
 pub const EXPORT_RECORD: &str = "Export the record";
+/// The steps of a task in Records, folded.
+pub fn every_step(n: usize) -> String {
+    plural(n as u64, "step", "steps")
+}
 pub const RECORD_OF_EACH_TASK: &str = "The record of each task";
+/// Above the last of several equal looks in a row: the earlier ones, folded.
+pub fn same_before(n: usize) -> String {
+    format!("The same {n} times before")
+}
 pub const NEW_LABEL: &str = "New";
 pub const EVERYTHING_ELSE_STAYS: &str = "Everything else stays as you approved it.";
 pub const APPROVE_CHANGE: &str = "Approve the change";
@@ -2180,6 +2227,10 @@ pub fn brings_programs(n: usize) -> String {
 pub fn ends_on(date: &str) -> String {
     format!("Ends {date}")
 }
+/// Above the tools a task's proposal brings that no operation of the task uses.
+pub fn tools_beside_task(who: &str) -> String {
+    format!("{who} would also like these tools, outside the task:")
+}
 pub fn may_do(who: &str) -> String {
     format!("In this task {who} may:")
 }
@@ -2211,8 +2262,1013 @@ pub fn back_to_conversation(who: &str) -> String {
 
 // Klopf's own conversation.
 
-pub const KLOPF_SUB: &str = "What belongs to no one else: knocks, reminders, the daily summary";
-pub const NO_FREE_TEXT: &str = "Klopf does not read free text. It asks, and you answer with a button.";
+// ---------- what one asks Klopf, on the start page (CHAT-SPEC) ----------
+
+pub const CHAT_SUB: &str = "Only for you. What you type here goes to no contact.";
+pub const CHAT_QUESTION: &str = "What would you like to do?";
+/// The greeting: what the page does, in two sentences. The rest folds under it.
+pub const CHAT_GREETING: &str =
+    "Ask for what you want to see. Typed words alone send nothing, decide nothing and change nothing.";
+pub const CHAT_MORE: &str = "What happens with what I type?";
+pub const CHAT_PRIVATE: &str = "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. It goes to an AI program only when you press a button that names the program: under a sentence Klopf did not understand, or to write a tool or a script from your words.";
+pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, “Do it on …'s computer” runs one thing a contact approved, once, and the buttons of an agent add it, use its script or show it, one thing each.";
+pub const CHAT_KEPT: &str = "For 7 days Klopf keeps on this computer which cards you saw here, and of whom, so that they are still here after a restart. What you type is kept in memory only and is gone then. “Clear my questions” forgets all of it; your drafts stay.";
+/// Above the turns from before a restart.
+pub const CHAT_BEFORE_RESTART: &str =
+    "From before Klopf restarted. Klopf kept which cards you saw, not what you typed.";
+pub const CHAT_SINCE_RESTART: &str = "Since Klopf restarted.";
+/// The heading of a tool in the making while Klopf waits for the contact's computer. The
+/// name follows.
+pub const CHAT_TOOL_FOR: &str = "A tool for";
+pub fn chat_tool_asking(who: &str) -> String {
+    format!(
+        "Since Klopf started, {who}'s computer has not said what you may do there. Klopf is asking; this card goes on when the answer comes."
+    )
+}
+pub fn chat_tool_asking_off(who: &str) -> String {
+    format!("While {who}'s computer is off, none comes. A draft stays until you send it or take it out.")
+}
+/// Beside an earlier card: shows it again, from the state of now.
+pub const CHAT_SHOW_NOW: &str = "Show it now";
+pub fn chat_show_now_what(what: &str) -> String {
+    format!("Show it now: {what}")
+}
+pub const CHAT_PAGES: &str = "A button here does what the page for it does. Every page is still in the list and under Advanced, and where Klopf has no answer of its own it leads you there.";
+pub const CHAT_DO_CONTACTS: &str = "Contacts";
+pub const CHAT_DO_FILES: &str = "Find files";
+pub const CHAT_DO_ACCESS: &str = "Permissions";
+pub const CHAT_DO_TOOL: &str = "New tool";
+pub const CHAT_DO_AGENT: &str = "New agent";
+pub const CHAT_FIELD: &str = "Ask Klopf";
+pub const CHAT_PLACEHOLDER: &str = "Ask Klopf …";
+pub const CHAT_ASK: &str = "Ask";
+pub const CHAT_FIELD_HINT: &str = "Only for you. Klopf sends this to nobody.";
+pub const CHAT_DO_ACCESS_HERE: &str = "Permissions here";
+pub const CHAT_DO_ACCESS_THERE: &str = "Permissions there";
+pub const CHAT_DO_PENDING: &str = "What waits";
+/// A button that names a contact, as the person's own turn: "Find files · Anna".
+pub fn chat_did_for(what: &str, who: &str) -> String {
+    format!("{what} · {who}")
+}
+pub const CHAT_NOTHING_HAPPENED: &str = "Nothing happened.";
+pub const CHAT_UNKNOWN: &str = "Klopf did not understand this.";
+pub const CHAT_UNKNOWN_NEXT: &str = "Klopf reads a few plain questions in English and German, with rules on this computer. Say it another way, type “help”, or choose:";
+pub const CHAT_DECIDES: &str = "Klopf takes no order and no “yes” from typed words.";
+pub const CHAT_DECIDES_NEXT: &str = "Sending, approving, declining, deleting and stopping are buttons on the page where they belong, next to what they are about. Here you can ask what you would like to see:";
+pub const CHAT_NEGATED: &str = "Klopf read a “not” and does not guess what you do not want.";
+pub const CHAT_NEGATED_NEXT: &str = "Say what you would like to see, or choose:";
+pub const CHAT_QUOTED: &str = "Klopf does not guess what quoted words mean.";
+pub const CHAT_QUOTED_NEXT: &str = "Ask without quotation marks, or choose:";
+pub const CHAT_NOT_UNDERSTOOD: &str = "Klopf did not understand this. Nothing happened.";
+
+// "Understand with …": a program of the person's reads one sentence (C4).
+pub const CHAT_UNDERSTAND_ASK: &str = "Or only this one sentence";
+pub fn chat_understand_with(program: &str) -> String {
+    format!("Understand with {program}")
+}
+/// Under the buttons, before the click: what goes where, and what it may cost.
+pub fn chat_understand_sends(programs: &[&str], words: &str) -> String {
+    let which = match programs {
+        [one] => (*one).to_owned(),
+        _ => "the program you choose".to_owned(),
+    };
+    format!(
+        "Klopf starts {which} on this computer once, without tools, and gives it Klopf’s fixed rules and this sentence: “{words}”. Nothing else goes along: no contact, no file, nothing else of this conversation. The sentence goes to that program’s provider, and it may cost you."
+    )
+}
+/// What the run costs and which model it uses, as far as Klopf knows.
+pub const CHAT_UNDERSTAND_CLAUDE: &str = "Klopf asks Claude Code for its Sonnet model. One question cost about half a US cent when it was measured in December 2026.";
+pub const CHAT_UNDERSTAND_OPENCODE: &str =
+    "opencode uses Sonnet where it offers it, and the model it is set to otherwise; what that costs is its own.";
+pub const CHAT_UNDERSTAND_ONLY_CARD: &str = "The program only names a view from Klopf’s list. Klopf checks its answer, finds the contact itself and makes the card from what this computer holds. It can decide, send or change nothing.";
+pub fn chat_reading(program: &str) -> String {
+    format!("{program} is reading your sentence")
+}
+pub fn chat_reading_limit(limit: u64) -> String {
+    format!("Klopf ends it after {limit} seconds at the latest. The page follows it by itself.")
+}
+pub const CHAT_READING_STOP: &str = "Stop";
+pub fn chat_reading_lost(program: &str) -> String {
+    format!("{program} is not reading any more, and Klopf has no answer from it.")
+}
+/// Above a card a program's answer led to.
+pub fn chat_read_as(program: &str, what: &str) -> String {
+    format!(
+        "{program} read your sentence as “{what}”. Klopf made this card; if it is not what you meant, say it another way or choose below the field."
+    )
+}
+pub fn chat_read_as_help(program: &str) -> String {
+    format!("{program} read your sentence as a question about what you can ask here.")
+}
+pub fn chat_read_nothing(program: &str) -> String {
+    format!("{program} found no view of Klopf’s in it either.")
+}
+pub fn chat_read_failed(program: &str) -> String {
+    format!("{program} did not help")
+}
+pub const CHAT_READ_NEXT: &str =
+    "Klopf asks no program a second time by itself. Say it another way, type “help”, or choose:";
+pub fn chat_asked_program(program: &str) -> String {
+    format!("Klopf asked {program} what the sentence means.")
+}
+pub fn chat_not_started(program: &str) -> String {
+    format!("{program} could not be started.")
+}
+/// `why` is a whole sentence, such as [`writer_too_old`].
+pub fn chat_not_used(program: &str, why: &str) -> String {
+    format!("Klopf did not start {program}: {why}")
+}
+pub fn chat_timeout(program: &str, secs: u64) -> String {
+    format!("{program} did not answer within {secs} seconds, so Klopf ended it.")
+}
+pub fn chat_stopped(program: &str) -> String {
+    format!("You stopped {program}.")
+}
+/// `line` is the last line it printed as an error, if any.
+pub fn chat_failed(program: &str, code: Option<i32>, line: &str) -> String {
+    let how = match code {
+        Some(code) => format!("{program} failed with exit code {code}"),
+        None => format!("{program} failed"),
+    };
+    if line.is_empty() { format!("{how}.") } else { format!("{how}: {line}") }
+}
+/// `why` is a whole sentence, one of the five below.
+pub fn chat_bad_answer(program: &str, why: &str) -> String {
+    format!("{program} answered, but not in the form Klopf asked for: {why} Klopf uses nothing of it.")
+}
+pub const CHAT_ANSWER_TOO_LONG: &str = "Its answer is longer than 512 bytes.";
+pub const CHAT_ANSWER_TOO_LONG_LEAD: &str = "Its answer is longer than 1024 bytes.";
+pub const CHAT_ANSWER_NOT_ONE_LINE: &str = "Its answer is more than one line.";
+pub const CHAT_ANSWER_NOT_THE_FORM: &str = "Its answer is not the one line Klopf asked for.";
+pub const CHAT_ANSWER_UNKNOWN_FIELD: &str = "Its answer says more than Klopf asked for.";
+pub const CHAT_ANSWER_UNKNOWN_VIEW: &str = "It names a view Klopf does not have.";
+pub const CHAT_NO_ORDER: &str = "Klopf took no order from typed words. Nothing happened.";
+pub const CHAT_ASKED_WHOM: &str = "Klopf asked whom you mean.";
+pub const CHAT_ASKED_WHICH: &str = "Klopf asked which one you mean.";
+pub const CHAT_SHOWED_HELP: &str = "Klopf showed what you can ask.";
+pub const CHAT_HELP_TITLE: &str = "What you can ask";
+pub const CHAT_HELP_HOW: &str = "In English or German, in your own words. Klopf reads them with rules on this computer: no AI program runs. Every answer is something to look at. For example:";
+pub fn chat_help_how_led(program: &str) -> String {
+    format!(
+        "In English or German, in your own words. {program} reads them first, because you turned that on, and names the view; Klopf makes it. Every answer is something to look at. For example:"
+    )
+}
+pub const CHAT_HELP_OR: &str = "Or choose:";
+/// The examples of the help card. With a contact's name where one is known.
+pub fn chat_examples(who: Option<&str>) -> Vec<String> {
+    let mut all = vec!["Who is connected?".to_owned()];
+    if let Some(who) = who {
+        all.push(format!("What has {who} shared with me?"));
+        all.push(format!("What may {who} do here?"));
+        all.push(format!("Was darf ich bei {who}?"));
+        all.push(format!("What can I run on {who}'s computer?"));
+        all.push(format!("Which agents does {who} have?"));
+        all.push(format!("Meine Aufgaben bei {who}"));
+        all.push(format!("New tool for {who}"));
+    }
+    all.push("Mark messages as read".to_owned());
+    all.push("Where are the settings?".to_owned());
+    all.push("Create an agent".to_owned());
+    all.push("Was wartet?".to_owned());
+    all
+}
+pub fn chat_which_name(name: &str) -> String {
+    format!("Which {name}?")
+}
+pub fn chat_same_name(name: &str) -> String {
+    format!("More than one of your contacts is called {name}. Klopf does not guess.")
+}
+pub const CHAT_WHOM: &str = "Whom do you mean?";
+pub const CHAT_SEVERAL_NAMES: &str = "Klopf read more than one name and takes one at a time.";
+pub fn chat_nobody_called(typed: &str) -> String {
+    format!("Klopf knows nobody called “{typed}”.")
+}
+pub const CHAT_SIMILAR: &str = "Did you mean one of these? Klopf does not choose for you.";
+pub const CHAT_YOUR_CONTACTS: &str = "These are your contacts:";
+pub const CHAT_WHICH_WISH: &str = "Which one first?";
+pub const CHAT_SEVERAL_WISHES: &str = "Klopf read more than one wish and takes one at a time.";
+pub const CHAT_TYPE_NAME: &str = "Choose one, or type the name.";
+pub fn chat_showed(what: &str) -> String {
+    format!("Klopf showed “{what}”.")
+}
+pub const CHAT_SHORTCUTS: &str = "Show the shortcuts";
+pub const CHAT_CLEAR: &str = "Clear my questions";
+pub const CHAT_NO_CONTACTS: &str = "You are not linked with anyone yet.";
+pub const CHAT_NO_CONTACTS_NEXT: &str =
+    "Link with someone first: you send an invite, or you open one you got. Opening the guide creates no invite.";
+pub fn chat_contacts(n: usize) -> String {
+    if n == 1 { "You are linked with 1 computer.".into() } else { format!("You are linked with {n} computers.") }
+}
+pub const CHAT_CONTACTS_HINT: &str = "Choose one to open the conversation. Opening it sends nothing.";
+pub const CHAT_CONTACT_HINT: &str = "Opening the conversation sends nothing.";
+pub const CHAT_FILES_TITLE: &str = "Whose files?";
+pub fn chat_files_of(who: &str) -> String {
+    format!("What {who} shares with you")
+}
+pub fn chat_open_folders(who: &str) -> String {
+    format!("Open the folders of {who} and you")
+}
+pub const CHAT_ACCESS_TITLE: &str = "Whose permissions?";
+pub const CHAT_ACCESS_WAYS: &str = "Permissions go two ways. Type “here” or “there” for one of them.";
+pub const CHAT_HERE_TITLE: &str = "Who? What they may do on this computer";
+pub const CHAT_THERE_TITLE: &str = "On whose computer? What you may do there";
+pub fn chat_access_of(who: &str) -> String {
+    format!("Permissions between {who} and you")
+}
+pub fn chat_here_of(who: &str) -> String {
+    format!("What {who} may do on this computer")
+}
+pub fn chat_there_of(who: &str) -> String {
+    format!("What you may do on {who}'s computer")
+}
+pub const CHAT_TOOL_TITLE: &str = "On whose computer should it run?";
+pub const CHAT_TOOL_HINT: &str = "A tool is a thing a contact's computer does for you, once they approved it. This opens your draft for that computer. Nothing goes there before you send the draft.";
+pub fn chat_tool_not_for(who: &str) -> String {
+    format!("Right now you cannot propose a tool to {who}:")
+}
+pub const CHAT_TOOL_NOBODY: &str = "Right now you cannot propose a tool to anyone:";
+pub const CHAT_TOOL_NOT_NOW: &str = "Not possible right now:";
+pub fn chat_tool_not_known(who: &str) -> String {
+    format!("Klopf does not know yet what you may do on {who}'s computer. “Work on {who}'s computer” asks it.")
+}
+pub const CHAT_AGENT_TITLE: &str = "An agent of your own";
+
+// The tool in the making (C5).
+pub const CHAT_MAKE_TITLE: &str = "A new tool";
+pub const CHAT_MAKE_WHAT: &str = "A tool is a thing a contact's computer does for you, once they approved it. Say what it should do and on whose computer. Nothing goes there before you send it.";
+pub const CHAT_MAKE_WORDS: &str = "What should the computer do?";
+pub const CHAT_MAKE_WORDS_HINT: &str = "Type it here, or in the field at the bottom of the page.";
+pub const CHAT_MAKE_EXAMPLE: &str = "Sum up last week's orders from orders.csv.";
+pub const CHAT_MAKE_WHOSE: &str = "On whose computer?";
+pub const CHAT_MAKE_KEEP: &str = "Keep these words";
+pub const CHAT_MAKE_WORDS_KEPT: &str = "Klopf keeps these words here until it restarts. They are in no draft, and they go nowhere, before a tool is written from them.";
+pub const CHAT_MAKE_NOT_SENT: &str = "draft, not sent yet";
+pub const CHAT_MAKE_NO_DRAFT: &str = "nothing in the draft yet";
+pub const CHAT_MAKE_HOLDS: &str = "The draft holds:";
+pub fn chat_make_one_more(who: &str) -> String {
+    format!("One more tool for {who}'s computer")
+}
+pub const CHAT_MAKE_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the draft, with empty fields. It stays on this computer, and “Back to Klopf” there leads here again.";
+pub const CHAT_MAKE_REVIEW: &str = "Check the whole proposal";
+pub const CHAT_MAKE_REVIEW_HINT: &str = "It shows every part with its command before anything goes.";
+pub const CHAT_MAKE_PARTS: &str = "See or change the parts";
+pub fn chat_make_parts_asks(who: &str) -> String {
+    format!(
+        "“See or change the parts” opens the draft's page. Opening it asks {who}'s computer what you may do there now."
+    )
+}
+pub const CHAT_MAKE_DRAFT_KEPT: &str =
+    "Klopf keeps the draft as it is. A new tool is added to it; nothing in it is replaced.";
+pub fn chat_make_writing_wait(program: &str) -> String {
+    format!("{program} is still writing for this draft. It can go when the program has ended.")
+}
+pub const BACK_TO_ASK_KLOPF: &str = "Back to Klopf";
+pub fn chat_making_here(who: &str) -> String {
+    format!("You are making a tool for {who} there.")
+}
+
+pub const CHAT_CHANGE_TITLE: &str = "A change to the draft for";
+pub fn chat_change_words(words: &str) -> String {
+    format!("You said: “{words}”")
+}
+pub const CHAT_CHANGE_NOTHING_YET: &str = "Nothing changed. Choose what these words are for:";
+pub fn chat_change_with(program: &str, label: &str) -> String {
+    format!("Let {program} change “{label}”")
+}
+pub fn chat_change_sends(program: &str) -> String {
+    format!(
+        "{program} gets your words and the tool it wrote, and nothing else. They go to its provider, and it may cost you."
+    )
+}
+pub const CHAT_CHANGE_YOURSELF: &str = "Change it yourself";
+pub const CHAT_CHANGE_ANEW: &str = "Describe one more tool with these words";
+pub const CHAT_CHANGE_GONE: &str = "The draft holds no tool that an AI program wrote any more.";
+
+pub const CHAT_REVIEW_TITLE: &str = "The whole proposal for";
+pub fn chat_review_parts(n: usize) -> String {
+    if n == 1 {
+        "This draft holds 1 part.".to_owned()
+    } else {
+        format!("This draft holds {n} parts. They go together: Klopf sends no part alone.")
+    }
+}
+pub fn chat_review_what(who: &str) -> String {
+    format!(
+        "“Send to {who}” hands exactly this to {who}'s computer. {who} decides there. Sending approves nothing and runs nothing."
+    )
+}
+pub const CHAT_REVIEW_EDIT: &str = "Go on editing";
+pub const CHAT_REVIEW_LEAVE: &str = "Not now";
+pub const CHAT_REVIEW_EMPTY: &str = "The draft is empty: there is nothing to send.";
+pub const CHAT_REVIEW_CHANGED: &str = "The draft is not the one you looked at";
+pub const CHAT_REVIEW_CHANGED_WHAT: &str = "It was changed since, perhaps in another window. Nothing was sent. Below is what it holds now; the button sends this version and no other.";
+pub fn chat_review_program(lines: usize) -> String {
+    if lines == 1 { "Show the program, 1 line".to_owned() } else { format!("Show the program, {lines} lines") }
+}
+pub fn chat_review_task(name: &str, days: u32) -> String {
+    let days = if days == 1 { "1 day".to_owned() } else { format!("{days} days") };
+    format!("A new task: {name}, for {days}. In it:")
+}
+pub fn chat_review_change(name: &str, days: Option<u32>) -> String {
+    match days {
+        Some(1) => format!("A change of the task {name}, and 1 day more. Then in it:"),
+        Some(d) => format!("A change of the task {name}, and {d} days more. Then in it:"),
+        None => format!("A change of the task {name}. Then in it:"),
+    }
+}
+pub fn chat_review_gives_back(label: &str) -> String {
+    format!("Give back: {label}")
+}
+
+pub const CHAT_SENT_TITLE: &str = "Sent to";
+pub const CHAT_SENT_NOT_APPROVED: &str =
+    "Sent is not approved, and nothing runs yet. This card follows what comes back.";
+pub const CHAT_SENT_NOTHING: &str = "Nothing went out";
+pub fn chat_sent_nothing(who: &str) -> String {
+    format!("The draft for {who} is empty: what it held was sent already or taken out. Klopf sends nothing twice.")
+}
+pub const CHAT_NOT_SENT: &str = "Not sent";
+pub fn chat_sent_in_part(who: &str, why: &str) -> String {
+    format!("The tools went to {who}. The change to the task did not, and it is still in the draft: {why}")
+}
+pub const CHAT_SENT_LAST: &str = "What you sent last:";
+pub fn chat_status_queued(who: &str, at: &str) -> String {
+    format!("Sent at {at}, not delivered yet. It goes out as soon as {who}'s computer is on.")
+}
+pub fn chat_status_waits(who: &str, at: &str) -> String {
+    format!("Sent at {at} and delivered. {who} has not decided yet.")
+}
+pub fn chat_status_approved(who: &str) -> String {
+    format!("{who} approved it. Approved is not run: you start it under “Work on {who}'s computer”.")
+}
+
+pub const CHAT_SECOND_TITLE: &str = "You are making a tool for";
+pub fn chat_second_what(now: &str, new: &str) -> String {
+    format!(
+        "A draft belongs to one computer: Klopf moves nothing from {now}'s draft to {new}, and sends {now}'s draft to nobody else. Which tool do you want to go on with?"
+    )
+}
+pub fn chat_second_go_on(now: &str) -> String {
+    format!("Go on with {now}")
+}
+pub fn chat_second_start(new: &str) -> String {
+    format!("Start one for {new}")
+}
+pub fn chat_second_drops(now: &str) -> String {
+    format!(
+        "Starting another keeps {now}'s draft where it is. Words you typed here that are in no draft yet are dropped."
+    )
+}
+
+pub const CHAT_LEAVE_TITLE: &str = "What do you want to leave?";
+pub const CHAT_LEAVE_WHAT: &str = "“Cancel” by itself deletes nothing and takes back nothing that was sent.";
+pub const CHAT_LEAVE_TOOL: &str = "Leave this tool for now";
+pub const CHAT_LEAVE_TOOL_HINT: &str = "“Leave this tool for now” keeps the draft as it is; “New tool” finds it again. Words that are in no draft yet are dropped.";
+pub fn chat_leave_stop(program: &str) -> String {
+    format!("Stop {program}")
+}
+pub const CHAT_LEAVE_DISCARD: &str = "Throw the draft away…";
+pub const CHAT_LEAVE_DISCARD_HINT: &str =
+    "“Throw the draft away…” opens the draft's page, which asks once more before anything is deleted.";
+pub const CHAT_GO_ON: &str = "Go on with the tool";
+pub const CHAT_LEFT: &str = "You left the tool.";
+pub const CHAT_LEFT_WHAT: &str =
+    "Its draft is kept where it was. Nothing was deleted, and nothing that was sent was taken back.";
+
+pub const CHAT_UNSURE_TITLE: &str = "Is this what the tool should do?";
+pub const CHAT_UNSURE_YES: &str = "Yes, the tool should do this";
+pub const CHAT_UNSURE_WISH: &str = "Or did you ask Klopf to show you something?";
+pub const CHAT_UNSURE_ORDER: &str =
+    "If you meant it for Klopf itself: Klopf takes no order from typed words. Say what you would like to see.";
+
+pub fn chat_go_on_with(who: Option<&str>) -> String {
+    match who {
+        Some(who) => format!("Go on with: the tool for {who}"),
+        None => "Go on with: the new tool".to_owned(),
+    }
+}
+pub const CHAT_ASKED_IF_TOOL: &str = "Klopf asked whether this is what the tool should do.";
+pub const CHAT_TOOK_CHANGE: &str = "Klopf took it as a change you want. Nothing changed.";
+pub const CHAT_SHOWED_REVIEW: &str = "Klopf showed the whole proposal. Nothing was sent.";
+pub const CHAT_WAS_SENT: &str = "It was sent.";
+pub const CHAT_WAS_NOT_SENT: &str = "Nothing was sent.";
+pub const CHAT_ASKED_SECOND: &str = "Klopf asked which tool to go on with.";
+pub const CHAT_ASKED_LEAVE: &str = "Klopf asked what to leave. Nothing was left.";
+pub fn chat_for(who: &str) -> String {
+    format!("For {who}")
+}
+
+// What waits, named (C5).
+pub const CHAT_DECIDE_THERE: &str = "Open the decision";
+pub const CHAT_DECIDES_WAITING: &str =
+    "If you mean a decision that waits for you: typed words decide none. It is made where it waits:";
+pub const CHAT_OPEN_AGENTS: &str = "Open Agents";
+pub const CHAT_PENDING_TITLE: &str = "What waits for you";
+pub const CHAT_PENDING_HINT: &str =
+    "A decision is made where it waits, with its own buttons. Opening the page decides nothing.";
+pub fn chat_waits_klopf(n: u64) -> String {
+    if n == 1 {
+        "1 question of Klopf's waits for you here.".into()
+    } else {
+        format!("{n} questions of Klopf's wait for you here.")
+    }
+}
+pub const CHAT_OPEN_KLOPF: &str = "Show it";
+
+// The cards with what this computer holds (C3).
+pub const CHAT_REACHED_HINT: &str =
+    "“reached” is the last time Klopf got through to that computer. It does not say whether someone is there now.";
+pub const CHAT_NEVER_REACHED: &str = "not reached yet";
+pub const CHAT_NONE: &str = "None.";
+pub fn chat_and_more(n: usize) -> String {
+    format!("and {n} more")
+}
+/// "books, tax and 3 more": the first of a list, so that a card stays short.
+pub fn chat_some(all: &[String], show: usize) -> String {
+    if all.len() <= show {
+        return all.join(", ");
+    }
+    format!("{} and {} more", all[..show].join(", "), all.len() - show)
+}
+pub const CHAT_HOLDS_NOW: &str = "This is what this computer holds now. Klopf asked nobody for it.";
+pub const CHAT_FACT_ANY_TIME: &str = "At any time, without a task";
+pub const CHAT_FACT_APPROVED: &str = "Tools you approved";
+pub const CHAT_APPROVED_HOW: &str = "They run in a task you approved, or at any time where the line above names them.";
+pub const CHAT_FACT_TASKS: &str = "Running tasks";
+pub fn chat_until(what: &str, day: &str) -> String {
+    format!("{what}, until {day}")
+}
+pub fn chat_no_end(what: &str) -> String {
+    format!("{what}, no end date")
+}
+pub const CHAT_FACT_PROPOSE: &str = "New tasks";
+pub fn chat_may_propose(days: u32) -> String {
+    if days == 1 {
+        "May propose tasks of up to 1 day. You decide each one.".into()
+    } else {
+        format!("May propose tasks of up to {days} days. You decide each one.")
+    }
+}
+pub const CHAT_MAY_NOT_PROPOSE: &str = "May not propose tasks.";
+pub const CHAT_FACT_FOLDERS: &str = "Folders you share";
+pub const CHAT_FOLDERS_READ_ONLY: &str = "Read only: nothing in them can be changed or deleted from there.";
+pub const CHAT_FACT_AGENTS: &str = "Your agents";
+pub fn chat_sees(names: &str) -> String {
+    format!("Sees: {names}.")
+}
+pub const CHAT_SEES_NONE: &str = "Sees none of them.";
+pub fn chat_starts(names: &str) -> String {
+    format!("A message can start: {names}.")
+}
+pub const CHAT_HERE_CHANGE: &str = "You change it on the page of this contact. Opening it asks nobody.";
+pub const CHAT_KNOWN_EARLIER: &str = "This is what this computer knows from earlier answers. Klopf asked nobody for this card, so it can be out of date.";
+pub const CHAT_FACT_THERE_ANY_TIME: &str = "Looks at any time";
+pub const CHAT_FACT_THERE_TOOLS: &str = "Tools approved for you";
+pub const CHAT_FACT_THERE_TASKS: &str = "Your tasks there";
+pub const CHAT_FACT_THEIR_FOLDERS: &str = "Folders shared with you";
+pub fn chat_told_on(who: &str, day: &str) -> String {
+    format!("As {who}'s computer told it on {day}.")
+}
+pub fn chat_task_state(name: &str, state: &str) -> String {
+    format!("{name}: {state}")
+}
+pub const CHAT_TASK_ASKED: &str = "sent, not decided yet";
+pub const CHAT_TASK_RUNNING: &str = "running";
+pub const CHAT_TASK_LOCKED: &str = "locked there";
+pub fn chat_there_asks(who: &str) -> String {
+    format!(
+        "For the state of now, open the page below. Opening it asks {who}'s computer, and {who}'s Klopf notes that."
+    )
+}
+
+// Files.
+pub fn chat_shares_hint(who: &str) -> String {
+    format!(
+        "These are the folders this computer knows of. Opening one asks {who}'s computer for its list, and {who}'s Klopf notes that you looked. A list fetches nothing."
+    )
+}
+pub const CHAT_SHARED: &str = "Shared with you";
+pub fn chat_open_folder(label: &str) -> String {
+    format!("Open “{label}”")
+}
+pub const CHAT_OPEN_A_FOLDER: &str = "Open a folder";
+pub fn chat_get_said(file: &str) -> String {
+    format!("Get {file}")
+}
+pub fn chat_ask_for_folder(who: &str) -> String {
+    format!("Ask {who} for a folder")
+}
+pub fn chat_listed_at(who: &str, at: &str) -> String {
+    format!("As {who}'s computer listed it at {at}. “Get” puts a copy on this computer, checked by Klopf.")
+}
+pub fn chat_not_listed(who: &str) -> String {
+    format!("{who}'s computer gave no list. That does not mean the folder is empty.")
+}
+pub const CHAT_FOLDER_EMPTY: &str = "This folder is empty.";
+pub const CHAT_NO_LIST_NOW: &str = "Klopf holds no list of this folder now. Open it again to ask for one.";
+pub const CHAT_SHARE_GONE: &str = "This folder is not shared with you any more.";
+pub fn chat_more_files(n: usize) -> String {
+    if n == 1 { "1 more is not shown here.".into() } else { format!("{n} more are not shown here.") }
+}
+pub const CHAT_FOLDER_LONGER: &str = "The folder holds more than this list.";
+pub const CHAT_OPEN_LARGER: &str = "Open larger";
+pub const CHAT_LARGER_ASKS: &str = "“Open larger” shows the folders window. It asks for the list again.";
+pub const CHAT_LOOK_AGAIN: &str = "Show the state now";
+pub const CHAT_WORDS_FETCH_NOTHING: &str = "Typed words choose a file to look at. Only the button “Get” fetches it.";
+pub const CHAT_WHICH_FILE: &str = "Which file?";
+pub const CHAT_SEVERAL_FILES: &str = "More than one file fits. Klopf does not choose for you.";
+pub const CHAT_BACK_TO_FOLDER: &str = "Back to the folder";
+pub const CHAT_SHOWED_A_FOLDER: &str = "Klopf showed a folder.";
+pub const CHAT_SHOWED_FILE: &str = "Klopf showed one file.";
+pub const CHAT_ASKED_WHICH_FILE: &str = "Klopf asked which file you mean.";
+
+// A tool, an agent.
+pub const CHAT_AGENTS_YOURS: &str = "Your agents on this computer:";
+pub const CHAT_NO_AGENTS: &str = "You have no agent yet.";
+pub const CHAT_AGENT_NEW: &str = "A new agent";
+pub const CHAT_AGENT_ADD_HINT: &str = "“Add agent” adds it on this computer, hidden from every contact and with no script: nothing starts, and nobody can write to it. A name that is taken is not overwritten. Your words stay here until a script is written from them.";
+
+// The agent in the making (C6).
+pub const CHAT_TOOL_OR_AGENT: &str = "An agent is yours: it has a name, and it answers messages on this computer. A tool is something a contact's computer does for you, once they approved it.";
+pub const CHAT_AGENT_WORDS: &str = "What should it do with a message?";
+pub const CHAT_AGENT_WORDS_HINT: &str = "Type both here, or in the field at the bottom of the page: one word is taken as the name, a sentence as what it should do.";
+pub fn chat_agent_exists(name: &str) -> String {
+    format!("You already have an agent “{name}”. Klopf added nothing and overwrote nothing.")
+}
+pub fn chat_agent_view(name: &str) -> String {
+    format!("View {name}")
+}
+pub fn chat_agent_this_is(name: &str) -> String {
+    format!("You already have an agent “{name}”: this is it. Klopf added nothing and overwrote nothing.")
+}
+pub fn chat_agent_added(name: &str) -> String {
+    format!(
+        "Added {name}. It is hidden from every contact and has no script: nothing starts, and nobody can write to it."
+    )
+}
+pub const CHAT_AGENT_NAME_FIRST: &str = "It needs a name first.";
+pub fn chat_agent_title(name: &str) -> String {
+    format!("Your agent {name}")
+}
+pub fn chat_agent_no_script(name: &str) -> String {
+    format!("{name} has no script. Messages to it wait in its inbox, and nothing answers them.")
+}
+pub fn chat_agent_own_command(name: &str) -> String {
+    format!("{name} runs a command of your own when a message arrives. You see and change it on the Agents page.")
+}
+pub fn chat_agent_notifies(name: &str) -> String {
+    format!("{name} has no script. Klopf tells you when a message for it arrives.")
+}
+pub const CHAT_AGENT_REVIEW: &str = "Read it before it is used";
+pub const CHAT_AGENT_REVIEW_HINT: &str =
+    "A draft answers nothing. It is used only after you read it and press “Use this script” under it.";
+pub const CHAT_AGENT_DISCARD: &str = "Throw it away…";
+pub const CHAT_AGENT_DISCARD_HINT: &str = "“Throw it away…” opens the script's page, which asks once more.";
+pub const CHAT_AGENT_ITS_PAGE: &str = "Stop it, see its runs, change who starts it";
+pub const CHAT_AGENT_ITS_PAGE_HINT: &str = "That link opens the script's page. Opening it asks nobody.";
+pub fn chat_agent_wait(program: &str) -> String {
+    format!("{program} is still writing for this agent. The script can be used when the program has ended.")
+}
+pub const CHAT_AGENT_NEEDS: &str = "Say what it needs: which files, which programs, which service on the internet. Naming a folder shares no folder and does not keep the script inside it: a script runs as you and can read what you can.";
+pub const CHAT_AGENT_HINT_DRAFT: &str = "It gets no tools: it cannot read your files or run anything here. What it writes is a draft. Writing it starts nothing and shows the agent to nobody.";
+pub const CHAT_AGENT_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the script. It stays on this computer, and “Back to Klopf” there leads here again.";
+pub fn chat_agent_reach(name: &str) -> String {
+    format!("Who can reach {name}")
+}
+pub fn chat_agent_nobody_sees(name: &str) -> String {
+    format!("No contact sees {name}, so nobody can write to it.")
+}
+pub fn chat_agent_everyone_sees(name: &str) -> String {
+    format!("Every contact sees {name} and can write to it. You change that on the Agents page.")
+}
+pub const CHAT_AGENT_SEES: &str = "sees it and can write to it";
+pub const CHAT_AGENT_SEES_NOT: &str = "does not see it and cannot write to it";
+pub const CHAT_AGENT_STARTS: &str = "a message from them starts the script";
+pub const CHAT_AGENT_STARTS_NOT: &str = "a message from them starts nothing";
+pub const CHAT_AGENT_MAY_START: &str = "may start the script once they see it";
+pub fn chat_agent_hide_from(who: &str) -> String {
+    format!("Hide it from {who}")
+}
+pub fn chat_agent_hidden_from(agent: &str, who: &str) -> String {
+    format!("{who} does not see {agent} any more.")
+}
+pub const CHAT_AGENT_OWN_START: &str = "A message from one of your own agents starts the script too.";
+pub const CHAT_AGENT_NOTHING_STARTS: &str = "No script is in use: whoever writes, nothing starts.";
+pub const CHAT_AGENT_REACH_HINT: &str = "Seeing and starting are two decisions. Showing the agent starts nothing, and using a script shows the agent to nobody.";
+pub fn chat_agent_try(name: &str) -> String {
+    format!(
+        "To try it, a contact who sees {name} writes to it from their Klopf, as for every agent. There is no test button here: a script that runs is real code."
+    )
+}
+pub fn chat_agent_on_page(name: &str) -> String {
+    format!("Open {name} on the Agents page")
+}
+pub const CHAT_AGENT_MAKING_HERE: &str = "You are making this agent there.";
+pub const CHAT_AGENT_ANOTHER: &str = "Another agent";
+pub const CHAT_AGENT_LEAVE: &str = "Leave it for now";
+pub const CHAT_AGENT_NOT_THIS: &str =
+    "That button belonged to another agent than the one you are making now. Nothing changed.";
+pub fn chat_agent_change_title(name: &str) -> String {
+    format!("A change to the script of {name}")
+}
+pub fn chat_agent_change_draft(program: &str) -> String {
+    format!("Let {program} change the draft")
+}
+pub fn chat_agent_change_used(program: &str) -> String {
+    format!("Let {program} change the script in use")
+}
+pub const CHAT_AGENT_CHANGE_USED_HINT: &str =
+    "What it writes is a draft. The script in use answers as before until you use the new one.";
+pub fn chat_agent_change_sends(program: &str) -> String {
+    format!("{program} gets your words and the script, and nothing else. They go to its provider, and it may cost you.")
+}
+pub const CHAT_AGENT_ANEW: &str = "Write a new script from these words";
+pub const CHAT_AGENT_ANEW_HINT: &str = "“Write a new script from these words” puts them into the field; nothing is written before you press “Write it with …” there.";
+pub const CHAT_AGENT_NO_SCRIPT_NOW: &str = "There is no script to change any more.";
+pub const CHAT_AGENT_GO_ON: &str = "Go on with the agent";
+pub fn chat_agent_review_title(name: &str) -> String {
+    format!("The script of {name}, before it is used")
+}
+pub const CHAT_AGENT_REVIEW_RUNS: &str = "It runs on this computer, as you, once for each message from someone ticked below, and sends back what it prints. Klopf does not check what it does: read it.";
+pub fn chat_agent_review_what(button: &str, name: &str) -> String {
+    format!(
+        "“{button}” puts exactly this text in use, for the contacts ticked. It does not change who sees {name}: that is a decision of its own. Nobody ticked is fine: then messages arrive and nothing answers."
+    )
+}
+pub fn chat_agent_review_replaces(name: &str) -> String {
+    format!("{name} answers with another script now. This one takes its place.")
+}
+pub const CHAT_AGENT_NO_DRAFT: &str = "No script waits to be used";
+pub fn chat_agent_no_draft(name: &str) -> String {
+    format!(
+        "{name} has no draft: its script is in use already, or it was thrown away. Klopf did nothing a second time."
+    )
+}
+pub const CHAT_AGENT_CHANGED: &str = "The script is not the one you read";
+pub const CHAT_AGENT_CHANGED_WHAT: &str = "It changed since, perhaps in another window, or a program wrote a new one. Nothing is in use that was not before. Below is the script as it is now; the button uses this text and no other.";
+pub const CHAT_AGENT_NOT_USED: &str = "Not in use";
+pub fn chat_agent_in_use(name: &str) -> String {
+    format!("{name} answers with this script from now on. Who sees {name} did not change.")
+}
+pub fn chat_agent_leave_hint(name: &str) -> String {
+    format!(
+        "“Leave it for now” keeps {name} and its script as they are; you find it again under “Which agents do I have?”. Words that are in no script yet are dropped."
+    )
+}
+pub const CHAT_AGENT_LEAVE_NEW_HINT: &str =
+    "“Leave it for now” drops the name and the words you typed. No agent was added, so none is deleted.";
+pub fn chat_agent_delete(name: &str) -> String {
+    format!("Delete {name}…")
+}
+pub const CHAT_AGENT_DELETE_HINT: &str =
+    "“Delete …” opens the Agents page, which asks once more before anything is deleted.";
+pub const CHAT_AGENT_LEAVE_WHAT: &str =
+    "“Cancel” by itself deletes nothing: the agent, its script and who sees it stay as they are.";
+pub const CHAT_AGENT_LEFT: &str = "You left the agent.";
+pub const CHAT_AGENT_LEFT_WHAT: &str = "An agent that was added is kept as it was, with its script. Nothing was deleted, and nobody sees more or less than before.";
+pub const CHAT_AGENT_UNSURE_TITLE: &str = "Is this what the agent should do?";
+pub const CHAT_AGENT_UNSURE_YES: &str = "Yes, the agent should do this";
+pub fn chat_go_on_with_agent(name: &str) -> String {
+    if name.is_empty() { "Go on with: the new agent".to_owned() } else { format!("Go on with: the agent {name}") }
+}
+pub const CHAT_SWITCH_TITLE: &str = "One thing at a time";
+pub fn chat_switch_from_tool(who: Option<&str>) -> String {
+    let whose = match who {
+        Some(who) => format!("a tool for {who}'s computer"),
+        None => "a tool".to_owned(),
+    };
+    format!("You began {whose}. Go on with it, or start an agent? Its draft stays where it is.")
+}
+pub fn chat_switch_from_agent(name: &str) -> String {
+    let which = if name.is_empty() { "an agent".to_owned() } else { format!("the agent {name}") };
+    format!(
+        "You began {which}. Go on with it, or start a tool? An agent that was added stays as it is, with its script."
+    )
+}
+/// What only this conversation holds of it and the other one would drop. Each is a quote or
+/// a few words.
+pub fn chat_switch_drops(what: &[String]) -> String {
+    if what.is_empty() {
+        return "Starting the other drops nothing.".to_owned();
+    }
+    format!("Starting the other drops what is kept nowhere else: {}.", what.join(", "))
+}
+pub fn chat_switch_drops_name(name: &str) -> String {
+    format!("the name {name}")
+}
+/// The person's own words, cut where they are long.
+pub fn chat_switch_drops_words(words: &str) -> String {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(80).collect();
+    if cut.len() < line.len() { format!("“{}…”", cut.trim_end()) } else { format!("“{line}”") }
+}
+pub const CHAT_SWITCH_AGENT: &str = "Start an agent";
+pub fn chat_switch_tool(who: Option<&str>) -> String {
+    match who {
+        Some(who) => format!("Start a tool for {who}"),
+        None => "Start a tool".to_owned(),
+    }
+}
+pub const CHAT_ASKED_IF_AGENT: &str = "Klopf asked whether this is what the agent should do.";
+pub const CHAT_SHOWED_SCRIPT: &str = "Klopf showed the script. Nothing was put in use.";
+pub const CHAT_WAS_USED: &str = "The script was put in use.";
+pub const CHAT_WAS_NOT_USED: &str = "Nothing was put in use.";
+pub const CHAT_ASKED_SWITCH: &str = "Klopf asked which to go on with.";
+
+// A private question beside a contact's conversation (C7).
+/// The two fields under a conversation, for a screen reader.
+pub const CHAT_ABOUT_MODES: &str = "What the field below is for";
+pub fn chat_about_tab_write(who: &str) -> String {
+    format!("Write to {who}")
+}
+pub fn chat_about_tab_ask(who: &str) -> String {
+    format!("Ask Klopf about {who}")
+}
+/// The heading of the private part. The name follows, with the computer where two
+/// contacts need telling apart.
+pub const CHAT_ABOUT_TITLE: &str = "Ask Klopf about";
+pub fn chat_about_sub(who: &str) -> String {
+    format!("Not to {who}. Only you see this.")
+}
+pub fn chat_about_private(who: &str) -> String {
+    format!(
+        "What you ask here and what Klopf shows stays on this computer. It is no note: it does not go to {who} or to an agent, and it is not part of the conversation above."
+    )
+}
+pub fn chat_about_words(who: &str) -> String {
+    format!(
+        "Typed words only choose what Klopf shows about {who}. They send, decide and change nothing. Buttons that do more say so: opening a folder asks {who}'s computer for its list, and “Get” fetches a file."
+    )
+}
+pub fn chat_about_question(who: &str) -> String {
+    format!("What would you like to know about {who}?")
+}
+pub fn chat_about_field(who: &str) -> String {
+    format!("Ask Klopf about {who}")
+}
+pub fn chat_about_placeholder(who: &str) -> String {
+    format!("Ask Klopf about {who} …")
+}
+pub const CHAT_ABOUT_ASK: &str = "Ask Klopf";
+pub fn chat_about_hint(who: &str) -> String {
+    format!("Only for you. Klopf sends this to nobody, also not to {who}.")
+}
+pub const CHAT_ABOUT_SHORTCUTS: &str = "Show the shortcuts";
+pub const CHAT_ABOUT_CLEAR: &str = "Clear these questions";
+pub const CHAT_ABOUT_ALL: &str = "Ask Klopf about everything";
+pub fn chat_about_locked(who: &str) -> String {
+    format!("Everything from {who} is locked: you cannot write to {who} now.")
+}
+pub fn chat_about_examples(who: &str) -> Vec<String> {
+    vec![
+        format!("What may {who} do here?"),
+        format!("What may I do on {who}'s computer?"),
+        format!("Which files does {who} share?"),
+        "What waits?".to_owned(),
+    ]
+}
+pub fn chat_about_help(who: &str) -> String {
+    format!(
+        "In English or German, in your own words, about {who}. Klopf reads them with rules on this computer: no AI program runs. Every answer is something to look at. For example:"
+    )
+}
+/// Another contact was named: "You named Anna."
+pub fn chat_about_named(others: &str) -> String {
+    format!("You named {others}.")
+}
+pub fn chat_about_stays(who: &str) -> String {
+    format!("Here you ask Klopf about {who}. Nothing went to anyone, and nothing changed.")
+}
+pub const CHAT_ABOUT_NOT_ALONG: &str =
+    "Klopf does not change the conversation for you. Your question does not come along: ask it again there.";
+/// The link to another contact's private part. The name follows.
+pub const CHAT_ABOUT_GO_ASK: &str = "Ask Klopf about";
+pub const CHAT_ABOUT_SAID_ELSEWHERE: &str = "Klopf said that this names someone else.";
+pub fn chat_about_only(who: &str) -> String {
+    format!("Here you ask about {who}.")
+}
+pub fn chat_about_tool_title(who: &str) -> String {
+    format!("A tool for {who}'s computer")
+}
+pub fn chat_about_tool(who: &str) -> String {
+    format!(
+        "A tool is made in Klopf's conversation, one at a time. Going there sends nothing to {who}: a proposal goes only with “Send to {who}”."
+    )
+}
+pub fn chat_about_make_tool(who: &str) -> String {
+    format!("Make a tool for {who} with Klopf")
+}
+pub const CHAT_ABOUT_AGENT_TITLE: &str = "An agent of your own";
+pub fn chat_about_agent(who: &str) -> String {
+    format!(
+        "An agent of your own is not about {who}: it runs on this computer and answers whoever you show it to. It is made in Klopf's conversation. Going there adds nothing."
+    )
+}
+pub const CHAT_ABOUT_MAKE_AGENT: &str = "Make an agent with Klopf";
+pub fn chat_about_pending_title(who: &str) -> String {
+    format!("What waits for you from {who}")
+}
+pub fn chat_about_nothing_waits(who: &str) -> String {
+    format!("Nothing from {who} waits for your decision.")
+}
+pub const CHAT_ABOUT_TO_WAITING: &str = "Show it in the conversation";
+pub const CHAT_ABOUT_WAITS_ELSEWHERE: &str = "What waits in other conversations is named in Klopf's conversation.";
+pub const CHAT_ABOUT_NO_PROGRAM: &str =
+    "No AI program reads here. In Klopf's conversation one can read a sentence, on a button that names it.";
+pub const CHAT_ABOUT_OPEN_KLOPF: &str = "Open Klopf's conversation";
+/// On a full view opened from a card beside a conversation.
+pub fn chat_about_back(who: &str) -> String {
+    format!("Back to what you asked Klopf about {who}")
+}
+pub const CHAT_ABOUT_BACK_HINT: &str = "Only you see it.";
+pub const CHAT_BACK_HINT: &str = "You opened this from a card there.";
+
+// What is not read yet, and the way to a page that exists (CHAT-SPEC, section 12).
+pub const CHAT_DO_UNREAD: &str = "Not read yet";
+pub const CHAT_UNREAD_TITLE: &str = "Not read yet";
+// Agents that exist: a contact's, and the person's own.
+pub const CHAT_DO_THEIR_AGENTS: &str = "Their agents";
+pub const CHAT_DO_MY_AGENTS: &str = "My agents";
+pub const CHAT_VIEW: &str = "View";
+pub const CHAT_MANAGE_AGENTS: &str = "Manage agents";
+pub const CHAT_MY_AGENTS: &str = "Your agents on this computer";
+/// The heading of the card. The name follows.
+pub const CHAT_AGENTS_OF: &str = "Agents of";
+pub const CHAT_AGENTS_WHOSE: &str = "Whose agents?";
+pub const CHAT_AGENT_NO_WORDS: &str = "no description";
+pub fn chat_agents_known(who: &str) -> String {
+    format!(
+        "The agents {who} shows you; {who} may have more. For this card Klopf asks {who}'s computer for the list again by itself, at most once a minute."
+    )
+}
+pub fn chat_agents_wait(who: &str) -> String {
+    format!(
+        "Klopf is asking {who}'s computer which agents it shows you, and has no answer yet. This card shows them when the answer comes. While {who}'s computer is off, none comes."
+    )
+}
+pub fn chat_agents_what(who: &str) -> String {
+    format!("Your agents can write to them, and they answer your agent. A note of your own goes to {who}.")
+}
+pub fn chat_agents_klopfs(who: &str) -> String {
+    format!("Klopf's own on {who}'s computer. “Use a tool” and “Tasks” go through them:")
+}
+pub const CHAT_MARK_ALL: &str = "Mark all as read";
+pub const CHAT_MARK_WHAT: &str = "These are messages to your agents. Once marked, the agent does not get them as new messages anymore; they stay in Activity.";
+pub const CHAT_NOTES_TITLE: &str = "Notes to you";
+pub fn chat_notes_new(n: u64) -> String {
+    if n == 1 { "1 note you have not seen, from".to_owned() } else { format!("{n} notes you have not seen, from") }
+}
+pub const CHAT_NOTES_WHAT: &str = "Opening the conversation marks its notes as seen.";
+pub const CHAT_ALL_READ: &str = "Nothing is unread.";
+pub const CHAT_OPEN_ACTIVITY: &str = "Open Activity";
+pub fn chat_also_unread(n: u64) -> String {
+    format!("Not a decision, but not read yet: {}.", plural(n, "message", "messages"))
+}
+pub fn chat_open_page(name: &str) -> String {
+    format!("Open “{name}”")
+}
+pub fn chat_showed_way(name: &str) -> String {
+    format!("Klopf showed the way to “{name}”.")
+}
+pub const CHAT_PAGE_ONLY_LEADS: &str =
+    "That is done on a page of its own. Klopf changed nothing; this is the way there.";
+pub const CHAT_ORDER_DONE_THERE: &str = "What you typed is done here, with a button:";
+pub const CHAT_PAGE_WHOSE: &str = "Each contact has their own. Whose?";
+pub const CHAT_PAGE_CONTACT: &str = "What a contact may do";
+pub const CHAT_PAGE_NOTE: &str = "The conversation with a contact";
+pub fn chat_page_note_with(who: &str) -> String {
+    format!("The conversation with {who}")
+}
+pub const CHAT_PAGE_CONTACT_MORE: &str = "Nickname, block and remove are under";
+pub const CHAT_PAGE_CONTACT_ADVANCED: &str = "Advanced";
+pub const CHAT_PAGE_COMPUTER_HOLDS: &str = "This computer's settings: your address, who may ask to link with you, the notices, and the AI programs Klopf finds.";
+pub const CHAT_PAGE_LINK_HOLDS: &str = "Link with someone: you send an invite, or you use one you got.";
+pub const CHAT_PAGE_CONTACT_HOLDS: &str = "What one contact may do on this computer, and where you take it back: permissions, shared folders, the lock, and the end of the link.";
+pub const CHAT_PAGE_SHARE_HOLDS: &str = "Here you choose a folder, for how long, and who may read it.";
+pub const CHAT_PAGE_NOTE_HOLDS: &str = "Here you write a note to them. Opening it marks their notes as seen.";
+pub const CHAT_PAGE_AGENTS_HOLDS: &str =
+    "The agents on this computer: who sees them, what starts when a message arrives, and where you delete one.";
+pub const CHAT_PAGE_RECORDS_HOLDS: &str =
+    "What contacts ran on this computer, step by step, and the tools you approved for them.";
+pub const CHAT_PAGE_ACTIVITY_HOLDS: &str =
+    "Every message your agents sent and got, every file, and what is not read yet.";
+
+// What a program did with an earlier sentence.
+pub fn chat_earlier_read_as(program: &str, what: &str) -> String {
+    format!("{program} read this as “{what}”, and Klopf showed it.")
+}
+pub fn chat_earlier_no_view(program: &str) -> String {
+    format!("{program} read the sentence and found no view of Klopf’s for it. Nothing happened.")
+}
+pub fn chat_earlier_said(program: &str, said: &str) -> String {
+    format!("{program} said: “{said}”")
+}
+
+// A program that leads (CHAT-SPEC, section 11).
+pub const CHAT_LEAD_OFFER: &str = "Klopf's own rules miss a lot. One of your AI programs understands far more, if you let it read what you type here:";
+pub fn chat_lead_this(program: &str) -> String {
+    format!("Let {program} read this and every sentence")
+}
+pub const CHAT_LEAD_SUMMARY: &str = "Let an AI program read what you type here";
+pub const CHAT_LEAD_WHY: &str = "Klopf reads typed words with fixed rules, and they miss a lot. One of your AI programs understands far more. This is off until you turn it on.";
+pub fn chat_lead_what(program: &str) -> String {
+    format!(
+        "{program} will read what you type here and up to four earlier questions since you turned it on. It also gets what Klopf showed for them, what’s open, and the names of your contacts and their computers. This goes to its provider and may cost you."
+    )
+}
+pub const CHAT_LEAD_NEVER: &str = "Klopf doesn’t add files, messages, tools or scripts. If you type a filename or paste text here, the program can read it too.";
+pub const CHAT_LEAD_ONLY: &str = "The program names one view from Klopf’s list, or says one short sentence when none fits. Klopf makes every card itself. Sending, running, approving and changing stay buttons.";
+pub fn chat_lead_fallback(secs: u64) -> String {
+    format!(
+        "If the program fails or takes longer than {secs} seconds, Klopf reads the sentence with its own rules. A button starts no program, and beside a contact’s conversation no program reads."
+    )
+}
+pub const CHAT_LEAD_CLAUDE: &str = "Klopf asks Claude Code for its Sonnet model. A shorter question cost about half a US cent when it was measured in December 2026; with the lines above it is somewhat more.";
+pub fn chat_lead_turn_on(program: &str) -> String {
+    format!("Let {program} read every sentence")
+}
+pub fn chat_lead_is_on(program: &str) -> String {
+    format!("{program} reads every sentence you type here: it goes to its provider and may cost you.")
+}
+pub const CHAT_LEAD_OFF: &str = "Turn off";
+pub fn chat_lead_missing(program: &str) -> String {
+    format!(
+        "You chose {program} to read here, but Klopf does not find it on this computer now. Klopf reads with its own rules."
+    )
+}
+pub fn chat_private_led(program: &str) -> String {
+    format!(
+        "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. {program} reads every sentence you type in the field below, because you turned that on: your sentence goes to its provider."
+    )
+}
+pub fn chat_field_hint_led(program: &str) -> String {
+    format!("Only for you. Klopf sends this to no contact. {program} reads it.")
+}
+/// `why` is a whole sentence, such as [`chat_timeout`].
+pub fn chat_lead_fell(why: &str) -> String {
+    format!("{why} Klopf read your sentence with its own rules instead.")
+}
+pub fn chat_lead_nothing(program: &str) -> String {
+    format!("{program} found no view of Klopf’s for this")
+}
+pub fn chat_program_says(program: &str) -> String {
+    format!("{program} says:")
+}
+pub const CHAT_PROGRAM_SAYS_HINT: &str = "That sentence is the program’s own. Klopf did not check it.";
+pub const CHAT_LEAD_NEXT: &str = "Say it another way, or choose:";
+
+// Using what a contact approved, and tasks (CHAT-SPEC, section 11).
+pub const CHAT_DO_USE: &str = "Use a tool";
+pub const CHAT_DO_TASKS: &str = "Tasks";
+pub const CHAT_USE_TITLE: &str = "A tool on whose computer?";
+pub const CHAT_TASKS_TITLE: &str = "Your tasks on whose computer?";
+/// The heading of the card. The name follows.
+pub const CHAT_USE_OF: &str = "What you can do now on the computer of";
+pub fn chat_use_known(who: &str) -> String {
+    format!(
+        "As this computer knows it; showing this asked nobody. “Do it on {who}'s computer” sends that one call, once. What {who}'s computer answers appears under it."
+    )
+}
+pub fn chat_do_it_on(who: &str) -> String {
+    format!("Do it on {who}'s computer")
+}
+pub fn chat_did_run(who: &str, what: &str) -> String {
+    format!("Do it on {who}'s computer: {what}")
+}
+pub fn chat_in_task(name: &str) -> String {
+    format!("In the task {name}")
+}
+pub fn chat_use_nothing(who: &str) -> String {
+    format!("This computer knows nothing you can do on {who}'s computer right now.")
+}
+pub fn chat_use_looks_wait(who: &str) -> String {
+    format!(
+        "{who} let you look at some things at any time. Since Klopf started, {who}'s computer has not said yet whether that still stands; this card shows them when it does."
+    )
+}
+pub const CHAT_USE_IDLE: &str = "Approved, but in no running task";
+pub fn chat_use_idle_why(who: &str) -> String {
+    format!("These work only in a task. You ask {who} for one on the page “Work on {who}'s computer”.")
+}
+pub fn chat_use_asked(who: &str, names: &str) -> String {
+    format!("{who} has not decided yet on: {names}.")
+}
+pub fn chat_use_new(who: &str) -> String {
+    format!("What is not here yet would be a new tool: you describe it, and {who} decides.")
+}
+/// The heading of the card. The name follows.
+pub const CHAT_TASKS_OF: &str = "Your tasks on the computer of";
+pub fn chat_tasks_none(who: &str) -> String {
+    format!("You have no task on {who}'s computer.")
+}
+pub fn chat_tasks_what(who: &str) -> String {
+    format!(
+        "A task lets you do the things in it for some days, as often as you like. Asking {who} for a task, changing one and ending one are on the page “Work on {who}'s computer”."
+    )
+}
+
+/// The days before today, folded.
+pub const KLOPF_BEFORE: &str = "Earlier days";
 pub const SUMMARY_NOBODY: &str = "Nobody worked on this computer yesterday.";
 pub const SUMMARY_DETAILS: &str = "The details are in each conversation.";
 pub const OPEN_THE_DOOR: &str = "Open the door";
@@ -2234,9 +3290,38 @@ pub const SETUP_Q_NAME: &str = "What is your name?";
 pub const SETUP_Q_NAME_WHY: &str = "People see it when you link with them.";
 pub const SETUP_Q_DEVICE: &str = "And what do you call this computer?";
 pub const SETUP_Q_DEVICE_WHY: &str = "So people can tell your computers apart.";
-pub const SETUP_DONE: &str =
-    "That is all. Klopf starts with this computer from now on. Next, link with the first person.";
+pub const SETUP_DONE: &str = "That is all. Klopf starts with this computer from now on.";
 pub const LINK_WITH_SOMEONE: &str = "Link with someone";
+// What a new person wants to do first, asked once (CHAT-SPEC, C9).
+pub const FIRST_QUESTION: &str = "What do you want to do first?";
+pub const FIRST_ONE_WAY_IN: &str = "Choose one to begin with. The others stay open to you at any time.";
+pub const FIRST_LINK: &str = "Link with someone";
+pub const FIRST_LINK_WHAT: &str =
+    "Your computer and another person's, so that you can work together. You send an invite, or open one you got.";
+pub const FIRST_LINK_GO: &str = "Link";
+pub const FIRST_SHARE: &str = "Share a folder";
+pub const FIRST_SHARE_WHAT: &str =
+    "For example a folder with reports: one person may look into it and fetch files, for as long as you say.";
+pub const FIRST_SHARE_GO: &str = "Share";
+pub const FIRST_AGENT: &str = "Make an agent of your own";
+pub const FIRST_AGENT_WHAT: &str =
+    "A helper on this computer that answers messages, for example when the office is open. You can begin alone.";
+pub const FIRST_AGENT_GO: &str = "Make one";
+pub const FIRST_LOOK: &str = "Look around";
+pub const FIRST_LOOK_WHAT: &str = "What you can ask Klopf, with examples. Nothing starts.";
+pub const FIRST_LOOK_GO: &str = "Look";
+pub const FIRST_LATER: &str = "If you choose “Not now”, Klopf does not ask again. You can ask Klopf below at any time, and “Link with someone new” stays in the list.";
+pub const FIRST_NOT_NOW: &str = "Not now";
+pub const FIRST_LEFT: &str =
+    "All right. Ask Klopf below, or choose “Link with someone new” in the list, whenever you want to begin.";
+pub const FIRST_OTHER: &str = "Choose something else";
+pub const FIRST_SHARE_LINK: &str = "First a link, then the folder";
+pub const FIRST_SHARE_LINK_WHAT: &str = "You share a folder with a person, so link with them first: you send an invite, or you open one you got. Klopf remembers that you want to share, and goes on here once you are linked.";
+pub const FIRST_SHARE_NOW: &str = "Now you can share your folder";
+pub const FIRST_SHARE_NOW_WHAT: &str =
+    "Klopf asks which folder and for how long. Nothing is shared before you confirm it.";
+/// The person follows: "with Ben".
+pub const FIRST_SHARE_WITH: &str = "Share with";
 pub const NOT_SET_UP: &str = "This computer · not set up yet";
 
 pub fn summary_greeting(name: &str) -> String {
@@ -2285,6 +3370,10 @@ pub fn door_opened(name: &str) -> String {
 }
 pub fn tell_pin(name: &str) -> String {
     format!("Tell {name} this PIN by phone. {name} types it in.")
+}
+/// Above the six digits.
+pub fn pin_for(name: &str) -> String {
+    format!("The PIN for {name}:")
 }
 pub fn pin_was_shown(name: &str) -> String {
     format!("Klopf showed a PIN for {name}. It worked for 10 minutes.")
@@ -2445,8 +3534,6 @@ pub fn linked_on(date: &str, checked: bool) -> String {
 pub fn sheet_may_do(name: &str) -> String {
     format!("What {name} may do")
 }
-pub const LOOK_ANY_TIME: &str = "Look at any time";
-pub const LOOK_ANY_TIME_WHY: &str = "Each look shows up in the conversation.";
 pub const CHANGE_THINGS: &str = "Change things";
 pub fn change_things_why(tasks: usize) -> String {
     match tasks {
@@ -2518,7 +3605,7 @@ pub const ADVANCED: &str = "Advanced";
 pub fn back_to_sheet(name: &str) -> String {
     format!("Back to {name}'s sheet")
 }
-pub const ADVANCED_FOR_CONTACT: &str = "Advanced: nickname, agents, folders they share, block";
+pub const ADVANCED_FOR_CONTACT: &str = "Advanced: nickname, agents, folders in detail, block";
 pub fn check_really_sheet(name: &str) -> String {
     format!("Check that it is really {name}")
 }
@@ -2543,6 +3630,11 @@ pub fn held_in_waits(name: &str, own: &str) -> String {
 }
 pub fn asks_for_folder(name: &str, own: &str) -> String {
     format!("{name} asks {own} for a folder.")
+}
+
+/// The contact's person asks, in a note.
+pub fn asks_you_for_folder(name: &str) -> String {
+    format!("{name} asks you for a folder.")
 }
 
 // ---------- the portal: a locked contact (SPEC-UI 11) ----------
@@ -2836,7 +3928,10 @@ pub const CHANGE_IT: &str = "Change";
 // On the sheet: what the contact may have run here.
 pub const APPROVED_HERE: &str = "What you approved";
 pub fn approved_here_why(who: &str) -> String {
-    format!("{who} runs these at any time where you ticked it above, and otherwise only in a task.")
+    format!("{who} runs these in a task you approved. Tick one that only looks, and {who} may run it at any time.")
+}
+pub fn approved_nothing(who: &str) -> String {
+    format!("Nothing yet. What {who} asks for and you approve stands here.")
 }
 pub fn in_use_by(tasks: &[&str]) -> String {
     format!("Goes with the task {}.", tasks.join(", "))
@@ -3150,6 +4245,20 @@ pub fn fm_asked_first(who: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tab_names_this_klopf_and_stays_short() {
+        let t = |n: &str, d: &str| super::tab_title(Some(n), Some(d));
+        assert_eq!(t("Ben", "dabox"), "Klopf (Ben@dabox)");
+        assert_eq!(t("Anna Meier", "Office Mac"), "Klopf (Anna Meier@Office Mac)");
+        // A long name keeps its first word, and what is still too long is cut.
+        assert_eq!(t("Maximilian Mustermann", "Maximilians MacBook Pro"), "Klopf (Maximilian@Maximilians Mac…)");
+        assert_eq!(t("Wolfeschlegelstein", "Büro"), "Klopf (Wolfeschleg…@Büro)");
+        // Before the first start, and with only one of the two.
+        assert_eq!(super::tab_title(None, None), "Klopf");
+        assert_eq!(t(" ", ""), "Klopf");
+        assert_eq!(super::tab_title(Some("Ben"), None), "Klopf (Ben)");
+    }
+
     #[test]
     fn a_call_that_printed_nothing_says_so() {
         let a = |output: &str| crate::tasks::call::CallAnswer {

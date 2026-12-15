@@ -415,10 +415,10 @@ async fn an_approved_amendment_changes_the_operations_and_the_days() {
     let (status, _) =
         api(&w.anna, Method::PATCH, &format!("/contacts/{}", w.ben.id()), Some(json!({ "maxDays": 0 }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    // The contact page sets it too.
+    // The sheet sets it too.
     let ben_id = w.ben.id().to_string();
-    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
-    assert!(html.contains("The longest task Ben may propose, in days:") && html.contains(r#"value="2""#), "{html}");
+    let (_, html) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
+    assert!(html.contains(klopf::http::text::UP_TO_DAYS) && html.contains(r#"value="2""#), "{html}");
     let token = api_token(&w.anna);
     let (status, _) =
         post_form(&w.anna, &format!("/contacts/{ben_id}/max-days"), &[("token", &token), ("days", "3")]).await;

@@ -13,13 +13,13 @@ use axum::{
 };
 
 use super::{
-    html::{Nav, Page, direction, esc, switch},
+    html::{Nav, Page, direction, esc},
     receipts::{Found, find_receipt},
     text,
     ui::render,
 };
 use crate::{
-    daemon::{Shared, fetches, inbox, messages::contact_handle, settings, typecheck::Group},
+    daemon::{Shared, fetches, inbox, messages::contact_handle, typecheck::Group},
     proto::{
         msg::ReceiptBody,
         receipt::{self, Export},
@@ -31,63 +31,12 @@ use crate::{
 // ---------- contact page ----------
 
 /// The switch labels of the three groups. Documents and Text are one switch.
-fn group_label(g: Group) -> &'static str {
-    match g {
-        Group::Documents => text::TYPES_DOCUMENTS,
-        Group::Images => text::TYPES_IMAGES,
-        Group::Code => text::TYPES_CODE,
-    }
-}
-
 /// The folder of a contact in the inbox: the stored name, or the one the first fetch will fix.
 pub fn contact_folder(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
     Ok(match shared.store.inbox_name(&c.device_id)? {
         Some(n) => n,
         None => inbox::contact_folder_name(&c.display_name(), &c.device_id),
     })
-}
-
-fn mb(bytes: u64) -> u64 {
-    bytes.div_ceil(1024 * 1024)
-}
-
-/// "Files from Anna": where they are, how much of the quota they use, and the type switches.
-pub fn files_section(shared: &Shared, c: &Contact, saved: Option<&str>) -> anyhow::Result<String> {
-    let token = shared.token();
-    let name = c.display_name();
-    let inbox_dir = settings::inbox_dir(&shared.store);
-    let folder_name = contact_folder(shared, c)?;
-    let folder = inbox_dir.join(&folder_name).to_string_lossy().into_owned();
-    let used = mb(inbox::usage(&inbox_dir, &folder_name));
-    let quota = fetches::quota_bytes(shared) / (1024 * 1024);
-    let types = shared.store.contact_types(&c.device_id)?;
-    let mut switches = String::from(r#"<ul class="switches">"#);
-    for g in Group::ALL {
-        switches.push_str(&format!(
-            "<li>{}</li>",
-            switch(
-                &format!("/contacts/{}/types", c.device_id),
-                token,
-                &[("group", g.as_str())],
-                group_label(g),
-                types.iter().any(|t| t == g.as_str()),
-                false,
-                saved == Some(g.as_str()),
-            )
-        ));
-    }
-    switches.push_str("</ul>");
-    Ok(format!(
-        r#"<section class="card" id="files-from"><h2>{title}</h2>
-<p>{lead} <code>{folder}</code>. {used} <button type="button" class="small secondary" data-copy="{folder}" data-copied="{copied}" aria-label="{copy}: {folder}">{copy}</button></p>
-{switches}</section>"#,
-        title = esc(&text::files_from_title(&name)),
-        lead = esc(&text::files_are_in(&name)),
-        folder = esc(&folder),
-        used = esc(&text::used_of(used, quota)),
-        copy = esc(text::COPY),
-        copied = esc(text::COPIED),
-    ))
 }
 
 /// Turns one group on or off for a contact. Returns false for an unknown group.
@@ -106,13 +55,15 @@ pub fn set_type(shared: &Shared, c: &Contact, group: &str, on: bool) -> anyhow::
 
 // ---------- activity ----------
 
-/// What Activity shows: `messages`, `files` or `all`.
+/// What Activity shows: `messages`, `files`, `tasks` or `all`. The steps of tasks are told in
+/// the conversation and in Records, so `all` leaves them out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Show {
     #[default]
     All,
     Messages,
     Files,
+    Tasks,
 }
 
 impl Show {
@@ -120,6 +71,7 @@ impl Show {
         match s {
             Some("messages") => Show::Messages,
             Some("files") => Show::Files,
+            Some("tasks") => Show::Tasks,
             _ => Show::All,
         }
     }
@@ -129,6 +81,7 @@ impl Show {
             Show::All => "all",
             Show::Messages => "messages",
             Show::Files => "files",
+            Show::Tasks => "tasks",
         }
     }
 
@@ -137,6 +90,7 @@ impl Show {
             Show::All => text::SHOW_EVERYTHING,
             Show::Messages => text::SHOW_MESSAGES,
             Show::Files => text::SHOW_FILES,
+            Show::Tasks => text::SHOW_TASKS,
         }
     }
 
@@ -145,7 +99,7 @@ impl Show {
     }
 
     pub fn files(self) -> bool {
-        self != Show::Messages
+        matches!(self, Show::All | Show::Files)
     }
 }
 
@@ -188,6 +142,17 @@ pub fn file_items(
     Ok(items)
 }
 
+/// `ben/books`, or "Ben/books (Laptop)" where two contacts have the same name: there the
+/// address that the command line takes is a piece of a device ID, which tells nobody who it
+/// is. A name with a slash keeps that piece: it could pass for someone else's agent.
+pub fn address_in_words(contacts: &[Contact], device_id: &str, agent: &str) -> String {
+    let twin = contacts.iter().find(|c| c.device_id == device_id).filter(|c| !c.display_name().contains('/'));
+    match twin.and_then(|c| Some((c, c.apart(contacts)?))) {
+        Some((c, what)) => format!("{} ({what})", crate::daemon::messages::address(&c.display_name(), agent)),
+        None => crate::daemon::messages::address(&contact_handle(contacts, device_id), agent),
+    }
+}
+
 /// The words of a file row, from one read of the contacts.
 pub struct FileWords {
     pub contacts: Vec<Contact>,
@@ -203,7 +168,7 @@ impl FileWords {
     }
 
     fn handle(&self, device_id: &str, agent: &str) -> String {
-        crate::daemon::messages::address(&contact_handle(&self.contacts, device_id), agent)
+        address_in_words(&self.contacts, device_id, agent)
     }
 
     /// The row as HTML: the sentence, the label and its class, and a reason or a counter. A

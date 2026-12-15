@@ -296,6 +296,10 @@ pub struct RequestArgs {
     /// A call to a task or the diagnosis: refused with `not_found` by any other agent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub call: bool,
+    /// The person asks the receiving person for a folder: the text stays a note, and the
+    /// other side may offer to share one. A Klopf that does not know it shows the note alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks_folder: bool,
 }
 
 /// `args.ref` of `message.send`: a file in a folder the sender shares with the receiver.
@@ -912,13 +916,25 @@ mod tests {
             to: "b".into(),
             action: MESSAGE_SEND.into(),
             grant: None,
-            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None, call: false }.into(),
+            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None, call: false, asks_folder: false }
+                .into(),
             deadline: "d".into(),
         };
         let v: Value = serde_json::from_slice(&encode(&Msg::Request(r))).unwrap();
         let want = serde_json::json!({"v":1,"type":"request","id":"x","from":"a","to":"b","do":"message.send",
             "args":{"text":"hi","replyTo":null},"deadline":"d"});
         assert_eq!(v, want);
+    }
+
+    /// Absent, the question is not asked; said, the rest of the note reads as before, so a
+    /// Klopf from before it shows the words.
+    #[test]
+    fn a_note_may_ask_for_a_folder() {
+        let args: RequestArgs = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert!(!args.asks_folder);
+        let args = RequestArgs { asks_folder: true, ..args };
+        let v = serde_json::to_value(&args).unwrap();
+        assert_eq!(v, serde_json::json!({"text":"hi","replyTo":null,"asksFolder":true}));
     }
 
     #[test]
