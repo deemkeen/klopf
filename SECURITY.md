@@ -84,8 +84,7 @@ Only the newest release gets security fixes.
   is no proof. The programs go to your AI program's provider. With Codex, which is untested as said above, text of a contact could in the worst case use
   tools as you: for a contact you do not trust, take one of the other two or read the program
   yourself.
-- **"Ask Klopf" can let your AI program read what you type there** (a preview, on the branch
-  `chatdev` only). It is off until you turn it on with "Let Claude Code read every sentence" (or
+- **"Ask Klopf" can let your AI program read what you type there.** It is off until you turn it on with "Let Claude Code read every sentence" (or
   opencode); from then on every sentence typed in that field starts the program once, until
   "Turn off". Without it, "Understand with …" starts it for one sentence, once per click. It runs
   as for "Let your AI write it", without tools, with the same limits, and what it gets goes to its

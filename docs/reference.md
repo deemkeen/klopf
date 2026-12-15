@@ -180,7 +180,7 @@ the answer to what you asked last, and then the field names it ("1 decision wait
 What you answered stays in the conversation as Klopf's message; a PIN never does. What you
 typed decides none of these: they are buttons.
 
-**Ask Klopf (branch `chatdev` only, in no release).** The start page has seven shortcuts
+**Ask Klopf.** The start page has seven shortcuts
 (Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New agent) and the field "Ask
 Klopf". "What happens with what I type?" under it says where your words go. `/chat`, where
 this was a page of its own, leads to the start page. The answer is a card made from what this

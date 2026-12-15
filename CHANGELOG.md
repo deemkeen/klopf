@@ -3,6 +3,56 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## 0.8.0 - 2026-12-15
+
+The web UI starts with a conversation: ask Klopf in your own words what you want to see or do,
+in English or German, and it answers with a card made from what your computer holds.
+
+After the update, run `klopf service restart` once. The database stays at version 19, and
+contacts can stay on 0.6.0 or 0.7.
+
+**Ask Klopf**
+
+- The start page is one conversation with Klopf: what it tells you by itself, what waits for
+  your decision, and what you ask. "What has Ben shared with me?", "Was darf Anna hier?", "New
+  tool for Ben" or "What is waiting?" lead to a card, and so do the seven shortcuts. Where it is
+  not plain whom or what you mean, Klopf asks back.
+- **Typed words decide nothing.** Klopf takes no "yes", "send it" or "approve" from them. Sending,
+  running, approving and changing stay buttons that say what they do.
+- Rules on your computer read what you type, and no AI program starts. If you want one to, turn
+  on "Let Claude Code read every sentence" (or opencode). It is off until you do. The program gets
+  your sentence, up to four earlier questions typed since then and the names of your contacts and
+  their computers; that goes to its provider and may cost you. It only chooses which card Klopf
+  shows. If it fails, the rules read the sentence.
+- You can make a tool for a contact's computer, or an agent of your own, without leaving the
+  conversation. A question in between changes nothing of it, and Klopf asks before anything
+  you began is dropped.
+- "Use a tool" shows what you can run on a contact's computer now, and "Tasks" your tasks there.
+- Beside a contact's conversation stand two separate fields: "Write to Ben", which Ben reads,
+  and "Ask Klopf about Ben", which only you see.
+- Klopf keeps for 7 days which cards you saw, so they are there again after a restart. What you
+  typed is never stored.
+
+**Start and folders**
+
+- After the first setup Klopf asks once what you want to do first: link with someone, share a
+  folder, make an agent, or look around.
+- "Ask for a folder" now arrives as a question with "Choose a folder" and "Not now"; before, it
+  was a note nobody could answer. With an older Klopf it stays a note.
+- The folder choosers offer only folders that can be shared, and say why another cannot.
+
+**Fixed and tidied**
+
+- **Before you approve, the web UI shows the command a tool would run,** after "runs:". Until
+  now it showed only the words of the person who proposes it; `klopf approvals` and `klopf
+  watch` always showed the command.
+- The pages show less at once: a contact's Advanced page, Agents, the limit and the steps of a
+  task fold. Decisions, "runs:" and the lock never do.
+- The PIN on the start page says whose it is, and contacts with the same name show their computer.
+- A task that only looks no longer asks how its changes should run.
+- The browser tab has Klopf's icon and names the Klopf it shows, with the number of what waits.
+- opencode is no longer marked as untested: started with Klopf's settings it had no tools.
+
 ## 0.7.1 - 2026-12-14
 
 Your AI program can read what a contact wants to run before you approve it, and write the

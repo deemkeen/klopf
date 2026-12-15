@@ -4372,3 +4372,14 @@ All tests: 762 passed, 0 failed, 10 not run by themselves; the nine in the brows
 
 Not checked: Firefox, Safari, a real phone (375 pixels are only a width), a screen reader, Linux,
 and these flows in the CI, where Node and Chrome would have to be set up.
+
+## 0.8.0 prepared
+
+On 15 December 2026, at the author's word. `chatdev` merged into `main`, the version set to 0.8.0
+in `Cargo.toml` and `Cargo.lock`, the changelog's section written, and the words that called Ask
+Klopf a preview taken out of the reference, SECURITY.md, AGENTS.md and the skill. `cargo fmt
+--check`, `cargo clippy --locked --all-targets -- -D warnings` and all tests (762 in 52 programs)
+pass on macOS. `cargo publish --dry-run --locked --allow-dirty`: 135 files, 1.1MiB compressed.
+
+The flows in a real browser ran before the merge, on the same program. No real AI program read
+sentences for this release.
