@@ -893,14 +893,14 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         String::new()
     } else if shared.store.flag(crate::store::keys::VERIFIED_ONLY)? {
         format!(
-            r##"<p class="hint warn">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            r##"<p class="hint warn">{} <a href="/contacts/{}/sheet#verify">{}</a></p>"##,
             esc(&text::verify_first(&name)),
             esc(&c.device_id),
             esc(text::VERIFY_WITH_PIN),
         )
     } else {
         format!(
-            r##"<p class="hint">{} <a href="/contacts/{}#verify">{}</a></p>"##,
+            r##"<p class="hint">{} <a href="/contacts/{}/sheet#verify">{}</a></p>"##,
             esc(&text::not_verified_yet(&name)),
             esc(&c.device_id),
             esc(text::VERIFY_WITH_PIN),

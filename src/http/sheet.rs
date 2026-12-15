@@ -76,6 +76,27 @@ fn tick(name: &str, value: &str, label: &str, on: bool, disabled: bool) -> Strin
     )
 }
 
+/// The eye of a look and the pencil of a change, as in a conversation.
+pub(super) const EYE: &str =
+    r#"<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#;
+pub(super) const PENCIL: &str = r#"<path d="M4 20h4L19 9l-4-4L4 16z"/>"#;
+
+/// A drawn mark of a row, in the text colour.
+pub(super) fn icon(path: &str) -> String {
+    format!(r#"<svg class="icon" viewBox="0 0 24 24">{path}</svg>"#)
+}
+
+/// A card of the sheet whose answer is needed now and then: its title and one line, and the
+/// controls behind them. It stands open while it has something to say.
+fn fold(id: &str, title: &str, line: &str, body: &str, note: &str) -> String {
+    format!(
+        r#"<details class="sheet-card sheet-fold" id="{id}"{open}><summary><span class="sheet-fold__title">{title}</span><span class="quiet">{line}</span></summary><div class="sheet-fold__body">{body}{note}</div></details>"#,
+        open = if note.is_empty() { "" } else { " open" },
+        title = esc(title),
+        line = esc(line),
+    )
+}
+
 fn save_button() -> String {
     format!(r#"<button class="pill small nojs">{}</button>"#, esc(text::SAVE))
 }
@@ -147,29 +168,6 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
 
     // 1. What they may do.
     let toolbox = shared.store.toolbox(&c.device_id)?;
-    let reads: Vec<_> = toolbox.iter().filter(|t| t.tool.kind == crate::tasks::toolbox::Kind::Read).collect();
-    let chosen = shared.store.diagnosis(&c.device_id)?;
-    let look = if reads.is_empty() {
-        format!(r#"<p class="quiet">{}</p>"#, esc(&text::no_reads(&name)))
-    } else {
-        let boxes: String = reads
-            .iter()
-            .map(|t| {
-                tick(
-                    &format!("tool-{}", t.tool.name),
-                    "1",
-                    &t.tool.sentence(&Default::default()),
-                    chosen.contains(&t.tool.name),
-                    false,
-                )
-            })
-            .collect();
-        form(
-            &format!("/contacts/{}/diagnose", c.device_id),
-            token,
-            &format!(r#"{}<div class="ticks-row">{boxes}{}</div>"#, hidden(&[]), save_button()),
-        )
-    };
     let tasks = shared.store.tasks(Some(&c.device_id))?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let approved = approved_rows(shared, &c, &toolbox, &tasks, &view)?;
@@ -178,7 +176,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
         &format!("/contacts/{}/tasks", c.device_id),
         token,
         &format!(
-            r#"{}<div class="ticks-row">{}{}</div>"#,
+            "{}{}{}",
             hidden(&[]),
             tick("visible", "1", &text::may_propose_up_to(&name), c.may_propose, !c.verified && !c.may_propose),
             save_button()
@@ -234,21 +232,20 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             )
         };
         folders.push_str(&format!(
-            r#"<div class="sheet-row"><span class="sheet-icon sheet-icon--folder" aria-hidden="true"></span><div class="grow"><h3><a href="/contacts/{id}/folders?f=mine:{gid}">{title}</a></h3><p class="quiet">{until}</p></div>{actions}</div>"#,
+            r#"<div class="sheet-row"><span class="sheet-icon sheet-icon--folder" aria-hidden="true">{folder}</span><div class="grow"><h3><a href="/contacts/{id}/folders?f=mine:{gid}">{title}</a></h3><p class="quiet">{until}</p></div>{actions}</div>"#,
             id = esc(&c.device_id),
             gid = esc(&g.id),
+            folder = icon(r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#),
             title = esc(&text::read_your_folder(&g.label)),
             until = esc(&until),
         ));
     }
     let may = format!(
         r#"<section class="sheet-card" id="may"><h2 class="sheet-title">{title}</h2>
-<div class="sheet-row"><span class="sheet-icon sheet-icon--look" aria-hidden="true"></span><div class="grow"><h3>{look_t}</h3><p class="quiet">{look_why}</p>{look}</div></div>
-{approved}<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true"></span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p>{tried}</div><div>{propose}{days}</div></div>
+{approved}<div class="sheet-row"><span class="sheet-icon sheet-icon--change" aria-hidden="true">{pencil}</span><div class="grow"><h3>{change_t}</h3><p class="quiet">{change_why}</p>{tried}<div class="ticks-row">{propose}{days}</div></div></div>
 {folders}<p class="sheet-more"><a href="/contacts/{id}/folders?mode=share">{share}</a> · <a href="/contacts/{id}/folders">{all}</a></p>{note}</section>"#,
         title = esc(&text::sheet_may_do(&name)),
-        look_t = esc(text::LOOK_ANY_TIME),
-        look_why = esc(text::LOOK_ANY_TIME_WHY),
+        pencil = icon(PENCIL),
         change_t = esc(text::CHANGE_THINGS),
         change_why = esc(&text::change_things_why(running)),
         id = esc(&c.device_id),
@@ -296,23 +293,24 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             )
         })
         .collect();
-    let files = format!(
-        r#"<section class="sheet-card" id="files"><h2 class="sheet-title">{title}</h2>
-<div class="sheet-row"><span class="sheet-icon sheet-icon--file" aria-hidden="true"></span><div class="grow"><h3>{land}</h3><p class="quiet">{used}</p></div><button type="button" class="pill" data-copy="{full}" data-copied="{copied}">{copy}</button></div>
-<div class="ticks-row ticks-row--label"><span class="quiet">{accept}</span>{type_forms}</div>{note}</section>"#,
-        title = esc(&text::files_from_title(&name)),
-        land = esc(&text::they_land_in(&shown)),
-        used = esc(&text::used_checks(used, quota)),
-        full = esc(&full),
-        copied = esc(text::COPIED),
-        copy = esc(text::COPY_THE_PATH),
-        accept = esc(text::ACCEPT),
-        note = note_for(&view, "files"),
+    let files = fold(
+        "files",
+        &text::files_from_title(&name),
+        &text::they_land_in(&shown),
+        &format!(
+            r#"<div class="sheet-row"><p class="quiet grow">{used}</p><button type="button" class="pill" data-copy="{full}" data-copied="{copied}">{copy}</button></div><div class="ticks-row"><span class="quiet">{accept}</span>{type_forms}</div>"#,
+            used = esc(&text::used_checks(used, quota)),
+            full = esc(&full),
+            copied = esc(text::COPIED),
+            copy = esc(text::COPY_THE_PATH),
+            accept = esc(text::ACCEPT),
+        ),
+        &note_for(&view, "files"),
     );
 
     // 3. The record.
     let record = format!(
-        r#"<section class="sheet-card" id="record"><h2 class="sheet-title">{title}</h2><div class="sheet-row"><span class="sheet-icon sheet-icon--done" aria-hidden="true"></span><div class="grow"><h3>{count}</h3><p class="quiet">{why}</p></div><a class="pill" href="/tasks#contact-{id}">{open}</a></div></section>"#,
+        r#"<section class="sheet-card" id="record"><h2 class="sheet-title">{title}</h2><div class="sheet-row"><div class="grow"><h3>{count}</h3><p class="quiet">{why}</p></div><a class="pill" href="/tasks#contact-{id}">{open}</a></div></section>"#,
         title = esc(text::THE_RECORD),
         count = esc(&text::tasks_count(tasks.len(), running)),
         why = esc(text::EACH_TASK_RECORD),
@@ -369,11 +367,19 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
                 &format!("{}{}{}", hidden(&[]), tick("visible", "1", label, on, false), save_button()),
             )
         };
-        format!(
-            r#"<section class="sheet-card" id="holds"><div class="ticks-col">{}{}</div>{}</section>"#,
-            one("hold", &text::hold_switch(&name), c.hold_outgoing),
-            one("hold-incoming", &text::hold_incoming_switch(&name), c.hold_incoming),
-            note_for(&view, "holds"),
+        let on = [c.hold_outgoing, c.hold_incoming].into_iter().filter(|on| *on).count();
+        fold(
+            "holds",
+            text::HOLDS_TITLE,
+            text::holds_line(on),
+            &format!(
+                r#"<div class="ticks-col">{}<p class="quiet">{}</p>{}<p class="quiet">{}</p></div>"#,
+                one("hold", &text::hold_switch(&name), c.hold_outgoing),
+                esc(text::HOLD_LINE),
+                one("hold-incoming", &text::hold_incoming_switch(&name), c.hold_incoming),
+                esc(text::HOLD_INCOMING_LINE),
+            ),
+            &note_for(&view, "holds"),
         )
     };
 
@@ -389,7 +395,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             .then_some(rev),
         side: true,
         body: format!(
-            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{came}{head}{check}{may}{work}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
+            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{came}{head}{check}{may}{work}{record}{files}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
             back_label = esc(text::BACK_TO_CONVERSATION),
             came = super::chat_about::way_back(shared, &c, false),
             id = esc(&c.device_id),
@@ -398,8 +404,9 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     })
 }
 
-/// Everything the contact may have run here, with "Take away" for each. One that a running
-/// task uses goes with the task.
+/// Everything the contact may have run here: at any time where it only looks and is ticked,
+/// and else in a task. "Take away" for each; one that a running task uses goes with the task.
+/// The ticks belong to one form by its id, since each "Take away" is a form of its own.
 fn approved_rows(
     shared: &Shared,
     c: &Contact,
@@ -407,11 +414,11 @@ fn approved_rows(
     tasks: &[crate::store::TaskRow],
     view: &View,
 ) -> anyhow::Result<String> {
-    if toolbox.is_empty() {
-        return Ok(String::new());
-    }
+    use super::conversation::Kind;
+    use crate::tasks::toolbox::Kind as Does;
     let token = shared.token();
     let who = c.display_name();
+    let chosen = shared.store.diagnosis(&c.device_id)?;
     let mut rows = String::new();
     for t in toolbox {
         let name = t.tool.name.as_str();
@@ -421,10 +428,10 @@ fn approved_rows(
             .filter(|k| k.state != TaskState::Ended && k.ops.iter().any(|o| o.tool == name))
             .map(|k| k.name.as_str())
             .collect();
-        let action = if !users.is_empty() {
-            format!(r#"<span class="quiet">{}</span>"#, esc(&text::in_use_by(&users)))
+        let (uses, action) = if !users.is_empty() {
+            (format!(r#"<br><span class="quiet">{}</span>"#, esc(&text::in_use_by(&users))), String::new())
         } else if view.ask_away.as_deref() == Some(name) {
-            format!(
+            let ask = format!(
                 r##"<div class="ask" role="alert"><p>{}</p><div class="replies replies--left">{}<a class="pill small" data-swap href="/contacts/{}/sheet#approved">{}</a></div></div>"##,
                 esc(&text::take_away_ask(&who, label.trim_end_matches('.'))),
                 button(
@@ -437,21 +444,50 @@ fn approved_rows(
                 ),
                 esc(&c.device_id),
                 esc(text::NO_KEEP),
+            );
+            (String::new(), ask)
+        } else {
+            (String::new(), button(c, token, "take-away", text::TAKE_AWAY, "small", &[("tool", name)]))
+        };
+        let any_time = if t.tool.kind == Does::Read {
+            format!(
+                r#"<label class="tick"><input type="checkbox" name="tool-{name}" value="1" form="any-time" aria-label="{what}"{checked} data-autosubmit> {says}</label>"#,
+                name = esc(name),
+                what = esc(&format!("{}: {label}", text::AT_ANY_TIME)),
+                checked = if chosen.contains(&t.tool.name) { " checked" } else { "" },
+                says = esc(text::AT_ANY_TIME),
             )
         } else {
-            button(c, token, "take-away", text::TAKE_AWAY, "small", &[("tool", name)])
+            String::new()
         };
         rows.push_str(&format!(
-            r#"<li class="approved-row"><span class="grow">{} {}</span>{action}</li>"#,
-            t.tool.kind.sign(),
-            esc(&label),
+            r#"<li class="approved-row">{kind}<span class="grow">{label}{uses}</span>{any_time}{action}</li>"#,
+            kind = match t.tool.kind {
+                Does::Read => Kind::Look,
+                Does::Change => Kind::Change,
+                Does::Delete => Kind::Delete,
+            }
+            .html(),
+            label = esc(&label),
         ));
     }
+    let (why, list) = if toolbox.is_empty() {
+        (text::approved_nothing(&who), String::new())
+    } else {
+        let form = if toolbox.iter().any(|t| t.tool.kind == Does::Read) {
+            form(&format!("/contacts/{}/diagnose", c.device_id), token, &format!("{}{}", hidden(&[]), save_button()))
+                .replacen("<form ", r#"<form id="any-time" "#, 1)
+        } else {
+            String::new()
+        };
+        (text::approved_here_why(&who), format!(r#"<ul class="approved-list">{rows}</ul>{form}"#))
+    };
     Ok(format!(
-        r#"<div class="sheet-row" id="approved"><span class="sheet-icon sheet-icon--done" aria-hidden="true"></span><div class="grow"><h3>{}</h3><p class="quiet">{}</p><ul class="approved-list">{rows}</ul></div></div>
+        r#"<div class="sheet-row" id="approved"><span class="sheet-icon sheet-icon--done" aria-hidden="true">{check}</span><div class="grow"><h3>{title}</h3><p class="quiet">{why}</p>{list}</div></div>
 "#,
-        esc(text::APPROVED_HERE),
-        esc(&text::approved_here_why(&who)),
+        check = icon(r#"<path d="M5 12l5 5 9-10"/>"#),
+        title = esc(text::APPROVED_HERE),
+        why = esc(&why),
     ))
 }
 

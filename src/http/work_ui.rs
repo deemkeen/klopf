@@ -117,11 +117,12 @@ pub(super) fn sign(kind: Kind) -> &'static str {
     if kind == Kind::Delete { "⚠️ " } else { "" }
 }
 
-pub(super) fn icon(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Read => r#"<span class="sheet-icon sheet-icon--look" aria-hidden="true"></span>"#,
-        _ => r#"<span class="sheet-icon sheet-icon--change" aria-hidden="true"></span>"#,
-    }
+pub(super) fn icon(kind: Kind) -> String {
+    let (class, path) = match kind {
+        Kind::Read => ("look", super::sheet::EYE),
+        _ => ("change", super::sheet::PENCIL),
+    };
+    format!(r#"<span class="sheet-icon sheet-icon--{class}" aria-hidden="true">{}</span>"#, super::sheet::icon(path))
 }
 
 pub(super) fn kind_of(s: &str) -> Kind {

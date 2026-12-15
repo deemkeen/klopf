@@ -2,7 +2,7 @@
 
 **Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachträge vom 15. Dezember 2026 in den Abschnitten 11 bis 14
 
-**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. C0 bis C9 sind auf `chatdev` gebaut (Stand 15. Dezember 2026), dazu die Nachträge in den Abschnitten 11 bis 14. Offen ist C10 mit dem Vergleich durch Nutzer. Was die Seite genau tut, steht in [SPEC-UI](klopf-ui/SPEC-UI.md), U12.
+**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. C0 bis C9 sind auf `chatdev` gebaut (Stand 15. Dezember 2026), dazu die Nachträge in den Abschnitten 11 bis 15. C10 ist in anderer Form gemacht (Abschnitt 15); der Vergleich durch Nutzer ist offen. Was die Seite genau tut, steht in [SPEC-UI](klopf-ui/SPEC-UI.md), U12.
 
 > Der Mensch beschreibt sein Vorhaben. Klopf zeigt die passende Oberfläche. Der Mensch entscheidet.
 
@@ -366,3 +366,12 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - **Ende:** mit einer Wahl, die niemanden braucht, mit „Not now“ oder von selbst, sobald jemand verbunden ist (bei der offenen Frage) oder ein Ordner geteilt ist (bei diesem Ziel). Danach kommt die Frage nicht wieder, auch nicht, wenn Verbindung oder Freigabe später enden.
 - **Unverändert:** Startseite, Seitenleiste und alle Wege. Kein KI-Programm wird eingeschaltet.
 - **Offen:** ob neue Personen so ohne Hilfe ans Ziel kommen. Das zeigt erst der Vergleich mit echten Personen (Abschnitt 9), den C10 verlangt.
+
+## 15. Nachtrag vom 15. Dezember 2026: C10 in anderer Form
+
+**Entscheidung des Autors:** kein Nutzertest, sondern ein selbständiger Test der ganzen Oberfläche im Browser: Bedienung, Randfälle, Darstellungsfehler, Widersprüche und Doppeltes. Ziel ist eine moderne Oberfläche, die zeigt, was jetzt gebraucht wird, und den Rest aufklappt. Gebaut wird nur, was hohen oder mittleren Nutzen bringt.
+
+- **Geprüft:** alle Seiten in fünf Testinstanzen mit erfundenen Daten, breit und am Handy, hell und dunkel, einzelne ohne JavaScript. Die Zahlen stehen in `CHECKS.md`.
+- **Gebaut:** was in `klopf-ui/SPEC-UI.md`, U13, steht. Für „Klopf fragen“: ein Gruß aus zwei Sätzen, der lange Text dazu ist zugeklappt.
+- **Nicht gemacht:** die 300 Eingaben aus Abschnitt 8, der Vergleich mit echten Personen (Abschnitt 9) und Safari oder Firefox.
+- **Offen bleibt** die Entscheidung des Autors, ob der Chat die Startseite wird.

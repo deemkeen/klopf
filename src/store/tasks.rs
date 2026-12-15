@@ -852,7 +852,7 @@ impl Store {
         let (call_extra, event_extra) = if newest {
             (
                 // By time, not as text: some times carry milliseconds and some do not.
-                " AND state != 'waiting' AND op != 'help' ORDER BY julianday(coalesce(started_at, created_at)) DESC, rowid DESC LIMIT 1",
+                " AND state != 'waiting' AND op != 'help' ORDER BY julianday(coalesce(started_at, finished_at, created_at)) DESC, rowid DESC LIMIT 1",
                 " AND kind NOT IN ('ended', 'contact_locked', 'contact_unlocked') ORDER BY julianday(at) DESC, rowid DESC LIMIT 1",
             )
         } else {
@@ -861,12 +861,12 @@ impl Store {
         let mut out: Vec<TimelineEntry> = {
             let mut stmt = conn.prepare(
                 // A call that ended without starting ran no program version.
-                &("SELECT coalesce(started_at, created_at), contact, agent, op, params,
+                &("SELECT coalesce(started_at, finished_at, created_at), contact, agent, op, params,
                         CASE WHEN state = 'done' AND started_at IS NULL THEN NULL ELSE sha256 END,
                         answer, state, request_id, tool,
                         approval IN (SELECT seq FROM approvals WHERE state = 'allowed') FROM task_calls
                  WHERE agent = ?1 AND (?2 IS NULL OR contact = ?2)
-                   AND (?3 IS NULL OR coalesce(started_at, created_at) >= ?3)"
+                   AND (?3 IS NULL OR coalesce(started_at, finished_at, created_at) >= ?3)"
                     .to_owned()
                     + call_extra),
             )?;

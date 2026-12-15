@@ -154,7 +154,7 @@ async fn a_look_works_after_one_approval_and_is_given_back_without_one() {
     assert!(html.contains(r#"name="looks" value="1" form="approve-"#) && html.contains(" checked>"), "{html}");
     assert!(html.contains(r#"class="waiting" data-start="here""#), "it opens at the decision: {html}");
     let (_, home) = page(&w.anna, "/").await;
-    assert!(home.contains("1 decision waits in a conversation.") && !home.contains(text::NOTHING_WAITS), "{home}");
+    assert!(home.contains(&text::waits_elsewhere(1)) && !home.contains(text::NOTHING_WAITS), "{home}");
     let seq = w.approvals().await[0]["seq"].as_i64().unwrap();
     assert_eq!(w.approvals().await[0]["looks"], json!(["say_hello"]));
     post(&w.anna, &format!("/approvals/{seq}/allow"), &[("back", &w.talk()), ("label", "Approve"), ("looks", "1")])

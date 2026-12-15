@@ -67,9 +67,6 @@ pub fn task_removed(agent: &str) -> String {
     format!("Removed {agent} and its timeline.")
 }
 pub const NO_SUCH_TASK: &str = "No such task here.";
-pub fn max_days_label(who: &str) -> String {
-    format!("The longest task {who} may propose, in days:")
-}
 pub const BAD_MAX_DAYS: &str = "The maximum is a number of days from 1 to 365.";
 pub fn max_days_set(who: &str, days: u32) -> String {
     format!("{who} may propose tasks of at most {days} days.")
@@ -215,16 +212,6 @@ pub fn diagnosis_set(who: &str, tools: &[String]) -> String {
 }
 pub fn not_in_diagnosis(tool: &str) -> String {
     format!("{tool} is not among the tools they may run at any time.")
-}
-pub const DIAGNOSIS: &str = "Diagnosis";
-pub const SEE_TIMELINE: &str = "See every call under Advanced, in Records";
-pub fn diagnosis_question(who: &str) -> String {
-    format!("What may {who} read at any time, without asking you?")
-}
-pub fn no_reads(who: &str) -> String {
-    format!(
-        "{who} has no read tool in your toolbox yet. Once you approve one, you can let {who} run it at any time here."
-    )
 }
 pub fn lock_task_label(task: &str) -> String {
     format!("Lock {task}")
@@ -442,6 +429,10 @@ pub const ADDRESS_TEXT_LABEL: &str = "Address as a text line";
 pub const ADDRESS_KNOCK: &str = "Anyone with this address can ask to link with you.";
 pub const ADDRESS_DECIDE: &str = "You decide who gets in.";
 pub const INVITE_ONLY: &str = "Only link with people I invited";
+/// The card on "This computer" for a new link: the guided way, and the plain forms behind it.
+pub const LINK_CARD_LEAD: &str = "Klopf leads you through it, one question at a time.";
+pub const LINK_CARD_GO: &str = "Start";
+pub const LINK_CARD_PLAIN: &str = "Without questions: create an invite or paste one";
 pub const INVITE_LEAD: &str =
     "Create a link, send it to someone who runs Klopf, and your computers are linked once they open it.";
 pub const NO_CONTACTS_YET: &str = "No contacts yet. Create an invite and send it to someone who runs Klopf.";
@@ -502,7 +493,6 @@ pub const DECLINE: &str = "Decline";
 pub const BLOCK: &str = "Block";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
-pub const RENAME: &str = "Rename";
 pub const NICKNAME: &str = "Nickname";
 pub const NOBODY_YET: &str = "Nobody here yet. Link with someone new, at the foot of the side list.";
 
@@ -817,17 +807,34 @@ pub const FILTER_SHOW: &str = "Show";
 pub const SHOW_EVERYTHING: &str = "All";
 pub const SHOW_MESSAGES: &str = "Messages";
 pub const SHOW_FILES: &str = "Files";
+pub const SHOW_TASKS: &str = "Steps of tasks";
+/// What a message between two Klopfs says, in place of its JSON text.
+pub fn task_message(kind: &str, state: Option<&str>) -> String {
+    let says = match kind {
+        "task.propose" => "Asks to approve something.",
+        "task.amend" => "Asks for a change of a task.",
+        "task.end" => "Ends a task.",
+        "task.tools" => "Asks what may run there.",
+        _ => {
+            return match state {
+                Some(state) => format!("The answer: {state}."),
+                None => "A step of a task.".to_owned(),
+            };
+        }
+    };
+    says.to_owned()
+}
+pub fn task_call(op: &str, ok: Option<bool>) -> String {
+    match ok {
+        None => format!("Runs {op}."),
+        Some(true) => format!("{op}: done."),
+        Some(false) => format!("{op}: not done."),
+    }
+}
 pub const NO_FILES: &str = "No files yet. Ask your agent to fetch one from a folder someone shares with you.";
 
 pub fn files_from_title(name: &str) -> String {
     format!("Files from {name}")
-}
-/// "Files from Anna are in", followed by the path.
-pub fn files_are_in(name: &str) -> String {
-    format!("Files from {name} are in")
-}
-pub fn used_of(used_mb: u64, quota_mb: u64) -> String {
-    format!("{used_mb} MiB of {quota_mb} MiB used.")
 }
 /// "tax fetched invoice-114.pdf from ben/books, receipts".
 pub fn fetched_sentence(agent: &str, file: &str, from: &str, label: &str) -> String {
@@ -1361,13 +1368,7 @@ pub fn pin_wrong(left: u32) -> String {
 pub const INVITE_ENDED: &str = "This invite has ended. Ask for a new one.";
 pub const PIN_FAILED_THREE_TIMES: &str =
     "Someone tried a wrong PIN three times. Create a new invite and hand it over another way.";
-/// "Verified with a PIN on 7 December 2026".
-pub fn verified_on(date: &str) -> String {
-    format!("Verified with a PIN on {date}")
-}
-pub const NOT_VERIFIED: &str = "Not verified";
 pub const VERIFY_WITH_PIN: &str = "Verify with a PIN";
-pub const ENTER_PIN: &str = "Enter a PIN";
 pub const PIN_LABEL: &str = "PIN";
 pub const CHECK_PIN: &str = "Check";
 pub const VERIFIED_MARK: &str = "Verified";
@@ -1423,6 +1424,18 @@ pub const NOTE_TOO_LONG: &str = "The note is too long. Use at most 280 bytes.";
 pub fn hold_switch(name: &str) -> String {
     format!("Ask me before anything is sent to {name}")
 }
+/// On a contact's Advanced page, folded: which agent each folder goes through, what is left
+/// out of it, and the shares that ended.
+pub const FOLDERS_DETAIL: &str = "Folders in detail: through which agent, exceptions, ended ones";
+/// The two hold switches on the sheet of a contact.
+pub const HOLDS_TITLE: &str = "Messages with your agents";
+pub fn holds_line(on: usize) -> &'static str {
+    match on {
+        0 => "They go through without asking you.",
+        1 => "Klopf asks you before one direction.",
+        _ => "Klopf asks you before each of them.",
+    }
+}
 pub const HOLD_LINE: &str = "Messages from your agents wait until you click Send.";
 /// "books wants to send a message to anna/tax"
 pub fn held_message(own_agent: &str, to: &str) -> String {
@@ -1451,12 +1464,6 @@ pub fn may_propose(name: &str, on: bool) -> String {
     }
 }
 pub const MAY_PROPOSE_TITLE: &str = "Tasks";
-pub fn may_propose_label(name: &str) -> String {
-    format!("{name} may propose tasks")
-}
-pub fn may_propose_hint(name: &str) -> String {
-    format!("{name} can then propose tools and their programs. Nothing runs and nothing changes before you approve it.")
-}
 pub const MAY_PROPOSE_NEEDS_PIN: &str = "Check a PIN with this contact first.";
 
 pub fn holding_incoming(name: &str, on: bool) -> String {
@@ -1556,6 +1563,7 @@ pub fn writer_too_old(program: &str, version: &str, from: u32) -> String {
 }
 pub const WRITERS_CHECK: &str = "Check again";
 pub const WRITERS_CHECKED: &str = "Asked just now.";
+pub const WRITERS_WHERE: &str = "Where Klopf looks";
 pub const WRITERS_HOW: &str = "Klopf looks in the folders of its PATH and starts a found program to ask whether it is logged in: when you open this page, at most once in ten minutes.";
 pub const WRITER_UNTESTED: &str =
     "Offered untested: nobody has checked yet that its switches keep it from running commands or reading files.";
@@ -1980,8 +1988,11 @@ pub fn limit_line(limit: u32) -> String {
     format!("Limit      {limit} starts or calls an hour, and messages per conversation")
 }
 pub const LIMIT_TITLE: &str = "Limit";
+pub fn limit_an_hour(n: &str) -> String {
+    format!("{n} in an hour")
+}
 pub const LIMIT_LABEL: &str = "Starts of a command in an hour, messages of a conversation that can start it, and calls of each task, and of a contact's diagnosis, in an hour";
-pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it, a conversation starts nothing until you continue it, and calls get rate_limited until the hour is over.";
+pub const LIMIT_HINT: &str = "From 1 to 1,000. Past it, a command pauses until you resume it, a conversation starts nothing until you continue it, and calls are refused until the hour is over.";
 
 /// Seconds as "42 seconds" or "3 minutes".
 pub fn duration_words(secs: i64) -> String {
@@ -2051,11 +2062,7 @@ pub const OFFLINE_WORD: &str = "offline";
 pub const NOTHING_WAITS: &str = "Nothing waits for you.";
 /// In Klopf's own conversation and its row, while contacts' conversations hold decisions.
 pub fn waits_elsewhere(n: u64) -> String {
-    if n == 1 {
-        "1 decision waits in a conversation.".into()
-    } else {
-        format!("{n} decisions wait in your conversations.")
-    }
+    if n == 1 { "1 decision waits".into() } else { format!("{n} decisions wait") }
 }
 pub const LOCKED_BY_YOU: &str = "locked by you";
 pub const LEGEND_REACHED: &str = "reached";
@@ -2088,8 +2095,12 @@ pub fn side_locked(who: &str) -> String {
 }
 
 /// The last line of a row with decisions open.
-pub fn side_waits(n: u64) -> String {
-    if n == 1 { "1 decision waits for you.".into() } else { format!("{n} decisions wait for you.") }
+pub fn side_waits(decisions: u64, notes: u64) -> String {
+    let notes = match notes {
+        0 => String::new(),
+        n => format!(", {}", plural(n, "new note", "new notes")),
+    };
+    waits_elsewhere(decisions) + &notes
 }
 
 /// The last line of a row with messages or asks in the outbox.
@@ -2106,7 +2117,15 @@ pub const RECEIPT_SAVED: &str = "Receipt saved.";
 pub const RECORD_HOLDS: &str = "Every step, every approval and every program are in its record.";
 pub const OPEN_RECORD: &str = "Open the record";
 pub const EXPORT_RECORD: &str = "Export the record";
+/// The steps of a task in Records, folded.
+pub fn every_step(n: usize) -> String {
+    plural(n as u64, "step", "steps")
+}
 pub const RECORD_OF_EACH_TASK: &str = "The record of each task";
+/// Above the last of several equal looks in a row: the earlier ones, folded.
+pub fn same_before(n: usize) -> String {
+    format!("The same {n} times before")
+}
 pub const NEW_LABEL: &str = "New";
 pub const EVERYTHING_ELSE_STAYS: &str = "Everything else stays as you approved it.";
 pub const APPROVE_CHANGE: &str = "Approve the change";
@@ -2250,6 +2269,10 @@ pub const CHAT_ROW_STATUS: &str = "Preview · only for you";
 pub const CHAT_TITLE: &str = "Ask Klopf · Preview";
 pub const CHAT_SUB: &str = "Only for you. What you type here goes to no contact.";
 pub const CHAT_QUESTION: &str = "What would you like to do?";
+/// The greeting: what the page does, in two sentences. The rest folds under it.
+pub const CHAT_GREETING: &str =
+    "Ask for what you want to see. Typed words alone send nothing, decide nothing and change nothing.";
+pub const CHAT_MORE: &str = "What happens with what I type?";
 pub const CHAT_PRIVATE: &str = "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. It goes to an AI program only when you press a button that names the program: under a sentence Klopf did not understand, or to write a tool or a script from your words.";
 pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, “Do it on …'s computer” runs one thing a contact approved, once, and the buttons of an agent add it, use its script or show it, one thing each.";
 pub const CHAT_KEPT: &str = "For 7 days Klopf keeps on this computer which cards you saw here, and of whom, so that they are still here after a restart. What you type is kept in memory only and is gone then. “Clear this conversation” forgets all of it; your drafts stay.";
@@ -3234,7 +3257,8 @@ pub fn chat_tasks_what(who: &str) -> String {
 }
 
 pub const KLOPF_SUB: &str = "What belongs to no one else: knocks, reminders, the daily summary";
-pub const NO_FREE_TEXT: &str = "Klopf does not read free text. It asks, and you answer with a button.";
+/// Followed by the link to "Ask Klopf".
+pub const NO_FREE_TEXT: &str = "Here Klopf asks, and you answer with a button. To ask something yourself:";
 pub const SUMMARY_NOBODY: &str = "Nobody worked on this computer yesterday.";
 pub const SUMMARY_DETAILS: &str = "The details are in each conversation.";
 pub const OPEN_THE_DOOR: &str = "Open the door";
@@ -3497,8 +3521,6 @@ pub fn linked_on(date: &str, checked: bool) -> String {
 pub fn sheet_may_do(name: &str) -> String {
     format!("What {name} may do")
 }
-pub const LOOK_ANY_TIME: &str = "Look at any time";
-pub const LOOK_ANY_TIME_WHY: &str = "Each look shows up in the conversation.";
 pub const CHANGE_THINGS: &str = "Change things";
 pub fn change_things_why(tasks: usize) -> String {
     match tasks {
@@ -3570,7 +3592,7 @@ pub const ADVANCED: &str = "Advanced";
 pub fn back_to_sheet(name: &str) -> String {
     format!("Back to {name}'s sheet")
 }
-pub const ADVANCED_FOR_CONTACT: &str = "Advanced: nickname, agents, folders they share, block";
+pub const ADVANCED_FOR_CONTACT: &str = "Advanced: nickname, agents, folders in detail, block";
 pub fn check_really_sheet(name: &str) -> String {
     format!("Check that it is really {name}")
 }
@@ -3893,7 +3915,10 @@ pub const CHANGE_IT: &str = "Change";
 // On the sheet: what the contact may have run here.
 pub const APPROVED_HERE: &str = "What you approved";
 pub fn approved_here_why(who: &str) -> String {
-    format!("{who} runs these at any time where you ticked it above, and otherwise only in a task.")
+    format!("{who} runs these in a task you approved. Tick one that only looks, and {who} may run it at any time.")
+}
+pub fn approved_nothing(who: &str) -> String {
+    format!("Nothing yet. What {who} asks for and you approve stands here.")
 }
 pub fn in_use_by(tasks: &[&str]) -> String {
     format!("Goes with the task {}.", tasks.join(", "))

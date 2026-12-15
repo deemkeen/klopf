@@ -515,6 +515,8 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     assert!(!messages_only.contains("fetched invoice-114.pdf"));
     let (_, all) = page(&w.anna, "/activity").await;
     assert!(all.contains("fetched invoice-114.pdf"));
+    let (_, steps) = page(&w.anna, "/activity?show=tasks").await;
+    assert!(!steps.contains("fetched invoice-114.pdf"), "the steps of tasks hold no files");
 
     // Ben's side: the served read, confirmed, the lists with a counter, the refusal.
     let (_, served) = page(&w.ben, "/activity?show=files").await;
@@ -524,11 +526,12 @@ async fn file_rows_and_the_files_section_show_what_happened_and_escape_names() {
     assert!(served.contains("2 times"));
     assert!(served.contains("anna/tax asked for something in receipts and got no."));
 
-    // The contact page: where the files are, how much is used, and the switches.
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
+    // The sheet of the contact: where the files are, how much is used, and the switches.
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
     let folder = inbox(&w.anna).join(format!("scriptalertnamescript-{}", &ben_id[..8]));
-    assert!(contact.contains(&esc_html(&format!("Files from {evil} are in"))), "{contact}");
-    assert!(contact.contains(&format!("<code>{}</code>. 1 MiB of 500 MiB used.", esc_html(&folder.to_string_lossy()))));
+    assert!(contact.contains(&esc_html(&format!("Files from {evil}"))), "{contact}");
+    assert!(contact.contains(&format!(r#"data-copy="{}""#, esc_html(&folder.to_string_lossy()))), "{contact}");
+    assert!(contact.contains("1 MB of 500 MB used."), "{contact}");
     for label in ["Documents and text", "Images", "Code as plain text"] {
         assert!(contact.contains(label), "{label}");
     }

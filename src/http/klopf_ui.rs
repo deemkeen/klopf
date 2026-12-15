@@ -322,7 +322,7 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
         r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream" id="klopf">{pill}{stream}{elsewhere}{waiting}<p class="foot-note">{no_text}</p></div>"#,
         brand = esc(text::BRAND),
         sub = esc(text::KLOPF_SUB),
-        no_text = esc(text::NO_FREE_TEXT),
+        no_text = format_args!(r#"{} <a href="/chat">{}</a>"#, esc(text::NO_FREE_TEXT), esc(text::CHAT_ROW)),
     ))
 }
 

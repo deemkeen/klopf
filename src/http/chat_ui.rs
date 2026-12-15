@@ -2016,7 +2016,9 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
     let lead = understand::lead_program(shared);
     let mut stream = klopf_bubble(
         &format!(
-            "<p>{}</p><p>{}</p><p>{}</p><p class=\"quiet\">{}</p>",
+            r#"<p>{}</p><details class="more" id="chat-more"><summary>{}</summary><p>{}</p><p>{}</p><p>{}</p><p>{}</p></details>"#,
+            esc(text::CHAT_GREETING),
+            esc(text::CHAT_MORE),
             esc(&match lead {
                 Some(program) => text::chat_private_led(program.shown()),
                 None => text::CHAT_PRIVATE.to_owned(),

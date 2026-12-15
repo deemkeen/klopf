@@ -174,8 +174,8 @@ decisions wait in their own conversation; Klopf's conversation names who has som
 - **An invite that failed**: its PIN was typed wrong three times, or a computer whose Klopf
   is too old tried it.
 
-What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
-does not read free text there: it asks, and you answer with a button.
+What you answered stays in the conversation as Klopf's message; a PIN never does. Here Klopf
+asks, and you answer with a button; a link leads to "Ask Klopf", where you ask.
 
 **Ask Klopf, a preview (branch `chatdev` only, in no release).** The side list has the row
 "Ask Klopf", which opens `/chat`: seven shortcuts (Contacts, Find files, Permissions, Use a
@@ -389,10 +389,14 @@ or left open. Ben approves it as an agent's proposal. Only the portal does this 
 agent, API call or CLI command can.
 
 **Advanced,** at the foot of the side list, holds the rest with tabs: "This computer"
-(creating an invite with or without a PIN, pasting a link, your address and "Only link
+(the way into "Link with someone new", with the plain forms for an invite and a link folded
+under "Without questions", your address and "Only link
 with people I invited", "Tell me when something waits for me", and "Programs that can write for you"),
-Contacts, Agents, Records (each
-task's record and the toolbox) and Activity (every message, file and run). Activity names
+Contacts, Agents (one line for each agent, which opens), Records (each
+task's record, with its steps folded, and the toolbox) and Activity (every message, file and
+run). What Klopf and a contact's Klopf send each other for tasks is told in the conversation
+and in Records; Activity shows it with "Show: Steps of tasks". Two contacts of the same name
+are told apart there, and in Agents, by their computer: "Ben · Laptop". Activity names
 each agent of yours with messages it has not read yet; "Mark as read" there counts them as
 read, and the agent does not get them in its inbox any more. The messages of a deleted agent
 stay in Activity and do not count as unread.
@@ -431,16 +435,22 @@ shares it. Without an ask, the guide first asks "Who shares it with Ben?" if you
 choosing the agents are under "More choices" and in `klopf share`.
 
 **A contact's sheet,** "What Ben may do" in the head of Ben's conversation
-(`/contacts/<id>/sheet`), shows what Ben may do on this computer: the read tools Ben may
-run at any time, everything you approved with "Take away" (asked once more; first end
+(`/contacts/<id>/sheet`), shows what Ben may do on this computer: everything you approved,
+in one list, with the box "At any time" beside each tool that only reads, and "Take away"
+(asked once more; first end
 the task that uses it), whether Ben may propose tasks and for how many days at most, and each
-folder you share with Ben, with "30 more days" and "Stop sharing" (which asks once). Under
-"Files from Ben" are the folder those files land in, how much of the quota they use, and the
-types you accept. "The record" leads to the tasks. "If something feels wrong" locks
+folder you share with Ben, with "30 more days" and "Stop sharing" (which asks once).
+"The record" leads to the tasks. Folded under "Files from Ben" are the folder those files
+land in, how much of the quota they use, and the types you accept; under "Messages with your
+agents", once you have an agent, the two switches that let Klopf ask you before a message
+goes out or comes in. "If something feels wrong" locks
 everything from Ben, or ends the link (asked once; the CLI has no command for it). Until a PIN was
 checked, the sheet starts with "Show a PIN" and a field for the PIN Ben tells you. The
-nickname, Ben's agents, the folders Ben shares with you and blocking are under "Advanced"
-(`/contacts/<id>/advanced`).
+nickname, the device ID, which agents Ben sees and shows, the folders in detail (through which
+agent, exceptions, ended ones) and blocking are under "Advanced" (`/contacts/<id>/advanced`).
+
+**Equal looks in a row,** such as a program of Ben's that reads the disk every minute, show
+once in the conversation: the last, with "The same 7 times before" above it, which opens.
 
 **A locked contact** shows a dark line under the head of the conversation: everything from
 Ben is locked, no call runs and no proposal is taken. Klopf asks whether to let Ben work
@@ -749,7 +759,8 @@ toolbox: the tools that contact may use here, each one approved by you.
   the words Klopf finds in it as a hint: `sudo`, `rm`, `curl`, `wget`, `ssh`, `nc`, `chmod`,
   `crontab`, `launchctl`, `systemctl`. Under each tool's sentence stands "runs:" with the
   command the computer would start, each argument by itself, and one line per parameter; the
-  second step of a task shows it for each thing the task may do, and lists a tool the
+  second step of a task shows it for each thing the task may do (a task that only looks is
+  decided there, since it has no changes to ask about), and lists a tool the
   proposal brings that the task does not use apart, under "Ben would also like these tools,
   outside the task:". The sentence and its sign
   are the proposer's words, the command is what runs: read it before you approve. A

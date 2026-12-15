@@ -381,6 +381,41 @@ async fn a_read_that_asks_first_is_decided_in_the_conversation() {
 }
 
 /// A tool without a program: only a command, and a sentence that says something else.
+/// A task that only looks is not asked about changes it cannot make, and the same look again
+/// and again stays one line with the earlier ones folded.
+#[tokio::test]
+async fn a_task_that_only_looks_is_one_step_and_its_equal_looks_fold() {
+    let w = world().await;
+    w.propose(json!({
+        "tools": [cert_expiry()], "name": "proj-123", "purpose": "Watch the certificate.", "days": 3,
+        "ops": [{ "tool": "cert_expiry", "fix": { "domain": "shop.example" } }],
+    }))
+    .await;
+    let step1 = w.shows("Ben would like to work on this computer for 3 days.").await;
+    assert!(step1.contains("Changes nothing"));
+    let (_, step2) = page(&w.anna, &link_of(&step1, text::TELL_ME_MORE)).await;
+    assert!(!step2.contains(&text::changes_question("Ben")) && !step2.contains(text::RUN_RIGHT_AWAY), "{step2}");
+    assert!(step2.contains(&e(&text::one_thing_before("Ben", 1))), "the sentence before an approval stays");
+    w.press(&step2, "Approve for 3 days").await;
+    let task = w.anna.shared().store.task("ben-proj-123").unwrap().expect("the task exists");
+    assert!(task.ask_each_time, "a change that comes later asks each time");
+
+    for _ in 0..2 {
+        w.call("cert_expiry", json!({}), 20).await;
+    }
+    let html = w.conversation().await;
+    assert!(!html.contains(r#"class="again""#), "two show as they are: {html}");
+    w.call("cert_expiry", json!({}), 20).await;
+    let html = w.conversation().await;
+    let says = "Ben ran: Read when the certificate of shop.example expires. Done.";
+    let (folded, rest) = html
+        .split_once(r#"<details class="again""#)
+        .and_then(|(_, after)| after.split_once("</details>"))
+        .expect("the earlier ones fold");
+    assert!(folded.contains(&text::same_before(2)) && folded.matches(says).count() == 2, "{folded}");
+    assert_eq!(rest.matches(says).count(), 1, "the last one shows: {rest}");
+}
+
 fn show_time() -> Value {
     json!({ "name": "show_time", "kind": "read", "label": "Show the time on this computer",
             "run": ["/bin/sh", "-c", "echo not the time; a\u{202E}b"] })

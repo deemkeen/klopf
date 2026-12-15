@@ -160,6 +160,50 @@ struct Item {
     html: String,
     /// The plain line for the side list, where the markup has none to take.
     line: Option<String>,
+    /// A look: its sentence. Several in a row with the same one fold into the last.
+    look: Option<String>,
+}
+
+impl Item {
+    fn new(at: DateTime<Local>, html: String) -> Item {
+        Item { at, html, line: None, look: None }
+    }
+}
+
+/// From how many equal looks in a row the earlier ones fold.
+const SAME_LOOKS: usize = 3;
+
+/// The items of the stream, with a line for each day. Equal looks in a row, such as a program
+/// that reads the disk every minute, show once: the last, with the earlier ones folded above.
+fn stream_of(items: &[Item], today: NaiveDate) -> String {
+    let mut out = String::new();
+    let mut last_day: Option<NaiveDate> = None;
+    let mut i = 0;
+    while i < items.len() {
+        let day = items[i].at.date_naive();
+        if last_day != Some(day) {
+            out.push_str(&day_line(day, today));
+            last_day = Some(day);
+        }
+        let same = match &items[i].look {
+            Some(look) => {
+                items[i..].iter().take_while(|n| n.look.as_ref() == Some(look) && n.at.date_naive() == day).count()
+            }
+            None => 1,
+        };
+        if same >= SAME_LOOKS {
+            let earlier: String = items[i..i + same - 1].iter().map(|n| n.html.as_str()).collect();
+            out.push_str(&format!(
+                r#"<details class="again" id="again-{at}"><summary>{says}</summary>{earlier}</details>"#,
+                at = items[i].at.timestamp_millis(),
+                says = esc(&text::same_before(same - 1)),
+            ));
+            i += same - 1;
+        }
+        out.push_str(&items[i].html);
+        i += 1;
+    }
+    out
 }
 
 pub(super) fn local(t: &str) -> Option<DateTime<Local>> {
@@ -287,7 +331,8 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
                     .filter(|o| !o.trim().is_empty())
                     .map(|o| output_bubble(&text::program_said(&who), &o, &initial))
                     .unwrap_or_default();
-                items.push(Item { at, line: None, html: event(kind, &esc(rest), at, &output) });
+                let look = (kind == Kind::Look).then(|| rest.to_owned());
+                items.push(Item { look, ..Item::new(at, event(kind, &esc(rest), at, &output)) });
             } else {
                 // The end of a task has a bubble of its own. A lock is told once, by the
                 // diagnosis line; each open task's record keeps its own copy.
@@ -298,7 +343,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
                     "proposed" | "given_back" => Kind::Note,
                     _ => Kind::You,
                 };
-                items.push(Item { at, line: None, html: event(kind, &esc(&line.sentence), at, "") });
+                items.push(Item::new(at, event(kind, &esc(&line.sentence), at, "")));
             }
         }
     }
@@ -310,7 +355,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             "declined" => (Kind::You, text::read_declined(&who, &a.path)),
             _ => (Kind::Note, text::read_expired(&who, &a.path)),
         };
-        items.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
+        items.push(Item::new(at, event(kind, &esc(&sentence), at, "")));
     }
 
     // Oldest first, so that receipts of one second keep their order.
@@ -332,7 +377,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             esc(&r.id),
             esc(text::RECEIPT_SAVED)
         );
-        items.push(Item { at, line: None, html: event(Kind::Look, &sentence, at, "") });
+        items.push(Item::new(at, event(Kind::Look, &sentence, at, "")));
     }
 
     for t in tasks.iter().filter(|t| t.state == TaskState::Ended) {
@@ -346,7 +391,7 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
             open = esc(text::OPEN_RECORD),
             export = esc(text::EXPORT_RECORD),
         );
-        items.push(Item { at, line: None, html: klopf_bubble(&inner, "") });
+        items.push(Item::new(at, klopf_bubble(&inner, "")));
     }
 
     // The person's own work on the contact's computer (SPEC-UI, U7).
@@ -362,11 +407,11 @@ fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&st
         if let Some(m) = shared.store.last_person_note(&c.device_id, since)?
             && let Some(at) = local(&m.created_at)
         {
-            items.push(Item { at, html: String::new(), line: Some(m.text) });
+            items.push(Item { line: Some(m.text), ..Item::new(at, String::new()) });
         }
     } else {
         for n in super::notes::history(shared, c, since, to)? {
-            items.push(Item { at: n.at, html: n.html, line: Some(n.line) });
+            items.push(Item { line: Some(n.line), ..Item::new(n.at, n.html) });
         }
     }
 
@@ -415,7 +460,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
         if r.message.created_at.as_str() >= since
             && let Some(at) = local(&r.message.created_at)
         {
-            out.push(Item { at, line: None, html: event(Kind::You, &esc(&asked.0), at, "") });
+            out.push(Item::new(at, event(Kind::You, &esc(&asked.0), at, "")));
         }
         let (kind, sentence, when) = match &r.outcome {
             None => continue,
@@ -456,7 +501,7 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
         if when.as_str() >= since
             && let Some(at) = local(&when)
         {
-            out.push(Item { at, line: None, html: event(kind, &esc(&sentence), at, "") });
+            out.push(Item::new(at, event(kind, &esc(&sentence), at, "")));
         }
     }
 
@@ -526,7 +571,9 @@ fn work_items(shared: &Shared, c: &Contact, since: &str, initial: &str) -> anyho
             }
         };
         let below = output.map(|o| output_bubble(&text::computer_said(&who), &o, initial)).unwrap_or_default();
-        out.push(Item { at, line: None, html: event(kind, &esc(&format!("{did} {result}")), at, &below) });
+        let says = format!("{did} {result}");
+        let look = (kind == Kind::Look).then(|| says.clone());
+        out.push(Item { look, ..Item::new(at, event(kind, &esc(&says), at, &below)) });
     }
     Ok(out)
 }
@@ -980,15 +1027,25 @@ fn guided(
     if !beside.is_empty() {
         may.push_str(&format!(r#"<p>{}</p><ul class="lines">{beside}</ul>"#, esc(&text::tools_beside_task(&who))));
     }
-    let question = format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)));
+    // A task that only looks has no changes to ask about: the decision comes at once. Should
+    // a change of it bring one later, that one asks each time.
+    let only_looks = changes_count + deletes_count == 0;
+    let question = if only_looks {
+        String::new()
+    } else {
+        format!("<p><strong>{}</strong></p>", esc(&text::changes_question(&who)))
+    };
     if check.is_empty() {
         out.push_str(&klopf_bubble(&format!("{may}{question}"), ""));
     } else {
         out.push_str(&klopf_bubble(&may, ""));
         out.push_str(check);
-        out.push_str(&klopf_bubble(&question, ""));
+        if !only_looks {
+            out.push_str(&klopf_bubble(&question, ""));
+        }
     }
-    let Some(changes) = changes.filter(|_| n == 3) else {
+    let changes = if only_looks { Some(Changes::Ask) } else { changes.filter(|_| n == 3) };
+    let Some(changes) = changes else {
         out.push_str(&format!(
             r#"<div class="replies"><a class="pill pill--primary" href="{ask}">{ask_label}</a><a class="pill" href="{now}">{now_label}</a></div>"#,
             ask = esc(&link(3, Some("ask"))),
@@ -1004,7 +1061,9 @@ fn guided(
         Changes::Ask => (text::ASK_EACH_TIME, "ask"),
         Changes::Now => (text::RUN_RIGHT_AWAY, "now"),
     };
-    out.push_str(&you_bubble_at(choice, &format!("approval-{seq}-3")));
+    if !only_looks {
+        out.push_str(&you_bubble_at(choice, &format!("approval-{seq}-3")));
+    }
     if new_programs > 0 {
         out.push_str(&klopf_bubble(
             &format!("<p>{}</p>", esc(&text::one_thing_before(&who, new_programs))),
@@ -1106,15 +1165,7 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
             earlier = esc(text::EARLIER),
         ));
     }
-    let mut last_day: Option<NaiveDate> = None;
-    for item in history(shared, &c, &since, view.to.as_deref())? {
-        let day = item.at.date_naive();
-        if last_day != Some(day) {
-            stream.push_str(&day_line(day, today));
-            last_day = Some(day);
-        }
-        stream.push_str(&item.html);
-    }
+    stream.push_str(&stream_of(&history(shared, &c, &since, view.to.as_deref())?, today));
     if let Some((label, sentence)) = &view.done {
         stream.push_str(&format!(
             r#"<div id="answer" class="waiting" data-start="here">{}{}</div>"#,
@@ -1151,13 +1202,10 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     let ask = view.ask && view.done.is_none() && view.notice.is_none();
     let field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? };
     let body = format!(
-        r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link" data-start="end">{work}<a href="/tasks">{records}</a></p>"#,
+        r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link" data-start="end"><a href="/tasks#contact-{id}">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
         field = super::chat_about::modes(shared, &c, ask, &field)?,
-        work = match work_link(shared, &c, "")? {
-            w if w.is_empty() => w,
-            w => format!("{w} · "),
-        },
+        id = esc(&c.device_id),
         records = esc(text::RECORD_OF_EACH_TASK),
     );
     let checking = view.step.is_some_and(|(a, ..)| shared.writing.now(&checks::key(&c.device_id, a)).is_some());

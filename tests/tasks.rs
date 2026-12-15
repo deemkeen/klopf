@@ -176,7 +176,7 @@ async fn a_proposal_waits_is_approved_and_fills_the_toolbox() {
     {
         assert!(talk.contains(part), "Ben's conversation lacks {part}");
     }
-    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/advanced")).await;
+    let (_, contact) = page(&w.anna, &format!("/contacts/{ben_id}/sheet")).await;
     assert!(contact.contains("Ben may propose tasks"));
 
     let seq = a["seq"].as_i64().unwrap();

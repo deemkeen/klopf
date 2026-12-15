@@ -133,7 +133,7 @@ esac"#,
     assert!(row(&card, "claude").contains("Claude Code") && row(&card, "claude").contains(text::WRITER_FOUND));
     assert!(row(&card, "codex").contains(text::WRITER_NOT_FOUND) && !row(&card, "codex").contains("<code>"), "{card}");
     let claude = w.bin.path().join("claude").display().to_string();
-    assert!(row(&card, "claude").contains(&claude), "the path it was found at: {card}");
+    assert!(card.contains(&format!("Claude Code: <code>{claude}</code>")), "the path it was found at: {card}");
 
     assert!(eventually(10, || w.arguments("opencode").len() == 2 && w.arguments("claude").len() == 1).await);
     let mut card = w.card().await;

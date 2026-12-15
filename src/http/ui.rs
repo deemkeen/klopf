@@ -27,7 +27,7 @@ use crate::{
     daemon::{
         Shared, agents, grants,
         linking::{self, Invite, LinkError, LinkOutcome},
-        messages, running,
+        running,
         settings::{self, SettingsUpdate},
         writers,
     },
@@ -460,6 +460,8 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
 
     let runs_lines = run_ui::home_lines(shared)?;
 
+    // The plain forms stand open while they hold an answer: an invite, who used it, a PIN asked for.
+    let plain_open = view.invite.is_some() || !linked_news.is_empty() || !link_answer.is_empty();
     let create_buttons = format!(
         r#"<div class="actions">{}{}</div>"#,
         button_form("/invite", token, text::INVITE_CREATE, "", &[]),
@@ -472,17 +474,20 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
         live: Some(rev),
         side: true,
         body: format!(
-            r#"{runs_lines}<section class="card hero" id="invite-card">
-<h2>{invite_title}</h2>
-<p class="lead">{invite_lead}</p>
+            r#"{runs_lines}<section class="card" id="link-new-card">
+<h2>{new_title}</h2>
+<p class="lead">{new_lead}</p>
+<div class="actions"><a class="button" href="/link">{new_go}</a></div>
+<details class="fold-in" id="link-plain"{plain_open}><summary>{plain}</summary>
+<div id="invite-card"><h3>{invite_title}</h3>
+<p class="hint">{invite_lead}</p>
 {create}
 {invite}
-<div id="linked-news">{linked_news}</div>
-</section>
-<section class="card" id="link-card">
-<h2>{link_title}</h2>
+<div id="linked-news">{linked_news}</div></div>
+<div id="link-card"><h3>{link_title}</h3>
 {link_form}
-<div id="link-answer" data-keep>{link_answer}</div>
+<div id="link-answer" data-keep>{link_answer}</div></div>
+</details>
 </section>
 <section class="card" id="address-card">
 <h2>{address_title}</h2>
@@ -493,6 +498,11 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
 {notices_card}
 {writers_card}
 {no_contacts}"#,
+            new_title = esc(text::LINK_NEW),
+            new_lead = esc(text::LINK_CARD_LEAD),
+            new_go = esc(text::LINK_CARD_GO),
+            plain = esc(text::LINK_CARD_PLAIN),
+            plain_open = if plain_open { " open" } else { "" },
             invite_title = esc(text::INVITE_TITLE),
             invite_lead = esc(text::INVITE_LEAD),
             create = create_buttons,
@@ -653,6 +663,7 @@ fn notices_card(token: &str, current: &settings::Settings, saved: bool) -> Strin
 /// found, and what a found one said when Klopf asked it.
 fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
     use writers::{Said, State};
+    let mut paths = String::new();
     let rows: String = writers::states(shared)
         .into_iter()
         .map(|(program, state)| {
@@ -671,12 +682,13 @@ fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
                     Said::NoVersion => ("bad", text::WRITER_NOT_USED, text::WRITER_NO_VERSION.to_owned()),
                 },
             };
-            let path = match &state {
-                State::NotFound => String::new(),
-                State::Asking(path) | State::Said(path, _) => {
-                    format!(r#"<span class="line muted small"><code>{}</code></span>"#, esc(&path.to_string_lossy()))
-                }
-            };
+            if let State::Asking(path) | State::Said(path, _) = &state {
+                paths.push_str(&format!(
+                    r#"<li>{}: <code>{}</code></li>"#,
+                    esc(program.shown()),
+                    esc(&path.to_string_lossy())
+                ));
+            }
             let sentence = if sentence.is_empty() {
                 String::new()
             } else {
@@ -691,15 +703,17 @@ fn writers_card(shared: &Shared, token: &str, checked: bool) -> String {
                 sentence
             };
             format!(
-                r#"<li class="row writer" data-program="{command}"><span class="rowtext"><span class="line"><strong>{shown}</strong></span>{sentence}{path}</span><span class="state {class}">{label}</span></li>"#,
+                r#"<li class="row writer" data-program="{command}"><span class="rowtext"><span class="line"><strong>{shown}</strong></span>{sentence}</span><span class="state {class}">{label}</span></li>"#,
                 command = esc(program.command()),
                 shown = esc(program.shown()),
                 label = esc(label),
             )
         })
         .collect();
+    let paths = if paths.is_empty() { paths } else { format!(r#"<ul class="plain">{paths}</ul>"#) };
     format!(
-        r#"<section class="card" id="writers-card"><h2>{title}</h2><p class="lead">{lead}</p><ul class="rows">{rows}</ul>{check}{checked}<p class="hint">{how}<br>{later} <code>klopf service install</code> {later_end}</p></section>"#,
+        r#"<section class="card" id="writers-card"><h2>{title}</h2><p class="lead">{lead}</p><ul class="rows">{rows}</ul>{check}{checked}<details class="fold-in" id="writers-where"><summary>{where_}</summary>{paths}<p class="hint">{how}<br>{later} <code>klopf service install</code> {later_end}</p></details></section>"#,
+        where_ = esc(text::WRITERS_WHERE),
         title = esc(text::WRITERS_TITLE),
         lead = esc(text::WRITERS_LEAD),
         check = button_form("/advanced/programs/check", token, text::WRITERS_CHECK, "secondary small", &[]),
@@ -749,13 +763,14 @@ fn limit_card(
         Some((_, Some(typed))) => typed.clone(),
         _ => shared.store.limit()?.to_string(),
     };
+    let open = if answer.is_some() { " open" } else { "" };
     let answer = answer.map(|((m, ok), _)| feedback(m, *ok)).unwrap_or_default();
     Ok(format!(
-        r#"<section class="card" id="limit-card">
-<h2>{title}</h2>
+        r#"<details class="card fold" id="limit-card"{open}><summary><h2>{title}</h2><span class="visibility">{line}</span></summary>
 {form}
 {answer}
-</section>"#,
+</details>"#,
+        line = esc(&text::limit_an_hour(&value)),
         title = esc(text::LIMIT_TITLE),
         form = form(
             "/settings/limit",
@@ -1023,33 +1038,14 @@ pub(super) struct ContactView {
     saved: Option<String>,
     /// What the contact shows us, when the server just asked. Otherwise the script asks.
     remote: Option<Result<Vec<AgentInfo>, String>>,
-    /// The type switch that was just saved.
-    saved_type: Option<String>,
     /// The PIN section's answer.
     pub(super) pin: Option<PinView>,
-    /// The hold switch that was just saved.
-    pub(super) hold_saved: Option<waiting_ui::HoldSaved>,
-    pub(super) diagnosis_saved: bool,
 }
 
 impl ContactView {
     /// The contact page with the PIN section's answer.
     pub(super) fn pin(pin: PinView) -> Self {
         ContactView { pin: Some(pin), ..Default::default() }
-    }
-
-    /// The contact page after the hold switch was saved.
-    pub(super) fn diagnosis_saved() -> Self {
-        ContactView { diagnosis_saved: true, ..Default::default() }
-    }
-
-    pub(super) fn hold_saved(which: waiting_ui::HoldSaved) -> Self {
-        ContactView { hold_saved: Some(which), ..Default::default() }
-    }
-
-    /// The contact page with a refusal at the top, such as of "Ben may propose tasks".
-    pub(super) fn refused(message: String) -> Self {
-        ContactView { renamed: Some((message, false)), ..Default::default() }
     }
 
     /// The contact page with an answer in "Folders you share".
@@ -1137,12 +1133,14 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
     let agent_sections = if c.state == ContactState::Accepted {
         what_they_see(shared, &c, view.saved.as_deref())?
             + &what_they_show(token, &c, view.remote.as_ref())
-            + &share::given_section(shared, &c, view.shares.as_ref(), view.ask_end.as_deref())?
-            + &share::received_section(shared, &c, view.pulled)?
-            + &files_ui::files_section(shared, &c, view.saved_type.as_deref())?
-            + &waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
-            + &waiting_ui::hold_section(shared, &c, view.hold_saved)?
-            + &waiting_ui::diagnosis_section(shared, &c, view.diagnosis_saved)?
+            + &format!(
+                r#"<details class="card fold" id="folders-detail"{open}><summary>{title}</summary>{given}{received}</details>"#,
+                open =
+                    if view.shares.is_some() || view.ask_end.is_some() || view.pulled.is_some() { " open" } else { "" },
+                title = esc(text::FOLDERS_DETAIL),
+                given = share::given_section(shared, &c, view.shares.as_ref(), view.ask_end.as_deref())?,
+                received = share::received_section(shared, &c, view.pulled)?,
+            )
     } else {
         waiting_ui::verify_section(shared, &c, &view.pin.clone().unwrap_or_default())?
     };
@@ -1164,13 +1162,10 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
 <p class="muted">{subtitle}</p></div></div>
 <p class="idline">{idline}</p>
 <p>{state_line}</p>
-</section>
-{agent_sections}
-<section class="plain">
-<h2>{rename}</h2>
 {rename_form}
 {renamed}
 </section>
+{agent_sections}
 <section class="plain">
 <div class="actions">{block_button}{remove}</div>
 {ask}
@@ -1189,7 +1184,6 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             subtitle = esc(&subtitle),
             idline = id_line(&c.device_id),
             state_line = esc(&state_line),
-            rename = esc(text::RENAME),
             rename_form = form(
                 &action("rename"),
                 token,
@@ -1201,7 +1195,12 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
                     save = esc(text::SAVE),
                 )
             ),
-            remove = button_form(&action("remove"), token, text::REMOVE, "secondary", &[("step", "ask")]),
+            // The sheet of a linked contact ends the link.
+            remove = if c.state == ContactState::Accepted && view.ask != Some(Ask::Remove) {
+                String::new()
+            } else {
+                button_form(&action("remove"), token, text::REMOVE, "secondary", &[("step", "ask")])
+            },
         ),
     })
 }
@@ -1312,7 +1311,12 @@ async fn handle_contact_action(
     };
     let name = c.display_name();
     let notice = |s: Section, m: String, ok: bool| ContactsView { notice: Some((s, m, ok)), ..Default::default() };
-    if f.get("page").map(String::as_str) == Some("sheet")
+    // What the sheet of a contact holds is answered on the sheet, also for a form that does
+    // not say where it stands.
+    const SHEET_ONLY: [&str; 9] =
+        ["types", "hold", "hold-incoming", "tasks", "diagnose", "max-days", "pin", "verify", "lock"];
+    let from = f.get("page").map(String::as_str);
+    if (from == Some("sheet") || from.is_none() && SHEET_ONLY.contains(&action))
         && c.state == ContactState::Accepted
         && let Some(page) = super::sheet::action(shared, &c, action, f).await?
     {
@@ -1388,12 +1392,6 @@ async fn handle_contact_action(
             };
             contact_page(shared, id, ContactView { pulled: Some(pulled), ..Default::default() })
         }
-        "types" if c.state == ContactState::Accepted => {
-            let group = f.get("group").map(String::as_str).unwrap_or_default();
-            let on = f.contains_key("visible");
-            let saved_type = files_ui::set_type(shared, &c, group, on)?.then(|| group.to_owned());
-            contact_page(shared, id, ContactView { saved_type, ..Default::default() })
-        }
         "rename" => {
             let result = api::set_nickname(shared, id, f.get("nickname").map(String::as_str))?;
             let renamed = match result {
@@ -1434,7 +1432,7 @@ async fn agents(State(shared): State<Arc<Shared>>) -> Response {
 /// "Visible to Ben and Anna", counting only linked contacts.
 pub(super) fn visibility_sentence(agent: &Agent, linked: &[Contact]) -> String {
     let names: Vec<String> =
-        linked.iter().filter(|c| agent.visible_to.contains(&c.device_id)).map(Contact::display_name).collect();
+        linked.iter().filter(|c| agent.visible_to.contains(&c.device_id)).map(|c| c.told_apart(linked)).collect();
     text::visible_to(agent.visible_to_all(), &names)
 }
 
@@ -1467,7 +1465,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
             switches.push_str(r#"<ul class="switches">"#);
             for c in &linked {
                 let on = a.visible_to_contact(&c.device_id);
-                let label = c.display_name();
+                let label = c.told_apart(&linked);
                 let row =
                     switch(&action, token, &[("contact", &c.device_id)], &label, on, everyone, saved(&c.device_id));
                 switches.push_str(&format!("<li>{row}</li>"));
@@ -1517,19 +1515,26 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         } else {
             String::new()
         };
+        // Folded, one line says what it is and who sees it. It stands open when it is the only
+        // one, when something was just done to it, and while its command needs the person.
+        let touched = view.saved.as_ref().is_some_and(|(n, _)| *n == a.name)
+            || view.ask_delete.as_deref() == Some(&a.name)
+            || view.on_message.as_ref().is_some_and(|(n, ..)| *n == a.name)
+            || view.new_agent.as_deref() == Some(&a.name);
+        let open = all.len() == 1 || touched || a.on_message.paused || !chat.is_empty();
         body.push_str(&format!(
-            r#"<section class="card agent" id="agent-{name}">
-<h2>{name}</h2>
+            r#"<details class="card agent fold" id="agent-{name}"{open}>
+<summary><h2>{name}</h2><span class="visibility">{sentence}</span></summary>
 {chat}
 {description}
-<p class="visibility"><strong>{sentence}</strong></p>
 {shares}
 {switches}
 {on_message}
 <details class="connect"><summary>{connect_title}</summary>{connect}</details>
 <div class="actions">{delete}</div>
 {ask}
-</section>"#,
+</details>"#,
+            open = if open { " open" } else { "" },
             name = esc(&a.name),
             sentence = esc(&visibility_sentence(a, &linked)),
             connect_title = esc(text::CONNECT_TITLE),
@@ -1544,8 +1549,6 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         ));
     }
 
-    body.push_str(&limit_card(shared, token, view.limit.as_ref())?);
-
     let (typed_name, typed_description) = view.typed.clone().unwrap_or_default();
     let mut added = view.added.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
     if let Some(name) = &view.new_agent {
@@ -1556,12 +1559,12 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         ));
     }
     body.push_str(&format!(
-        r#"<section class="card" id="add-agent">
-<h2>{title}</h2>
+        r#"<details class="card fold" id="add-agent"{open}><summary><h2>{title}</h2></summary>
 {form}
 {added}
-</section>
-<p class="hint">{before}<code>{code}</code>{after}</p>"#,
+<p class="hint">{before}<code>{code}</code>{after}</p>
+</details>"#,
+        open = if all.is_empty() || view.added.is_some() { " open" } else { "" },
         title = esc(text::ADD_AGENT_TITLE),
         form = form(
             "/agents/add",
@@ -1596,6 +1599,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         code = esc(text::AGENTS_HINT_CODE),
         after = esc(text::AGENTS_HINT_AFTER),
     ));
+    body.push_str(&limit_card(shared, token, view.limit.as_ref())?);
     Ok(Page { nav: Nav::Agents, kind: "agents", url: "/agents".into(), live: Some(rev), side: true, body })
 }
 
@@ -1728,7 +1732,14 @@ struct ActivityQuery {
 impl ActivityQuery {
     fn filter(&self) -> ActivityFilter {
         let some = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
-        ActivityFilter { agent: some(&self.agent), contact: some(&self.contact) }
+        let agent = some(&self.agent);
+        // The steps of tasks are told in the conversation and in Records: here only when asked.
+        let klopf = match Show::parse(self.show.as_deref()) {
+            Show::Tasks => Some(true),
+            _ if agent.is_none() => Some(false),
+            _ => None,
+        };
+        ActivityFilter { agent, contact: some(&self.contact), klopf }
     }
 
     fn page(&self) -> u32 {
@@ -1784,7 +1795,7 @@ impl MessageWords {
     /// `ben/books`: the other side's agent.
     fn remote(&self, m: &Message) -> String {
         let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
-        messages::address(&messages::contact_handle(&self.contacts, &m.contact), agent)
+        files_ui::address_in_words(&self.contacts, &m.contact, agent)
     }
 
     fn sentence(&self, m: &Message) -> String {
@@ -2021,12 +2032,12 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
     {
         contact_options.push_str(&option(
             &c.device_id,
-            &c.display_name(),
+            &c.told_apart(&words.contacts),
             filter.contact.as_deref() == Some(&c.device_id),
         ));
     }
     let mut show_options = String::new();
-    for s in [Show::All, Show::Messages, Show::Files] {
+    for s in [Show::All, Show::Messages, Show::Files, Show::Tasks] {
         show_options.push_str(&option(s.as_str(), s.label(), s == show));
     }
     let filters = format!(
@@ -2124,12 +2135,26 @@ const SNIPPET_CHARS: usize = 120;
 
 /// The first line of a text, cut at [`SNIPPET_CHARS`] characters. Escape before showing.
 fn snippet(text: &str) -> String {
+    if let Some(says) = between_klopfs(text) {
+        return says;
+    }
     let line = text.lines().next().unwrap_or("").trim();
     let mut out: String = line.chars().filter(|c| !c.is_control()).take(SNIPPET_CHARS).collect();
     if line.chars().count() > SNIPPET_CHARS || text.trim_end().contains('\n') {
         out.push('…');
     }
     out
+}
+
+/// What a message of Klopf to Klopf says, such as a proposal or the answer to a call.
+fn between_klopfs(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    let word = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+    match (word("kind"), word("op")) {
+        (Some(kind), _) if kind.starts_with("task.") => Some(text::task_message(kind, word("state"))),
+        (None, Some(op)) => Some(text::task_call(op, v.get("ok").and_then(serde_json::Value::as_bool))),
+        _ => None,
+    }
 }
 
 pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(String, bool)>) -> anyhow::Result<Page> {

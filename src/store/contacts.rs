@@ -122,6 +122,35 @@ impl Contact {
             .cloned()
             .unwrap_or_else(|| self.short_id().to_owned())
     }
+
+    /// What tells this contact from another linked one of the same name: the computer, or else
+    /// the short device ID. `None` when the name is enough. Two computers of one person are
+    /// two contacts.
+    pub fn apart(&self, all: &[Contact]) -> Option<String> {
+        let name = self.display_name().to_lowercase();
+        let same = all.iter().filter(|c| {
+            c.device_id != self.device_id
+                && c.state == ContactState::Accepted
+                && c.display_name().to_lowercase() == name
+        });
+        let label = |c: &Contact| c.device_label.clone().filter(|l| !l.trim().is_empty());
+        let others: Vec<Option<String>> = same.map(label).collect();
+        if others.is_empty() {
+            return None;
+        }
+        Some(match label(self) {
+            Some(mine) if !others.contains(&Some(mine.clone())) => mine,
+            _ => self.short_id().to_owned(),
+        })
+    }
+
+    /// The name, with [`Contact::apart`] beside it where it is needed: "Ben · Laptop".
+    pub fn told_apart(&self, all: &[Contact]) -> String {
+        match self.apart(all) {
+            Some(what) => format!("{} · {what}", self.display_name()),
+            None => self.display_name(),
+        }
+    }
 }
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
@@ -638,6 +667,22 @@ mod tests {
         s.set_nickname(&ben2, Some("Benny")).unwrap();
         assert_eq!(found("benny"), Some(ben2));
         assert_eq!(found(""), None);
+    }
+
+    #[test]
+    fn two_contacts_of_one_name_are_told_apart_by_their_computer() {
+        let (_d, s) = store();
+        let of = |label: &str| Card { device: label.into(), ..card("Ben") };
+        for (id, label) in [("11", "Laptop"), ("22", "Office"), ("33", "Office")] {
+            s.add_pending_in(&id.repeat(8), &of(label)).unwrap();
+            s.accept(&id.repeat(8), None).unwrap();
+        }
+        s.add_pending_in(&"44".repeat(8), &card("Anna")).unwrap();
+        let all = s.contacts().unwrap();
+        let said = |id: &str| all.iter().find(|c| c.device_id == id.repeat(8)).unwrap().told_apart(&all);
+        assert_eq!(said("11"), "Ben · Laptop");
+        assert_eq!(said("22"), "Ben · 22222222", "two of the same label too");
+        assert_eq!(said("44"), "Anna");
     }
 
     #[test]

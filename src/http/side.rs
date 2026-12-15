@@ -268,7 +268,7 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         let last = if c.locked {
             text::side_locked(&name)
         } else if r.waiting > 0 {
-            text::side_waits(r.waiting)
+            text::side_waits(r.waiting, r.new_notes)
         } else if r.queued > 0 {
             text::side_queued(r.queued)
         } else {

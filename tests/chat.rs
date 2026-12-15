@@ -196,7 +196,7 @@ async fn the_preview_is_a_page_of_its_own_and_the_start_page_stays() {
     let (_, home) = page(&d, "/").await;
     let main = main_of(&home);
     assert!(main.contains(text::NO_FREE_TEXT) && main.contains(text::NOTHING_WAITS));
-    assert!(!main.contains("/chat") && !main.contains(r#"name="q""#));
+    assert!(main.contains(r#"<a href="/chat">"#) && !main.contains(r#"name="q""#));
     assert!(home.contains(r#"<a class="side-row" href="/chat">"#) && home.contains(text::CHAT_ROW_STATUS));
     assert!(html.contains(r#"<a class="side-row" href="/chat" aria-current="page">"#));
 

@@ -213,7 +213,9 @@ one.
    programs come new, the end date. Replies: "Tell me more", "Not now".
 2. Klopf lists each thing the task may do, with its sign and, for a new program, its line
    count and "Show the program". Then: "When Ben is ready to change something, what should
-   happen?" Replies: "Ask me each time", "Run right away".
+   happen?" Replies: "Ask me each time", "Run right away". A task that only looks is not
+   asked this: the decision stands here, and a change that a later amendment brings asks each
+   time.
 3. Klopf, in ink: "One thing before you decide. Klopf does not check what Ben's new
    program does. With your approval you say: I trust Ben with this." Replies:
    "Approve for 3 days", "Decline". A task that brings no program skips this sentence.
@@ -265,8 +267,8 @@ Uses: `POST /invite`, `POST /link`, the PIN actions under `/contacts/{id}/…`.
   know yet whether that is true." Replies: "Open the door", "Not now", "Block". After
   opening, Klopf offers the PIN check: "Check with a PIN", "Later".
 - **A share that ends within 3 days:** replies "30 more days", "Let it end".
-- No note field. Below the stream: "Klopf does not read free text. It asks, and you answer
-  with a button."
+- No note field. Below the stream: "Here Klopf asks, and you answer with a button. To ask
+  something yourself:", with the link to "Ask Klopf" (U12).
 
 ### 08 Share a folder, guided
 
@@ -284,20 +286,21 @@ Uses: `GET` and `POST /contacts/{id}/share`.
 
 ### 09 The sheet of one contact
 
-Four cards:
+The cards, as U13 left them:
 
-1. **What Ben may do.** "Look at any time": one tick box per read tool of the diagnosis.
+1. **What Ben may do.** "What you approved": one list, with the box "At any time" beside each
+   tool that only looks and "Take away" beside each that no task uses.
    "Change things": the switch "Ben may propose tasks" with the longest length in days.
    "Read your folder": one row per share with "30 more days" and "Stop sharing".
-2. **Files from Ben.** Where they land, how much of the quota is used, and the three
-   accepted types.
+2. **What you may do on Ben's computer.** The way there, or why not.
 3. **The record.** How many tasks, and a link to their records.
-4. **If something feels wrong** (ink). "Lock everything from Ben" and "End the link with
+4. **Files from Ben,** folded. Where they land stands on its line; how much of the quota is
+   used and the three accepted types are inside.
+5. **Messages with your agents,** folded, only when the person has an agent of their own: the
+   two hold switches ("Ask me before anything is sent to Ben", "Show me messages from Ben
+   before my agents get them").
+6. **If something feels wrong** (ink). "Lock everything from Ben" and "End the link with
    Ben".
-
-The two hold switches ("Ask me before anything is sent to Ben", "Show me messages from Ben
-before my agents get them") appear on this sheet only when the person has an agent of
-their own.
 
 ### 10 A run and a change to a task
 
@@ -329,7 +332,7 @@ in "Ask Klopf" while nothing is asked there. Asked once, also after `klopf setup
 | --- | --- |
 | a proposal, a task proposal | "Ben would like to work on this computer for 3 days." |
 | an amendment | "Ben would like to change the task …" |
-| the diagnosis, read tools | "Look at any time" |
+| the diagnosis, read tools | "At any time" |
 | a tool of kind read / change / delete | looks at / changes / deletes, with the round, square and warning mark |
 | an operation, a call | "Ben is ready to: <label>" before, "Ben ran: <label>" after (decided before U0) |
 | the toolbox | not named. Its tools appear where they are used |
@@ -665,9 +668,10 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
 [CHAT-C0.md](../CHAT-C0.md).
 
 - **A page of its own, `/chat`.** The side list has the row "Ask Klopf · Preview · only for
-  you". Klopf's conversation at `/` is as before, with its sentence "Klopf does not read free
-  text".
-- **Plain words first.** The page says that what is typed here goes to no contact and no
+  you". Klopf's conversation at `/` is as before, with a link here below it.
+- **Plain words first.** The greeting is two sentences: ask for what you want to see, and typed
+  words alone send, decide and change nothing. Folded under "What happens with what I type?"
+  the page says that what is typed here goes to no contact and no
   agent, and to an AI program only on a button that names the program (under a sentence
   Klopf did not understand, or to write a tool or a script from the words); that Klopf
   answers from what this computer holds and typed words only choose what to look at; which
@@ -1120,10 +1124,46 @@ file from the card, changing a permission from a card, a script written by hand 
 conversation (the form of the script's page does it), a program asked where the rules were sure and wrong (nothing offers the
 button there), Jev or any reader that needs a key of its own.
 
+## U13 Less at once
+
+Built on 15 December 2026 on `chatdev`, after a test of every page in a real browser (wide and
+phone, light and dark, with and without the script, with empty pages, long names and two
+contacts of one name). The rule behind it: **a thing has one place, and what is needed now and
+then folds.**
+
+- **One place.** A contact's Advanced page held most of the sheet a second time, in other words
+  and other controls. It keeps what only it has: nickname, device ID, agents, the folders in
+  detail, block. A form that changes something of the sheet answers on the sheet. "Work on
+  Ben's computer" stands in the head of a conversation and no longer at its foot too.
+- **What folds** opens by one mark, a chevron at the end of its line, and the line says what is
+  inside as it is now ("Visible to Ben · Laptop", "60 in an hour"). Folded are: each agent, "Add
+  agent" and "Limit" under Agents; the plain forms for an invite and a link, and where Klopf
+  looks for programs, on "This computer"; the steps of a task in Records, though not on the
+  task's own page; the long text of "Ask Klopf". Something folded stands open when it holds an
+  answer, when something in it needs the person (a paused command), when it is the only one of
+  its kind, and when a link leads into it. What a person opened stays open when the page
+  updates itself.
+- **What never folds:** a decision that waits, what a thing runs ("runs:"), the lock, and what
+  an approval means.
+- **Equal looks in a row** (three or more with the same sentence, on one day) show as the last
+  one, with "The same 2 times before" above it. Changes, refusals and the person's own
+  decisions never fold together.
+- **Two contacts of one name** are told apart by their computer ("Ben · Laptop", in Activity
+  "Ben/dev (Laptop)"), or by the short device ID when that is the same too
+  (`Contact::apart`). The name alone stays where the computer stands beside it already.
+- **Messages between two Klopfs** (proposals, calls and their answers) are sentences in Activity,
+  not JSON, and show only with "Show: Steps of tasks": the conversation and Records tell them.
+- **A call that was refused without running** has the time of the refusal, not of its arrival: a
+  call refused by a lock stands after the lock.
+
+Left as they are, and why: the tools in Records with their command and hash, since a record is
+evidence; the small buttons "Copy", "Save" and "Remove" on a phone; "End task" without a second
+question, since stopping must be quick.
+
 ## Known limits
 
 - **A chat invites typing.** In the released portal Klopf does not answer free text and has no
-  model on this side. The designs say so once, in Klopf's own conversation. "Ask Klopf" (U12)
+  model on this side. Klopf's own conversation says so once. "Ask Klopf" (U12)
   is the preview of another answer.
 - **Three places are enough for one person and a few providers.** A person with forty
   contacts needs a search, which is not here.

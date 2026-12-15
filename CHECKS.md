@@ -4193,3 +4193,36 @@ to make a file with `touch`, and to list its tools.
 
 Not checked: fetching a web page, an opencode on Linux, versions other than 2.5.1, and Codex at
 all.
+
+## The whole portal in a browser (C10)
+
+On 15 December 2026, on macOS, branch `chatdev`. Five test daemons with made-up data, each with
+its own home folder; the AI programs were stand-ins, so no provider was asked. Headless Chrome
+opened 24 pages at 1280 x 800 and 375 x 812, and then the flows: the guided approval with a check,
+lock and unlock, the folders window, the cards of "Ask Klopf", the first start with markup and a
+name of 60 letters, pages that do not exist, dark colours, and three pages without the script.
+
+Visible words beside the side list, before and after, at 1280 x 800:
+
+| Page | Before | After |
+| --- | --- | --- |
+| Agents (two agents) | 186 | 30 |
+| A contact's Advanced page | 231 | 59 |
+| This computer | 228 | 132 |
+| Records | 207 | 120 |
+| Ask Klopf, nothing asked yet | 263 | 76 |
+| Sheet of a contact | 267 | 221 |
+| Activity | 198 | 137 |
+| A conversation (before with three decisions, after with two) | 292 | 263 |
+
+- Found and fixed beside the overload: the file card and the chips of a decision were laid out by
+  a rule for Activity; a long word ran out of the person's own bubble; the state of a row covered
+  its words on a phone; marks ‹ and › came out as two dots; "Verify with a PIN" on the share form
+  led to the conversation instead of the sheet; a task that changes nothing was asked how its
+  changes should run; a call refused by a lock stood before the lock; two contacts named Ben could
+  not be told apart under Agents.
+- Measured on every page: no sideways scrolling, no text under 4.5:1, in light and after the change also in
+  dark colours, no field
+  without a label, no id twice, no error in the console.
+
+Not checked: Safari and Firefox, a screen reader, a real phone, and people who do not know Klopf.

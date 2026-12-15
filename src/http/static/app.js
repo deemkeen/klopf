@@ -120,6 +120,16 @@
   // ---------- where the page stands ----------
 
   // Scrolls to `el` unless one sees its beginning already.
+  // A place inside something folded, or the fold itself, opens on the way there.
+  function unfold(el) {
+    for (let d = el?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true;
+    return el;
+  }
+  function unfoldHash() {
+    const el = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (el?.closest('details:not([open])')) unfold(el).scrollIntoView({ block: 'start' });
+  }
+
   function show(el) {
     const r = el.getBoundingClientRect();
     const top = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
@@ -179,7 +189,7 @@
     }
     init();
     // To where something happened.
-    if (there) show(there);
+    if (there) show(unfold(there));
     if (answer) show(answer);
     else if (!there && !openAt() && url && url.split('?')[0] !== from) scrollTo(0, 0);
   }
@@ -651,6 +661,8 @@
   }, 1000);
 
   init();
+  unfoldHash();
+  window.addEventListener('hashchange', unfoldHash);
   // Only a page one goes to: after a reload and "back" the browser knows the place.
   if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate' && openAt()) {
     const at = scrollY;
