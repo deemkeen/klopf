@@ -1,5 +1,6 @@
 //! CHAT-SPEC, C1 to C7: "Ask Klopf · Preview" at `/chat`. A way in of its own, a private
-//! field and the shortcuts. What is typed there reaches nobody and is written nowhere, and
+//! field and the shortcuts. What is typed there reaches nobody and is written nowhere (which
+//! cards were shown is kept, see chat_memory.rs), and
 //! the start page stays as it is. Typed words are read by rules on this computer: they lead
 //! to a card, or to a question back, and to nothing else. A card shows what this computer
 //! holds; only the button of a folder asks another computer, and only "Get" fetches. Pages
@@ -131,6 +132,11 @@ fn main_of(html: &str) -> &str {
 }
 
 /// Every file below a directory, read whole.
+/// The last turn: what was said, and its card. Earlier turns have buttons of their own.
+fn last_card(html: &str) -> &str {
+    html.split(r#"id="last""#).nth(1).expect("a last turn")
+}
+
 fn files_below(dir: &std::path::Path, out: &mut Vec<Vec<u8>>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
@@ -268,7 +274,7 @@ async fn a_shortcut_leads_to_the_page_that_exists() {
     let html = press(&anna, "tool").await;
     assert!(html.contains(text::CHAT_MAKE_TITLE) && html.contains(text::CHAT_TOOL_NOBODY));
     assert!(html.contains(&esc(&text::work_not_checked("Ben"))));
-    assert!(!html.contains("/work/new") && !html.contains(r#"name="who""#));
+    assert!(!html.contains("/work/new") && !last_card(&html).contains(r#"name="who""#));
     let html = press_for(&anna, "tool", &id).await;
     assert!(html.contains(&esc(&text::chat_tool_not_for("Ben"))) && !html.contains("/work/new"));
 
@@ -282,7 +288,7 @@ async fn a_shortcut_leads_to_the_page_that_exists() {
     // "New tool" leads to the tool in the making, which is the one for Ben. A cleared
     // conversation asks anew whose computer it is for.
     let html = press(&anna, "tool").await;
-    assert!(html.contains(&esc(&text::chat_tool_not_for("Ben"))) || html.contains(text::CHAT_MAKE_NO_DRAFT), "{html}");
+    assert!(html.contains(text::CHAT_TOOL_FOR) || html.contains(text::CHAT_MAKE_NO_DRAFT), "{html}");
     clear(&anna).await;
     let mut html = String::new();
     for _ in 0..50 {
@@ -400,8 +406,8 @@ async fn typed_words_lead_to_a_card_or_to_a_question_back() {
     assert!(html.contains(&text::chat_which_name("Ben")) && html.contains(&text::chat_same_name("Ben")));
     assert!(html.contains(&who_button(&b1, "<bdi>Ben</bdi> · <bdi>Laptop</bdi>")), "{html}");
     assert!(html.contains(&who_button(&b2, "<bdi>Ben</bdi> · <bdi>Server</bdi>")));
-    let main = main_of(&html);
-    assert!(!main.contains(&c) && !main.contains("/folders"), "Carla is no choice, and nothing is opened");
+    let card = last_card(&html);
+    assert!(!card.contains(&c) && !card.contains("/folders"), "Carla is no choice, and nothing is opened");
     // The computer's name answers, typed or pressed.
     let html = ask(&anna, "der Server").await;
     assert!(
@@ -435,7 +441,7 @@ async fn typed_words_lead_to_a_card_or_to_a_question_back() {
     assert!(
         html.contains(&esc(text::CHAT_SIMILAR)) && html.contains(&who_button(&c, "<bdi>Carla</bdi> · <bdi>iMac</bdi>"))
     );
-    assert!(!main_of(&html).contains(&b1) && !main_of(&html).contains("/folders"), "proposed, not taken");
+    assert!(!last_card(&html).contains(&b1) && !last_card(&html).contains("/folders"), "proposed, not taken");
 
     // More than one wish: which first. The contact that was plain goes along.
     let html = ask(&anna, "Tool oder Agent für Carla?").await;
@@ -553,7 +559,7 @@ async fn typed_words_reach_nobody_and_are_written_nowhere() {
 }
 
 #[tokio::test]
-async fn the_conversation_is_gone_after_a_restart() {
+async fn what_was_typed_is_gone_after_a_restart() {
     let lookup = MemoryLookup::new();
     let d = start(&lookup).await;
     set_up(&d, "Anna", "Office Mac");
@@ -563,7 +569,8 @@ async fn the_conversation_is_gone_after_a_restart() {
 
     let d = restart(d, &lookup).await;
     let html = chat(&d).await;
-    assert!(html.contains(text::CHAT_QUESTION) && !html.contains("pflaumenmus-3"));
+    assert!(!html.contains("pflaumenmus-3") && html.contains(text::CHAT_BEFORE_RESTART));
+    assert_eq!(last_step(&d), Step::Show(Intent::Pending, None), "the card is kept (tests/chat_memory.rs)");
     assert!(!on_disk(&d, "pflaumenmus-3"));
 }
 

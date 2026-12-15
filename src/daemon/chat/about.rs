@@ -10,10 +10,11 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-use super::{Intent, Known, Reason, Said, Seen, Step, Talk, plain, route, stands_in, words};
+use super::{Intent, Known, Reason, Said, Seen, Step, Talk, memory, plain, route, stands_in, words};
+use crate::daemon::Shared;
 
 /// The step for what the person said beside the conversation with `about` (a device ID).
 ///
@@ -71,19 +72,42 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
 }
 
 /// The private questions beside the contacts' conversations: one conversation for each
-/// contact, by their device ID. Kept as long as Klopf runs, like "Ask Klopf", and nowhere
-/// else: not with the messages, not in a record, not in an export.
+/// contact, by their device ID. Kept as "Ask Klopf" is, the words as long as Klopf runs and
+/// the cards for some days ([`memory`]), and nowhere else: not with the messages, not in a
+/// record, not in an export.
 #[derive(Default)]
-pub struct Asides(Mutex<HashMap<String, Arc<Talk>>>);
+pub struct Asides {
+    talks: Mutex<HashMap<String, Arc<Talk>>>,
+    shared: OnceLock<Weak<Shared>>,
+}
 
 impl Asides {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Talk>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.talks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Where the cards are kept from now on.
+    pub(super) fn settle(&self, shared: Weak<Shared>) {
+        let _ = self.shared.set(shared);
+    }
+
+    /// Every conversation, with the contact's device ID.
+    pub(super) fn all(&self) -> Vec<(String, Arc<Talk>)> {
+        self.lock().iter().map(|(id, talk)| (id.clone(), talk.clone())).collect()
     }
 
     /// The questions beside this contact's conversation; begun where there were none.
     pub fn of(&self, contact: &str) -> Arc<Talk> {
-        self.lock().entry(contact.to_owned()).or_default().clone()
+        self.lock()
+            .entry(contact.to_owned())
+            .or_insert_with(|| {
+                let talk = Arc::new(Talk::default());
+                if let Some(shared) = self.shared.get().and_then(Weak::upgrade) {
+                    memory::settle_beside(&shared, &talk, contact);
+                }
+                talk
+            })
+            .clone()
     }
 
     /// The questions beside this contact's conversation, where there are any.
@@ -93,7 +117,10 @@ impl Asides {
 
     /// Forgets the questions beside this contact's conversation. Nothing else changes.
     pub fn forget(&self, contact: &str) {
-        self.lock().remove(contact);
+        let gone = self.lock().remove(contact);
+        if let Some(talk) = gone {
+            talk.clear();
+        }
     }
 }
 

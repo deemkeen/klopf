@@ -361,14 +361,17 @@ async fn a_note_goes_to_ben_and_a_question_about_ben_goes_to_nobody() {
     assert!(main_of(&cleared).contains("pflaume-1"), "the note stays");
     assert!(asked(&anna, &ben).is_empty() && asked(&anna, &carla).len() == 1);
 
-    // Who is a contact no more is asked about no more, and after a restart nothing is kept.
+    // Who is a contact no more is asked about no more. Over a restart the card stays, and no
+    // word that was typed.
     let (status, gone) = post_form(&anna, "/contacts/nobody/klopf", &[("token", &token), ("q", "Was wartet?")]).await;
     assert_eq!(status, StatusCode::OK, "{gone}");
     assert!(anna.shared().asides.held("nobody").is_none());
     let anna = restart(anna, &lookup).await;
-    assert!(asked(&anna, &carla).is_empty());
+    let kept = asked(&anna, &carla);
+    assert!(kept.len() == 1 && kept[0].0 == Said::Kept, "{kept:?}");
+    assert!(asked(&anna, &ben).is_empty(), "what was cleared stays so");
     let (_, after) = page(&anna, &format!("{at_carla}?klopf=1")).await;
-    assert!(asking(&after) && !after.contains("mirabelle"));
+    assert!(asking(&after) && !after.contains("mirabelle") && after.contains(text::CHAT_BEFORE_RESTART));
 }
 
 /// The cards beside a conversation are about its contact: the folder's list is asked for

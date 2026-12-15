@@ -222,8 +222,11 @@ contact's conversation no program reads. Which program you chose is the one thin
 page Klopf keeps over a restart.
 
 Apart from that, "Understand with …" and "Write it with …" and "Let … change it" below, what you type there goes to no contact, no
-agent and no AI program. Klopf keeps that conversation in memory only, writes it nowhere,
-and forgets it when it restarts or when you click "Clear this conversation".
+agent and no AI program. What you type is kept in memory only and is gone when Klopf
+restarts. Which cards you saw, of whom and when, Klopf keeps on this computer for 7 days, at
+most 30 of them: after a restart they are still there, each shown as things are now, and a
+tool or an agent you were making goes on with its draft. "Show it now" beside an earlier card
+shows it again. "Clear this conversation" forgets all of it and keeps your drafts.
 
 **A tool, made in Ask Klopf.** "New tool" asks what the computer should do and on whose
 computer; you type it or use the field, and choose the contact with a button or their name.
@@ -288,8 +291,8 @@ that names somebody else gets a card that says so and names the way to that conv
 without taking your question along. The cards are those of Ask Klopf (what they may do
 here, what you may do there, their folders, a file and "Get", what waits from them). A tool
 or an agent is not made here, and no AI program reads here: the card has one button that
-opens Ask Klopf for it. Klopf keeps these questions in memory, apart for each contact, until
-"Clear these questions" or a restart. "Open larger", the sheet and the work page opened
+opens Ask Klopf for it. Klopf keeps these questions as it keeps Ask Klopf, apart for each
+contact, until "Clear these questions". "Open larger", the sheet and the work page opened
 from a card show "Back to Ask Klopf" or "Back to what you asked Klopf about Ben" until you
 are back.
 

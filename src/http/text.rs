@@ -2227,8 +2227,27 @@ pub const CHAT_SUB: &str = "Only for you. What you type here goes to no contact.
 pub const CHAT_QUESTION: &str = "What would you like to do?";
 pub const CHAT_PRIVATE: &str = "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. It goes to an AI program only when you press a button that names the program: under a sentence Klopf did not understand, or to write a tool or a script from your words.";
 pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, “Do it on …'s computer” runs one thing a contact approved, once, and the buttons of an agent add it, use its script or show it, one thing each.";
-pub const CHAT_KEPT: &str =
-    "Klopf keeps this conversation in memory only. It is written nowhere, and it is gone when Klopf restarts.";
+pub const CHAT_KEPT: &str = "For 7 days Klopf keeps on this computer which cards you saw here, and of whom, so that they are still here after a restart. What you type is kept in memory only and is gone then. “Clear this conversation” forgets all of it; your drafts stay.";
+/// Above the turns from before a restart.
+pub const CHAT_BEFORE_RESTART: &str =
+    "From before Klopf restarted. Klopf kept which cards you saw, not what you typed.";
+pub const CHAT_SINCE_RESTART: &str = "Since Klopf restarted.";
+/// The heading of a tool in the making while Klopf waits for the contact's computer. The
+/// name follows.
+pub const CHAT_TOOL_FOR: &str = "A tool for";
+pub fn chat_tool_asking(who: &str) -> String {
+    format!(
+        "Since Klopf started, {who}'s computer has not said what you may do there. Klopf is asking; this card goes on when the answer comes."
+    )
+}
+pub fn chat_tool_asking_off(who: &str) -> String {
+    format!("While {who}'s computer is off, none comes. A draft stays until you send it or take it out.")
+}
+/// Beside an earlier card: shows it again, from the state of now.
+pub const CHAT_SHOW_NOW: &str = "Show it now";
+pub fn chat_show_now_what(what: &str) -> String {
+    format!("Show it now: {what}")
+}
 pub const CHAT_PREVIEW: &str = "This is a preview. Every page you know stays where it is, and a button here does what that page does. For everything else Klopf leads you to the page.";
 pub const CHAT_DO_CONTACTS: &str = "Contacts";
 pub const CHAT_DO_FILES: &str = "Find files";

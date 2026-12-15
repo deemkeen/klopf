@@ -1325,3 +1325,9 @@ p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap
 .stream .bubble .card-row { align-items: center; margin-top: var(--s3); }
 .stream .bubble .card-row .pill { min-height: var(--target); height: auto; padding-top: 4px; padding-bottom: 4px; }
 .stream .bubble .card-row form { display: contents; }
+/* An earlier card, with the button that shows it again; and where Klopf restarted. */
+.stream .bubble .earlier { color: var(--muted); font-weight: 400; font-size: 14px; }
+.stream .earlier { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); }
+.stream .earlier time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stream .bubble .earlier .linklike { width: auto; min-height: 24px; padding: 0; font-size: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.stream__note { align-self: center; margin: var(--s2) 0; text-align: center; font-size: 13px; color: var(--muted); }

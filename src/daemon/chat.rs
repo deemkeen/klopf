@@ -1,12 +1,13 @@
-//! "Ask Klopf": the person's private conversation with Klopf (CHAT-SPEC, C1 to C7).
+//! "Ask Klopf": the person's private conversation with Klopf (CHAT-SPEC, C1 to C8).
 //!
 //! What the person says here is a question to Klopf alone. It is no message, no note and no
 //! call: nothing in this module reaches a contact or an agent. One button gives one sentence
 //! that the rules did not understand to an AI program of the person's ([`understand`], C4);
 //! and where the person turned that on, one of their programs reads every typed sentence
 //! first and names what Klopf shows ([`Talk::lead`], [`Talk::led`], CHAT-SPEC section 11).
-//! Nothing else here reaches one. The conversation lives in memory only. It is not written
-//! to the database or to a log, and it is gone when Klopf stops. A tool in the making
+//! Nothing else here reaches one. What the person types lives in memory only: it is written
+//! to no database and no log, and it is gone when Klopf stops. Which cards Klopf showed is
+//! kept for some days ([`memory`], C8). A tool in the making
 //! ([`making`], C5) is part of it: the words, the contact, and nothing of the draft. So is
 //! an agent of the person's own in the making ([`agent_making`], C6): its name and the
 //! words, and nothing of its script. One of the two is in the making at a time.
@@ -20,10 +21,14 @@ pub mod about;
 pub mod agent_making;
 pub mod guide;
 pub mod making;
+pub mod memory;
 pub mod understand;
 pub mod words;
 
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, OnceLock},
+};
 
 use super::writers::Program;
 use crate::proto::msg::{Entry, EntryKind};
@@ -176,6 +181,9 @@ pub enum Said {
     /// inbox the card showed. What came after that stays new.
     MarkRead(Vec<(String, i64)>),
     Words(String),
+    /// Something from before Klopf restarted. What it was is not kept, only the card it led
+    /// to ([`memory`]). No form says this.
+    Kept,
 }
 
 /// A place in a folder a contact shares with the person.
@@ -469,6 +477,10 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
                 _ => Step::NotUnderstood(Reason::Unknown),
             };
         }
+        // Nobody says this: it stands for what was said before a restart.
+        Said::Kept => {
+            return Step::NotUnderstood(Reason::Unknown);
+        }
         // The buttons of a folder: of a contact who is one no more, they show nothing.
         Said::Open(place) | Said::Back(place) | Said::Pick(place, _) | Said::Get(place, _) if !exists(&place.who) => {
             return Step::Show(Intent::Files, None);
@@ -588,6 +600,8 @@ pub struct Turn {
     pub step: Step,
     /// The program that was asked, where the step comes from one.
     pub by: Option<By>,
+    /// When, in UTC.
+    pub at: String,
 }
 
 /// A program that was asked about a sentence, and what came of it.
@@ -741,11 +755,48 @@ impl Kept {
 
 /// The conversation so far, the one folder list it holds and the one tool in the making.
 #[derive(Default)]
-pub struct Talk(Mutex<Kept>, tokio::sync::Mutex<()>);
+pub struct Talk {
+    kept: Mutex<Kept>,
+    sending: tokio::sync::Mutex<()>,
+    /// Where the cards of this conversation are kept over a restart.
+    home: OnceLock<memory::Home>,
+}
+
+/// The conversation, held to change it. What the change leaves is written down when this is
+/// let go, so that no change can be forgotten.
+struct Change<'a> {
+    kept: std::sync::MutexGuard<'a, Kept>,
+    home: Option<&'a memory::Home>,
+}
+
+impl std::ops::Deref for Change<'_> {
+    type Target = Kept;
+    fn deref(&self) -> &Kept {
+        &self.kept
+    }
+}
+
+impl std::ops::DerefMut for Change<'_> {
+    fn deref_mut(&mut self) -> &mut Kept {
+        &mut self.kept
+    }
+}
+
+impl Drop for Change<'_> {
+    fn drop(&mut self) {
+        if let Some(home) = self.home {
+            home.keep(&self.kept);
+        }
+    }
+}
 
 impl Talk {
     fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn change(&self) -> Change<'_> {
+        Change { kept: self.lock(), home: self.home.get() }
     }
 
     /// Takes what the person said and keeps the turn.
@@ -756,23 +807,23 @@ impl Talk {
     /// As [`Talk::say`], with what the portal holds now of the tool or the agent in the
     /// making ([`Now`]).
     pub fn say_with(&self, said: Said, contacts: &[Known], now: Now) -> Step {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         let last = kept.turns.back().map(|t| t.step.clone());
         let (step, making, agent) =
             turn(&said, last.as_ref(), kept.making.take(), kept.agent.take(), kept.seen.as_ref(), contacts, now);
         kept.making = making;
         kept.agent = agent;
-        kept.keep(Turn { said, step: step.clone(), by: None });
+        kept.keep(Turn { said, step: step.clone(), by: None, at: memory::now() });
         step
     }
 
     /// Takes what the person said beside the conversation with `about` (a device ID): the
     /// contact is what it is about ([`about::route_about`]). Nothing is in the making here.
     pub fn say_about(&self, said: Said, contacts: &[Known], about: &str) -> Step {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         let last = kept.turns.back().map(|t| t.step.clone());
         let step = about::route_about(&said, last.as_ref(), kept.seen.as_ref(), contacts, about);
-        kept.keep(Turn { said, step: step.clone(), by: None });
+        kept.keep(Turn { said, step: step.clone(), by: None, at: memory::now() });
         step
     }
 
@@ -797,7 +848,7 @@ impl Talk {
     /// "Send to …" and "Use this script". After it went, the words it was made from are
     /// used up.
     pub fn did(&self, said: Said, step: Step) {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         if step == Step::Sent(Outcome::Went)
             && let Some(m) = &mut kept.making
         {
@@ -809,7 +860,7 @@ impl Talk {
             m.words.clear();
             m.change = None;
         }
-        kept.keep(Turn { said, step, by: None });
+        kept.keep(Turn { said, step, by: None, at: memory::now() });
     }
 
     /// The agent in the making.
@@ -831,7 +882,7 @@ impl Talk {
     /// What the page found out about the agent in the making when it did what a button
     /// stands for: the agent was added, a script was written from the words, why not.
     pub fn with_agent(&self, change: impl FnOnce(&mut AgentMaking)) {
-        if let Some(m) = &mut self.lock().agent {
+        if let Some(m) = &mut self.change().agent {
             change(m);
         }
     }
@@ -864,14 +915,14 @@ impl Talk {
 
     /// One "Send to …" at a time: a second click waits here for the first.
     pub fn sending(&self) -> &tokio::sync::Mutex<()> {
-        &self.1
+        &self.sending
     }
 
     /// The sentence a program may be asked about: the last thing said, if those were words
     /// the rules did not understand and no program was asked about them yet.
     pub fn open_words(&self) -> Option<String> {
         match self.lock().turns.back()? {
-            Turn { said: Said::Words(words), step: Step::NotUnderstood(Reason::Unknown), by: None } => {
+            Turn { said: Said::Words(words), step: Step::NotUnderstood(Reason::Unknown), by: None, .. } => {
                 Some(words.clone())
             }
             _ => None,
@@ -889,11 +940,11 @@ impl Talk {
     /// The person typed `typed` while `program` leads: the turn is kept before the program
     /// starts, so that its answer finds it. Returns the number the answer must name.
     pub fn lead(&self, typed: String, program: Program, now: Now) -> u64 {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         kept.lead_seq += 1;
         let seq = kept.lead_seq;
         kept.lead = Some((seq, now));
-        kept.keep(Turn { said: Said::Words(typed), step: Step::Asked(program), by: None });
+        kept.keep(Turn { said: Said::Words(typed), step: Step::Asked(program), by: None, at: memory::now() });
         seq
     }
 
@@ -907,7 +958,7 @@ impl Talk {
         contacts: &[Known],
         failed: Option<String>,
     ) -> bool {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         let now = match (kept.lead, kept.turns.back()) {
             (Some((waits, now)), Some(Turn { said: Said::Words(_), step: Step::Asked(p), .. }))
                 if waits == seq && *p == program =>
@@ -937,7 +988,7 @@ impl Talk {
                 kept.making = making;
                 kept.agent = agent;
                 let by = Some(By { program, failed, led: true, rules: true, said: None });
-                kept.turns.push_back(Turn { said, step, by });
+                kept.turns.push_back(Turn { said, step, by, at: memory::now() });
                 return true;
             }
         };
@@ -953,7 +1004,7 @@ impl Talk {
     }
 
     fn put(&self, program: Program, step: Step, by: By) -> bool {
-        let mut kept = self.lock();
+        let mut kept = self.change();
         match kept.turns.back_mut() {
             Some(turn) if turn.step == Step::Asked(program) => {
                 turn.step = step.clone();
@@ -1043,7 +1094,7 @@ impl Talk {
     /// person turned on a program that leads, from the card under it.
     pub fn take_open_words(&self) -> Option<String> {
         let words = self.open_words()?;
-        self.lock().turns.pop_back();
+        self.change().turns.pop_back();
         Some(words)
     }
 
@@ -1057,7 +1108,7 @@ impl Talk {
     /// Forgets the conversation and the list. Nothing else changes: no draft, no decision,
     /// no record, and no file that was fetched.
     pub fn clear(&self) {
-        *self.lock() = Kept::default();
+        *self.change() = Kept::default();
     }
 }
 

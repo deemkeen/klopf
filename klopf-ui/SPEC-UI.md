@@ -656,8 +656,16 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
   Klopf did not understand, or to write a tool or a script from the words); that Klopf
   answers from what this computer holds and typed words only choose what to look at; which
   buttons do more (opening a folder of a contact, "Get", "Send to …", and the buttons of an
-  agent, one thing each); that Klopf keeps the conversation in memory only, and that this
-  is a preview.
+  agent, one thing each); what Klopf keeps and for how long, and that this is a preview.
+- **After a restart (C8, CHAT-SPEC section 13).** The cards of the last seven days are there,
+  at most 30, named as their buttons are, under the line "From before Klopf restarted. Klopf
+  kept which cards you saw, not what you typed." The last card stands in full, made from the
+  state of now; so is a tool or an agent in the making, with its draft and without the words
+  not used yet. While the contact's computer has not said what one may do there, the tool's
+  card shows the draft, says that Klopf is asking, and goes on by itself. No program starts
+  anew (`src/daemon/chat/memory.rs`).
+- **Earlier cards** are one line each, with the time and "Show it now", which shows the card
+  again as it is now. A tool and an agent in the making have their own way back.
 - **Seven shortcuts:** Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New
   agent. A shortcut and a question go the same way and end in a card.
 - **An AI program leads, once turned on (CHAT-SPEC, section 11).** The rules below miss too
@@ -943,8 +951,8 @@ way to every page) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md)
     Klopf", and "Understand with …" is not offered, with the link to Ask Klopf. What waits
     from Ben is named with "Show it in the conversation": the decision is above, where it
     was.
-  - *One conversation for each contact*, kept as Ask Klopf's is: in memory, 30 turns, gone
-    after a restart, "Clear these questions" for this contact alone. Two tabs on two
+  - *One conversation for each contact*, kept as Ask Klopf's is: 30 turns, the cards
+    for seven days and the words until a restart, "Clear these questions" for this contact alone. Two tabs on two
     contacts keep two conversations; a contact that is removed or locked takes its own
     along.
   - *Both drafts stay apart.* With the script, a note not sent yet stays in its field while

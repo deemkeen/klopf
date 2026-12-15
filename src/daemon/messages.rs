@@ -675,6 +675,7 @@ fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Resul
         documents::prune_events(shared)?;
         super::runner::prune_runs(shared)?;
         super::writing::prune(shared)?;
+        super::chat::memory::prune(shared)?;
         *last_prune = Some(Instant::now());
     }
     let mut by_contact: HashMap<String, Vec<Message>> = HashMap::new();

@@ -443,6 +443,9 @@ impl Daemon {
         if let Err(e) = writing::startup(&shared) {
             tracing::error!("writing at startup: {e:#}");
         }
+        if let Err(e) = chat::memory::startup(&shared) {
+            tracing::error!("the conversation with Klopf at startup: {e:#}");
+        }
         if let Err(e) = calls::startup(&shared) {
             tracing::error!("calls at startup: {e:#}");
         }

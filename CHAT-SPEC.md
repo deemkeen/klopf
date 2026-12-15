@@ -343,3 +343,15 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - **Der Verlauf** sagt, welches Programm einen früheren Satz gelesen hat und was daraus wurde: als welche Ansicht, mit welchem eigenen Satz, ohne Fund oder warum es ausfiel.
 
 **Abnahme.** Die Sätze der Beobachtung führen mit und ohne Programm zur Karte; kein getippter Satz markiert, öffnet oder ändert etwas; jede Seite der Liste gibt es; ein Programm, das eine Seite nennt, bestimmt nicht, wessen.
+
+## 13. Nachtrag vom 15. Dezember 2026: C8, was einen Neustart übersteht
+
+**Entscheidung des Autors** zu den Fragen „Vor C8“: sieben Tage, ohne getippte Sätze, ohne Schemawechsel.
+
+- **Bleibt:** je Schritt, welche Karte gezeigt wurde, zu welchem Kontakt, Ordner oder welcher Datei, und wann; dazu, für wen ein Tool und welcher Agent gerade entsteht. Höchstens 30 Schritte, höchstens sieben Tage. Das gilt für „Klopf fragen“ und, getrennt je Kontakt, für die Fragen neben einer Unterhaltung.
+- **Bleibt nicht:** getippte Sätze, Beschreibungen und Änderungswünsche, die noch in keinem Entwurf stehen, ausgefüllte Werte, Antworten eines Programms, der Inhalt von Karten und Ordnerlisten. Eine Rückfrage wird zu der Karte, um die es ging, oder zu nichts. Ein nicht verstandener Satz hinterlässt nichts.
+- **Kein Lauf beginnt von selbst.** Ein Satz, den ein Programm beim Neustart noch las, ist weg.
+- **Karten zeigen den Stand von jetzt.** Die letzte Karte steht in voller Länge da und wird neu gebaut, mit den Prüfungen von jetzt. Frühere Karten sind eine Zeile mit Uhrzeit und „Show it now“. Alte Knöpfe gibt es nicht. Ist die Freigabe beendet oder der Vorschlag schon gesendet, sagt die Karte das.
+- **Ein Tool in Arbeit** zeigt nach dem Start sofort seinen Entwurf. Was man beim Kontakt darf, weiß Klopf erst nach dessen Antwort; die Karte sagt das und geht von selbst weiter. Vorher wird nichts gesendet.
+- **Vergessen:** „Clear this conversation“ löscht den Verlauf auch aus der Datenbank und keinen Entwurf. Wer kein Kontakt mehr ist, nimmt seine Karten mit. Aufgeräumt wird beim Start und danach stündlich.
+- **Ablage:** zwei Arten von Einträgen in den vorhandenen Einstellungen (`chat.turns`, `chat.turns/<Gerät>`), als JSON mit Versionsnummer. Eine ältere Version von Klopf lässt sie unbeachtet liegen; einen Text, den diese Version nicht lesen kann, behandelt sie als leeren Verlauf.

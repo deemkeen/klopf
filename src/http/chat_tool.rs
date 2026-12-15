@@ -13,7 +13,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use super::{
-    chat_ui::{Kind, card, no_tool, nobody, who_html, wishes},
+    chat_ui::{Kind, card, no_tool, nobody, not_heard, who_html, wishes},
     conversation::runs_html,
     html::{esc, feedback},
     text, work_ui,
@@ -352,6 +352,27 @@ fn parts_link(c: &Contact) -> String {
 /// A draft that is there is shown, never replaced.
 pub(super) fn draft(shared: &Shared, m: &Making, c: &Contact, all: &[Contact]) -> anyhow::Result<String> {
     let who = c.display_name();
+    // Right after a start: the draft is here, and what one may do there is being asked.
+    if not_heard(shared, c)? {
+        let d = work::draft(shared, &c.device_id)?;
+        let holds = if d.is_empty() {
+            String::new()
+        } else {
+            format!("<p>{}</p>{}", esc(text::CHAT_MAKE_HOLDS), parts(shared, c, &d, false)?)
+        };
+        return Ok(card(
+            Kind::Shows,
+            &format!("{} {}", esc(text::CHAT_TOOL_FOR), who_html(c, all)),
+            &[],
+            &format!(
+                r#"{holds}<p>{}</p><p class="quiet">{}</p><div class="replies replies--left"><a class="pill" href="/contacts/{}/work">{}</a></div>"#,
+                esc(&text::chat_tool_asking(&who)),
+                esc(&text::chat_tool_asking_off(&who)),
+                esc(&c.device_id),
+                esc(&text::work_on(&who))
+            ),
+        ));
+    }
     if let Some(reason) = no_tool(shared, c)? {
         return Ok(card(
             Kind::Shows,

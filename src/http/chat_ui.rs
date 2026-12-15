@@ -365,6 +365,8 @@ fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
         .rev()
         .filter_map(|t| match &t.said {
             Said::Words(words) => Some(format!("- \"{}\" -> {}", line(words, 160), earlier_words(&t.step))),
+            // From before a restart: the sentence is not kept.
+            Said::Kept => Some(format!("- (a sentence Klopf did not keep) -> {}", earlier_words(&t.step))),
             _ => None,
         })
         .take(4)
@@ -655,6 +657,12 @@ fn pick(token: &str, intent: Intent, among: &[&Contact], all: &[Contact]) -> Str
         esc(token),
         intent.key()
     )
+}
+
+/// Whether Klopf has not heard since it started what the person may do on this contact's
+/// computer. Asking for that runs in the background, as for every page that needs it.
+pub(super) fn not_heard(shared: &Shared, c: &Contact) -> anyhow::Result<bool> {
+    Ok(!c.locked && matches!(why(shared, c)?, Some(WhyNot::NotKnown)))
 }
 
 /// Why the person cannot propose a tool to this contact now, as HTML. `None`: they can.
@@ -1775,8 +1783,52 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
 
 /// An earlier turn's answer: one line that says what Klopf showed. Its links are not kept:
 /// what is shown in full is always made from the state of now.
-pub(super) fn earlier(turn: &Turn) -> String {
-    klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&earlier_line(turn))), "")
+/// The card itself comes back on its button, as it is now.
+pub(super) fn earlier(shared: &Shared, at: &At, turn: &Turn) -> String {
+    let again = match &turn.step {
+        // What is in the making has its own way back, and the list of contacts one contact's card.
+        Step::Show(intent, who) if !matches!(intent, Intent::Tool | Intent::Agent) => format!(
+            r#" <form method="post" action="{}"><input type="hidden" name="token" value="{}">{}<button class="linklike" name="do" value="{}" aria-label="{}">{}</button></form>"#,
+            esc(&at.action),
+            esc(shared.token()),
+            // Beside a conversation every card is about its contact: no button names one.
+            who.as_ref()
+                .filter(|_| at.from == "chat")
+                .map(|w| format!(r#"<input type="hidden" name="who" value="{}">"#, esc(w)))
+                .unwrap_or_default(),
+            intent.key(),
+            esc(&text::chat_show_now_what(&said_words(shared, turn))),
+            esc(text::CHAT_SHOW_NOW)
+        ),
+        _ => String::new(),
+    };
+    klopf_bubble(
+        &format!(
+            r#"<div class="earlier quiet"><span>{} <time datetime="{}">{}</time></span>{again}</div>"#,
+            esc(&earlier_line(turn)),
+            esc(&turn.at),
+            esc(&super::work_ui::time(&turn.at))
+        ),
+        "",
+    )
+}
+
+/// The turns: each with what was said and one line, the last with `answer` in full. Where
+/// Klopf restarted in between, a line says what it kept.
+pub(super) fn stream(shared: &Shared, at: &At, turns: &[Turn], answer: &str) -> String {
+    let mut html = String::new();
+    for (i, t) in turns.iter().enumerate() {
+        let last = i + 1 == turns.len();
+        if i == 0 && t.said == Said::Kept {
+            html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_BEFORE_RESTART)));
+        }
+        if i > 0 && t.said != Said::Kept && turns[i - 1].said == Said::Kept {
+            html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_SINCE_RESTART)));
+        }
+        html.push_str(&said_bubble(shared, t, last));
+        html.push_str(&if last { answer.to_owned() } else { earlier(shared, at, t) });
+    }
+    html
 }
 
 /// The line of an earlier turn: what Klopf showed, and where a program read the sentence,
@@ -1833,9 +1885,42 @@ fn earlier_words(step: &Step) -> String {
     }
 }
 
-/// What the person said, as their own bubble. A button that named a contact says whom.
-pub(super) fn said_bubble(shared: &Shared, said: &Said, last: bool) -> String {
-    let words = match said {
+/// What the person said, as their own bubble.
+fn said_bubble(shared: &Shared, turn: &Turn, last: bool) -> String {
+    let words = said_words(shared, turn);
+    if last {
+        format!(r#"<div class="bubble bubble--you" id="last">{}</div>"#, esc(&words))
+    } else {
+        you_bubble(&words)
+    }
+}
+
+/// What the person said. Of a turn from before a restart only the card is kept: it is named
+/// as its button would be.
+fn said_words(shared: &Shared, turn: &Turn) -> String {
+    let button = match (&turn.said, &turn.step) {
+        (Said::Kept, Step::Show(intent, who)) => Said::Button(*intent, who.clone()),
+        (Said::Kept, Step::Folder(place)) => Said::Open(place.clone()),
+        (Said::Kept, Step::File(place, file)) => Said::Pick(place.clone(), file.clone()),
+        (Said::Kept, Step::Guide(page, who)) => {
+            let who = who.as_ref().and_then(|id| shared.store.contact(id).ok().flatten());
+            return chat_guide::name(*page, who.as_ref());
+        }
+        (Said::Kept, Step::Review) => Said::Make(Act::Review),
+        (Said::Kept, Step::Sent(_)) => Said::Make(Act::Send(String::new())),
+        (Said::Kept, Step::Left) => Said::Make(Act::Leave),
+        (Said::Kept, Step::Agent(AgentAt::Review)) => Said::Agent(AgentAct::Review),
+        (Said::Kept, Step::Agent(AgentAt::Used(_))) => return text::SCRIPT_USE.to_owned(),
+        (Said::Kept, Step::Agent(_)) => Said::Agent(AgentAct::Leave),
+        (Said::Kept, _) => return text::CHAT_HELP_TITLE.to_owned(),
+        (said, _) => said.clone(),
+    };
+    said_as(shared, &button)
+}
+
+/// What was typed, or the words of the button. A button that named a contact says whom.
+fn said_as(shared: &Shared, said: &Said) -> String {
+    match said {
         Said::Button(intent, None) => label(*intent).to_owned(),
         Said::Button(intent, Some(id)) => match shared.store.contact(id).ok().flatten() {
             Some(c) => text::chat_did_for(label(*intent), &c.display_name()),
@@ -1911,11 +1996,7 @@ pub(super) fn said_bubble(shared: &Shared, said: &Said, last: bool) -> String {
             }
         }
         Said::Words(words) => words.clone(),
-    };
-    if last {
-        format!(r#"<div class="bubble bubble--you" id="last">{}</div>"#, esc(&words))
-    } else {
-        you_bubble(&words)
+        Said::Kept => String::new(),
     }
 }
 
@@ -1947,10 +2028,8 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
     if turns.is_empty() {
         stream.push_str(&card(Kind::Welcome, &esc(text::CHAT_QUESTION), &[], &shortcuts(token)));
     }
-    for (i, t) in turns.iter().enumerate() {
-        let last = i + 1 == turns.len();
-        stream.push_str(&said_bubble(shared, &t.said, last));
-        stream.push_str(&if last { answer(shared, t)? } else { earlier(t) });
+    if let Some(last) = turns.last() {
+        stream.push_str(&self::stream(shared, &At::klopf(shared), &turns, &answer(shared, last)?));
     }
 
     // The question field: a form of its own, with its own button and its own words.
@@ -2000,6 +2079,8 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
             Some(Step::Show(Intent::Tool, _) | Step::Change | Step::Review | Step::Sent(_)) => {
                 match making_contact(shared)? {
                     Some(c) if shared.writing.now(&c.device_id).is_some() => Some(shared.rev()),
+                    // The card follows what the contact's computer answers.
+                    Some(c) if not_heard(shared, &c)? => Some(shared.rev()),
                     Some(c) if turns.last().is_some_and(|t| t.step == Step::Sent(Outcome::Went)) => {
                         chat_tool::waits(shared, &c)?.then(|| shared.rev())
                     }

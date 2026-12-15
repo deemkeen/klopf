@@ -368,10 +368,8 @@ fn panel(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
             &wishes_at(&at.action, token, &SHORTCUTS, None),
         ));
     }
-    for (i, t) in turns.iter().enumerate() {
-        let last = i + 1 == turns.len();
-        stream.push_str(&chat_ui::said_bubble(shared, &t.said, last));
-        stream.push_str(&if last { answer(shared, &at, c, &all, t)? } else { chat_ui::earlier(t) });
+    if let Some(last) = turns.last() {
+        stream.push_str(&chat_ui::stream(shared, &at, &turns, &answer(shared, &at, c, &all, last)?));
     }
 
     let mut foot = format!(

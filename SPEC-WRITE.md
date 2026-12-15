@@ -570,7 +570,8 @@ a run as above, with these differences:
    opencode where `opencode models` lists that line. No other run names a model.
 5. **30 seconds,** not 180.
 6. **No record.** No row in `writes`, no place in Activity, and the program chosen to write
-   stays. The conversation it belongs to lives in memory only.
+   stays. The sentence lives in memory only; which card it led to is kept for seven days
+   (CHAT-SPEC, section 13).
 
 ## Data model
 
