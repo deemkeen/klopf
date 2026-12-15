@@ -9,6 +9,8 @@
 //! 4. It gets Klopf's rules and the person's words, and nothing a contact wrote but short
 //!    names that fit `[a-z][a-z0-9_]{0,31}`. The one exception is a check of a proposal
 //!    ([`checks`]): there it reads what the contact wants to run, and writes nothing.
+//!    A run that reads a sentence of "Ask Klopf" ([`understand`]) writes nothing either: it
+//!    gets the person's sentence alone, names a model, has 30 seconds and is not recorded.
 //! 5. After 180 seconds, on "Stop" and when the daemon stops, it is ended with everything
 //!    it started.
 //! 6. What it prints is data: read, checked like the form's fields, and never run here.
@@ -28,6 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
     Shared,
+    chat::{self, understand},
     checks::{self, Checked, Subject},
     runner, scripts,
     work::{self, WrittenBy},
@@ -254,6 +257,20 @@ pub(super) fn start_check(
     launch(shared, Start { key: checks::key(contact, seq), program, path, words: "", prompt, of: None, job })
 }
 
+/// Starts a run in which `program` reads one sentence of "Ask Klopf" that the rules did not
+/// understand ([`understand`]). It gets Klopf's rules and the sentence, and nothing else.
+/// `Err` is a sentence for the person; then nothing was started.
+pub fn start_understand(shared: &Arc<Shared>, program: Program, words: &str) -> Result<Result<(), String>> {
+    if !understand::reads(program) {
+        return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
+    }
+    let Some((_, path)) = writers::offered(shared).into_iter().find(|(o, _)| *o == program) else {
+        return Ok(Err(text::write_not_found(program.shown())));
+    };
+    let key = understand::KEY.to_owned();
+    launch(shared, Start { key, program, path, words, prompt: words.to_owned(), of: None, job: Job::Understand })
+}
+
 /// What a run needs besides its place in the list of runs.
 struct Start<'a> {
     key: String,
@@ -272,6 +289,9 @@ fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
     {
         let mut now = shared.writing.now.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(running) = now.as_ref() {
+            if running.contact == understand::KEY {
+                return Ok(Err(text::still_understanding(running.program.shown())));
+            }
             if let Some(agent) = scripts::agent_of(&running.contact) {
                 return Ok(Err(text::still_writing_script(running.program.shown(), agent)));
             }
@@ -289,16 +309,27 @@ fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
             stop: stop.clone(),
         });
     }
-    let seq = match shared.store.start_write(&key, program.command()) {
-        Ok(seq) => seq,
-        Err(e) => {
-            *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            return Err(e);
-        }
+    // A sentence of the chat is read like the chat is kept: in memory. No record of the run,
+    // and the program chosen to write stays the one it was.
+    let seq = if matches!(job, Job::Understand) {
+        0
+    } else {
+        let seq = match shared.store.start_write(&key, program.command()) {
+            Ok(seq) => seq,
+            Err(e) => {
+                *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return Err(e);
+            }
+        };
+        shared.store.set_setting(CHOICE, program.command())?;
+        seq
     };
-    shared.store.set_setting(CHOICE, program.command())?;
     shared.writing.forget(&key);
-    tracing::info!(program = program.command(), contact = %key, "a program starts to write");
+    if matches!(job, Job::Understand) {
+        tracing::info!(program = program.command(), "a program starts to read a sentence");
+    } else {
+        tracing::info!(program = program.command(), contact = %key, "a program starts to write");
+    }
     shared.bump();
     let run =
         Run { contact: key, program, path, words: words.to_owned(), prompt, of: of.map(str::to_owned), job, seq, stop };
@@ -348,6 +379,8 @@ enum Job {
     Script { agent: String, before: String },
     /// Nothing: it reads the proposal `seq` of a contact and says what stands out.
     Check { contact: String, seq: i64, subject: Subject },
+    /// Nothing: it reads one sentence of "Ask Klopf" and names the view it asks for.
+    Understand,
 }
 
 impl Job {
@@ -357,6 +390,7 @@ impl Job {
             Job::Things { taken } => write::rules(taken),
             Job::Script { .. } => write::script_rules(),
             Job::Check { .. } => write::check_rules(),
+            Job::Understand => understand::RULES.to_owned(),
         }
     }
 }
@@ -396,6 +430,9 @@ impl Run {
         let (how, out) = self.program_run(&shared, &dir, &config).await;
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&config);
+        if matches!(self.job, Job::Understand) {
+            return self.understood(&shared, how, &out);
+        }
         let shown = self.program.shown();
         let failed =
             |why: String| Ended::Failed { program: self.program, words: self.words.clone(), of: self.of.clone(), why };
@@ -445,6 +482,58 @@ impl Run {
         shared.bump();
     }
 
+    /// How long this run may take: a sentence is read in less time than a thing is written.
+    fn limit(&self, shared: &Shared) -> Duration {
+        let limit = *shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(self.job, Job::Understand) { limit.min(understand::LIMIT) } else { limit }
+    }
+
+    /// The end of a run that read a sentence: its answer, read strictly, becomes the step of
+    /// the turn that waits for it. An answer that is none, a failure and "Stop" lead back to
+    /// the choices Klopf offers by itself. Nothing is recorded.
+    fn understood(&self, shared: &Shared, how: How, out: &[u8]) {
+        let shown = self.program.shown();
+        let free = || *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let answer = match how {
+            How::Closed => return free(),
+            How::NotStarted => Err(text::chat_not_started(shown)),
+            How::NotUsed(why) => Err(text::chat_not_used(shown, &why)),
+            How::Timeout => Err(text::chat_timeout(shown, self.limit(shared).as_secs())),
+            How::Stopped => Err(text::chat_stopped(shown)),
+            How::Exited(Some(0)) => understand::read_answer(out, &self.words).map_err(|why| {
+                let why = match why {
+                    understand::Invalid::TooLong => text::CHAT_ANSWER_TOO_LONG,
+                    understand::Invalid::NotOneLine => text::CHAT_ANSWER_NOT_ONE_LINE,
+                    understand::Invalid::NotTheForm => text::CHAT_ANSWER_NOT_THE_FORM,
+                    understand::Invalid::UnknownField => text::CHAT_ANSWER_UNKNOWN_FIELD,
+                    understand::Invalid::UnknownView => text::CHAT_ANSWER_UNKNOWN_VIEW,
+                };
+                text::chat_bad_answer(shown, why)
+            }),
+            How::Exited(code) => {
+                let line = runner::tail_of(&log_path(shared), 1).unwrap_or_else(|| first_line(out));
+                let line: String = line.chars().take(LINE_SHOWN).collect();
+                Err(text::chat_failed(shown, code, &line))
+            }
+        };
+        let read = answer.is_ok();
+        let (step, failed) = match answer.and_then(|proposal| match understand::known(shared) {
+            Ok(known) => Ok(understand::step(&proposal, &self.words, &known)),
+            Err(e) => {
+                tracing::error!("reading the contacts for a sentence a program read: {e:#}");
+                Err(text::INTERNAL.to_owned())
+            }
+        }) {
+            Ok(step) => (step, None),
+            Err(why) => (chat::Step::NotUnderstood(chat::Reason::Unknown), Some(why)),
+        };
+        // The person may have gone on meanwhile: then the answer belongs to nothing.
+        let kept = shared.chat.asked(self.program, step, failed);
+        tracing::info!(program = self.program.command(), read, kept, "a program ended reading a sentence");
+        free();
+        shared.bump();
+    }
+
     /// Starts the program and waits for it. Returns how it ended and what it printed, at
     /// most one byte more than an answer may have.
     async fn program_run(&self, shared: &Shared, dir: &Path, config: &Path) -> (How, Vec<u8>) {
@@ -460,7 +549,6 @@ impl Run {
         // The short names of now, so that a thing added to the draft since the form was
         // sent is not named twice.
         let rules = self.job.rules();
-        let start = self.program.start(&rules, &self.prompt);
         // An opencode that is too old would run with all its tools: asked before each run.
         match writers::unusable(shared, self.program, &self.path, dir).await {
             Some(Said::TooOld(version)) => {
@@ -470,6 +558,15 @@ impl Run {
             Some(_) => return (How::NotUsed(text::WRITER_NO_VERSION.to_owned()), vec![]),
             None => {}
         }
+        // Only a run that reads a sentence names a model, and only one the program offers:
+        // an opencode without it uses its own.
+        let mut model = if matches!(self.job, Job::Understand) { understand::model(self.program) } else { None };
+        if let Some(named) = model
+            && !writers::offers_model(shared, self.program, &self.path, dir, named).await
+        {
+            model = None;
+        }
+        let start = self.program.start_with(&rules, &self.prompt, model);
         let mut cmd = tokio::process::Command::new(&self.path);
         if let Some(c) = &start.config {
             let written = written::private_dir(config).and_then(|()| Ok(std::fs::write(config.join(c.file), &c.text)?));
@@ -513,7 +610,7 @@ impl Run {
             })
         });
         let errors = child.stderr.take().map(|stderr| runner::copy_output(stderr, log));
-        let limit = *shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner());
+        let limit = self.limit(shared);
         let endpoint = shared.endpoint.clone();
         let how = tokio::select! {
             ended = tokio::time::timeout(limit, child.wait()) => match ended {

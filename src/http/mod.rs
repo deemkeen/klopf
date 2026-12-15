@@ -11,6 +11,10 @@
 
 pub mod api;
 pub mod asks;
+mod chat_about;
+mod chat_agent;
+mod chat_tool;
+mod chat_ui;
 mod check_ui;
 mod conversation;
 pub mod files;

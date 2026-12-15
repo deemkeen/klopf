@@ -1207,3 +1207,100 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .fm__main form fieldset { border: 0; padding: 0; margin: var(--s2) 0 0; }
 .fm__main form legend { font-size: 14px; font-weight: 600; margin-bottom: var(--s2); }
 .fm__main .fm__entries form, .fm__main .fm__act form { display: contents; }
+
+/* ---------- "Ask Klopf", the preview (CHAT-SPEC) ---------- */
+
+.side .avatar--ask { background: var(--panel); color: var(--ink); border: 1.5px solid var(--ink); }
+.side .avatar--ask .dot { fill: currentColor; stroke: none; }
+/* The five shortcuts: one form, its buttons in a row that wraps. */
+.stream .bubble form.shortcuts, .askbox form.shortcuts { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--s2); margin: 0; }
+/* One line per contact: who, then what leads on. */
+.stream .choices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.stream .choices li { display: flex; flex-direction: column; gap: var(--s1); }
+.stream .choices__who { font-weight: 700; overflow-wrap: anywhere; }
+.stream .choices .quiet a { color: var(--ink); font-weight: 600; }
+.stream .bubble .replies a.pill { max-width: 100%; height: auto; padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; }
+/* The question field. It is not the note field: its own box, label and button. */
+.askbox { background: var(--panel); border-radius: var(--r-card); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.askbox form { margin: 0; }
+.askbox__row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.askbox__text { flex: 1; min-width: 160px; min-height: var(--control); padding: 0 var(--s4); border-radius: calc(var(--control) / 2); border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font: inherit; }
+.askbox__hint { margin: 0; padding: 0 var(--s1); font-size: 13px; color: var(--muted); }
+.askbox__more summary { cursor: pointer; padding: 0 var(--s1); min-height: var(--target); display: flex; align-items: center; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.askbox__more form.shortcuts { padding: var(--s1) 0 var(--s2); }
+.askbox__clear button.linklike { width: auto; font-size: 14px; color: var(--muted); }
+/* The examples of the help card. */
+.stream .examples { margin: 0; padding: 0 0 0 var(--s4); display: flex; flex-direction: column; gap: var(--s1); }
+/* The cards with what this computer holds: facts under a heading each. */
+.stream .bubble h4 { margin: var(--s3) 0 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
+.stream .facts { margin: 0; display: flex; flex-direction: column; gap: var(--s1); }
+.stream .facts dt { margin-top: var(--s2); font-size: 13px; font-weight: 700; color: var(--muted); }
+.stream .facts dd { margin: 0; display: flex; flex-direction: column; gap: var(--s1); overflow-wrap: anywhere; }
+.stream .facts dd p { margin: 0; }
+.stream .facts ul, .stream .bubble > ul:not(.choices):not(.examples) { margin: 0; padding: 0 0 0 var(--s4); display: flex; flex-direction: column; gap: 2px; }
+/* A folder of a contact, compact: a row per folder and file, "Get" at its end. */
+.stream .bubble form.folder { margin: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.stream .choices li > a.pill, .stream .choices li button.pill { align-self: flex-start; max-width: 100%; height: auto; min-height: var(--target); padding-top: 4px; padding-bottom: 4px; overflow-wrap: anywhere; text-align: left; }
+.stream .files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.stream .files li { display: flex; align-items: center; gap: var(--s3); min-height: var(--target); padding: var(--s1) 0; border-top: 1px solid var(--line); }
+.stream .files li:first-child { border-top: 0; }
+.stream .files__dir button.linklike { width: auto; min-height: var(--target); text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.stream .files__name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.stream .files__name small { font-size: 12px; color: var(--muted); }
+.stream .files__act { flex: none; display: flex; align-items: center; gap: var(--s2); max-width: 55%; }
+.stream .files__state { font-size: 13px; color: var(--muted); }
+.stream .files__state--done { color: var(--ink); font-weight: 600; }
+.stream .files__state--bad { color: var(--refused); }
+.stream .bubble form.folder div.shortcuts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+/* "A new agent": the form of the Agents page, in the card. */
+.stream .agent-new { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.stream .agent-new form { margin: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.stream .agent-new h4 { margin: 0; }
+.stream .agent-new label { font-size: 14px; font-weight: 600; }
+.stream .agent-new .hint { margin: 0; }
+.stream .understand { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.stream .understand p { margin: 0; }
+/* The tool in the making (C5): what it should do, the draft, the whole proposal. */
+.stream .bubble form.make textarea { min-height: 5.5em; }
+.stream .bubble form.make .replies { margin-top: var(--s1); }
+.stream .bubble form.make + form.make, .stream .bubble .lines + form.make { margin-top: var(--s2); }
+.stream .sent-last { display: flex; flex-direction: column; gap: var(--s1); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.stream .sent-last ul { margin: 0; }
+.askbox__go-on { display: flex; }
+.askbox__go-on .pill { max-width: 100%; height: auto; min-height: var(--target); overflow-wrap: anywhere; text-align: left; }
+p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s3); }
+/* The agent in the making (C6): its script, who may start it, who can reach it. */
+.stream .bubble h4 { margin: var(--s3) 0 0; padding-top: var(--s3); border-top: 1px solid var(--line); font-size: 15px; }
+.stream .agent-new h4 { padding-top: 0; border-top: 0; }
+.stream .bubble form.make fieldset.started-by { margin: 0; padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--radius-s); display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.stream .bubble form.make fieldset.started-by legend { font-size: 14px; font-weight: 600; padding: 0 var(--s1); }
+.stream .bubble details.more { display: flex; flex-direction: column; gap: var(--s2); }
+.stream .bubble details.more > summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+.stream .bubble pre.code { max-width: 100%; overflow-x: auto; }
+
+/* ---------- under a conversation: a note for the contact, or a question for Klopf (CHAT-SPEC, C7) ---------- */
+
+/* Two fields, one showing at a time. The choice is two radio buttons: it works without the
+   script, and it moves no text from one field to the other. */
+.modes { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: stretch; }
+.modes__radio { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.modes__tab { flex: 1 1 0; min-width: 0; min-height: var(--target); display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 6px var(--s3); border: 1.5px solid var(--line-strong); border-radius: var(--r-btn); color: var(--muted); text-align: center;
+  font-size: 14px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; cursor: pointer; }
+.modes__tab:hover { background: var(--sunk); }
+/* The one that shows: a mark and a bar, not only another colour. */
+.modes__radio:checked + .modes__tab { border-color: var(--ink); background: var(--panel); color: var(--ink); font-weight: 700; box-shadow: inset 0 -3px 0 var(--ink); }
+.modes__radio:checked + .modes__tab::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); }
+.modes__radio:focus-visible + .modes__tab { outline: 3px solid var(--focus); outline-offset: 2px; }
+.modes__pane { display: none; flex: 1 1 100%; min-width: 0; }
+#mode-write:checked ~ .modes__pane--write, #mode-klopf:checked ~ .modes__pane--klopf { display: block; }
+/* The private part: its own frame, a broken line as nothing else on the page has. */
+.aside { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s3); border: 2px dashed var(--line-strong); border-radius: var(--r-card); scroll-margin-top: 16px; }
+.aside__head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.aside__head .klopf-icon { flex: none; width: 32px; height: 32px; }
+.aside__title { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.aside__sub { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+.aside__all { margin: 0; padding: 0 var(--s1); font-size: 14px; }
+.aside__all a { color: var(--ink); font-weight: 600; }
+/* The way back to a card, in the head of the folders window. */
+.modal p.back--chat { padding: 0 var(--s4); }

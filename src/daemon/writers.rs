@@ -71,6 +71,12 @@ impl Program {
     /// How Klopf starts it to write (SPEC-WRITE, "How Klopf starts each one"), with its
     /// tools turned off. `rules` is Klopf's text, `words` the person's.
     pub fn start(self, rules: &str, words: &str) -> Start {
+        self.start_with(rules, words, None)
+    }
+
+    /// As [`Program::start`], with the model the program shall use where the run names one.
+    /// Only a run that reads a sentence of the chat does; Codex is never started for that.
+    pub fn start_with(self, rules: &str, words: &str, model: Option<&str>) -> Start {
         // A first line of Klopf's, so that the person's words never begin the input: a
         // program may read a line that starts with a slash as a command of its own.
         let request = format!("The request:\n\n{words}\n");
@@ -93,6 +99,9 @@ impl Program {
                 ]);
                 args.push(rules.to_owned());
                 args.extend(owned(&["--no-session-persistence", "--output-format", "text"]));
+                if let Some(model) = model {
+                    args.extend(owned(&["--model", model]));
+                }
                 // Without the variable the person's CLAUDE.md reaches the model.
                 Start {
                     args,
@@ -142,6 +151,9 @@ impl Program {
                     ],
                 });
                 let mut args = owned(&["run", "--standalone", "--agent", OPENCODE_AGENT, "--archived"]);
+                if let Some(model) = model {
+                    args.extend(owned(&["--model", model]));
+                }
                 // Klopf's rules begin the one message, so it is never read as an option.
                 args.push(format!("{rules}\n{request}"));
                 Start {
@@ -317,6 +329,16 @@ pub fn offered(shared: &Shared) -> Vec<(Program, PathBuf)> {
 /// opencode before [`OPENCODE_FROM`] would run with all its tools.
 pub(super) async fn unusable(shared: &Shared, program: Program, path: &Path, dir: &Path) -> Option<Said> {
     too_old(program, path, dir, shared.writers.limit()).await
+}
+
+/// Asked right before a run that names a model: whether this opencode lists `model`, one
+/// line of what `opencode models` prints. Other programs are not asked: they know their own.
+pub(super) async fn offers_model(shared: &Shared, program: Program, path: &Path, dir: &Path, model: &str) -> bool {
+    if program != Program::Opencode {
+        return true;
+    }
+    let printed = answer(path, &["models"], dir, shared.writers.limit()).await;
+    printed.is_some_and(|(_, out)| String::from_utf8_lossy(&out).lines().any(|line| line.trim() == model))
 }
 
 async fn too_old(program: Program, path: &Path, dir: &Path, limit: Duration) -> Option<Said> {

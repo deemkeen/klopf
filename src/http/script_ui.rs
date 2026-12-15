@@ -76,7 +76,7 @@ pub(super) async fn script_post(
 }
 
 /// The contacts ticked in a form.
-fn ticked(f: &HashMap<String, String>) -> Vec<String> {
+pub(super) fn ticked(f: &HashMap<String, String>) -> Vec<String> {
     let mut ids: Vec<String> = f.keys().filter_map(|k| k.strip_prefix("trigger-")).map(str::to_owned).collect();
     ids.sort();
     ids
@@ -172,7 +172,17 @@ fn script_of(shared: &Shared, a: &Agent, f: &HashMap<String, String>) -> anyhow:
 
 // ---------- the page ----------
 
-fn shell(a: &Agent, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+fn shell(shared: &Shared, a: &Agent, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+    // This agent is in the making in "Ask Klopf": the way back there.
+    let chat = if shared.chat.agent_on().is_some_and(|name| name == a.name) {
+        format!(
+            r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+            esc(text::BACK_TO_ASK_KLOPF),
+            esc(text::CHAT_AGENT_MAKING_HERE)
+        )
+    } else {
+        String::new()
+    };
     let head = format!(
         r#"<header class="head head--sheet"><div class="head__top"><div class="head__who"><span class="avatar avatar--l" aria-hidden="true">{initial}</span><div><h1 class="head__name">{title}</h1><span class="head__sub">{sub}</span></div></div></div></header>"#,
         initial = esc(&initial(&a.name)),
@@ -186,7 +196,7 @@ fn shell(a: &Agent, url: String, live: Option<u64>, back: (&str, &str), body: St
         live,
         side: true,
         body: format!(
-            r#"<div class="sheet work script"><p class="back"><a href="{}">{}</a></p>{head}{body}</div>"#,
+            r#"<div class="sheet work script"><p class="back"><a href="{}">{}</a></p>{chat}{head}{body}</div>"#,
             esc(back.0),
             esc(back.1)
         ),
@@ -212,7 +222,7 @@ fn page(shared: &Shared, name: &str, view: &View) -> anyhow::Result<Page> {
         None => base(name),
     };
     let back = format!("/agents#agent-{name}");
-    Ok(shell(&a, url, (!asks).then_some(rev), (&back, text::BACK_TO_AGENTS), body))
+    Ok(shell(shared, &a, url, (!asks).then_some(rev), (&back, text::BACK_TO_AGENTS), body))
 }
 
 /// What a script does, who wrote it, its text and "What should be different?".
@@ -496,5 +506,5 @@ fn edit_page(shared: &Shared, name: &str, view: &View) -> anyhow::Result<Page> {
         r#"<section class="sheet-card work-form" id="edit">{}</section>"#,
         form(&format!("{url}/save"), shared.token(), &fields)
     );
-    Ok(shell(&a, format!("{url}?edit=1"), None, (&url, text::SCRIPT_BACK), body))
+    Ok(shell(shared, &a, format!("{url}?edit=1"), None, (&url, text::SCRIPT_BACK), body))
 }

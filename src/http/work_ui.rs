@@ -100,7 +100,7 @@ fn day(t: &str) -> String {
     local(t).map(|t| t.format("%-d %B").to_string()).unwrap_or_default()
 }
 
-fn time(t: &str) -> String {
+pub(super) fn time(t: &str) -> String {
     local(t)
         .map(|t| {
             if t.date_naive() == Local::now().date_naive() {
@@ -133,7 +133,7 @@ pub(super) fn kind_of(s: &str) -> Kind {
 }
 
 /// A fixed value as the sentence shows it.
-fn shown(v: &Value) -> String {
+pub(super) fn shown(v: &Value) -> String {
     v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())
 }
 
@@ -151,7 +151,19 @@ fn head(c: &Contact, sub: &str) -> String {
     )
 }
 
-fn shell(c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+fn shell(shared: &Shared, c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: String) -> Page {
+    // A tool for this contact is in the making in "Ask Klopf": the way back there.
+    let chat = if shared.chat.making().is_some_and(|m| m.who.as_deref() == Some(c.device_id.as_str())) {
+        format!(
+            r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+            esc(text::BACK_TO_ASK_KLOPF),
+            esc(&text::chat_making_here(&c.display_name()))
+        )
+    } else {
+        String::new()
+    };
+    // A card led here: the way back to it.
+    let chat = format!("{chat}{}", super::chat_about::way_back(shared, c, !chat.is_empty()));
     Page {
         nav: Nav::None,
         kind: "sheet",
@@ -159,7 +171,7 @@ fn shell(c: &Contact, url: String, live: Option<u64>, back: (&str, &str), body: 
         live,
         side: true,
         body: format!(
-            r#"<div class="sheet work"><p class="back"><a href="{}">{}</a></p>{}{body}</div>"#,
+            r#"<div class="sheet work"><p class="back"><a href="{}">{}</a></p>{chat}{}{body}</div>"#,
             esc(back.0),
             esc(back.1),
             head(c, &text::work_sub(&c.display_name())),
@@ -173,19 +185,49 @@ fn contact_of(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
 
 /// Why the person cannot work on the contact's computer, or `None` if they can.
 pub(super) fn why_not(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>> {
-    let who = c.display_name();
+    Ok(why(shared, c)?.map(|w| w.words(&c.display_name())))
+}
+
+/// Why the person cannot work on a contact's computer now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WhyNot {
+    /// No PIN check yet.
+    NotChecked,
+    /// The contact's Klopf is too old.
+    OldKlopf,
+    /// Klopf has not heard yet what the person may do there.
+    NotKnown,
+    /// The contact has not let the person propose.
+    NotAllowed,
+}
+
+impl WhyNot {
+    /// As the page "Work on Anna's computer" says it. That page asks the contact's computer
+    /// when it opens, so "not known" reads there as "Klopf asks".
+    pub(super) fn words(self, who: &str) -> String {
+        match self {
+            WhyNot::NotChecked => text::work_not_checked(who),
+            WhyNot::OldKlopf => text::work_old_klopf(who),
+            WhyNot::NotKnown => text::work_asking(who),
+            WhyNot::NotAllowed => text::work_not_allowed(who),
+        }
+    }
+}
+
+/// Reads only what this computer knows: it asks nobody.
+pub(super) fn why(shared: &Shared, c: &Contact) -> anyhow::Result<Option<WhyNot>> {
     Ok(if !c.verified {
-        Some(text::work_not_checked(&who))
+        Some(WhyNot::NotChecked)
     } else if shared.lacks_person(&c.device_id) {
-        Some(text::work_old_klopf(&who))
+        Some(WhyNot::OldKlopf)
     } else if work::may_work(shared, c)? {
         None
     } else if let Some(id) = crate::proto::link::parse_device_id(&c.device_id)
         && crate::daemon::agents::known_agents(shared, id).is_none()
     {
-        Some(text::work_asking(&who))
+        Some(WhyNot::NotKnown)
     } else {
-        Some(text::work_not_allowed(&who))
+        Some(WhyNot::NotAllowed)
     })
 }
 
@@ -207,7 +249,7 @@ fn show(shared: &Shared, id: &str, view: View, opened: bool) -> anyhow::Result<P
     let back = (format!("/contacts/{}", c.device_id), text::BACK_TO_CONVERSATION);
     if let Some(why) = why_not(shared, &c)? {
         let body = format!(r#"<section class="sheet-card"><p>{}</p></section>"#, esc(&why));
-        return Ok(shell(&c, base(&c), Some(rev), (&back.0, back.1), body));
+        return Ok(shell(shared, &c, base(&c), Some(rev), (&back.0, back.1), body));
     }
     work::ask_what_i_may(shared, &c, opened)?;
     let draft = draft_card(shared, &c, &view)?;
@@ -222,7 +264,7 @@ fn show(shared: &Shared, id: &str, view: View, opened: bool) -> anyhow::Result<P
         None => base(&c),
     };
     let body = if list_first { format!("{draft}{may}{write}") } else { format!("{draft}{write}{may}") };
-    Ok(shell(&c, url, (!asks).then_some(rev), (&back.0, back.1), body))
+    Ok(shell(shared, &c, url, (!asks).then_some(rev), (&back.0, back.1), body))
 }
 
 /// Whether the list holds a thing the person may do or got approved.
@@ -755,8 +797,10 @@ fn last_call(who: &str, calls: &[work::Call], agent: &str, op: &str, newest: Opt
 pub(super) async fn work_get(
     State(shared): State<Arc<Shared>>,
     Path(id): Path<String>,
+    Query(came): Query<super::chat_about::Came>,
     headers: HeaderMap,
 ) -> Response {
+    came.keep(&shared, &id);
     if let Some(d) = crate::proto::link::parse_device_id(&id) {
         crate::daemon::agents::ask_soon(&shared, d);
     }
@@ -1173,7 +1217,7 @@ fn form_page(shared: &Shared, id: &str, which: Shown, mut view: View) -> anyhow:
             (url, task_form(&c, shared.token(), &new, &tools, &view, Some(&now), true))
         }
     };
-    Ok(shell(&c, url, None, (&base, text::BACK_TO_WORK), card))
+    Ok(shell(shared, &c, url, None, (&base, text::BACK_TO_WORK), card))
 }
 
 /// "Cancel" beside the button of a form.

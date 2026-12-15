@@ -554,6 +554,24 @@ misleads it. No real AI program has checked a proposal yet; the tests use stand-
 opencode and Codex, whose switches nobody has checked, a contact's text meets a program that
 may have tools; the hint at the button says that they are untested.
 
+## A sentence of "Ask Klopf"
+
+On the branch `chatdev` (CHAT-SPEC, C4; [SPEC-UI](klopf-ui/SPEC-UI.md), U12): under a
+sentence its rules did not understand, the page "Ask Klopf" offers "Understand with …". It is
+a run as above, with these differences:
+
+1. **It writes nothing.** The program reads one sentence the person typed and answers one
+   line that names a view of Klopf's. Klopf reads that line strictly and shows the card; no
+   draft, no thing, no script comes of it.
+2. **It gets the person's words only.** Klopf's rules and that sentence: nothing a contact
+   wrote, not even a short name.
+3. **Claude Code and opencode only,** as measured; Codex is not offered for it.
+4. **It names a model:** `--model sonnet` for Claude Code, `--model claude-agent/sonnet` for
+   opencode where `opencode models` lists that line. No other run names a model.
+5. **30 seconds,** not 180.
+6. **No record.** No row in `writes`, no place in Activity, and the program chosen to write
+   stays. The conversation it belongs to lives in memory only.
+
 ## Data model
 
 Schema version 19:

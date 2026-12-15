@@ -5,6 +5,7 @@ pub mod agents;
 pub mod approvals;
 pub mod asks;
 pub mod calls;
+pub mod chat;
 pub mod checks;
 pub mod diagnosis;
 pub mod documents;
@@ -144,6 +145,10 @@ pub struct Shared {
     pub writers: writers::Writers,
     /// The run of a program that writes, and how the last ones ended.
     pub writing: writing::Writing,
+    /// The person's private conversation with Klopf. In memory only.
+    pub chat: chat::Talk,
+    /// The private questions beside the contacts' conversations (CHAT-SPEC, C7).
+    pub asides: chat::about::Asides,
     /// The agents each contact showed us lately, for pages that list them.
     pub(crate) known_agents: agents::KnownAgents,
     /// Set by `POST /api/shutdown`: whoever runs the daemon stops it.
@@ -416,6 +421,8 @@ impl Daemon {
             runner: runner::Runner::new(cfg.run_timing),
             writers: Default::default(),
             writing: Default::default(),
+            chat: Default::default(),
+            asides: Default::default(),
             stop: tokio::sync::Notify::new(),
             me: me.clone(),
         });

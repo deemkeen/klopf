@@ -80,7 +80,7 @@ fn save_button() -> String {
     format!(r#"<button class="pill small nojs">{}</button>"#, esc(text::SAVE))
 }
 
-fn day(t: &str) -> String {
+pub(super) fn day(t: &str) -> String {
     local(t).map(|t| t.format("%-d %B %Y").to_string()).unwrap_or_default()
 }
 
@@ -389,8 +389,9 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             .then_some(rev),
         side: true,
         body: format!(
-            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{head}{check}{may}{work}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
+            r#"<div class="sheet"><p class="back"><a href="{back}">{back_label}</a></p>{came}{head}{check}{may}{work}{files}{record}{holds}{wrong}<p class="foot-link"><a href="/contacts/{id}/advanced">{advanced}</a></p></div>"#,
             back_label = esc(text::BACK_TO_CONVERSATION),
+            came = super::chat_about::way_back(shared, &c, false),
             id = esc(&c.device_id),
             advanced = esc(text::ADVANCED_FOR_CONTACT),
         ),

@@ -49,16 +49,50 @@
 
   // ---------- forms answer in place ----------
 
+  // Under a conversation stand two fields: a note for the contact, and a question for
+  // Klopf. What happens in one changes nothing of the other. A note not sent yet stays as
+  // it is while Klopf is asked, with who gets it and the file it points to; a question not
+  // asked yet stays while a note is sent. Each stays in its own field.
+  function otherField(f) {
+    const path = location.pathname;
+    if (f.closest('.modes__pane--klopf')) {
+      const pane = document.querySelector('.modes__pane--write');
+      const q = new URLSearchParams(location.search);
+      return pane && { path, pane, to: q.get('to'), attach: q.get('attach') };
+    }
+    const asked = f.closest('.modes__pane--write') && document.getElementById('aside-text')?.value;
+    return asked ? { path, asked } : null;
+  }
+
+  function putBack(kept) {
+    // Only on the same conversation: a button that led elsewhere takes nothing along.
+    if (!kept || location.pathname !== kept.path) return;
+    if (kept.pane) {
+      const fresh = document.querySelector('.modes__pane--write');
+      if (!fresh) return;
+      fresh.replaceWith(kept.pane);
+      const q = new URLSearchParams(location.search);
+      if (kept.to) q.set('to', kept.to);
+      if (kept.attach) q.set('attach', kept.attach);
+      history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+    } else {
+      const field = document.getElementById('aside-text');
+      if (field && !field.value) field.value = kept.asked;
+    }
+  }
+
   document.addEventListener('submit', async (e) => {
     const f = e.target;
     if (!(f instanceof HTMLFormElement) || f.method.toLowerCase() !== 'post') return;
     e.preventDefault();
     // The button that was pressed sends its name and value, as without the script.
     const body = new URLSearchParams(new FormData(f, e.submitter));
+    const kept = otherField(f);
     f.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
       const r = await fetch(f.action, { method: 'POST', body });
       swap(await r.text());
+      putBack(kept);
     } catch {
       f.querySelectorAll('button').forEach((b) => (b.disabled = false));
     }
@@ -147,6 +181,18 @@
     else if (!there && !openAt() && url && url.split('?')[0] !== from) scrollTo(0, 0);
   }
 
+  // ---------- a note, or a question for Klopf ----------
+
+  // Which of the two fields under a conversation shows is the person's choice. The address
+  // names it, so a reload and an update of the page keep it. No text moves.
+  document.addEventListener('change', (e) => {
+    if (!e.target.matches?.('.modes__radio')) return;
+    const q = new URLSearchParams(location.search);
+    if (e.target.value) q.set('klopf', '1');
+    else q.delete('klopf');
+    history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
+  });
+
   // ---------- who gets a note ----------
 
   // The address names the receiver, so a reload of the page keeps it.
@@ -168,6 +214,13 @@
     const field = document.getElementById('note-text');
     if (!a || !to || !field || ![...to.options].some((o) => o.value === a.dataset.answer)) return;
     e.preventDefault();
+    // "Answer" is the choice to write: the note field shows, also where the question for
+    // Klopf did.
+    const write = document.getElementById('mode-write');
+    if (write && !write.checked) {
+      write.checked = true;
+      write.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     to.value = a.dataset.answer;
     nameReceiver(to.value);
     a.parentElement.remove();
@@ -215,7 +268,7 @@
   // A field that holds something else than the page came with. What saves itself at once does
   // not count, nor who gets the note: the address names them.
   function changed(x) {
-    if (x.matches('[data-autosubmit], [type="hidden"], [readonly], .note__to')) return false;
+    if (x.matches('[data-autosubmit], [type="hidden"], [readonly], .note__to, .modes__radio')) return false;
     if (x.type === 'checkbox' || x.type === 'radio') return x.checked !== x.defaultChecked;
     if (x.tagName === 'SELECT') {
       const first = [...x.options].findIndex((o) => o.defaultSelected);
@@ -230,7 +283,7 @@
     // Under a window, only the window counts.
     const main = page.querySelector('.modal') || page;
     const a = document.activeElement;
-    const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
+    const typing = a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox' && !a.matches('.modes__radio');
     // Words in the note field stay, focused or not, also those the page came with.
     const note = [...main.querySelectorAll('.note__text')].some((t) => t.value.trim() !== '');
     const typed = [...main.querySelectorAll('input, textarea, select')].some(changed);

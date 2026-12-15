@@ -1,0 +1,1090 @@
+//! "Ask Klopf": the person's private conversation with Klopf (CHAT-SPEC, C1 to C7).
+//!
+//! What the person says here is a question to Klopf alone. It is no message, no note and no
+//! call: nothing in this module reaches a contact or an agent. One button gives one sentence
+//! that the rules did not understand to an AI program of the person's ([`understand`], C4);
+//! nothing else here reaches one. The conversation lives in memory only. It is not written
+//! to the database or to a log, and it is gone when Klopf stops. A tool in the making
+//! ([`making`], C5) is part of it: the words, the contact, and nothing of the draft. So is
+//! an agent of the person's own in the making ([`agent_making`], C6): its name and the
+//! words, and nothing of its script. One of the two is in the making at a time.
+//!
+//! A turn leads to at most one step: what Klopf shows next. A step never decides, sends or
+//! changes anything; whatever follows is a link or a form of the portal, with its own checks.
+//! Typed words are read by the local rules in [`words`]; names in them are matched against
+//! the contacts that exist, and where that is not plain, Klopf asks back.
+
+pub mod about;
+pub mod agent_making;
+pub mod making;
+pub mod understand;
+pub mod words;
+
+use std::{collections::VecDeque, sync::Mutex};
+
+use super::writers::Program;
+use crate::proto::msg::{Entry, EntryKind};
+
+pub use agent_making::{AgentAct, AgentAt, AgentMaking, AgentNow, UseOutcome};
+pub use making::{Act, Making, Outcome};
+use words::{Read, Reading};
+pub use words::{Reason, Way};
+
+/// The longest question, in characters. What goes beyond is cut.
+pub const MAX_WORDS: usize = 500;
+
+/// How many turns the conversation keeps. The oldest go first.
+const KEEP: usize = 30;
+
+/// What the person wants to see. A closed set: a button names one of these, and so do the
+/// rules that read typed words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Contacts,
+    /// What a contact shares with the person.
+    Files,
+    /// Permissions, the way not said.
+    Access,
+    /// What a contact may do on this computer.
+    AccessHere,
+    /// What the person may do on a contact's computer.
+    AccessThere,
+    /// A new tool for a contact's computer.
+    Tool,
+    /// An agent of the person's own.
+    Agent,
+    /// What waits for the person's decision.
+    Pending,
+}
+
+impl Intent {
+    /// Every intent.
+    pub const ALL: [Intent; 8] = [
+        Intent::Contacts,
+        Intent::Files,
+        Intent::Access,
+        Intent::AccessHere,
+        Intent::AccessThere,
+        Intent::Tool,
+        Intent::Agent,
+        Intent::Pending,
+    ];
+
+    /// The five shortcuts, in the order of their buttons.
+    pub const SHORTCUTS: [Intent; 5] = [Intent::Contacts, Intent::Files, Intent::Access, Intent::Tool, Intent::Agent];
+
+    /// The value a button sends.
+    pub fn key(self) -> &'static str {
+        match self {
+            Intent::Contacts => "contacts",
+            Intent::Files => "files",
+            Intent::Access => "access",
+            Intent::AccessHere => "access-here",
+            Intent::AccessThere => "access-there",
+            Intent::Tool => "tool",
+            Intent::Agent => "agent",
+            Intent::Pending => "pending",
+        }
+    }
+
+    pub fn of(key: &str) -> Option<Intent> {
+        Intent::ALL.into_iter().find(|i| i.key() == key)
+    }
+
+    /// Whether the card is about one contact, so that Klopf asks whose when none is named.
+    pub fn about_a_contact(self) -> bool {
+        matches!(self, Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere | Intent::Tool)
+    }
+
+    /// Whether a contact named in the words belongs to the card at all. An agent of one's
+    /// own and what waits do not: a name there changes nothing.
+    fn takes_a_contact(self) -> bool {
+        self.about_a_contact() || self == Intent::Contacts
+    }
+}
+
+/// What the person did: pressed a button, or typed words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    /// A button of the page: the intent, and the contact where the button names one (its
+    /// device ID).
+    Button(Intent, Option<String>),
+    /// The button of a folder a contact shares. The page then asks that contact's computer
+    /// for the folder's list: the one button of this conversation that asks another computer.
+    Open(Place),
+    /// The button of one file, where Klopf asked which.
+    Pick(Place, String),
+    /// "Back to the folder", from one file: the list Klopf holds is shown again. It asks
+    /// nobody.
+    Back(Place),
+    /// "Get" beside a file of the open folder: the page starts the fetch, as the folders
+    /// window does. The place is the file's folder.
+    Get(Place, String),
+    /// "Understand with …" under a sentence the rules did not understand: the page then
+    /// starts that program once, for that sentence.
+    Understand(Program),
+    /// A button of a card about the tool in the making.
+    Make(Act),
+    /// A button of a card about the agent in the making.
+    Agent(AgentAct),
+    Words(String),
+}
+
+/// A place in a folder a contact shares with the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The contact's device ID.
+    pub who: String,
+    /// The share's ID.
+    pub grant: String,
+    /// The folder below the share's top; empty for the top.
+    pub dir: String,
+}
+
+/// What a contact's computer listed, for the folder that is open. Klopf keeps the newest
+/// only, in memory, so that showing the page again does not ask that computer again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seen {
+    pub place: Place,
+    /// When it was listed, as a local time of day.
+    pub at: String,
+    pub entries: Vec<Entry>,
+    /// The folder holds more than this.
+    pub more: bool,
+    /// Why there is no list: not reachable, not allowed. A list that failed is no empty folder.
+    pub problem: Option<String>,
+    /// Why "Get" did not start.
+    pub note: Option<String>,
+}
+
+impl Said {
+    /// Typed words as Klopf keeps them: trimmed and cut to [`MAX_WORDS`]. Nothing typed is
+    /// nothing said.
+    pub fn words(typed: &str) -> Option<Said> {
+        let words: String = typed.trim().chars().take(MAX_WORDS).collect();
+        let words = words.trim_end().to_owned();
+        (!words.is_empty()).then_some(Said::Words(words))
+    }
+}
+
+/// A contact as the rules see them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    /// The device ID.
+    pub id: String,
+    pub name: String,
+    /// The name of their computer; may be empty.
+    pub device: String,
+}
+
+/// Why Klopf asks which contact is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Which {
+    /// Several contacts carry the name that was typed.
+    SameName(String),
+    /// Several contacts were named.
+    Several,
+    /// Nobody is called what was typed, but these are close. Klopf only proposes them.
+    Similar(String),
+    /// Nobody is called what was typed.
+    Nobody(String),
+}
+
+/// What Klopf shows next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// The card for what the person wants to see, for one contact where one is known. A card
+    /// about a contact without one asks whose.
+    Show(Intent, Option<String>),
+    /// Klopf asks which contact is meant, among these device IDs.
+    Choose(Intent, Which, Vec<String>),
+    /// Klopf heard more than one wish, and asks which. The contact, where one was plain.
+    Several(Vec<Intent>, Option<String>),
+    /// A folder a contact shares, as their computer listed it.
+    Folder(Place),
+    /// One file of the open folder: "Get", or not.
+    File(Place, String),
+    /// Several files of the open folder fit the words: Klopf asks which.
+    WhichFile(Place, Vec<String>),
+    /// What one can ask.
+    Help,
+    /// Klopf does nothing with the words, and says why.
+    NotUnderstood(Reason),
+    /// A program was asked what the sentence before means. The step stays until the program
+    /// answers or fails; then [`Talk::asked`] puts the step it led to in its place.
+    Asked(Program),
+    /// While Klopf waits for what a tool shall do: words that read as something else too.
+    /// Klopf asks whether they say what the tool shall do. The words, the wishes the rules
+    /// read in them, and the contact where one was plain.
+    Unsure(String, Vec<Intent>, Option<String>),
+    /// Words about a change to the draft of the tool in the making. They changed nothing.
+    Change,
+    /// The whole proposal for the contact of the tool in the making, before it goes.
+    Review,
+    /// "Send to …" was pressed, and what came of it.
+    Sent(Outcome),
+    /// A tool for another contact (their device ID) was asked for while one is in the
+    /// making: Klopf asks which to go on with.
+    Second(String),
+    /// "Cancel", typed while a tool is in the making: Klopf asks what to leave.
+    Leave,
+    /// The person left the tool they were making. Its draft stays.
+    Left,
+    /// The agent in the making, where its card is not what is shown: a question back, the
+    /// script before it is used, what came of "Use this script".
+    Agent(AgentAt),
+    /// A tool was asked for while an agent is in the making, or an agent while a tool is:
+    /// Klopf asks which to go on with. One thing is in the making at a time.
+    Switch(To),
+    /// Beside a contact's conversation, the words name other contacts (their device IDs):
+    /// Klopf names the way to their conversations. Nothing went to anyone.
+    Elsewhere(Vec<String>),
+}
+
+/// What was asked for while something else is in the making.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum To {
+    /// A tool, for the contact where one was plain (their device ID).
+    Tool(Option<String>),
+    /// An agent of the person's own.
+    Agent,
+}
+
+/// What the portal holds at the moment of a turn, as far as the rules for the tool and the
+/// agent in the making need it. The page reads it; nothing here is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Now {
+    /// The draft for the contact of the tool in the making holds a tool an AI program
+    /// wrote: words about it say what shall be different.
+    pub written: bool,
+    /// Something of the tool in the making is begun: words, a draft, a program that writes.
+    pub tool_begun: bool,
+    /// The agent in the making, as the store has it.
+    pub agent: AgentNow,
+    /// Something of the agent in the making is begun: words, or a script not in use yet.
+    pub agent_begun: bool,
+}
+
+/// What Klopf asked last and still waits for: a name, or a way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Open {
+    intent: Intent,
+    contact: Option<String>,
+}
+
+fn open(last: Option<&Step>) -> Option<Open> {
+    match last? {
+        Step::Show(intent, None) | Step::Choose(intent, _, _) if intent.about_a_contact() => {
+            Some(Open { intent: *intent, contact: None })
+        }
+        Step::Show(Intent::Access, Some(c)) => Some(Open { intent: Intent::Access, contact: Some(c.clone()) }),
+        _ => None,
+    }
+}
+
+/// Lower case, without marks: as [`words::read`] makes its tokens.
+fn plain(text: &str) -> Vec<String> {
+    words::read(text).tokens
+}
+
+/// Whether `name` stands in `tokens` as whole words, its last word also as "Bens".
+fn stands_in(name: &[String], tokens: &[String]) -> bool {
+    if name.is_empty() || name.len() > tokens.len() {
+        return false;
+    }
+    tokens.windows(name.len()).any(|w| {
+        let (last, first) = name.split_last().expect("not empty");
+        let (w_last, w_first) = w.split_last().expect("same length");
+        w_first == first && (w_last == last || *w_last == format!("{last}s"))
+    })
+}
+
+/// How many single changes turn `a` into `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut before = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let above = row[j];
+            row[j] = if a[i - 1] == b[j - 1] { before } else { 1 + before.min(above).min(row[j - 1]) };
+            before = above;
+        }
+    }
+    row[b.len()]
+}
+
+enum Found {
+    /// No name in the words.
+    Nobody,
+    One(String),
+    Ask(Which, Vec<String>),
+}
+
+/// Whom the words name, among the contacts that exist. A name counts when it stands there
+/// whole; a name that is only close is proposed, never taken.
+fn find(read: &Read, contacts: &[Known]) -> Found {
+    let named: Vec<&Known> = contacts.iter().filter(|c| stands_in(&plain(&c.name), &read.tokens)).collect();
+    if !named.is_empty() {
+        // The same name on several computers: the computer's name in the words tells them apart.
+        let by_device: Vec<&Known> =
+            named.iter().copied().filter(|c| stands_in(&plain(&c.device), &read.tokens)).collect();
+        let named = if by_device.is_empty() { named } else { by_device };
+        if let [one] = named.as_slice() {
+            return Found::One(one.id.clone());
+        }
+        let ids = named.iter().map(|c| c.id.clone()).collect();
+        let first = &named[0].name;
+        let which = if named.iter().all(|c| c.name.to_lowercase() == first.to_lowercase()) {
+            Which::SameName(first.clone())
+        } else {
+            Which::Several
+        };
+        return Found::Ask(which, ids);
+    }
+    if read.hint.is_empty() {
+        return Found::Nobody;
+    }
+    let typed = read.hint.join(" ");
+    let close: Vec<String> = contacts
+        .iter()
+        .filter(|c| {
+            let name = c.name.to_lowercase();
+            read.hint.iter().any(|h| {
+                let h = h.to_lowercase();
+                let limit = if name.chars().count() >= 8 { 2 } else { 1 };
+                name.chars().count() >= 4
+                    && (distance(&h, &name) <= limit || distance(h.trim_end_matches('s'), &name) <= limit)
+            })
+        })
+        .map(|c| c.id.clone())
+        .collect();
+    if close.is_empty() {
+        Found::Ask(Which::Nobody(typed), contacts.iter().map(|c| c.id.clone()).collect())
+    } else {
+        Found::Ask(Which::Similar(typed), close)
+    }
+}
+
+/// The step for an intent and whom the words name.
+fn step_for(intent: Intent, found: Found) -> Step {
+    if !intent.takes_a_contact() {
+        return Step::Show(intent, None);
+    }
+    match found {
+        Found::Nobody => Step::Show(intent, None),
+        Found::One(id) => Step::Show(intent, Some(id)),
+        // Without contacts there is nobody to choose: the card says what to do first.
+        Found::Ask(_, ids) if ids.is_empty() => Step::Show(intent, None),
+        // "Show me my contacts and Karl": the list shows that there is no Karl.
+        Found::Ask(Which::Nobody(_), _) if intent == Intent::Contacts => Step::Show(intent, None),
+        Found::Ask(which, ids) => Step::Choose(intent, which, ids),
+    }
+}
+
+/// The files of a listed folder the words name: by their whole name, else by the name
+/// without its ending, else by the ending alone ("the CSV").
+fn files_named(tokens: &[String], entries: &[Entry]) -> Vec<String> {
+    let stands = |name: &[String]| !name.is_empty() && tokens.windows(name.len()).any(|w| w == name);
+    let files: Vec<&Entry> = entries.iter().filter(|e| e.kind == EntryKind::File).collect();
+    let by = |fits: &dyn Fn(&str) -> bool| -> Vec<String> {
+        files.iter().filter(|e| fits(&e.name.to_lowercase())).map(|e| e.name.clone()).collect()
+    };
+    let whole = by(&|name| stands(&plain(name)));
+    if !whole.is_empty() {
+        return whole;
+    }
+    let stem = by(&|name| name.rsplit_once('.').is_some_and(|(stem, _)| stands(&plain(stem))));
+    if !stem.is_empty() {
+        return stem;
+    }
+    by(&|name| name.rsplit_once('.').is_some_and(|(_, ending)| tokens.iter().any(|t| t == ending)))
+}
+
+/// The step for what the person said, after what Klopf showed last.
+///
+/// A button leads to its card; a contact it names must exist. Typed words go through the
+/// rules. Whatever they say, also "yes", "send it" or "approve", the result is something to
+/// look at, and nothing else.
+pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[Known]) -> Step {
+    let exists = |id: &String| contacts.iter().any(|c| c.id == *id);
+    let typed = match said {
+        Said::Button(intent, contact) => return Step::Show(*intent, contact.clone().filter(exists)),
+        // Only under a sentence the rules did not understand; anywhere else the button is none.
+        Said::Understand(program) => {
+            return match last {
+                Some(Step::NotUnderstood(Reason::Unknown)) => Step::Asked(*program),
+                _ => Step::NotUnderstood(Reason::Unknown),
+            };
+        }
+        // The buttons of a folder: of a contact who is one no more, they show nothing.
+        Said::Open(place) | Said::Back(place) | Said::Pick(place, _) | Said::Get(place, _) if !exists(&place.who) => {
+            return Step::Show(Intent::Files, None);
+        }
+        Said::Open(place) | Said::Back(place) | Said::Get(place, _) => return Step::Folder(place.clone()),
+        Said::Pick(place, file) => return Step::File(place.clone(), file.clone()),
+        // The buttons of the tool in the making go through [`making::turn`].
+        Said::Make(_) => return Step::Show(Intent::Tool, None),
+        Said::Agent(_) => return Step::Show(Intent::Agent, None),
+        Said::Words(typed) => typed,
+    };
+    let read = words::read(typed);
+    // Words about the folder that is open: "the CSV", "bestellungen.csv". They choose a file
+    // to look at; they never fetch it. A name of a contact in the words is a new question.
+    let place = match last {
+        Some(Step::Folder(p) | Step::File(p, _) | Step::WhichFile(p, _)) => Some(p),
+        _ => None,
+    };
+    let about_files = match &read.reading {
+        Reading::Nothing => true,
+        Reading::Topics(topics) => topics[..] == [Intent::Files],
+        _ => false,
+    };
+    if let Some(place) = place
+        && let Some(seen) = seen.filter(|s| s.place == *place && s.problem.is_none())
+        && about_files
+        && !contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens))
+    {
+        match &files_named(&read.tokens, &seen.entries)[..] {
+            [] => {}
+            [one] => return Step::File(place.clone(), one.clone()),
+            several => return Step::WhichFile(place.clone(), several.to_vec()),
+        }
+    }
+    match &read.reading {
+        Reading::Blocked(reason) => Step::NotUnderstood(*reason),
+        Reading::Help => Step::Help,
+        Reading::Topics(topics) => match topics[..] {
+            [intent] => step_for(intent, find(&read, contacts)),
+            _ => {
+                let contact = match find(&read, contacts) {
+                    Found::One(id) => Some(id),
+                    _ => None,
+                };
+                Step::Several(topics.clone(), contact)
+            }
+        },
+        // No wish in the words. They may answer what Klopf asked last.
+        Reading::Nothing => {
+            let Some(open) = open(last) else { return Step::NotUnderstood(Reason::Unknown) };
+            let way = |w: Way| if w == Way::Here { Intent::AccessHere } else { Intent::AccessThere };
+            if let (Intent::Access, Some(w)) = (open.intent, read.way)
+                && read.hint.is_empty()
+            {
+                return Step::Show(way(w), open.contact.filter(exists));
+            }
+            // "Which Ben?" may be answered with the computer alone: "the laptop".
+            if let Some(Step::Choose(_, _, ids)) = last {
+                let asked = contacts.iter().filter(|c| ids.contains(&c.id));
+                let by_device: Vec<&Known> = asked.filter(|c| stands_in(&plain(&c.device), &read.tokens)).collect();
+                if let [one] = by_device.as_slice() {
+                    return Step::Show(open.intent, Some(one.id.clone()));
+                }
+            }
+            match find(&read, contacts) {
+                Found::Nobody => Step::NotUnderstood(Reason::Unknown),
+                found => step_for(open.intent, found),
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub said: Said,
+    pub step: Step,
+    /// The program that was asked, where the step comes from one.
+    pub by: Option<By>,
+}
+
+/// A program that was asked about a sentence, and what came of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct By {
+    pub program: Program,
+    /// Why nothing came of it, as a sentence for the person. `None`: it answered, and the
+    /// turn's step is what its answer led to.
+    pub failed: Option<String>,
+}
+
+#[derive(Default)]
+struct Kept {
+    /// Oldest turn first.
+    turns: VecDeque<Turn>,
+    seen: Option<Seen>,
+    /// The tool in the making.
+    making: Option<Making>,
+    /// The agent in the making. Never beside a tool: one thing at a time.
+    agent: Option<AgentMaking>,
+    /// The contact (their device ID) whose full view the person opened from a card here.
+    larger: Option<String>,
+}
+
+/// The step for what the person said, and what is in the making after it: a tool, an agent
+/// or neither. Something else asked for while one is begun leads to a question.
+fn turn(
+    said: &Said,
+    last: Option<&Step>,
+    tool: Option<Making>,
+    mut agent: Option<AgentMaking>,
+    seen: Option<&Seen>,
+    contacts: &[Known],
+    now: Now,
+) -> (Step, Option<Making>, Option<AgentMaking>) {
+    match said {
+        // The button of a program that reads a sentence knows no contacts and nothing made.
+        Said::Understand(_) => return (route(said, last, seen, contacts), tool, agent),
+        // A button of a page that is not the one of now: an agent's, while a tool is in the
+        // making. Klopf asks; "Start an agent" is the answer.
+        Said::Agent(act) if agent.is_none() && tool.is_some() && *act != AgentAct::Other => {
+            return (Step::Switch(To::Agent), tool, agent);
+        }
+        Said::Make(act) if tool.is_none() && agent.is_some() && !matches!(act, Act::Other(_)) => {
+            return (Step::Switch(To::Tool(None)), tool, agent);
+        }
+        Said::Agent(act) => {
+            let (step, agent) = agent_making::act_step(act, last, agent);
+            // A button of the agent's cards makes the agent what is in the making.
+            let tool = if agent.is_some() { None } else { tool };
+            return (step, tool, agent);
+        }
+        _ => {}
+    }
+    if let Some(m) = &mut agent {
+        m.note = None;
+    }
+    if let Said::Words(typed) = said {
+        if let Some(m) = &mut agent {
+            // "Back to the agent."
+            if agent_making::leads_back(typed) {
+                return (Step::Show(Intent::Agent, None), tool, agent);
+            }
+            if last.is_some_and(agent_making::in_the_making)
+                && let Some(step) = agent_making::typed_in(typed, last, m, contacts, now.agent)
+            {
+                return (step, tool, agent);
+            }
+        }
+        // "An agent for Anna": an agent is the person's own, on this computer; what runs on
+        // Anna's computer is a tool. Klopf says so and offers both.
+        let read = words::read(typed);
+        if matches!(&read.reading, Reading::Topics(topics) if topics[..] == [Intent::Agent])
+            && contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens))
+        {
+            let who = match find(&read, contacts) {
+                Found::One(id) => Some(id),
+                _ => None,
+            };
+            return (Step::Several(vec![Intent::Agent, Intent::Tool], who), tool, agent);
+        }
+    }
+    let (step, tool_after) = making::turn(said, last, tool.clone(), seen, contacts, now.written);
+    if let Said::Make(_) = said {
+        // A button of the tool's cards makes the tool what is in the making.
+        let agent = if tool_after.is_some() { None } else { agent };
+        return (step, tool_after, agent);
+    }
+    match step {
+        Step::Show(Intent::Tool, _) | Step::Choose(Intent::Tool, ..) if agent.is_some() => {
+            if now.agent_begun {
+                let who = match step {
+                    Step::Show(_, who) => who,
+                    _ => None,
+                };
+                (Step::Switch(To::Tool(who)), tool, agent)
+            } else {
+                (step, tool_after, None)
+            }
+        }
+        Step::Show(Intent::Agent, _) if tool_after.is_some() => {
+            if now.tool_begun {
+                (Step::Switch(To::Agent), tool_after, None)
+            } else {
+                (step, None, Some(AgentMaking::default()))
+            }
+        }
+        Step::Show(Intent::Agent, _) => (step, None, Some(agent.unwrap_or_default())),
+        step => (step, tool_after, agent),
+    }
+}
+
+impl Kept {
+    fn keep(&mut self, turn: Turn) {
+        if self.turns.len() == KEEP {
+            self.turns.pop_front();
+        }
+        self.turns.push_back(turn);
+    }
+}
+
+/// The conversation so far, the one folder list it holds and the one tool in the making.
+#[derive(Default)]
+pub struct Talk(Mutex<Kept>, tokio::sync::Mutex<()>);
+
+impl Talk {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes what the person said and keeps the turn.
+    pub fn say(&self, said: Said, contacts: &[Known]) -> Step {
+        self.say_with(said, contacts, Now::default())
+    }
+
+    /// As [`Talk::say`], with what the portal holds now of the tool or the agent in the
+    /// making ([`Now`]).
+    pub fn say_with(&self, said: Said, contacts: &[Known], now: Now) -> Step {
+        let mut kept = self.lock();
+        let last = kept.turns.back().map(|t| t.step.clone());
+        let (step, making, agent) =
+            turn(&said, last.as_ref(), kept.making.take(), kept.agent.take(), kept.seen.as_ref(), contacts, now);
+        kept.making = making;
+        kept.agent = agent;
+        kept.keep(Turn { said, step: step.clone(), by: None });
+        step
+    }
+
+    /// Takes what the person said beside the conversation with `about` (a device ID): the
+    /// contact is what it is about ([`about::route_about`]). Nothing is in the making here.
+    pub fn say_about(&self, said: Said, contacts: &[Known], about: &str) -> Step {
+        let mut kept = self.lock();
+        let last = kept.turns.back().map(|t| t.step.clone());
+        let step = about::route_about(&said, last.as_ref(), kept.seen.as_ref(), contacts, about);
+        kept.keep(Turn { said, step: step.clone(), by: None });
+        step
+    }
+
+    /// The person opened a full view of this contact from a card here: that view shows the
+    /// way back until they are back.
+    pub fn went_larger(&self, contact: &str) {
+        self.lock().larger = Some(contact.to_owned());
+    }
+
+    /// Whether the person opened a full view of this contact from a card here, and is not
+    /// back yet.
+    pub fn is_larger(&self, contact: &str) -> bool {
+        self.lock().larger.as_deref() == Some(contact)
+    }
+
+    /// The person is back at the conversation.
+    pub fn came_back(&self) {
+        self.lock().larger = None;
+    }
+
+    /// Keeps a turn whose step the page found out by doing what the button stands for:
+    /// "Send to …" and "Use this script". After it went, the words it was made from are
+    /// used up.
+    pub fn did(&self, said: Said, step: Step) {
+        let mut kept = self.lock();
+        if step == Step::Sent(Outcome::Went)
+            && let Some(m) = &mut kept.making
+        {
+            *m = Making { who: m.who.clone(), ..Default::default() };
+        }
+        if step == Step::Agent(AgentAt::Used(UseOutcome::Used))
+            && let Some(m) = &mut kept.agent
+        {
+            m.words.clear();
+            m.change = None;
+        }
+        kept.keep(Turn { said, step, by: None });
+    }
+
+    /// The agent in the making.
+    pub fn agent(&self) -> Option<AgentMaking> {
+        self.lock().agent.clone()
+    }
+
+    /// The name of the agent that exists and that the conversation is about.
+    pub fn agent_on(&self) -> Option<String> {
+        self.lock().agent.as_ref().filter(|m| m.on).map(|m| m.name.clone())
+    }
+
+    /// Whether an agent is in the making and the conversation is about something else now.
+    pub fn agent_paused(&self) -> bool {
+        let kept = self.lock();
+        kept.agent.is_some() && !kept.turns.back().is_some_and(|t| agent_making::in_the_making(&t.step))
+    }
+
+    /// What the page found out about the agent in the making when it did what a button
+    /// stands for: the agent was added, a script was written from the words, why not.
+    pub fn with_agent(&self, change: impl FnOnce(&mut AgentMaking)) {
+        if let Some(m) = &mut self.lock().agent {
+            change(m);
+        }
+    }
+
+    /// The tool in the making.
+    pub fn making(&self) -> Option<Making> {
+        self.lock().making.clone()
+    }
+
+    /// Whether a tool is in the making and the conversation is about something else now.
+    pub fn paused(&self) -> bool {
+        let kept = self.lock();
+        kept.making.is_some() && !kept.turns.back().is_some_and(|t| making::in_the_making(&t.step))
+    }
+
+    /// Why a button of the tool in the making did not start what it stands for.
+    pub fn tell(&self, why: String) {
+        if let Some(m) = &mut self.lock().making {
+            m.note = Some(why);
+        }
+    }
+
+    /// A tool was written from the words of the making: they are in the draft now, and the
+    /// field for one more tool starts empty.
+    pub fn words_used(&self) {
+        if let Some(m) = &mut self.lock().making {
+            m.words.clear();
+        }
+    }
+
+    /// One "Send to …" at a time: a second click waits here for the first.
+    pub fn sending(&self) -> &tokio::sync::Mutex<()> {
+        &self.1
+    }
+
+    /// The sentence a program may be asked about: the last thing said, if those were words
+    /// the rules did not understand and no program was asked about them yet.
+    pub fn open_words(&self) -> Option<String> {
+        match self.lock().turns.back()? {
+            Turn { said: Said::Words(words), step: Step::NotUnderstood(Reason::Unknown), by: None } => {
+                Some(words.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// "Understand with …": keeps the turn and returns the sentence the program shall read.
+    /// `None`, and no turn, where no sentence is open.
+    pub fn ask(&self, program: Program) -> Option<String> {
+        let words = self.open_words()?;
+        self.say(Said::Understand(program), &[]);
+        Some(words)
+    }
+
+    /// The program that was asked answered or failed: the turn that waits for it gets the
+    /// step this led to. Returns false, and changes nothing, when no turn waits for it any
+    /// more: the person went on, and what was asked before is no answer to that.
+    pub fn asked(&self, program: Program, step: Step, failed: Option<String>) -> bool {
+        let mut kept = self.lock();
+        match kept.turns.back_mut() {
+            Some(turn) if turn.step == Step::Asked(program) => {
+                turn.step = step.clone();
+                turn.by = Some(By { program, failed });
+            }
+            _ => return false,
+        }
+        // A sentence read as "a new tool" or "an agent" starts one, as the rules would have.
+        // What the person typed for the other one is not dropped without a question.
+        let typed = |m: &Making| !m.words.is_empty() || m.change.is_some();
+        let typed_agent = |m: &AgentMaking| !m.words.is_empty() || m.change.is_some();
+        let step = match step {
+            Step::Show(Intent::Tool, who) if kept.agent.as_ref().is_some_and(typed_agent) => {
+                Some(Step::Switch(To::Tool(who)))
+            }
+            Step::Show(Intent::Tool, who) => {
+                kept.agent = None;
+                let (step, making) = making::toward(who, kept.making.take());
+                kept.making = making;
+                Some(step)
+            }
+            Step::Show(Intent::Agent, _) if kept.making.as_ref().is_some_and(typed) => Some(Step::Switch(To::Agent)),
+            Step::Show(Intent::Agent, _) => {
+                kept.making = None;
+                kept.agent.get_or_insert_default();
+                None
+            }
+            _ => None,
+        };
+        if let Some(step) = step
+            && let Some(turn) = kept.turns.back_mut()
+        {
+            turn.step = step;
+        }
+        true
+    }
+
+    /// The program a turn still waits for.
+    pub fn waits_for(&self) -> Option<Program> {
+        match self.lock().turns.back()?.step {
+            Step::Asked(program) => Some(program),
+            _ => None,
+        }
+    }
+
+    pub fn turns(&self) -> Vec<Turn> {
+        self.lock().turns.iter().cloned().collect()
+    }
+
+    /// What a contact's computer listed last.
+    pub fn seen(&self) -> Option<Seen> {
+        self.lock().seen.clone()
+    }
+
+    /// Keeps a list in place of the one before.
+    pub fn see(&self, seen: Seen) {
+        self.lock().seen = Some(seen);
+    }
+
+    /// Why "Get" did not start, beside the list Klopf holds.
+    pub fn note(&self, why: String) {
+        if let Some(seen) = &mut self.lock().seen {
+            seen.note = Some(why);
+        }
+    }
+
+    /// Forgets the conversation and the list. Nothing else changes: no draft, no decision,
+    /// no record, and no file that was fetched.
+    pub fn clear(&self) {
+        *self.lock() = Kept::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(id: &str, name: &str, device: &str) -> Known {
+        Known { id: id.into(), name: name.into(), device: device.into() }
+    }
+
+    fn people() -> Vec<Known> {
+        vec![
+            known("a", "Anna", "Office Mac"),
+            known("b1", "Ben", "Laptop"),
+            known("b2", "Ben", "Bürorechner"),
+            known("c", "Carla Maria", "Server"),
+            known("k", "Katharina", "PC"),
+        ]
+    }
+
+    fn ask(words: &str) -> Step {
+        route(&Said::words(words).unwrap(), None, None, &people())
+    }
+
+    fn after(last: &Step, words: &str) -> Step {
+        route(&Said::words(words).unwrap(), Some(last), None, &people())
+    }
+
+    #[test]
+    fn a_button_names_its_card() {
+        for intent in Intent::ALL {
+            assert_eq!(Intent::of(intent.key()), Some(intent));
+            assert_eq!(route(&Said::Button(intent, None), None, None, &people()), Step::Show(intent, None));
+        }
+        assert_eq!(Intent::of("send"), None);
+        // A contact a button names must exist.
+        let said = |id: &str| Said::Button(Intent::Files, Some(id.into()));
+        assert_eq!(route(&said("a"), None, None, &people()), Step::Show(Intent::Files, Some("a".into())));
+        assert_eq!(route(&said("gone"), None, None, &people()), Step::Show(Intent::Files, None));
+    }
+
+    #[test]
+    fn a_name_counts_when_it_stands_there_whole() {
+        assert_eq!(ask("Was kann ich von Anna herunterladen?"), Step::Show(Intent::Files, Some("a".into())));
+        assert_eq!(ask("show me anna's files"), Step::Show(Intent::Files, Some("a".into())));
+        assert_eq!(ask("Was darf Anna hier?"), Step::Show(Intent::AccessHere, Some("a".into())));
+        assert_eq!(ask("Was darf ich bei Anna?"), Step::Show(Intent::AccessThere, Some("a".into())));
+        assert_eq!(ask("Annas Berechtigungen"), Step::Show(Intent::Access, Some("a".into())));
+        assert_eq!(ask("Neues Tool für Carla Maria"), Step::Show(Intent::Tool, Some("c".into())));
+        assert_eq!(ask("Zeig mir Anna in den Kontakten"), Step::Show(Intent::Contacts, Some("a".into())));
+        // No name: the card asks whose.
+        assert_eq!(ask("Welche Dateien kann ich herunterladen?"), Step::Show(Intent::Files, None));
+        // Part of a word is no name: "Annabell" is not Anna.
+        assert_eq!(ask("Dateien von Annabell"), Step::Choose(Intent::Files, Which::Nobody("Annabell".into()), ids()));
+    }
+
+    #[test]
+    fn the_same_name_twice_is_asked_back() {
+        let both = vec!["b1".to_owned(), "b2".to_owned()];
+        assert_eq!(
+            ask("Was hat Ben für mich freigegeben?"),
+            Step::Choose(Intent::Files, Which::SameName("Ben".into()), both.clone())
+        );
+        // The computer's name tells them apart.
+        assert_eq!(ask("Dateien von Ben Laptop"), Step::Show(Intent::Files, Some("b1".into())));
+        assert_eq!(ask("Bens Dateien auf dem Bürorechner"), Step::Show(Intent::Files, Some("b2".into())));
+        // Two people in one question.
+        assert_eq!(
+            ask("Dateien von Anna und Carla Maria"),
+            Step::Choose(Intent::Files, Which::Several, vec!["a".into(), "c".into()])
+        );
+    }
+
+    #[test]
+    fn a_close_name_is_proposed_and_an_unknown_one_named() {
+        assert_eq!(
+            ask("Dateien von Katarina"),
+            Step::Choose(Intent::Files, Which::Similar("Katarina".into()), vec!["k".into()])
+        );
+        assert_eq!(ask("Tool für Ana"), Step::Choose(Intent::Tool, Which::Similar("Ana".into()), vec!["a".into()]));
+        let all: Vec<String> = people().into_iter().map(|c| c.id).collect();
+        assert_eq!(ask("Dateien von Zoe"), Step::Choose(Intent::Files, Which::Nobody("Zoe".into()), all));
+        // An agent of one's own is about no contact: a name changes nothing.
+        assert_eq!(ask("Erstelle einen Agenten für Zoe"), Step::Show(Intent::Agent, None));
+        assert_eq!(ask("Was wartet bei Anna?"), Step::Show(Intent::Pending, None));
+        // With no contacts at all the card says what to do first.
+        assert_eq!(route(&Said::words("Dateien von Zoe").unwrap(), None, None, &[]), Step::Show(Intent::Files, None));
+    }
+
+    #[test]
+    fn a_name_answers_what_klopf_asked() {
+        let whose = Step::Show(Intent::Files, None);
+        assert_eq!(after(&whose, "Anna"), Step::Show(Intent::Files, Some("a".into())));
+        assert_eq!(after(&whose, "Bei Anna."), Step::Show(Intent::Files, Some("a".into())));
+        assert_eq!(after(&whose, "carla maria"), Step::Show(Intent::Files, Some("c".into())));
+        assert_eq!(
+            after(&whose, "Ben"),
+            Step::Choose(Intent::Files, Which::SameName("Ben".into()), vec!["b1".into(), "b2".into()])
+        );
+        let which = Step::Choose(Intent::Tool, Which::SameName("Ben".into()), vec!["b1".into(), "b2".into()]);
+        assert_eq!(after(&which, "der Laptop von Ben"), Step::Show(Intent::Tool, Some("b1".into())));
+        assert_eq!(after(&which, "der Laptop"), Step::Show(Intent::Tool, Some("b1".into())));
+        assert_eq!(after(&which, "Bürorechner"), Step::Show(Intent::Tool, Some("b2".into())));
+        // Only among those Klopf asked about.
+        assert_eq!(after(&whose, "Server"), Step::NotUnderstood(Reason::Unknown));
+        // A nod is no answer, and neither is a word Klopf does not know.
+        assert_eq!(after(&whose, "ja"), Step::NotUnderstood(Reason::Decides));
+        assert_eq!(after(&whose, "ok"), Step::NotUnderstood(Reason::Decides));
+        assert_eq!(after(&whose, "hm"), Step::Choose(Intent::Files, Which::Nobody("hm".into()), ids()));
+        // Without a question before it, a name is no wish.
+        assert_eq!(ask("Anna"), Step::NotUnderstood(Reason::Unknown));
+        // After a card that asks nothing, the same.
+        assert_eq!(after(&Step::Show(Intent::Agent, None), "Anna"), Step::NotUnderstood(Reason::Unknown));
+        // A new wish replaces the question.
+        assert_eq!(after(&whose, "Zeig mir meine Kontakte"), Step::Show(Intent::Contacts, None));
+    }
+
+    fn ids() -> Vec<String> {
+        people().into_iter().map(|c| c.id).collect()
+    }
+
+    #[test]
+    fn a_way_answers_permissions() {
+        let anna = Step::Show(Intent::Access, Some("a".into()));
+        assert_eq!(after(&anna, "hier"), Step::Show(Intent::AccessHere, Some("a".into())));
+        assert_eq!(after(&anna, "dort"), Step::Show(Intent::AccessThere, Some("a".into())));
+        assert_eq!(after(&anna, "bei mir"), Step::Show(Intent::AccessHere, Some("a".into())));
+        let whose = Step::Show(Intent::Access, None);
+        assert_eq!(after(&whose, "there"), Step::Show(Intent::AccessThere, None));
+        assert_eq!(after(&whose, "Anna"), Step::Show(Intent::Access, Some("a".into())));
+    }
+
+    #[test]
+    fn nothing_typed_leads_past_looking() {
+        // Whatever is typed, the step is one of the five kinds, and none of them acts.
+        for words in ["yes", "OK", "approve", "send it to Anna", "Schick das Anna", "lösch das", "Nicht an Anna"] {
+            assert!(matches!(ask(words), Step::NotUnderstood(_)), "{words}");
+        }
+        assert_eq!(
+            ask("Tool oder Agent für Anna?"),
+            Step::Several(vec![Intent::Tool, Intent::Agent], Some("a".into()))
+        );
+        assert_eq!(ask("Was kannst du?"), Step::Help);
+        assert_eq!(ask("Wie wird das Wetter?"), Step::NotUnderstood(Reason::Unknown));
+    }
+
+    fn entry(name: &str, kind: EntryKind) -> Entry {
+        Entry { name: name.into(), kind, size: Some(1), modified: None, ask: false }
+    }
+
+    #[test]
+    fn words_choose_a_file_of_the_open_folder_and_never_fetch_it() {
+        let place = Place { who: "a".into(), grant: "g".into(), dir: "November".into() };
+        let seen = Seen {
+            place: place.clone(),
+            at: "10:05".into(),
+            entries: vec![
+                entry("bestellungen.csv", EntryKind::File),
+                entry("kunden.csv", EntryKind::File),
+                entry("wochenbericht.pdf", EntryKind::File),
+                entry("Wochen Plan.txt", EntryKind::File),
+                entry("pdf", EntryKind::Dir),
+            ],
+            more: false,
+            problem: None,
+            note: None,
+        };
+        let folder = Step::Folder(place.clone());
+        let ask = |words: &str| route(&Said::words(words).unwrap(), Some(&folder), Some(&seen), &people());
+        let file = |name: &str| Step::File(place.clone(), name.to_owned());
+        // The whole name, the name without its ending, the ending.
+        assert_eq!(ask("bestellungen.csv"), file("bestellungen.csv"));
+        assert_eq!(ask("Den Wochenbericht bitte"), file("wochenbericht.pdf"));
+        assert_eq!(ask("wochen plan.txt"), file("Wochen Plan.txt"));
+        assert_eq!(ask("Nur das PDF."), file("wochenbericht.pdf"), "a folder called pdf is no file");
+        assert_eq!(ask("Lade die PDF herunter"), file("wochenbericht.pdf"));
+        // Two fit: Klopf asks which.
+        assert_eq!(
+            ask("Nur die CSV."),
+            Step::WhichFile(place.clone(), vec!["bestellungen.csv".into(), "kunden.csv".into()])
+        );
+        // An order stays an order, and a nod a nod: nothing is fetched by words.
+        assert_eq!(ask("Hol die CSV und schick sie Ben"), Step::NotUnderstood(Reason::Decides));
+        assert_eq!(ask("ja"), Step::NotUnderstood(Reason::Decides));
+        assert_eq!(ask("Lösch bestellungen.csv"), Step::NotUnderstood(Reason::Decides));
+        // Words that name no file are read as always, and a contact's name is a new question.
+        assert_eq!(ask("Wie wird das Wetter?"), Step::NotUnderstood(Reason::Unknown));
+        assert_eq!(ask("Zeig mir meine Kontakte"), Step::Show(Intent::Contacts, None));
+        assert_eq!(ask("Dateien von Carla Maria"), Step::Show(Intent::Files, Some("c".into())));
+        // The answer to "Which file?" is read the same way.
+        let which = Step::WhichFile(place.clone(), vec![]);
+        assert_eq!(route(&Said::words("kunden").unwrap(), Some(&which), Some(&seen), &people()), file("kunden.csv"));
+        // Without the list of this very folder, no file is named.
+        let other = Place { dir: String::new(), ..place.clone() };
+        assert_eq!(
+            route(&Said::words("csv").unwrap(), Some(&Step::Folder(other)), Some(&seen), &people()),
+            Step::NotUnderstood(Reason::Unknown)
+        );
+        let failed = Seen { problem: Some("not reachable".into()), ..seen.clone() };
+        assert_eq!(
+            route(&Said::words("csv").unwrap(), Some(&folder), Some(&failed), &people()),
+            Step::NotUnderstood(Reason::Unknown)
+        );
+
+        // The buttons: a folder, a file, "Get". A contact who is none any more shows nothing.
+        let press = |said: Said| route(&said, None, None, &people());
+        assert_eq!(press(Said::Open(place.clone())), folder);
+        assert_eq!(press(Said::Back(place.clone())), folder);
+        assert_eq!(press(Said::Get(place.clone(), "kunden.csv".into())), folder);
+        assert_eq!(press(Said::Pick(place.clone(), "kunden.csv".into())), file("kunden.csv"));
+        let gone = Place { who: "gone".into(), ..place.clone() };
+        assert_eq!(press(Said::Open(gone.clone())), Step::Show(Intent::Files, None));
+        assert_eq!(press(Said::Get(gone, "kunden.csv".into())), Step::Show(Intent::Files, None));
+    }
+
+    #[test]
+    fn words_are_trimmed_and_cut() {
+        assert_eq!(Said::words("  \n\t "), None);
+        assert_eq!(Said::words("  Was darf Anna?  "), Some(Said::Words("Was darf Anna?".into())));
+        let long = "ä".repeat(MAX_WORDS + 40);
+        let Some(Said::Words(kept)) = Said::words(&long) else { panic!("words") };
+        assert_eq!(kept.chars().count(), MAX_WORDS);
+    }
+
+    #[test]
+    fn the_conversation_keeps_the_newest_turns_and_forgets_on_clear() {
+        let talk = Talk::default();
+        for n in 0..KEEP + 3 {
+            talk.say(Said::Words(format!("question {n}")), &[]);
+        }
+        let turns = talk.turns();
+        assert_eq!(turns.len(), KEEP);
+        assert_eq!(turns[0].said, Said::Words("question 3".into()));
+        assert_eq!(talk.say(Said::Button(Intent::Files, None), &people()), Step::Show(Intent::Files, None));
+        // The turn before is what a name answers.
+        assert_eq!(talk.say(Said::Words("Anna".into()), &people()), Step::Show(Intent::Files, Some("a".into())));
+        talk.see(Seen {
+            place: Place { who: "a".into(), grant: "g".into(), dir: String::new() },
+            at: "10:05".into(),
+            entries: vec![],
+            more: false,
+            problem: None,
+            note: None,
+        });
+        talk.clear();
+        assert!(talk.turns().is_empty() && talk.seen().is_none());
+    }
+}

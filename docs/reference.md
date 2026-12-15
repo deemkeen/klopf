@@ -170,6 +170,100 @@ decisions wait in their own conversation; Klopf's conversation names who has som
 What you answered stays in the conversation as Klopf's message; a PIN never does. Klopf
 does not read free text there: it asks, and you answer with a button.
 
+**Ask Klopf, a preview (branch `chatdev` only, in no release).** The side list has the row
+"Ask Klopf", which opens `/chat`: five shortcuts (Contacts, Find files, Permissions, New
+tool, Own agent) and a field for a question. The answer is a card made from what this
+computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
+what a contact may do on this computer, what you may do on theirs as far as earlier answers
+told, the folders a contact shares with you, your draft of tools for their computer, your
+agents. To change something, the card leads to the page that does it, and says before the
+click whether opening that page asks another computer. Two buttons do more, and say so:
+"Open “folder”" asks the contact's computer for the list of that folder, as the folders
+window does, and "Get" beside a file fetches it. Typed words are read by rules on this computer, in English and German; typing
+starts no AI program. They understand a few plain wishes: "Who is connected?", "What has Ben shared
+with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Anna", "Create
+an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
+CSV". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
+file?". Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
+"approve" and no "fetch it" from them, and says so. Where the rules do not understand a
+sentence, the card offers "Understand with Claude Code" (or opencode), if Klopf finds that
+program: one click starts it once, without tools, with that one sentence and Klopf's fixed
+rules, and nothing else. The sentence goes to that program's provider and may cost you; the
+card says so before the click, and has "Stop" while the program reads. Klopf asks for the
+Sonnet model. The program only names one of Klopf's views; Klopf checks that answer, finds
+the contact itself and makes the card. A wrong or missing answer changes nothing. Apart
+from that button and "Write it with …" and "Let … change it" below, what you type there goes to no contact, no
+agent and no AI program. Klopf keeps that conversation in memory only, writes it nowhere,
+and forgets it when it restarts or when you click "Clear this conversation".
+
+**A tool, made in Ask Klopf.** "New tool" asks what the computer should do and on whose
+computer; you type it or use the field, and choose the contact with a button or their name.
+The card then shows your draft for that contact, the same draft as on "Work on …'s
+computer", with "draft, not sent yet". Words you type while the tool is in front are more of
+what it should do; they are kept in memory and start nothing. Four buttons act, each as the
+draft's page does: "Write it with Claude Code" (or another program Klopf found) starts that
+program with your words and puts what it wrote into the draft, marked as written by it;
+"Let Claude Code change “…”" under words about a change sends that tool and those words to
+the program; "Stop" ends it; "Send to Anna" stands only under "The whole proposal", which
+names every part of the draft, with the command of each tool and the program it brings. It
+sends exactly the version you read: if the draft changed in another window, Klopf shows it
+again and sends nothing, and a second click sends nothing twice. Typing "send it" or
+"approve" only shows the whole proposal; "yes" does nothing. "Write it yourself", taking a
+part out and throwing the draft away are on the draft's page, which has "Back to Ask Klopf".
+A question about something else pauses the tool: "Go on with: the tool for Anna" stays
+under the field while something of it is begun. A tool for another contact is a second one; Klopf asks which to go on
+with, and moves nothing from one draft to the other. "Cancel" asks what to leave: leaving
+the tool keeps the draft. After "Send", the card says where it stands, from the messages:
+not delivered yet, delivered and not decided, approved, declined. Approved is not run.
+
+On the other side nothing is new: the proposal waits in the conversation with you, with
+"Approve", "Decline" and the optional "Check with …". Their Ask Klopf names it under "What
+waits?" with a link to that decision, and typing "approve" or "yes" there decides nothing:
+the card says where the decision is made.
+
+**An agent of your own, made in Ask Klopf.** "Own agent" names the agents you have, each
+with "View", and asks for a name and for what the new one should do with a message; you
+type both in the card or in the field (one word is taken as the name, a sentence as what it
+should do). The card says in one sentence what an agent is and what a tool is, and "an agent
+for Anna" typed offers both. Five buttons act, each one thing and each as the Agents page or
+the script's page does it. "Add agent" adds the agent hidden from every contact and with no
+script; a name that is taken adds nothing and shows the agent that exists. "Write it with
+Claude Code" (or another program Klopf found) starts that program with your words; what it
+writes is a draft, "Not in use yet", with who wrote it and what it assumed. Writing it
+starts nothing and shows the agent to nobody. "Let Claude Code change the draft" under
+words about a change sends the script and those words to the program. "Use this script"
+stands only under the whole script, with "Who may start it": it puts in use exactly the
+text you read, for the contacts you ticked (nobody is fine), and shows the agent to nobody.
+If the script changed since, Klopf shows it again and uses nothing; a second click does
+nothing twice. "Show it to Anna" and "Hide it from Anna" under "Who can reach …" change who
+sees the agent, and nothing else; that part names for each contact whether they see the
+agent and whether a message from them starts the script. Typing "use it", "yes" or "make it
+visible" does none of this: "use it" only shows the script. There is no button that runs a
+script to try it; a contact who sees the agent writes to it as to every agent. Naming a
+folder in your words shares no folder and does not keep a script inside it: a script runs
+as you. "Write it yourself", throwing a script away, stopping its use and deleting the agent
+are on the script's page and the Agents page, which have "Back to Ask Klopf". One thing is
+in the making at a time: a tool asked for while an agent is begun, or an agent while a tool
+is, is a question ("One thing at a time"), and neither is dropped without your click.
+"Cancel" asks what to leave; leaving keeps the agent and its script as they are.
+
+**A question about one contact, beside their conversation.** Under a contact's conversation
+are two fields, and one shows at a time: "Write to Ben" and "Ask Klopf about Ben". The
+first is the note field: what you type there and send goes to Ben. The second is private:
+it has a dashed frame and says "Not to Ben. Only you see this.", its button is "Ask Klopf",
+and what you type there goes to nobody and is written nowhere. So "Was darf Ben?" under
+"Write to Ben" is a note that Ben reads, and the same words under "Ask Klopf about Ben" get
+a card that only you see. Klopf never switches the field for you, and switching moves no
+text. Here every question is about this contact: one that names nobody means them, and one
+that names somebody else gets a card that says so and names the way to that conversation,
+without taking your question along. The cards are those of Ask Klopf (what they may do
+here, what you may do there, their folders, a file and "Get", what waits from them). A tool
+or an agent is not made here, and no AI program reads here: the card has one button that
+opens Ask Klopf for it. Klopf keeps these questions in memory, apart for each contact, until
+"Clear these questions" or a restart. "Open larger", the sheet and the work page opened
+from a card show "Back to Ask Klopf" or "Back to what you asked Klopf about Ben" until you
+are back.
+
 A contact's conversation also holds what waits for your OK from that contact: a message or
 an ask for a folder held before it is sent, a message from them held before your agents get
 it (their words first, then Klopf's question, then "Send", "Pass on" or "Discard"), and an

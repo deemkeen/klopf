@@ -53,6 +53,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/advanced", get(computer))
         .route("/setup", post(setup))
         .route("/klopf/{what}/{key}/{action}", post(super::klopf_ui::action))
+        .route("/chat", get(super::chat_ui::chat_get).post(super::chat_ui::chat_post))
+        .route("/chat/clear", post(super::chat_ui::chat_clear))
         .route("/invite", post(invite))
         .route("/link", get(super::link_ui::start).post(link))
         .route("/link/invite", post(super::link_ui::invite))
@@ -71,6 +73,8 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/contacts/{id}/share", get(share::share_get).post(share::share_post))
         .route("/contacts/{id}/ask", get(waiting_ui::ask_get).post(waiting_ui::ask_post))
         .route("/contacts/{id}/note", post(super::notes::note_post))
+        .route("/contacts/{id}/klopf", post(super::chat_about::ask_post))
+        .route("/contacts/{id}/klopf/clear", post(super::chat_about::clear_post))
         .route("/contacts/{id}/notes/{seq}/{action}", post(super::notes::note_action))
         .route("/fetches/{seq}/reveal", post(super::notes::reveal_post))
         .route("/contacts/{id}/work", get(super::work_ui::work_get))
@@ -1052,7 +1056,13 @@ enum Ask {
     Remove,
 }
 
-async fn contact(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+async fn contact(
+    State(shared): State<Arc<Shared>>,
+    Path(id): Path<String>,
+    Query(came): Query<super::chat_about::Came>,
+) -> Response {
+    // A card led here: the sheet shows the way back to it.
+    came.keep(&shared, &id);
     // Opening the page asks the contact for the folders it shares, at most once a minute,
     // and for its agents, so that "Share a folder" does not wait for the network.
     if let Ok(Some(c)) = shared.store.contact(&id)
@@ -1414,7 +1424,7 @@ async fn agents(State(shared): State<Arc<Shared>>) -> Response {
 }
 
 /// "Visible to Ben and Anna", counting only linked contacts.
-fn visibility_sentence(agent: &Agent, linked: &[Contact]) -> String {
+pub(super) fn visibility_sentence(agent: &Agent, linked: &[Contact]) -> String {
     let names: Vec<String> =
         linked.iter().filter(|c| agent.visible_to.contains(&c.device_id)).map(Contact::display_name).collect();
     text::visible_to(agent.visible_to_all(), &names)
@@ -1489,9 +1499,20 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
             mine.map(|(_, answer, _)| answer),
             mine.and_then(|(_, _, t)| t.as_ref()),
         )?;
+        // This agent is in the making in "Ask Klopf": the way back there.
+        let chat = if shared.chat.agent_on().is_some_and(|name| name == a.name) {
+            format!(
+                r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+                esc(text::BACK_TO_ASK_KLOPF),
+                esc(text::CHAT_AGENT_MAKING_HERE)
+            )
+        } else {
+            String::new()
+        };
         body.push_str(&format!(
             r#"<section class="card agent" id="agent-{name}">
 <h2>{name}</h2>
+{chat}
 {description}
 <p class="visibility"><strong>{sentence}</strong></p>
 {shares}

@@ -51,6 +51,9 @@ pub struct View {
     pub draft: Option<String>,
     /// Why the note was not sent.
     pub notice: Option<String>,
+    /// Of the two fields under the conversation, the private one shows: "Ask Klopf about
+    /// …" (CHAT-SPEC, C7). The person chose it, or just asked there.
+    pub ask: bool,
 }
 
 /// The steps of unlocking (SPEC-UI 11), in the query: nothing is stored before "Yes, unlock".
@@ -83,6 +86,8 @@ pub struct Params {
     unlock: Option<String>,
     attach: Option<String>,
     to: Option<String>,
+    /// The private field shows: "Ask Klopf about …".
+    klopf: Option<String>,
 }
 
 pub(super) async fn conversation_get(
@@ -101,7 +106,8 @@ pub(super) async fn conversation_get(
     };
     let attach = q.attach.filter(|a| a.split_once('/').is_some_and(|(l, p)| !l.is_empty() && !p.is_empty()));
     let to = q.to.filter(|a| crate::store::valid_agent_name(a));
-    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, to, ..Default::default() }))
+    let ask = q.klopf.is_some();
+    render(&shared, page(&shared, &id, View { days: q.days, step, unlock, attach, to, ask, ..Default::default() }))
 }
 
 /// The kind of thing that happened: its mark has a shape and an icon, never only a colour.
@@ -779,7 +785,7 @@ pub(super) fn waiting_count(shared: &Shared, c: &Contact) -> anyhow::Result<u64>
 /// value a caller may pass. The sentence and its sign are the other side's words; this is what
 /// the computer would start. Each argument stands by itself, and a character nobody can see
 /// is written as its number, so that none hides a part of the command.
-fn runs_html(run: &[String], params: &[String]) -> String {
+pub(super) fn runs_html(run: &[String], params: &[String]) -> String {
     let mut out = String::new();
     if !run.is_empty() {
         let args: Vec<String> = run
@@ -1045,20 +1051,29 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
 /// "Work on Anna's computer": the person's own work there (SPEC-UI, U7), once the contact lets
 /// the person propose. Who proposed there before keeps the way in: the page says why it does
 /// not work now.
-fn work_link(shared: &Shared, c: &Contact, class: &str) -> anyhow::Result<String> {
+pub(super) fn work_link(shared: &Shared, c: &Contact, class: &str) -> anyhow::Result<String> {
+    work_link_from(shared, c, class, None)
+}
+
+/// As [`work_link`], from a card: `from` says where the person comes from, so that the
+/// page can show the way back (CHAT-SPEC, C7).
+pub(super) fn work_link_from(shared: &Shared, c: &Contact, class: &str, from: Option<&str>) -> anyhow::Result<String> {
     let way_in =
         crate::daemon::work::may_work(shared, c)? || shared.store.wrote_to(&c.device_id, crate::tasks::TASKS_AGENT)?;
     if c.locked || !way_in {
         return Ok(String::new());
     }
     let says = text::work_on(&c.display_name());
-    Ok(format!(r#"<a class="{class}" href="/contacts/{}/work">{}</a>"#, esc(&c.device_id), esc(&says)))
+    let from = from.map(|f| format!("?from={}", esc(f))).unwrap_or_default();
+    Ok(format!(r#"<a class="{class}" href="/contacts/{}/work{from}">{}</a>"#, esc(&c.device_id), esc(&says)))
 }
 
 /// The conversation with one contact.
 pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     let rev = shared.rev();
     let Some(c) = shared.store.contact(id)?.filter(|c| c.state == ContactState::Accepted) else {
+        // Who is a contact no more is asked about no more.
+        shared.asides.forget(id);
         return super::ui::contact_page(shared, id, Default::default());
     };
     let back = format!("/contacts/{}", c.device_id);
@@ -1121,10 +1136,14 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
     } else {
         String::new()
     };
+    // Two fields, one showing at a time: a note for the contact, or a question for Klopf
+    // that goes to nobody. The answer to a decision made here is about the conversation.
+    let ask = view.ask && view.done.is_none() && view.notice.is_none();
+    let field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? };
     let body = format!(
         r#"{head}{banner}<div class="stream">{pill}{stream}</div>{field}<p class="foot-link" data-start="end">{work}<a href="/tasks">{records}</a></p>"#,
         head = head(shared, &c, &back)?,
-        field = if c.locked { String::new() } else { super::notes::field(shared, &c, &view)? },
+        field = super::chat_about::modes(shared, &c, ask, &field)?,
         work = match work_link(shared, &c, "")? {
             w if w.is_empty() => w,
             w => format!("{w} · "),
@@ -1141,6 +1160,12 @@ pub fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page> {
         (None, None) => match view.unlock {
             Some(Unlock::Ask) => format!("{back}?unlock=ask"),
             Some(Unlock::Kept) => format!("{back}?unlock=kept"),
+            // The private part shows: the address says so, and where the last question is.
+            None if ask => {
+                let url = super::notes::field_url(&back, view.attach.as_deref(), view.to.as_deref());
+                let and = if url.contains('?') { '&' } else { '?' };
+                format!("{url}{and}klopf=1{}", super::chat_about::place(shared, &c))
+            }
             None => super::notes::field_url(
                 &back,
                 view.attach.as_deref().filter(|_| view.notice.is_none()),

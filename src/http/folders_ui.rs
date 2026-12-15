@@ -69,6 +69,8 @@ pub(super) struct FoldersQuery {
     /// Share mode: the folder the chooser stands in, and the one chosen.
     browse: Option<String>,
     pick: Option<String>,
+    /// Where the person comes from, where a card led here: `chat` or `klopf`.
+    from: Option<String>,
 }
 
 impl FoldersQuery {
@@ -139,7 +141,7 @@ fn at(c: &Contact, side: Side, g: &Grant, dir: &str) -> String {
     url
 }
 
-fn active(shared: &Shared, c: &Contact, direction: GrantDirection) -> anyhow::Result<Vec<Grant>> {
+pub(super) fn active(shared: &Shared, c: &Contact, direction: GrantDirection) -> anyhow::Result<Vec<Grant>> {
     let mut list: Vec<Grant> = shared
         .store
         .grants(direction, Some(&c.device_id))?
@@ -151,7 +153,7 @@ fn active(shared: &Shared, c: &Contact, direction: GrantDirection) -> anyhow::Re
 }
 
 /// A dir from the query: segments that pass the path rules, or the top.
-fn clean_dir(dir: Option<&str>) -> String {
+pub(super) fn clean_dir(dir: Option<&str>) -> String {
     let dir = dir.unwrap_or_default().trim_matches('/');
     if dir.is_empty() || !crate::proto::path::valid_path(dir) { String::new() } else { dir.to_owned() }
 }
@@ -306,6 +308,8 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
     };
     let token = shared.token();
     let who = c.display_name();
+    // A card led here: the window shows the way back to it, also after a step in it.
+    super::chat_about::came_from(shared, &c, q.from.as_deref());
     // Before anything is read: what changes from here on reloads the window.
     let rev = shared.rev();
     let mode = q.mode.as_deref().filter(|m| ["share", "ask", "point"].contains(m));
@@ -450,10 +454,11 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
         None => String::new(),
     };
     let window = format!(
-        r#"<div class="modal-backdrop"><section class="modal fm" role="dialog" aria-modal="true" aria-labelledby="fm-title"><header class="modal__head"><h2 id="fm-title">{title}</h2><a class="modal__close" href="/contacts/{id}" aria-label="{close}">✕</a></header>{note}<div class="fm__body">{side}<div class="fm__main" data-scroll="main">{main}</div></div></section></div>"#,
+        r#"<div class="modal-backdrop"><section class="modal fm" role="dialog" aria-modal="true" aria-labelledby="fm-title"><header class="modal__head"><h2 id="fm-title">{title}</h2><a class="modal__close" href="/contacts/{id}" aria-label="{close}">✕</a></header>{came}{note}<div class="fm__body">{side}<div class="fm__main" data-scroll="main">{main}</div></div></section></div>"#,
         title = esc(&title),
         id = esc(&c.device_id),
         close = esc(text::CLOSE),
+        came = super::chat_about::way_back(shared, &c, false),
     );
 
     let mut p = conversation::page(shared, id, Conversation::default())?;
@@ -618,7 +623,7 @@ fn crumbs(c: &Contact, side: Side, g: &Grant, dir: &str) -> String {
     format!(r#"<nav class="fm__crumbs" aria-label="{}">{out}</nav>"#, esc(text::WHERE_IN_FOLDER))
 }
 
-fn day_of(modified: Option<&str>) -> String {
+pub(super) fn day_of(modified: Option<&str>) -> String {
     modified.map(date).unwrap_or_default()
 }
 
@@ -828,7 +833,7 @@ impl Listed {
 }
 
 /// One page of a folder the contact shares, from the contact's computer.
-async fn list_theirs(
+pub(super) async fn list_theirs(
     shared: &Shared,
     c: &Contact,
     g: &Grant,
