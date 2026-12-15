@@ -356,3 +356,67 @@ pub async fn stage_1_peer(lookup: &MemoryLookup) -> (Endpoint, Arc<Mutex<Vec<Str
     });
     (ep, seen)
 }
+
+/// Stand-ins for the AI programs, in a folder Klopf looks in instead of its `PATH`. Each
+/// start notes its arguments (each ended by a zero byte), its folder, what the folder
+/// holds and its standard input; then it prints `<name>.answer` and runs `body`.
+pub struct Programs {
+    pub bin: tempfile::TempDir,
+    pub notes: tempfile::TempDir,
+}
+
+impl Programs {
+    pub fn for_daemon(d: &TestDaemon) -> Programs {
+        let p = Programs { bin: tempfile::tempdir().unwrap(), notes: tempfile::tempdir().unwrap() };
+        d.shared().writers.look_in(p.bin.path(), std::time::Duration::from_secs(10));
+        p
+    }
+
+    pub fn note(&self, name: &str, what: &str) -> std::path::PathBuf {
+        self.notes.path().join(format!("{name}.{what}"))
+    }
+
+    pub fn stand_in(&self, name: &str, first: &str, answer: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(self.note(name, "answer"), answer).unwrap();
+        let n = |what: &str| self.note(name, what).display().to_string();
+        let script = format!(
+            "#!/bin/sh\n{first}\necho start >> '{starts}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > '{args}'\nls -A > '{ls}'\ncat > '{stdin}'\ncat '{answer}'\n{body}\n",
+            starts = n("starts"),
+            args = n("args"),
+            ls = n("ls"),
+            stdin = n("stdin"),
+            answer = n("answer"),
+        );
+        let path = self.bin.path().join(name);
+        // Written beside and moved over, so that a start never reads half a script.
+        let tmp = self.bin.path().join(format!(".{name}.tmp"));
+        std::fs::write(&tmp, script).unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+    }
+
+    pub fn claude(&self, answer: &str, body: &str) {
+        self.stand_in("claude", "", answer, body);
+    }
+
+    /// An opencode that lists `models` when asked for them.
+    pub fn opencode(&self, models: &str, answer: &str) {
+        let first = format!(
+            "if [ \"$*\" = \"--version\" ]; then echo 2.4.5; exit 0; fi\nif [ \"$*\" = \"models\" ]; then printf '%s' '{models}'; exit 0; fi"
+        );
+        self.stand_in("opencode", &first, answer, "");
+    }
+
+    pub fn noted(&self, name: &str, what: &str) -> String {
+        std::fs::read_to_string(self.note(name, what)).unwrap_or_default()
+    }
+
+    pub fn starts(&self, name: &str) -> usize {
+        self.noted(name, "starts").lines().count()
+    }
+
+    pub fn args(&self, name: &str) -> Vec<String> {
+        self.noted(name, "args").split_terminator('\0').map(str::to_owned).collect()
+    }
+}

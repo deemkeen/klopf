@@ -32,6 +32,9 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
             return Step::Show(Intent::Files, here());
         }
         Said::Understand(_) | Said::Make(_) | Said::Agent(_) => return Step::NotUnderstood(Reason::Unknown),
+        // "Do it" of a card about someone else that an old page still shows: nothing is
+        // done, and the card of this contact is shown.
+        Said::Run { .. } => return Step::Show(Intent::Use, here()),
         Said::Words(typed) => {
             // Someone else named: this before anything the words may mean, also "send it to
             // Anna" and "not to Anna". Another contact of the same name is not someone else

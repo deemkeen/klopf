@@ -645,7 +645,7 @@ program, and that this is no proof. "Check again" folds out the same buttons.
 ## U12 Ask Klopf, a preview
 
 On the branch `chatdev` only. [CHAT-SPEC.md](../CHAT-SPEC.md) is the plan; this is what its
-steps C1 to C7 built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
+steps C1 to C7 and its section 11 (an AI program leads, and two more ways) built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
 
 - **A page of its own, `/chat`.** The side list has the row "Ask Klopf · Preview · only for
   you". Klopf's conversation at `/` is as before, with its sentence "Klopf does not read free
@@ -657,8 +657,57 @@ steps C1 to C7 built. The inventory before it is [CHAT-C0.md](../CHAT-C0.md).
   buttons do more (opening a folder of a contact, "Get", "Send to …", and the buttons of an
   agent, one thing each); that Klopf keeps the conversation in memory only, and that this
   is a preview.
-- **Five shortcuts:** Contacts, Find files, Permissions, New tool, Own agent. A shortcut and a
-  question go the same way and end in a card.
+- **Seven shortcuts:** Contacts, Find files, Permissions, Use a tool, Tasks, New tool, Own
+  agent. A shortcut and a question go the same way and end in a card.
+- **An AI program leads, once turned on (CHAT-SPEC, section 11).** The rules below miss too
+  much: a person looking for a way to run a tool that exists ended at "New tool" every time,
+  and never reached the program. So the program reads first, and the rules are the fallback.
+  - *One consent, not one per sentence.* Under the field, closed: "Let an AI program read
+    what you type here". Opened, it says what goes where (every sentence typed in the field,
+    what Klopf waits for, the last sentences with what Klopf showed, the contacts' names and
+    computers), what never goes (a note or message of a contact, a file or its name, a tool,
+    a script, a record), that the provider gets it and it may cost, and the fallback; then
+    one button for each program Klopf lets read ("Let Claude Code read every sentence").
+    Off by default. On, the page says so in its first sentence and under the field, with
+    "Turn off". The choice is the setting `chat.lead`, the one thing of this page that is
+    kept. A program that is chosen and not found is named, and the rules read.
+  - *What starts it.* A sentence typed in the field of `/chat`, and nothing else: no button,
+    no shortcut, and no question beside a contact's conversation.
+  - *The run* is the run of C4 with other rules (`understand::LEAD_RULES`) and a longer
+    request: four parts the page makes, "Open", "Contacts", "Before" (the last four typed
+    sentences, each with the line Klopf keeps for it) and "Sentence". Names are cut to 40
+    characters and sentences to 160; no ID goes along. One program at a time: while one
+    writes a tool, the rules read.
+  - *The answer* is one line of JSON with `intent`, `contact_hint` and `say`, at most 1,024
+    bytes, read as strictly as in C4. `intent` is a view (now also `use` and `tasks`),
+    `continue`, `order`, `help` or `none`. `say` counts only with `none` and `help`, as
+    plain text of at most 280 characters; with a view it is thrown away.
+  - *What Klopf does with it.* A view: the card, with "Claude Code read your sentence as …";
+    whom the sentence means Klopf finds itself, as in C4. `continue`: Klopf's rules read the
+    sentence, with what is in the making. `order`: the card that says where that is done.
+    `none`: "Claude Code found no view of Klopf's for this", its sentence under "Claude Code
+    says:" with "That sentence is the program's own. Klopf did not check it.", and the
+    shortcuts; no button for a second program.
+  - *Every failure is the fallback.* Not started, failed, too slow (30 seconds), stopped, or
+    an answer in another form: Klopf's rules read the same sentence, and a line above the
+    answer says why ("… Klopf read your sentence with its own rules instead."). Typing on
+    while it reads ends it the same way, and the new sentence is read next.
+- **Use a tool (way F).** "What you can do now on the computer of Ben": the looks at any
+  time and, for each running task, its things, as rows of the work page with their value
+  fields. The card is made from what this computer holds and says so. Each row has "Do it
+  on Ben's computer": it sends that one call once, exactly as "Do it" on the work page, and
+  what Ben's computer answers appears under the row; the page follows it. Without a value
+  nothing goes and the card says which is missing. What is approved and in no running task
+  is listed with the reason and the way to the work page; so are tasks Ben has not decided
+  on. Typed words run nothing: "run it" is an order. Beside Ben's conversation the same
+  card works for Ben only.
+- **Tasks (way G).** "Your tasks on the computer of Ben": name, purpose, whether asked,
+  running until a day, or locked, and the things in each. Asking for a task, changing one
+  and ending one stay on the work page; the card leads there and to "Use a tool".
+- **The rules know both** ("run a tool at Ben's", "can I execute an existing program?",
+  "führe ein Werkzeug bei Anna aus" lead to "Use a tool"; "my tasks at Ben's", "Aufgaben bei
+  Anna" to "Tasks"), so that the fallback does not end at "New tool" either. "New", "create"
+  and the like still mean a new tool.
 - **Four kinds of card.** The welcome. A card that shows what this computer holds, and
   leads on to the page that changes it. It says before the click whether opening that page
   asks another computer, and a contact one cannot propose to is named with the reason. A

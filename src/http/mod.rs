@@ -15,6 +15,7 @@ mod chat_about;
 mod chat_agent;
 mod chat_tool;
 mod chat_ui;
+mod chat_use;
 mod check_ui;
 mod conversation;
 pub mod files;

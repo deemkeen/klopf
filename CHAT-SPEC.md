@@ -1,6 +1,6 @@
 # Klopf Chat – „Was möchtest du tun?“
 
-**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026
+**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachtrag vom 15. Dezember 2026 in Abschnitt 11
 
 **Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. Zunächst nur C0–C3 bauen und mit Nutzern vergleichen.
 
@@ -29,6 +29,8 @@ Nur eine Annahme der UI-Spec ändert sich in der Preview: Klopfs eigene Unterhal
 Kein neues P2P-Protokoll, keine neue Berechtigung, keine zusätzliche öffentliche API, keine neuen CLI- oder MCP-Aktionen. Kein Frontend-Rewrite, eigener Modellserver, Sprachassistent oder dauerhaftes KI-Gedächtnis. Keine automatische Testausführung von Skripten. Eine isolierte Ausführungsumgebung wäre ein eigenes Projekt.
 
 ## 3. Die fünf Abnahmeszenarien
+
+> Seit dem Nachtrag in Abschnitt 11 kommen zwei Wege hinzu: F „Werkzeug benutzen“ und G „Aufgaben“.
 
 Für Tests zwei isolierte Instanzen mit fiktiven Kontakten und Beispieldaten verwenden. Ben und Anna bezeichnen Rollen, nicht bestimmte Konten. Gegenproben zusätzlich mit gleichnamigen Kontakten und einem nicht erreichbaren Rechner. Keine echten Kontakte, privaten Dateien oder kostenpflichtigen KI-Läufe in automatisierten Tests.
 
@@ -150,6 +152,8 @@ Kompakte Karten zeigen den nächsten sinnvollen Schritt. „Größer öffnen“ 
 ## 5. Wie Klopf eine Anfrage verarbeitet
 
 ### Reihenfolge
+
+> Seit dem Nachtrag in Abschnitt 11 gilt diese Reihenfolge nur noch, solange die Person kein KI-Programm führen lässt. Hat sie es eingeschaltet, liest das Programm jeden getippten Satz zuerst, und die Regeln sind der Rückfall.
 
 1. Nur ausdrücklich in „Klopf fragen“ abgeschickter lokaler Text oder eine lokale Schnellaktion erreicht den Router. Direkte Buttons brauchen keine Spracherkennung.
 2. Lokale, begrenzte Regeln erkennen häufige deutsche und englische Anliegen, gebräuchliche Varianten und Antworten auf die gerade offene Frage. Keine Substring-Automatik: „Was darf Anna?“ und „Was darf ich bei Anna?“ sind verschieden. Verneinung, Zitate, mehrere Absichten oder widersprüchliche Ziele führen zur Rückfrage statt zum Raten.
@@ -273,3 +277,53 @@ Ziel: Mindestens 80 % erledigen den gewählten Erstablauf ohne Hilfe des Autors.
 - **Vor C5:** Die 0.7.1-Voreinstellung für wiederholte Lesevorgänge im klassischen und neuen Weg gemeinsam prüfen. Keine einseitige Änderung im Chat.
 - **Vor C8:** Welche lokalen Statusereignisse sollen wie lange sichtbar bleiben? Ist eine Migration nötig und wie bleibt ein Rückwechsel möglich?
 - **Vor C10:** Welche KI-Programme sind mit ihrer realen Laufzeit ausreichend erprobt? Welche Funktionen bleiben Vorschau? Kein Standardwechsel allein wegen erreichter Entwicklungsmeilensteine.
+
+## 11. Nachtrag vom 15. Dezember 2026: Die KI führt die Unterhaltung
+
+**Beobachtung.** Der Autor hat die Preview nach C7 auf zwei Testinstanzen benutzt. Er wollte ein bereits genehmigtes Werkzeug auf dem anderen Computer ausführen und mit Aufgaben arbeiten. Die Regeln lasen jeden Satz mit „tool“ als „Neues Tool“ und „execute“ als Befehl. Der Knopf „Mit … verstehen“ erschien nie, weil die Regeln sicher waren und falsch lagen. Die Messung vor C4 zeigt dasselbe in Zahlen: Regeln 69 % richtig auf ungesehenen Formulierungen, Claude Code 98 bis 100 %.
+
+**Entscheidung des Autors.** „KI muss führend in der Unterhaltung sein.“ Das ersetzt zwei frühere Festlegungen: „lokale Regeln zuerst, KI nur auf ausdrücklichen Knopf pro Satz“ und „genau fünf Wege“. Alles andere in dieser Spec gilt weiter, vor allem: getippte Worte entscheiden, senden und ändern nichts.
+
+### Einmalige Zustimmung statt Knopf pro Satz
+
+- Die Person schaltet auf der Seite „Klopf fragen“ ein, dass eines ihrer KI-Programme liest, was sie dort tippt. Vor dem Klick steht, welches Programm es ist, was es bekommt, dass der Text an dessen Anbieter geht und dass es kosten kann. Ausgeschaltet ist die Voreinstellung.
+- Solange es eingeschaltet ist, steht das am Eingabefeld, mit „Ausschalten“ daneben. Die Wahl ist die einzige Angabe des Chats, die Klopf über einen Neustart behält.
+- Ohne passendes Programm, ausgeschaltet oder neben der Unterhaltung mit einem Kontakt (C7) lesen die Regeln wie bisher.
+
+### Reihenfolge, wenn ein Programm führt
+
+1. Knöpfe und Formularfelder einer Karte brauchen kein Programm und starten keines.
+2. Jeder getippte Satz geht zuerst an das Programm. Es bekommt: feste Regeln von Klopf, den Satz, die letzten eigenen Sätze der Person mit dem Namen des Schritts, den Klopf darauf zeigte, was gerade offen ist (zum Beispiel „Klopf fragte, was das Werkzeug tun soll“) und die Namen der Kontakte mit ihrem Computer. Es bekommt nie: Nachrichten oder Notizen von Kontakten, Dateinamen, Dateiinhalte, Namen oder Texte von Werkzeugen und Skripten, Protokolle.
+3. Die Antwort ist eine Zeile aus einem geschlossenen Satz: eine Karte, „gehört zu dem, was offen ist“, „das wäre ein Befehl“ oder „keine Karte“. Bei „keine Karte“ und bei „Hilfe“ darf das Programm einen kurzen Satz an die Person mitgeben. Klopf zeigt ihn als Satz des Programms, nicht als eigene Tatsache, und ohne Links.
+4. „Gehört zu dem, was offen ist“ heißt: Klopf liest den Satz mit seinen eigenen Regeln weiter, wie bisher (Name eines Agenten, Beschreibung eines Werkzeugs, Änderungswunsch, Dateiname).
+5. Fällt das Programm aus, wird gestoppt, überschreitet die Zeit oder antwortet ungültig, lesen die Regeln denselben Satz. Die Karte sagt, dass und warum. Kein zweiter Versuch, kein anderes Programm.
+6. Wen ein Satz meint, findet weiterhin Klopf: Nur ein Name, der in den Worten der Person steht, zählt.
+
+### Was unverändert bleibt
+
+- Das Programm handelt nie. Es wählt eine Karte. Senden, Ausführen, Genehmigen, Ablehnen, Löschen, Freigeben und Benutzen bleiben benannte Knöpfe mit den Prüfungen des Portals.
+- Text von Kontakten, Dateien und Programmen ist Inhalt, nie Anweisung, und geht nicht an das Programm.
+- Kein eigener Anbieterschlüssel, kein Dienst von Klopf. Es läuft ein Programm der Person, ohne Werkzeuge, ein Lauf nach dem anderen, mit Zeitgrenze und „Stopp“.
+- Der Lauf wird nicht aufgezeichnet.
+
+### Zwei neue Wege
+
+**F. „Führ das Docker-Werkzeug bei Anna aus.“** Eine Karte zeigt, was die Person auf Annas Computer jetzt tun darf, soweit dieser Computer es weiß: jederzeit Erlaubtes und die Dinge laufender Aufgaben, je mit offenen Werten und dem Knopf „Do it“. Der Knopf ist derselbe Aufruf wie auf der Arbeitsseite. Das Ergebnis erscheint in der Karte. Genehmigtes, dem eine Aufgabe fehlt, wird genannt, mit dem Weg zur Arbeitsseite. Getippte Worte führen nichts aus.
+
+**G. „Welche Aufgaben habe ich bei Anna?“** Eine Karte zeigt die Aufgaben der Person auf Annas Computer mit Zweck, Stand und Ende, und führt zum Ausführen (F) und zur Arbeitsseite, wo eine Aufgabe beantragt, geändert und beendet wird.
+
+### Geschlossener Satz, wenn ein Programm führt
+
+`contacts`, `files`, `access_here`, `access_there`, `access`, `tool`, `agent`, `pending`, `use`, `tasks`, `help`, `continue`, `order`, `none`. Felder: `intent`, `contact_hint`, und nur bei `none` und `help` ein Satz `say`. Jedes andere Feld macht die Antwort ungültig. Steht `say` bei einer Karte, bei `continue` oder bei `order`, wird der Satz verworfen. Grenzen: die Antwort höchstens 1.024 Bytes, `say` höchstens 280 Zeichen als reiner Text, als Vorgeschichte die letzten vier getippten Sätze.
+
+### Stand
+
+Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `klopf-ui/SPEC-UI.md`, U12. Die Regeln für das führende Programm (`understand::LEAD_RULES`) sind nicht als Satz gemessen wie die von C4.
+
+### Abnahme
+
+- Ein Satz über das Ausführen eines vorhandenen Werkzeugs oder über Aufgaben endet nie in „Neues Tool“.
+- Mit eingeschaltetem Programm erreicht kein getippter Satz die Regeln, bevor das Programm geantwortet hat oder ausgefallen ist.
+- Mit Stellvertreter-Programmen getestet: gültige Antwort, „gehört zu dem, was offen ist“, ungültige Antwort, Fehler, Zeitüberschreitung, „Stopp“, Weitertippen während des Lesens.
+- Ein Satz des Programms wird als solcher gezeigt, ohne Markup und ohne Links, und löst nichts aus.
+- Nach dem Ausschalten startet kein Programm mehr ohne Knopf.

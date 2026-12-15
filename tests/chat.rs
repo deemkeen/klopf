@@ -1,5 +1,5 @@
 //! CHAT-SPEC, C1 to C7: "Ask Klopf · Preview" at `/chat`. A way in of its own, a private
-//! field and five shortcuts. What is typed there reaches nobody and is written nowhere, and
+//! field and the shortcuts. What is typed there reaches nobody and is written nowhere, and
 //! the start page stays as it is. Typed words are read by rules on this computer: they lead
 //! to a card, or to a question back, and to nothing else. A card shows what this computer
 //! holds; only the button of a folder asks another computer, and only "Get" fetches. Pages
@@ -960,70 +960,6 @@ fn the_catalogue_of_phrasings() {
         }
     }
     assert!(hit * 100 >= asked * 95, "{hit} of {asked}; missed: {missed:#?}");
-}
-
-/// Stand-ins for the AI programs, in a folder Klopf looks in instead of its `PATH`. Each
-/// start notes its arguments (each ended by a zero byte), its folder, what the folder
-/// holds and its standard input; then it prints `<name>.answer` and runs `body`.
-struct Programs {
-    bin: tempfile::TempDir,
-    notes: tempfile::TempDir,
-}
-
-impl Programs {
-    fn for_daemon(d: &TestDaemon) -> Programs {
-        let p = Programs { bin: tempfile::tempdir().unwrap(), notes: tempfile::tempdir().unwrap() };
-        d.shared().writers.look_in(p.bin.path(), std::time::Duration::from_secs(10));
-        p
-    }
-
-    fn note(&self, name: &str, what: &str) -> std::path::PathBuf {
-        self.notes.path().join(format!("{name}.{what}"))
-    }
-
-    fn stand_in(&self, name: &str, first: &str, answer: &str, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(self.note(name, "answer"), answer).unwrap();
-        let n = |what: &str| self.note(name, what).display().to_string();
-        let script = format!(
-            "#!/bin/sh\n{first}\necho start >> '{starts}'\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done > '{args}'\nls -A > '{ls}'\ncat > '{stdin}'\ncat '{answer}'\n{body}\n",
-            starts = n("starts"),
-            args = n("args"),
-            ls = n("ls"),
-            stdin = n("stdin"),
-            answer = n("answer"),
-        );
-        let path = self.bin.path().join(name);
-        // Written beside and moved over, so that a start never reads half a script.
-        let tmp = self.bin.path().join(format!(".{name}.tmp"));
-        std::fs::write(&tmp, script).unwrap();
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&tmp, &path).unwrap();
-    }
-
-    fn claude(&self, answer: &str, body: &str) {
-        self.stand_in("claude", "", answer, body);
-    }
-
-    /// An opencode that lists `models` when asked for them.
-    fn opencode(&self, models: &str, answer: &str) {
-        let first = format!(
-            "if [ \"$*\" = \"--version\" ]; then echo 2.4.5; exit 0; fi\nif [ \"$*\" = \"models\" ]; then printf '%s' '{models}'; exit 0; fi"
-        );
-        self.stand_in("opencode", &first, answer, "");
-    }
-
-    fn noted(&self, name: &str, what: &str) -> String {
-        std::fs::read_to_string(self.note(name, what)).unwrap_or_default()
-    }
-
-    fn starts(&self, name: &str) -> usize {
-        self.noted(name, "starts").lines().count()
-    }
-
-    fn args(&self, name: &str) -> Vec<String> {
-        self.noted(name, "args").split_terminator('\0').map(str::to_owned).collect()
-    }
 }
 
 /// Presses "Understand with …" and waits until the program ended. Returns the page then.

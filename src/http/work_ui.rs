@@ -306,6 +306,9 @@ struct Known<'a> {
     /// The call answered last: only its output is open.
     newest: Option<String>,
     view: &'a View,
+    /// The rows stand in a card of "Ask Klopf": "Do it" posts to this address, with the
+    /// contact, and the rows have no other button.
+    chat: Option<&'a str>,
 }
 
 /// "What you may do on Anna's computer": what one may look at any time, each task with its
@@ -335,6 +338,7 @@ fn may_card(shared: &Shared, c: &Contact, view: &View, first: bool) -> anyhow::R
         tasks: work::tasks(shared, &c.device_id)?,
         newest,
         view,
+        chat: None,
     };
     let who = &k.who;
     let mut rows = String::new();
@@ -535,7 +539,7 @@ fn op_row(k: &Known, agent: &str, op: &OpSpec, running: bool) -> String {
     } else {
         String::new()
     };
-    let change = if tool.is_some() { change_link(k.c, &op.tool) } else { String::new() };
+    let change = if tool.is_some() && k.chat.is_none() { change_link(k.c, &op.tool) } else { String::new() };
     format!(
         r#"<div class="sheet-row work-op" id="{id}">{icon}<div class="grow"><span>{sign}{sentence}</span>{hint}</div>{doing}{change}{last}</div>"#,
         id = esc(&row_id(agent, &op.tool)),
@@ -563,7 +567,7 @@ fn look_row(k: &Known, l: &OpHelp) -> String {
         .unwrap_or_else(|| l.label.clone());
     let users: Vec<&str> =
         k.tasks.iter().filter(|t| t.open() && t.ops.iter().any(|o| o.tool == l.op)).map(|t| t.name.as_str()).collect();
-    let (give, used) = if !k.tools.contains_key(&l.op) {
+    let (give, used) = if !k.tools.contains_key(&l.op) || k.chat.is_some() {
         (String::new(), String::new())
     } else if users.is_empty() {
         (format!("{}{}", change_link(k.c, &l.op), give_back_button(k, &l.op)), String::new())
@@ -750,15 +754,143 @@ fn do_form(k: &Known, agent: &str, op: &str, inputs: &[Input]) -> String {
         .collect();
     let mine = typed.is_some();
     let note = if mine { note_for(k.view, "do") } else { String::new() };
+    // In a card of "Ask Klopf" the button says where: the card may stand far from the name.
+    let (action, says, more) = match k.chat {
+        Some(action) => {
+            (action.to_owned(), text::chat_do_it_on(&k.who), hidden(&[("run", "1"), ("who", k.c.device_id.as_str())]))
+        }
+        None => (format!("{}/do", base(k.c)), text::DO_IT.to_owned(), String::new()),
+    };
     form(
-        &format!("{}/do", base(k.c)),
+        &action,
         k.token,
         &format!(
-            r#"{}<div class="work-do">{fields}<button class="pill pill--primary small">{}</button></div>{note}"#,
+            r#"{}{more}<div class="work-do">{fields}<button class="pill pill--primary small">{}</button></div>{note}"#,
             hidden(&[("agent", agent), ("op", op)]),
-            esc(text::DO_IT)
+            esc(&says)
         ),
     )
+}
+
+/// What the person can do on a contact's computer now, for a card of "Ask Klopf": the rows
+/// of the looks at any time and of each running task, as the work page has them, with "Do
+/// it" posting to the card's own address. From what this computer holds: nobody is asked.
+pub(super) struct Usable {
+    /// The rows, or empty where nothing can be done now.
+    pub rows: String,
+    /// What is approved and in no running task: it lacks a task before it works.
+    pub idle: Vec<String>,
+    /// Tasks the contact has not decided on yet.
+    pub asked: Vec<String>,
+    /// Looks at any time are known from before, and the contact's computer has not said yet
+    /// since Klopf started whether they still stand.
+    pub looks_wait: bool,
+    /// When the contact's computer last told what is approved.
+    pub as_of: Option<String>,
+}
+
+pub(super) fn usable(shared: &Shared, c: &Contact, action: &str) -> anyhow::Result<Usable> {
+    let requests = work::requests(shared, &c.device_id)?;
+    let given = work::given_back(&requests);
+    let ending: BTreeSet<&str> = requests
+        .iter()
+        .filter(|r| r.outcome.is_none())
+        .filter_map(|r| if let work::Asked::End(name) = &r.asked { Some(name.as_str()) } else { None })
+        .collect();
+    let calls = work::calls(shared, &c.device_id)?;
+    let newest = calls
+        .iter()
+        .filter(|k| k.op != toolbox::HELP && k.answered_at.is_some())
+        .max_by_key(|k| k.answered_at.clone())
+        .map(|k| k.id.clone());
+    let view = View::default();
+    let k = Known {
+        c,
+        who: c.display_name(),
+        token: shared.token(),
+        tools: work::known_tools(shared, &c.device_id)?,
+        calls,
+        tasks: work::tasks(shared, &c.device_id)?,
+        newest,
+        view: &view,
+        chat: Some(action),
+    };
+    let mut rows = String::new();
+    // Whether the contact still shows the looks is known only once its computer was heard
+    // since Klopf started. Until then they are not offered, and not called task-only either.
+    let stored: Vec<OpHelp> =
+        work::looks(shared, &c.device_id)?.unwrap_or_default().into_iter().filter(|l| !given.contains(&l.op)).collect();
+    let looks: Vec<OpHelp> = if work::may_look(shared, c) { stored.clone() } else { vec![] };
+    let looks_wait = looks.is_empty() && !stored.is_empty();
+    if !looks.is_empty() {
+        rows.push_str(&group(text::AT_ANY_TIME, &text::look_why(&k.who), None));
+        for l in &looks {
+            rows.push_str(&look_row(&k, l));
+        }
+    }
+    for t in k.tasks.iter().filter(|t| t.state == TaskState::Running && !ending.contains(t.name.as_str())) {
+        let until = t.ends_at.as_deref().map(|e| text::task_until(&day(e))).unwrap_or_default();
+        rows.push_str(&group(&text::chat_in_task(&t.name), &until, None));
+        for op in &t.ops {
+            rows.push_str(&op_row(&k, t.agent.as_deref().unwrap_or_default(), op, true));
+        }
+    }
+    let in_task = |name: &str| {
+        k.tasks.iter().any(|t| (t.open() || t.state == TaskState::Asked) && t.ops.iter().any(|o| o.tool == name))
+    };
+    let idle = k
+        .tools
+        .values()
+        .filter(|t| !given.contains(&t.name) && !in_task(&t.name) && !stored.iter().any(|l| l.op == t.name))
+        .map(|t| format!("{}{}", sign(t.kind), t.sentence(&Default::default())))
+        .collect();
+    let asked = k.tasks.iter().filter(|t| t.state == TaskState::Asked).map(|t| t.name.clone()).collect();
+    let help = k.calls.iter().filter(|x| x.op == toolbox::HELP).filter_map(|x| x.answered_at.clone()).max();
+    let as_of = work::toolbox(shared, &c.device_id)?.map(|(at, _)| at).max(help).map(|at| time(&at));
+    Ok(Usable { rows, idle, asked, looks_wait, as_of })
+}
+
+/// "Do it" from a card of "Ask Klopf": the call of the work page, with its checks. `Err` is
+/// a sentence for the person; then nothing was sent.
+pub(super) fn do_call(shared: &Shared, c: &Contact, f: &HashMap<String, String>) -> anyhow::Result<Result<(), String>> {
+    if let Some(why) = why_not(shared, c)? {
+        return Ok(Err(why));
+    }
+    let get = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
+    Ok(match values_of(shared, c, get("agent"), get("op"), f)? {
+        Err(why) => Err(why),
+        Ok(values) => match work::call(shared, c, get("agent"), get("op"), &values)? {
+            Ok(_) => Ok(()),
+            Err(e) => Err(text::draft_not_sent(&e.to_string())),
+        },
+    })
+}
+
+/// What a thing the person may do there is called, for the line that says what they pressed:
+/// the look's label, or the tool's sentence with the values typed (`typed`, by the names of
+/// the form's fields) and those the task fixes, as far as this computer knows it.
+pub(super) fn thing_words(
+    shared: &Shared,
+    c: &Contact,
+    agent: &str,
+    op: &str,
+    typed: &BTreeMap<String, String>,
+) -> anyhow::Result<Option<String>> {
+    if agent == DIAGNOSE_AGENT
+        && let Some(l) = work::looks(shared, &c.device_id)?.unwrap_or_default().into_iter().find(|l| l.op == op)
+    {
+        return Ok(Some(l.label));
+    }
+    let mut values: BTreeMap<String, String> = typed
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("v-")?.to_owned(), v.trim().to_owned())))
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    let task = work::tasks(shared, &c.device_id)?.into_iter().find(|t| t.agent.as_deref() == Some(agent));
+    if let Some(o) = task.as_ref().and_then(|t| t.ops.iter().find(|o| o.tool == op)) {
+        values.extend(o.fix.iter().map(|(k, v)| (k.clone(), shown(v))));
+    }
+    Ok(work::known_tools(shared, &c.device_id)?.get(op).map(|t| t.sentence(&values)))
 }
 
 /// What came of the last time the person did this. Only the newest answer of the page is

@@ -1304,3 +1304,13 @@ p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap
 .aside__all a { color: var(--ink); font-weight: 600; }
 /* The way back to a card, in the head of the folders window. */
 .modal p.back--chat { padding: 0 var(--s4); }
+/* Ask Klopf: a program that leads, and the cards for what can be done on a contact's computer. */
+.askbox__lead { margin: 0; }
+.askbox__lead .shortcuts { padding: var(--s1) 0 var(--s2); }
+.askbox__leads p.quiet { margin: 0 0 var(--s2); padding: 0 var(--s1); font-size: 14px; max-width: 68ch; }
+.askbox__hint button.linklike { width: auto; display: inline; font-size: 13px; }
+.askbox__hint--led { color: var(--ink); }
+.stream .program-says { margin: var(--s2) 0; padding: var(--s2) var(--s3); border-left: 3px solid var(--line-strong); overflow-wrap: anywhere; }
+.stream .chat-use { display: flex; flex-direction: column; gap: var(--s3); margin: var(--s3) 0; }
+.stream .chat-tasks { list-style: none; margin: var(--s3) 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.stream .chat-task p { margin: var(--s1) 0; }

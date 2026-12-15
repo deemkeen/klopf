@@ -3,7 +3,9 @@
 //! What the person says here is a question to Klopf alone. It is no message, no note and no
 //! call: nothing in this module reaches a contact or an agent. One button gives one sentence
 //! that the rules did not understand to an AI program of the person's ([`understand`], C4);
-//! nothing else here reaches one. The conversation lives in memory only. It is not written
+//! and where the person turned that on, one of their programs reads every typed sentence
+//! first and names what Klopf shows ([`Talk::lead`], [`Talk::led`], CHAT-SPEC section 11).
+//! Nothing else here reaches one. The conversation lives in memory only. It is not written
 //! to the database or to a log, and it is gone when Klopf stops. A tool in the making
 //! ([`making`], C5) is part of it: the words, the contact, and nothing of the draft. So is
 //! an agent of the person's own in the making ([`agent_making`], C6): its name and the
@@ -55,11 +57,15 @@ pub enum Intent {
     Agent,
     /// What waits for the person's decision.
     Pending,
+    /// What the person can do on a contact's computer now: each thing with its button.
+    Use,
+    /// The person's tasks on a contact's computer.
+    Tasks,
 }
 
 impl Intent {
     /// Every intent.
-    pub const ALL: [Intent; 8] = [
+    pub const ALL: [Intent; 10] = [
         Intent::Contacts,
         Intent::Files,
         Intent::Access,
@@ -68,10 +74,13 @@ impl Intent {
         Intent::Tool,
         Intent::Agent,
         Intent::Pending,
+        Intent::Use,
+        Intent::Tasks,
     ];
 
-    /// The five shortcuts, in the order of their buttons.
-    pub const SHORTCUTS: [Intent; 5] = [Intent::Contacts, Intent::Files, Intent::Access, Intent::Tool, Intent::Agent];
+    /// The shortcuts, in the order of their buttons.
+    pub const SHORTCUTS: [Intent; 7] =
+        [Intent::Contacts, Intent::Files, Intent::Access, Intent::Use, Intent::Tasks, Intent::Tool, Intent::Agent];
 
     /// The value a button sends.
     pub fn key(self) -> &'static str {
@@ -84,6 +93,8 @@ impl Intent {
             Intent::Tool => "tool",
             Intent::Agent => "agent",
             Intent::Pending => "pending",
+            Intent::Use => "use",
+            Intent::Tasks => "tasks",
         }
     }
 
@@ -93,7 +104,16 @@ impl Intent {
 
     /// Whether the card is about one contact, so that Klopf asks whose when none is named.
     pub fn about_a_contact(self) -> bool {
-        matches!(self, Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere | Intent::Tool)
+        matches!(
+            self,
+            Intent::Files
+                | Intent::Access
+                | Intent::AccessHere
+                | Intent::AccessThere
+                | Intent::Tool
+                | Intent::Use
+                | Intent::Tasks
+        )
     }
 
     /// Whether a contact named in the words belongs to the card at all. An agent of one's
@@ -127,6 +147,16 @@ pub enum Said {
     Make(Act),
     /// A button of a card about the agent in the making.
     Agent(AgentAct),
+    /// "Do it on …'s computer", beside one thing the person may do there: the page then
+    /// sends that one call, as the work page does. The contact's device ID, the agent there
+    /// (a task's, or the one of the looks at any time), the thing, and the values the person
+    /// filled in, as the form names them.
+    Run {
+        who: String,
+        agent: String,
+        op: String,
+        values: std::collections::BTreeMap<String, String>,
+    },
     Words(String),
 }
 
@@ -424,6 +454,8 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
         }
         Said::Open(place) | Said::Back(place) | Said::Get(place, _) => return Step::Folder(place.clone()),
         Said::Pick(place, file) => return Step::File(place.clone(), file.clone()),
+        // The card it stands in, again: there it says what came of it.
+        Said::Run { who, .. } => return Step::Show(Intent::Use, Some(who.clone()).filter(exists)),
         // The buttons of the tool in the making go through [`making::turn`].
         Said::Make(_) => return Step::Show(Intent::Tool, None),
         Said::Agent(_) => return Step::Show(Intent::Agent, None),
@@ -505,6 +537,24 @@ pub struct By {
     /// Why nothing came of it, as a sentence for the person. `None`: it answered, and the
     /// turn's step is what its answer led to.
     pub failed: Option<String>,
+    /// The program read the sentence because it leads, not for a button under it.
+    pub led: bool,
+    /// The step is what Klopf's rules read: the program said the sentence belongs to what
+    /// is open, or it failed.
+    pub rules: bool,
+    /// One short sentence of the program's for the person, where it named no view.
+    pub said: Option<String>,
+}
+
+/// What came of a program that leads, for the sentence it read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// What Klopf shows, from the view the program named.
+    Step(Step),
+    /// No view: the step, and the program's sentence where it has one.
+    Said(Step, Option<String>),
+    /// Klopf's rules read the sentence: it belongs to what is open, or the program failed.
+    Rules,
 }
 
 #[derive(Default)]
@@ -518,6 +568,13 @@ struct Kept {
     agent: Option<AgentMaking>,
     /// The contact (their device ID) whose full view the person opened from a card here.
     larger: Option<String>,
+    /// Why "Do it" sent nothing, for the card it stands in. Gone with the next turn.
+    not_done: Option<String>,
+    /// The sentence a program that leads reads now: its number, and what the portal held
+    /// when it was typed.
+    lead: Option<(u64, Now)>,
+    /// The number of the last sentence given to a program that leads.
+    lead_seq: u64,
 }
 
 /// The step for what the person said, and what is in the making after it: a tool, an agent
@@ -610,6 +667,7 @@ fn turn(
 
 impl Kept {
     fn keep(&mut self, turn: Turn) {
+        self.not_done = None;
         if self.turns.len() == KEEP {
             self.turns.pop_front();
         }
@@ -764,15 +822,78 @@ impl Talk {
         Some(words)
     }
 
+    /// The person typed `typed` while `program` leads: the turn is kept before the program
+    /// starts, so that its answer finds it. Returns the number the answer must name.
+    pub fn lead(&self, typed: String, program: Program, now: Now) -> u64 {
+        let mut kept = self.lock();
+        kept.lead_seq += 1;
+        let seq = kept.lead_seq;
+        kept.lead = Some((seq, now));
+        kept.keep(Turn { said: Said::Words(typed), step: Step::Asked(program), by: None });
+        seq
+    }
+
+    /// The program that leads answered or failed, for the sentence numbered `seq`. Returns
+    /// false, and changes nothing, when the conversation is not at that sentence any more.
+    pub fn led(
+        &self,
+        seq: u64,
+        program: Program,
+        verdict: Verdict,
+        contacts: &[Known],
+        failed: Option<String>,
+    ) -> bool {
+        let mut kept = self.lock();
+        let now = match (kept.lead, kept.turns.back()) {
+            (Some((waits, now)), Some(Turn { said: Said::Words(_), step: Step::Asked(p), .. }))
+                if waits == seq && *p == program =>
+            {
+                now
+            }
+            _ => return false,
+        };
+        kept.lead = None;
+        let (step, said) = match verdict {
+            Verdict::Step(step) => (step, None),
+            Verdict::Said(step, said) => (step, said),
+            // As if the person had typed it with no program: the rules read it, with what
+            // is in the making.
+            Verdict::Rules => {
+                let Some(Turn { said, .. }) = kept.turns.pop_back() else { return false };
+                let last = kept.turns.back().map(|t| t.step.clone());
+                let (step, making, agent) = turn(
+                    &said,
+                    last.as_ref(),
+                    kept.making.take(),
+                    kept.agent.take(),
+                    kept.seen.as_ref(),
+                    contacts,
+                    now,
+                );
+                kept.making = making;
+                kept.agent = agent;
+                let by = Some(By { program, failed, led: true, rules: true, said: None });
+                kept.turns.push_back(Turn { said, step, by });
+                return true;
+            }
+        };
+        drop(kept);
+        self.put(program, step, By { program, failed, led: true, rules: false, said })
+    }
+
     /// The program that was asked answered or failed: the turn that waits for it gets the
     /// step this led to. Returns false, and changes nothing, when no turn waits for it any
     /// more: the person went on, and what was asked before is no answer to that.
     pub fn asked(&self, program: Program, step: Step, failed: Option<String>) -> bool {
+        self.put(program, step, By { program, failed, led: false, rules: false, said: None })
+    }
+
+    fn put(&self, program: Program, step: Step, by: By) -> bool {
         let mut kept = self.lock();
         match kept.turns.back_mut() {
             Some(turn) if turn.step == Step::Asked(program) => {
                 turn.step = step.clone();
-                turn.by = Some(By { program, failed });
+                turn.by = Some(by);
             }
             _ => return false,
         }
@@ -806,6 +927,14 @@ impl Talk {
         true
     }
 
+    /// Whether the turn that waits for a program is a sentence the program reads because it
+    /// leads, and not for a button under it.
+    pub fn waits_led(&self) -> bool {
+        let kept = self.lock();
+        kept.lead.is_some()
+            && matches!(kept.turns.back(), Some(Turn { said: Said::Words(_), step: Step::Asked(_), .. }))
+    }
+
     /// The program a turn still waits for.
     pub fn waits_for(&self) -> Option<Program> {
         match self.lock().turns.back()?.step {
@@ -826,6 +955,15 @@ impl Talk {
     /// Keeps a list in place of the one before.
     pub fn see(&self, seen: Seen) {
         self.lock().seen = Some(seen);
+    }
+
+    /// Why "Do it" sent nothing: the card says so until the next turn.
+    pub fn not_done(&self) -> Option<String> {
+        self.lock().not_done.clone()
+    }
+
+    pub fn tell_not_done(&self, why: String) {
+        self.lock().not_done = Some(why);
     }
 
     /// Why "Get" did not start, beside the list Klopf holds.

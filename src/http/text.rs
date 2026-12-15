@@ -2226,7 +2226,7 @@ pub const CHAT_TITLE: &str = "Ask Klopf · Preview";
 pub const CHAT_SUB: &str = "Only for you. What you type here goes to no contact.";
 pub const CHAT_QUESTION: &str = "What would you like to do?";
 pub const CHAT_PRIVATE: &str = "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. It goes to an AI program only when you press a button that names the program: under a sentence Klopf did not understand, or to write a tool or a script from your words.";
-pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, and the buttons of an agent add it, use its script or show it, one thing each.";
+pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, “Do it on …'s computer” runs one thing a contact approved, once, and the buttons of an agent add it, use its script or show it, one thing each.";
 pub const CHAT_KEPT: &str =
     "Klopf keeps this conversation in memory only. It is written nowhere, and it is gone when Klopf restarts.";
 pub const CHAT_PREVIEW: &str = "This is a preview. Every page you know stays where it is, and a button here does what that page does. For everything else Klopf leads you to the page.";
@@ -2333,6 +2333,7 @@ pub fn chat_bad_answer(program: &str, why: &str) -> String {
     format!("{program} answered, but not in the form Klopf asked for: {why} Klopf uses nothing of it.")
 }
 pub const CHAT_ANSWER_TOO_LONG: &str = "Its answer is longer than 512 bytes.";
+pub const CHAT_ANSWER_TOO_LONG_LEAD: &str = "Its answer is longer than 1024 bytes.";
 pub const CHAT_ANSWER_NOT_ONE_LINE: &str = "Its answer is more than one line.";
 pub const CHAT_ANSWER_NOT_THE_FORM: &str = "Its answer is not the one line Klopf asked for.";
 pub const CHAT_ANSWER_UNKNOWN_FIELD: &str = "Its answer says more than Klopf asked for.";
@@ -2343,6 +2344,11 @@ pub const CHAT_ASKED_WHICH: &str = "Klopf asked which one you mean.";
 pub const CHAT_SHOWED_HELP: &str = "Klopf showed what you can ask.";
 pub const CHAT_HELP_TITLE: &str = "What you can ask";
 pub const CHAT_HELP_HOW: &str = "In English or German, in your own words. Klopf reads them with rules on this computer: no AI program runs. Every answer is something to look at. For example:";
+pub fn chat_help_how_led(program: &str) -> String {
+    format!(
+        "In English or German, in your own words. {program} reads them first, because you turned that on, and names the view; Klopf makes it. Every answer is something to look at. For example:"
+    )
+}
 pub const CHAT_HELP_OR: &str = "Or choose:";
 /// The examples of the help card. With a contact's name where one is known.
 pub fn chat_examples(who: Option<&str>) -> Vec<String> {
@@ -2351,6 +2357,8 @@ pub fn chat_examples(who: Option<&str>) -> Vec<String> {
         all.push(format!("What has {who} shared with me?"));
         all.push(format!("What may {who} do here?"));
         all.push(format!("Was darf ich bei {who}?"));
+        all.push(format!("What can I run on {who}'s computer?"));
+        all.push(format!("Meine Aufgaben bei {who}"));
         all.push(format!("New tool for {who}"));
     }
     all.push("Create an agent".to_owned());
@@ -2376,7 +2384,7 @@ pub const CHAT_TYPE_NAME: &str = "Choose one, or type the name.";
 pub fn chat_showed(what: &str) -> String {
     format!("Klopf showed “{what}”.")
 }
-pub const CHAT_SHORTCUTS: &str = "Show the five shortcuts";
+pub const CHAT_SHORTCUTS: &str = "Show the shortcuts";
 pub const CHAT_CLEAR: &str = "Clear this conversation";
 pub const CHAT_NO_CONTACTS: &str = "You are not linked with anyone yet.";
 pub const CHAT_NO_CONTACTS_NEXT: &str =
@@ -2992,6 +3000,106 @@ pub fn chat_about_back(who: &str) -> String {
 }
 pub const CHAT_ABOUT_BACK_HINT: &str = "Only you see it.";
 pub const CHAT_BACK_HINT: &str = "You opened this from a card there.";
+
+// A program that leads (CHAT-SPEC, section 11).
+pub const CHAT_LEAD_SUMMARY: &str = "Let an AI program read what you type here";
+pub const CHAT_LEAD_WHY: &str = "Klopf reads typed words with fixed rules, and they miss a lot. One of your AI programs understands far more. This is off until you turn it on.";
+pub fn chat_lead_what(program: &str) -> String {
+    format!(
+        "Then every sentence you type in this field goes to {program} first, with what Klopf waits for, your last sentences here and what Klopf showed for them, and the names of your contacts and their computers. That program sends it to its provider, and it may cost you."
+    )
+}
+pub const CHAT_LEAD_NEVER: &str =
+    "It never gets a note or a message of a contact, a file or its name, a tool, a script or a record.";
+pub const CHAT_LEAD_ONLY: &str = "The program names one view from Klopf’s list, or says one short sentence when none fits. Klopf makes every card itself. Sending, running, approving and changing stay buttons.";
+pub fn chat_lead_fallback(secs: u64) -> String {
+    format!(
+        "If the program fails or takes longer than {secs} seconds, Klopf reads the sentence with its own rules. A button starts no program, and beside a contact’s conversation no program reads."
+    )
+}
+pub const CHAT_LEAD_CLAUDE: &str = "Klopf asks Claude Code for its Sonnet model. A shorter question cost about half a US cent when it was measured in December 2026; with the lines above it is somewhat more.";
+pub fn chat_lead_turn_on(program: &str) -> String {
+    format!("Let {program} read every sentence")
+}
+pub fn chat_lead_is_on(program: &str) -> String {
+    format!("{program} reads every sentence you type here: it goes to its provider.")
+}
+pub const CHAT_LEAD_OFF: &str = "Turn off";
+pub fn chat_lead_missing(program: &str) -> String {
+    format!(
+        "You chose {program} to read here, but Klopf does not find it on this computer now. Klopf reads with its own rules."
+    )
+}
+pub fn chat_private_led(program: &str) -> String {
+    format!(
+        "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. {program} reads every sentence you type in the field below, because you turned that on: your sentence goes to its provider."
+    )
+}
+pub fn chat_field_hint_led(program: &str) -> String {
+    format!("Only for you. Klopf sends this to no contact. {program} reads it.")
+}
+/// `why` is a whole sentence, such as [`chat_timeout`].
+pub fn chat_lead_fell(why: &str) -> String {
+    format!("{why} Klopf read your sentence with its own rules instead.")
+}
+pub fn chat_lead_nothing(program: &str) -> String {
+    format!("{program} found no view of Klopf’s for this")
+}
+pub fn chat_program_says(program: &str) -> String {
+    format!("{program} says:")
+}
+pub const CHAT_PROGRAM_SAYS_HINT: &str = "That sentence is the program’s own. Klopf did not check it.";
+pub const CHAT_LEAD_NEXT: &str = "Say it another way, or choose:";
+
+// Using what a contact approved, and tasks (CHAT-SPEC, section 11).
+pub const CHAT_DO_USE: &str = "Use a tool";
+pub const CHAT_DO_TASKS: &str = "Tasks";
+pub const CHAT_USE_TITLE: &str = "A tool on whose computer?";
+pub const CHAT_TASKS_TITLE: &str = "Your tasks on whose computer?";
+/// The heading of the card. The name follows.
+pub const CHAT_USE_OF: &str = "What you can do now on the computer of";
+pub fn chat_use_known(who: &str) -> String {
+    format!(
+        "As this computer knows it; showing this asked nobody. “Do it on {who}'s computer” sends that one call, once. What {who}'s computer answers appears under it."
+    )
+}
+pub fn chat_do_it_on(who: &str) -> String {
+    format!("Do it on {who}'s computer")
+}
+pub fn chat_did_run(who: &str, what: &str) -> String {
+    format!("Do it on {who}'s computer: {what}")
+}
+pub fn chat_in_task(name: &str) -> String {
+    format!("In the task {name}")
+}
+pub fn chat_use_nothing(who: &str) -> String {
+    format!("This computer knows nothing you can do on {who}'s computer right now.")
+}
+pub fn chat_use_looks_wait(who: &str) -> String {
+    format!(
+        "{who} let you look at some things at any time. Since Klopf started, {who}'s computer has not said yet whether that still stands; this card shows them when it does."
+    )
+}
+pub const CHAT_USE_IDLE: &str = "Approved, but in no running task";
+pub fn chat_use_idle_why(who: &str) -> String {
+    format!("These work only in a task. You ask {who} for one on the page “Work on {who}'s computer”.")
+}
+pub fn chat_use_asked(who: &str, names: &str) -> String {
+    format!("{who} has not decided yet on: {names}.")
+}
+pub fn chat_use_new(who: &str) -> String {
+    format!("What is not here yet would be a new tool: you describe it, and {who} decides.")
+}
+/// The heading of the card. The name follows.
+pub const CHAT_TASKS_OF: &str = "Your tasks on the computer of";
+pub fn chat_tasks_none(who: &str) -> String {
+    format!("You have no task on {who}'s computer.")
+}
+pub fn chat_tasks_what(who: &str) -> String {
+    format!(
+        "A task lets you do the things in it for some days, as often as you like. Asking {who} for a task, changing one and ending one are on the page “Work on {who}'s computer”."
+    )
+}
 
 pub const KLOPF_SUB: &str = "What belongs to no one else: knocks, reminders, the daily summary";
 pub const NO_FREE_TEXT: &str = "Klopf does not read free text. It asks, and you answer with a button.";

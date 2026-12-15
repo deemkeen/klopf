@@ -1,5 +1,5 @@
 //! "Ask Klopf · Preview" (CHAT-SPEC, C1 to C7), at `/chat`: the person's private way in. A
-//! greeting in plain words, five shortcuts and a field for a question.
+//! greeting in plain words, the shortcuts and a field for a question.
 //!
 //! The page is beside the portal, not in place of it: `/` and every other page stay as they
 //! are. A shortcut and a question go the same way, through [`chat::route`], and end in a
@@ -22,6 +22,15 @@
 //! goes to the program's provider and that it may cost. The answer chooses a card and
 //! nothing more; no answer, a wrong one and "Stop" lead back to the choices Klopf offers.
 //!
+//! Since CHAT-SPEC, section 11, the person can turn on once that one of their programs reads
+//! every sentence typed here first ([`chat_lead`], [`understand::LEAD`]). Then typing starts
+//! that program, with Klopf's rules, the sentence and a few lines this page makes
+//! ([`lead_prompt`]); buttons start none. Its answer still only chooses what Klopf shows, or
+//! is one short sentence shown as the program's; where it gives none, Klopf's rules read the
+//! sentence. Two cards came with it ([`chat_use`]): what the person can do on a contact's
+//! computer now, with the work page's "Do it" as the one more button that reaches another
+//! computer, and their tasks there.
+//!
 //! A tool for a contact's computer is made here from the first words to "Send to …" (C5):
 //! the cards are in [`chat_tool`], and what its buttons do is what the draft's page does.
 //! An agent of the person's own is made here from its name to "Use this script" and to who
@@ -37,7 +46,7 @@ use axum::{extract::State, response::Response};
 use chrono::Local;
 
 use super::{
-    chat_agent, chat_tool,
+    chat_agent, chat_tool, chat_use,
     conversation::{klopf_bubble, waiting_count, work_link_from, you_bubble},
     folders_ui::{active, clean_dir, day_of, list_theirs},
     html::{Nav, Page, esc, short},
@@ -109,14 +118,7 @@ pub(super) async fn chat_post(State(shared): State<Arc<Shared>>, axum::Form(f): 
     // "Stop" is no turn: it ends the program that reads, and the page waits a moment for
     // that, so that it can say so without the script.
     if f.contains_key("stop") {
-        if writing::stop(&shared, understand::KEY) {
-            for _ in 0..100 {
-                if shared.writing.now(understand::KEY).is_none() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        }
+        stop_reading(&shared).await;
         return render(&shared, page(&shared));
     }
     if linking::is_set_up(&shared).unwrap_or(false)
@@ -147,6 +149,9 @@ pub(super) fn said(f: &HashMap<String, String>) -> Option<Said> {
     }
     if let Some(program) = f.get("understand") {
         return Program::parse(program).map(Said::Understand);
+    }
+    if f.contains_key("run") {
+        return chat_use::said(f);
     }
     if let Some(make) = f.get("make") {
         return act(make, f).map(Said::Make);
@@ -272,6 +277,95 @@ async fn make(shared: &Arc<Shared>, act: Act) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Ends the program that reads a sentence, and waits a moment until it is gone.
+async fn stop_reading(shared: &Arc<Shared>) {
+    if writing::stop(shared, understand::KEY) {
+        for _ in 0..100 {
+            if shared.writing.now(understand::KEY).is_none() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// `POST /chat/lead`: the person turns on that one of their AI programs reads every
+/// sentence typed here (`lead` names it), or turns it off. The one thing of this page that
+/// Klopf keeps over a restart. It starts no program.
+pub(super) async fn chat_lead(State(shared): State<Arc<Shared>>, axum::Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let chosen = f.get("lead").and_then(|p| Program::parse(p)).filter(|p| understand::reads(*p));
+    let set = shared.store.set_setting(understand::LEAD, chosen.map(Program::command).unwrap_or_default());
+    if chosen.is_none() && shared.chat.waits_for().is_some() {
+        stop_reading(&shared).await;
+    }
+    match set {
+        Ok(()) => render(&shared, page(&shared)),
+        Err(e) => render(&shared, Err(e)),
+    }
+}
+
+/// What a program that leads gets beside Klopf's rules: what Klopf waits for, the names of
+/// the contacts, the person's last sentences with what Klopf showed, and the sentence.
+/// Nothing of a contact's but the name the person sees, and nothing of a file, a tool or a
+/// script.
+fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
+    let line = |s: &str, max: usize| -> String {
+        s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(max).collect::<String>().trim().to_owned()
+    };
+    let turns = shared.chat.turns();
+    let open = match turns.last().map(|t| &t.step) {
+        Some(
+            Step::Show(Intent::Tool, _)
+            | Step::Unsure(..)
+            | Step::Change
+            | Step::Review
+            | Step::Second(_)
+            | Step::Leave
+            | Step::Switch(_),
+        ) if shared.chat.making().is_some() => {
+            "a new tool is being described: Klopf waits for what it should do, for what should be different, or for an answer to its question"
+        }
+        Some(Step::Show(Intent::Agent, _) | Step::Agent(_) | Step::Switch(_)) if shared.chat.agent().is_some() => {
+            "an agent of the person's own is being made: Klopf waits for its name, for what it should do, or for what should be different"
+        }
+        Some(Step::Show(Intent::Access, Some(_))) => "Klopf asked which way of permissions is meant: here or there",
+        Some(Step::Show(intent, None) | Step::Choose(intent, ..)) if intent.about_a_contact() => {
+            "Klopf asked which contact is meant"
+        }
+        Some(Step::Several(..)) => "Klopf asked which of several views is meant",
+        Some(Step::Folder(_) | Step::File(..) | Step::WhichFile(..)) => {
+            "a shared folder is open: a file name in the sentence chooses a file of it"
+        }
+        _ => "nothing",
+    };
+    let contacts: Vec<String> = known
+        .iter()
+        .map(|c| match line(&c.device, 40) {
+            device if device.is_empty() => line(&c.name, 40),
+            device => format!("{} ({device})", line(&c.name, 40)),
+        })
+        .collect();
+    let mut before: Vec<String> = turns
+        .iter()
+        .rev()
+        .filter_map(|t| match &t.said {
+            Said::Words(words) => Some(format!("- \"{}\" -> {}", line(words, 160), earlier_words(&t.step))),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    before.reverse();
+    format!(
+        "Open: {open}\nContacts: {}\nBefore:\n{}\nSentence: {}",
+        if contacts.is_empty() { "none".to_owned() } else { contacts.join("; ") },
+        if before.is_empty() { "- nothing".to_owned() } else { before.join("\n") },
+        line(typed, chat::MAX_WORDS),
+    )
+}
+
 /// Keeps the turn, and does what its button stands for: "Open" lists, "Get" fetches,
 /// "Understand with …" starts that program for the sentence above it. Words and every other
 /// button do nothing here.
@@ -287,9 +381,15 @@ async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()> {
         return Ok(());
     }
     // The person went on: a program that still reads the sentence before is ended, and its
-    // answer would belong to nothing.
+    // answer would belong to nothing. Where it leads, Klopf's rules read that sentence
+    // instead; the page waits a moment for that, so that the next sentence finds the
+    // program free.
     if shared.chat.waits_for().is_some() {
-        writing::stop(shared, understand::KEY);
+        if shared.chat.waits_led() {
+            stop_reading(shared).await;
+        } else {
+            writing::stop(shared, understand::KEY);
+        }
     }
     // Words a tool of the draft was written from are used up, whatever comes next.
     if let Some(m) = shared.chat.making().filter(|m| !m.words.is_empty())
@@ -314,7 +414,23 @@ async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()> {
     };
     let (agent, agent_begun) = chat_agent::now(shared)?;
     let now = Now { written, tool_begun: chat_tool::begun(shared, &contacts(shared)?)?, agent, agent_begun };
+    // A program leads: it reads the sentence first. The turn is kept before it starts, so
+    // that its answer finds it; where it cannot start, Klopf's rules read the sentence.
+    if let Said::Words(typed) = &said
+        && let Some(program) = understand::lead_program(shared)
+    {
+        let prompt = lead_prompt(shared, typed, &known);
+        let seq = shared.chat.lead(typed.clone(), program, now);
+        if let Err(why) = writing::start_lead(shared, program, typed, prompt, seq)? {
+            shared.chat.led(seq, program, chat::Verdict::Rules, &known, Some(why));
+        }
+        return Ok(());
+    }
     let step = shared.chat.say_with(said.clone(), &known, now);
+    // "Do it": the one call, after the turn is kept, so that the card can say what came of it.
+    if let Said::Run { .. } = &said {
+        return chat_use::run(shared, &shared.chat, &said);
+    }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
         Said::Open(_) => list(shared, &shared.chat, place).await?,
@@ -391,6 +507,8 @@ pub(super) fn label(intent: Intent) -> &'static str {
         Intent::Tool => text::CHAT_DO_TOOL,
         Intent::Agent => text::CHAT_DO_AGENT,
         Intent::Pending => text::CHAT_DO_PENDING,
+        Intent::Use => text::CHAT_DO_USE,
+        Intent::Tasks => text::CHAT_DO_TASKS,
     }
 }
 
@@ -414,7 +532,7 @@ pub(super) fn wishes_at(action: &str, token: &str, intents: &[Intent], who: Opti
     )
 }
 
-/// The five shortcuts.
+/// The shortcuts.
 fn shortcuts(token: &str) -> String {
     wishes(token, &Intent::SHORTCUTS, None)
 }
@@ -536,7 +654,7 @@ const FILES: usize = 12;
 
 /// Lines of a card, each from somewhere else: escaped, and in `<bdi>`. `none`: what the card
 /// says where there is none.
-fn items(all: &[String], none: &str) -> String {
+pub(super) fn items(all: &[String], none: &str) -> String {
     if all.is_empty() {
         return format!(r#"<p class="quiet">{}</p>"#, esc(none));
     }
@@ -1081,6 +1199,8 @@ pub(super) fn about(shared: &Shared, at: &At, intent: Intent, c: &Contact, all: 
                 there_leads(shared, at, c, "pill")?,
             ),
         ),
+        Intent::Use => chat_use::uses(shared, at, c, all)?,
+        Intent::Tasks => chat_use::tasks(shared, at, c, all)?,
         Intent::Tool | Intent::Agent | Intent::Pending => unreachable!("a card of its own"),
     })
 }
@@ -1175,6 +1295,15 @@ fn whose(shared: &Shared, intent: Intent, all: &[Contact]) -> anyhow::Result<Str
             &[text::CHAT_TYPE_NAME],
             &pick(token, intent, &everyone, all),
         ),
+        Intent::Use => {
+            card(Kind::Asks, &esc(text::CHAT_USE_TITLE), &[text::CHAT_TYPE_NAME], &pick(token, intent, &everyone, all))
+        }
+        Intent::Tasks => card(
+            Kind::Asks,
+            &esc(text::CHAT_TASKS_TITLE),
+            &[text::CHAT_TYPE_NAME],
+            &pick(token, intent, &everyone, all),
+        ),
         Intent::Tool | Intent::Agent | Intent::Pending => unreachable!("a card of its own"),
     })
 }
@@ -1247,6 +1376,104 @@ fn reading(shared: &Shared, program: Program) -> String {
     )
 }
 
+/// The sentence a program that leads said to the person, marked as the program's: plain
+/// text, and nothing in it is a link or a button.
+fn says(by: &By) -> String {
+    match &by.said {
+        Some(said) => format!(
+            r#"<p class="quiet">{}</p><blockquote class="program-says"><bdi>{}</bdi></blockquote><p class="quiet">{}</p>"#,
+            esc(&text::chat_program_says(by.program.shown())),
+            esc(said),
+            esc(text::CHAT_PROGRAM_SAYS_HINT)
+        ),
+        None => String::new(),
+    }
+}
+
+/// A program that leads named no view: its sentence, where it has one, and the choices
+/// Klopf offers by itself.
+fn program_said(token: &str, by: &By) -> String {
+    card(
+        Kind::Nothing,
+        &esc(&text::chat_lead_nothing(by.program.shown())),
+        &[],
+        &format!(
+            r#"{}<p class="quiet">{} {}</p>{}"#,
+            says(by),
+            esc(text::CHAT_NOTHING_HAPPENED),
+            esc(text::CHAT_LEAD_NEXT),
+            shortcuts(token)
+        ),
+    )
+}
+
+/// The part under the field about a program that leads: that one reads, with "Turn off",
+/// or what turning it on means, with a button for each program that can.
+fn lead_part(shared: &Shared) -> String {
+    let token = shared.token();
+    let form = |inner: &str| {
+        format!(
+            r#"<form method="post" action="/chat/lead" class="askbox__lead"><input type="hidden" name="token" value="{}">{inner}</form>"#,
+            esc(token)
+        )
+    };
+    let off = format!(r#"<button class="linklike" name="lead" value="off">{}</button>"#, esc(text::CHAT_LEAD_OFF));
+    if let Some(program) = understand::lead_program(shared) {
+        return form(&format!(
+            r#"<p class="askbox__hint askbox__hint--led">{} {off}</p>"#,
+            esc(&text::chat_lead_is_on(program.shown()))
+        ));
+    }
+    if let Some(program) = understand::lead_chosen(shared) {
+        return form(&format!(
+            r#"<p class="askbox__hint">{} {off}</p>"#,
+            esc(&text::chat_lead_missing(program.shown()))
+        ));
+    }
+    let programs: Vec<Program> =
+        writers::offered(shared).into_iter().map(|(p, _)| p).filter(|p| understand::reads(*p)).collect();
+    if programs.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
+    let mut lines = vec![
+        text::CHAT_LEAD_WHY.to_owned(),
+        text::chat_lead_what(if let [one] = names[..] { one } else { "the program you choose" }),
+        text::CHAT_LEAD_NEVER.to_owned(),
+        text::CHAT_LEAD_ONLY.to_owned(),
+    ];
+    for p in &programs {
+        lines.push(
+            match p {
+                Program::Claude => text::CHAT_LEAD_CLAUDE,
+                _ => text::CHAT_UNDERSTAND_OPENCODE,
+            }
+            .to_owned(),
+        );
+    }
+    let untested: Vec<&str> = programs.iter().filter(|p| !p.checked()).map(|p| p.shown()).collect();
+    if !untested.is_empty() {
+        lines.push(text::write_untested(&untested));
+    }
+    lines.push(text::chat_lead_fallback(understand::LIMIT.as_secs()));
+    let lines: String = lines.iter().map(|l| format!(r#"<p class="quiet">{}</p>"#, esc(l))).collect();
+    let buttons: String = programs
+        .iter()
+        .map(|p| {
+            format!(
+                r#"<button class="pill" name="lead" value="{}">{}</button>"#,
+                p.command(),
+                esc(&text::chat_lead_turn_on(p.shown()))
+            )
+        })
+        .collect();
+    format!(
+        r#"<details class="askbox__more askbox__leads"><summary>{}</summary>{lines}{}</details>"#,
+        esc(text::CHAT_LEAD_SUMMARY),
+        form(&format!(r#"<div class="shortcuts">{buttons}</div>"#))
+    )
+}
+
 /// A program was asked and no card came of it: it failed, or it found no view either. Back
 /// to the choices Klopf offers by itself.
 fn not_read(token: &str, by: &By) -> String {
@@ -1295,6 +1522,29 @@ fn nothing(token: &str, reason: Reason, more: &str) -> String {
 /// program, once.
 fn answer(shared: &Shared, turn: &Turn) -> anyhow::Result<String> {
     let token = shared.token();
+    // A program that leads read the sentence.
+    if let Some(by) = turn.by.as_ref().filter(|by| by.led) {
+        let quiet = |says: &str| klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(says)), "");
+        let plain = Turn { by: None, ..turn.clone() };
+        // Klopf's rules read it: it belongs to what is open, or the program gave no answer.
+        if by.rules {
+            let above = by.failed.as_deref().map(|why| quiet(&text::chat_lead_fell(why))).unwrap_or_default();
+            let body = match &turn.step {
+                // No button for a program under it: one was just asked.
+                Step::NotUnderstood(Reason::Unknown) => nothing(token, Reason::Unknown, ""),
+                _ => answer(shared, &plain)?,
+            };
+            return Ok(format!("{above}{body}"));
+        }
+        match &turn.step {
+            Step::NotUnderstood(Reason::Decides) => return answer(shared, &plain),
+            Step::NotUnderstood(_) => return Ok(program_said(token, by)),
+            Step::Help if by.said.is_some() => {
+                return Ok(format!("{}{}", klopf_bubble(&says(by), ""), shows(shared, &Step::Help)?));
+            }
+            _ => {}
+        }
+    }
     Ok(match (&turn.step, &turn.by) {
         (Step::Asked(program), _) => reading(shared, *program),
         (Step::NotUnderstood(_), Some(by)) => not_read(token, by),
@@ -1353,7 +1603,10 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
             card(
                 Kind::Shows,
                 &esc(text::CHAT_HELP_TITLE),
-                &[text::CHAT_HELP_HOW],
+                &[&match understand::lead_program(shared) {
+                    Some(program) => text::chat_help_how_led(program.shown()),
+                    None => text::CHAT_HELP_HOW.to_owned(),
+                }],
                 &format!(
                     r#"<ul class="examples">{examples}</ul><p class="quiet">{}</p>{}"#,
                     esc(text::CHAT_HELP_OR),
@@ -1431,7 +1684,12 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
 /// An earlier turn's answer: one line that says what Klopf showed. Its links are not kept:
 /// what is shown in full is always made from the state of now.
 pub(super) fn earlier(step: &Step) -> String {
-    let words = match step {
+    klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&earlier_words(step))), "")
+}
+
+/// What Klopf did for an earlier turn, as a sentence.
+fn earlier_words(step: &Step) -> String {
+    match step {
         Step::Elsewhere(_) => text::CHAT_ABOUT_SAID_ELSEWHERE.to_owned(),
         Step::Show(intent, _) => text::chat_showed(label(*intent)),
         Step::Choose(..) => text::CHAT_ASKED_WHOM.to_owned(),
@@ -1459,8 +1717,7 @@ pub(super) fn earlier(step: &Step) -> String {
         Step::Switch(_) => text::CHAT_ASKED_SWITCH.to_owned(),
         Step::NotUnderstood(Reason::Decides) => text::CHAT_NO_ORDER.to_owned(),
         Step::NotUnderstood(_) => text::CHAT_NOT_UNDERSTOOD.to_owned(),
-    };
-    klopf_bubble(&format!(r#"<p class="quiet">{}</p>"#, esc(&words)), "")
+    }
 }
 
 /// What the person said, as their own bubble. A button that named a contact says whom.
@@ -1479,6 +1736,7 @@ pub(super) fn said_bubble(shared: &Shared, said: &Said, last: bool) -> String {
         Said::Pick(_, file) => file.clone(),
         Said::Get(_, file) => text::chat_get_said(file),
         Said::Understand(program) => text::chat_understand_with(program.shown()),
+        Said::Run { .. } => chat_use::run_words(shared, said),
         Said::Make(act) => {
             let name = |id: &String| shared.store.contact(id).ok().flatten().map(|c| c.display_name());
             match act {
@@ -1555,10 +1813,14 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
     // The person is back from a full view they opened from a card.
     shared.chat.came_back();
 
+    let lead = understand::lead_program(shared);
     let mut stream = klopf_bubble(
         &format!(
             "<p>{}</p><p>{}</p><p>{}</p><p class=\"quiet\">{}</p>",
-            esc(text::CHAT_PRIVATE),
+            esc(&match lead {
+                Some(program) => text::chat_private_led(program.shown()),
+                None => text::CHAT_PRIVATE.to_owned(),
+            }),
             esc(text::CHAT_TWO_BUTTONS),
             esc(text::CHAT_KEPT),
             esc(text::CHAT_PREVIEW)
@@ -1582,8 +1844,12 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
         max = chat::MAX_WORDS,
         placeholder = esc(text::CHAT_PLACEHOLDER),
         ask = esc(text::CHAT_ASK),
-        hint = esc(text::CHAT_FIELD_HINT),
+        hint = esc(&match lead {
+            Some(program) => text::chat_field_hint_led(program.shown()),
+            None => text::CHAT_FIELD_HINT.to_owned(),
+        }),
     );
+    foot.push_str(&lead_part(shared));
     // A tool in the making stays one click away while the conversation is about something else.
     foot.push_str(&chat_tool::go_on(shared, &contacts(shared)?)?);
     foot.push_str(&chat_agent::go_on(shared)?);
@@ -1607,6 +1873,8 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
         live: match turns.last().map(|t| &t.step) {
             Some(Step::Folder(place) | Step::File(place, _)) if fetching(shared, place) => Some(shared.rev()),
             Some(Step::Asked(_)) if shared.writing.now(understand::KEY).is_some() => Some(shared.rev()),
+            // What a contact's computer answers to "Do it" appears by itself.
+            Some(Step::Show(Intent::Use, Some(_))) => Some(shared.rev()),
             // A program writes for the draft, or what was sent waits for its answer.
             Some(Step::Show(Intent::Tool, _) | Step::Change | Step::Review | Step::Sent(_)) => {
                 match making_contact(shared)? {

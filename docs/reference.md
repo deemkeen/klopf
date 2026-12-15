@@ -171,28 +171,51 @@ What you answered stays in the conversation as Klopf's message; a PIN never does
 does not read free text there: it asks, and you answer with a button.
 
 **Ask Klopf, a preview (branch `chatdev` only, in no release).** The side list has the row
-"Ask Klopf", which opens `/chat`: five shortcuts (Contacts, Find files, Permissions, New
-tool, Own agent) and a field for a question. The answer is a card made from what this
+"Ask Klopf", which opens `/chat`: seven shortcuts (Contacts, Find files, Permissions, Use a
+tool, Tasks, New tool, Own agent) and a field for a question. The answer is a card made from what this
 computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
 what a contact may do on this computer, what you may do on theirs as far as earlier answers
 told, the folders a contact shares with you, your draft of tools for their computer, your
-agents. To change something, the card leads to the page that does it, and says before the
-click whether opening that page asks another computer. Two buttons do more, and say so:
+agents. "Use a tool" shows what you can do on a contact's computer now: the looks at any
+time and the things of your running tasks there, each with the button "Do it on Ben's
+computer"; "Tasks" shows your tasks there. To change something, the card leads to the page
+that does it, and says before the
+click whether opening that page asks another computer. Three buttons do more, and say so:
 "Open “folder”" asks the contact's computer for the list of that folder, as the folders
-window does, and "Get" beside a file fetches it. Typed words are read by rules on this computer, in English and German; typing
+window does, "Get" beside a file fetches it, and "Do it on Ben's computer" sends that one
+call once, as "Do it" on the work page does; the answer appears in the card. Typed words are read by rules on this computer, in English and German; typing
 starts no AI program. They understand a few plain wishes: "Who is connected?", "What has Ben shared
 with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Anna", "Create
 an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
 CSV". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
 file?". Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
-"approve" and no "fetch it" from them, and says so. Where the rules do not understand a
+"approve", no "fetch it" and no "run it" from them, and says so. "Run a tool at Ben's" and
+"my tasks at Ben's" lead to the two cards above, not to a new tool. Where the rules do not understand a
 sentence, the card offers "Understand with Claude Code" (or opencode), if Klopf finds that
 program: one click starts it once, without tools, with that one sentence and Klopf's fixed
 rules, and nothing else. The sentence goes to that program's provider and may cost you; the
 card says so before the click, and has "Stop" while the program reads. Klopf asks for the
 Sonnet model. The program only names one of Klopf's views; Klopf checks that answer, finds
-the contact itself and makes the card. A wrong or missing answer changes nothing. Apart
-from that button and "Write it with …" and "Let … change it" below, what you type there goes to no contact, no
+the contact itself and makes the card. A wrong or missing answer changes nothing.
+
+**An AI program can lead Ask Klopf.** The rules miss a lot, so under the field you can turn
+on, once, "Let Claude Code read every sentence" (or opencode). It is off until you do, and
+"Turn off" is beside it afterwards. While it is on, every sentence you type in that field
+goes to the program first, with Klopf's fixed rules, what Klopf waits for, your last
+sentences there with what Klopf showed for them, and the names of your contacts and their
+computers. It never gets a note or message of a contact, a file or its name, a tool, a
+script or a record. The program sends this to its provider, and it may cost you; the page
+says so before the click. The program answers with one line: a view from Klopf's list, that
+the sentence belongs to what is open (then Klopf's rules read it, as for a tool you are
+describing), that it is an order (then Klopf says where that is done), or no view, with one
+short sentence that Klopf shows as the program's own and did not check. Klopf makes every
+card itself, and sending, running, approving and changing stay buttons. If the program
+fails, answers anything else, takes longer than 30 seconds or you press "Stop", Klopf's
+rules read the sentence and the card says why. Buttons start no program, and beside a
+contact's conversation no program reads. Which program you chose is the one thing of that
+page Klopf keeps over a restart.
+
+Apart from that, "Understand with …" and "Write it with …" and "Let … change it" below, what you type there goes to no contact, no
 agent and no AI program. Klopf keeps that conversation in memory only, writes it nowhere,
 and forgets it when it restarts or when you click "Clear this conversation".
 

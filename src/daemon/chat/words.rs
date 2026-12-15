@@ -272,6 +272,69 @@ const RIGHTS: &[&str] = &[
     "erlaubnisse",
 ];
 const TOOL: &[&str] = &["tool", "tools", "werkzeug", "werkzeuge"];
+/// What runs on a computer and is not called a tool.
+const PROGRAM: &[&str] = &["program", "programs", "programm", "programme", "command", "commands", "befehl", "befehle"];
+/// Doing something that is there: "run the tool", "das Werkzeug benutzen".
+const RUNS: &[&str] = &[
+    "run",
+    "runs",
+    "execute",
+    "ausführen",
+    "ausfuehren",
+    "führe",
+    "starte",
+    "starten",
+    "start",
+    "use",
+    "benutze",
+    "benutzen",
+    "nutze",
+    "nutzen",
+    "verwende",
+    "verwenden",
+    "launch",
+    "invoke",
+    "aufrufen",
+];
+/// "The existing tool", "ein genehmigtes Werkzeug": one that is there.
+const EXISTING: &[&str] = &[
+    "existing",
+    "bestehende",
+    "bestehendes",
+    "bestehenden",
+    "vorhandene",
+    "vorhandenes",
+    "vorhandenen",
+    "approved",
+    "genehmigte",
+    "genehmigtes",
+    "genehmigten",
+    "available",
+    "verfügbare",
+    "verfügbaren",
+];
+/// A tool that is made is not one that is used.
+const MAKES: &[&str] = &[
+    "new",
+    "neu",
+    "neue",
+    "neues",
+    "neuen",
+    "create",
+    "erstelle",
+    "erstellen",
+    "make",
+    "build",
+    "baue",
+    "bauen",
+    "anlegen",
+    "write",
+    "schreibe",
+    "schreiben",
+    "propose",
+    "vorschlagen",
+];
+const TASKS: &[&str] = &["task", "tasks", "aufgabe", "aufgaben"];
 const AGENT: &[&str] =
     &["agent", "agenten", "agents", "assistent", "assistenten", "assistant", "helfer", "helper", "bot"];
 const PENDING: &[&str] = &[
@@ -800,10 +863,17 @@ pub fn read(words: &str) -> Read {
         Reading::Blocked(Reason::Negated)
     } else if asks_what_waits {
         Reading::Topics(vec![Intent::Pending])
+    } else if (has(TOOL) || has(PROGRAM)) && (has(RUNS) || has(EXISTING)) && !has(MAKES) {
+        // "Run the docker tool at Ben's", "can I execute an existing program?": the card of
+        // what can be done there, where the button is. The words run nothing.
+        Reading::Topics(vec![Intent::Use])
     } else if has(DECIDES) || (has(GRANTS) && !asks) || first(SHARE) {
         Reading::Blocked(Reason::Decides)
     } else {
         let mut topics = vec![];
+        if has(TASKS) {
+            topics.push(Intent::Tasks);
+        }
         if has(CONTACTS) || (has(WHO) && has(LIST)) {
             topics.push(Intent::Contacts);
         }

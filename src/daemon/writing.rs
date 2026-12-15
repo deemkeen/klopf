@@ -271,6 +271,28 @@ pub fn start_understand(shared: &Arc<Shared>, program: Program, words: &str) -> 
     launch(shared, Start { key, program, path, words, prompt: words.to_owned(), of: None, job: Job::Understand })
 }
 
+/// Starts a run in which `program` reads a sentence of "Ask Klopf" because it leads
+/// ([`understand::LEAD`]). `prompt` is what the page made for it: what is open, the
+/// contacts' names, the person's last sentences, and the sentence. `seq` is the number of
+/// the turn that waits ([`chat::Talk::lead`]). `Err` is a sentence for the person; then
+/// nothing was started.
+pub fn start_lead(
+    shared: &Arc<Shared>,
+    program: Program,
+    words: &str,
+    prompt: String,
+    seq: u64,
+) -> Result<Result<(), String>> {
+    if !understand::reads(program) {
+        return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
+    }
+    let Some((_, path)) = writers::offered(shared).into_iter().find(|(o, _)| *o == program) else {
+        return Ok(Err(text::write_not_found(program.shown())));
+    };
+    let key = understand::KEY.to_owned();
+    launch(shared, Start { key, program, path, words, prompt, of: None, job: Job::Lead { seq } })
+}
+
 /// What a run needs besides its place in the list of runs.
 struct Start<'a> {
     key: String,
@@ -311,7 +333,7 @@ fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
     }
     // A sentence of the chat is read like the chat is kept: in memory. No record of the run,
     // and the program chosen to write stays the one it was.
-    let seq = if matches!(job, Job::Understand) {
+    let seq = if job.reads() {
         0
     } else {
         let seq = match shared.store.start_write(&key, program.command()) {
@@ -325,7 +347,7 @@ fn launch(shared: &Arc<Shared>, start: Start) -> Result<Result<(), String>> {
         seq
     };
     shared.writing.forget(&key);
-    if matches!(job, Job::Understand) {
+    if job.reads() {
         tracing::info!(program = program.command(), "a program starts to read a sentence");
     } else {
         tracing::info!(program = program.command(), contact = %key, "a program starts to write");
@@ -381,6 +403,8 @@ enum Job {
     Check { contact: String, seq: i64, subject: Subject },
     /// Nothing: it reads one sentence of "Ask Klopf" and names the view it asks for.
     Understand,
+    /// As [`Job::Understand`], because the program leads: for the turn numbered `seq`.
+    Lead { seq: u64 },
 }
 
 impl Job {
@@ -391,7 +415,13 @@ impl Job {
             Job::Script { .. } => write::script_rules(),
             Job::Check { .. } => write::check_rules(),
             Job::Understand => understand::RULES.to_owned(),
+            Job::Lead { .. } => understand::LEAD_RULES.to_owned(),
         }
+    }
+
+    /// A run that reads a sentence of "Ask Klopf": it is not recorded, and it is short.
+    fn reads(&self) -> bool {
+        matches!(self, Job::Understand | Job::Lead { .. })
     }
 }
 
@@ -430,6 +460,9 @@ impl Run {
         let (how, out) = self.program_run(&shared, &dir, &config).await;
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&config);
+        if let Job::Lead { seq } = self.job {
+            return self.led(&shared, seq, how, &out);
+        }
         if matches!(self.job, Job::Understand) {
             return self.understood(&shared, how, &out);
         }
@@ -485,7 +518,74 @@ impl Run {
     /// How long this run may take: a sentence is read in less time than a thing is written.
     fn limit(&self, shared: &Shared) -> Duration {
         let limit = *shared.writing.limit.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(self.job, Job::Understand) { limit.min(understand::LIMIT) } else { limit }
+        if self.job.reads() { limit.min(understand::LIMIT) } else { limit }
+    }
+
+    /// Why a run that read a sentence gave no answer Klopf can use, as a sentence for the
+    /// person. `None`: Klopf is closing, and nothing is said.
+    fn no_answer(&self, shared: &Shared, how: &How, out: &[u8]) -> Option<String> {
+        let shown = self.program.shown();
+        Some(match how {
+            How::Closed => return None,
+            How::NotStarted => text::chat_not_started(shown),
+            How::NotUsed(why) => text::chat_not_used(shown, why),
+            How::Timeout => text::chat_timeout(shown, self.limit(shared).as_secs()),
+            How::Stopped => text::chat_stopped(shown),
+            How::Exited(code) => {
+                let line = runner::tail_of(&log_path(shared), 1).unwrap_or_else(|| first_line(out));
+                let line: String = line.chars().take(LINE_SHOWN).collect();
+                text::chat_failed(shown, *code, &line)
+            }
+        })
+    }
+
+    /// The end of a run that read a sentence because the program leads: its answer, read
+    /// strictly, becomes what Klopf shows for the turn that waits. Where it gave none,
+    /// Klopf's own rules read the sentence, and the turn says why. Nothing is recorded.
+    fn led(&self, shared: &Shared, seq: u64, how: How, out: &[u8]) {
+        let shown = self.program.shown();
+        let free = || *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let answer = match &how {
+            How::Exited(Some(0)) => understand::read_lead(out, &self.words).map_err(|why| {
+                let why = match why {
+                    understand::Invalid::TooLong => text::CHAT_ANSWER_TOO_LONG_LEAD,
+                    understand::Invalid::NotOneLine => text::CHAT_ANSWER_NOT_ONE_LINE,
+                    understand::Invalid::NotTheForm => text::CHAT_ANSWER_NOT_THE_FORM,
+                    understand::Invalid::UnknownField => text::CHAT_ANSWER_UNKNOWN_FIELD,
+                    understand::Invalid::UnknownView => text::CHAT_ANSWER_UNKNOWN_VIEW,
+                };
+                text::chat_bad_answer(shown, why)
+            }),
+            how => match self.no_answer(shared, how, out) {
+                Some(why) => Err(why),
+                None => return free(),
+            },
+        };
+        let known = match understand::known(shared) {
+            Ok(known) => known,
+            Err(e) => {
+                tracing::error!("reading the contacts for a sentence a program read: {e:#}");
+                vec![]
+            }
+        };
+        let read = answer.is_ok();
+        let (verdict, failed) = match answer {
+            Ok(understand::Led::Wish(intent, hint)) => {
+                (chat::Verdict::Step(understand::led_step(intent, &hint, &self.words, &known)), None)
+            }
+            Ok(understand::Led::Help(said)) => (chat::Verdict::Said(chat::Step::Help, said), None),
+            Ok(understand::Led::Nothing(said)) => {
+                (chat::Verdict::Said(chat::Step::NotUnderstood(chat::Reason::Unknown), said), None)
+            }
+            Ok(understand::Led::Order) => (chat::Verdict::Step(chat::Step::NotUnderstood(chat::Reason::Decides)), None),
+            Ok(understand::Led::Continue) => (chat::Verdict::Rules, None),
+            Err(why) => (chat::Verdict::Rules, Some(why)),
+        };
+        // The person may have gone on meanwhile: then the answer belongs to nothing.
+        let kept = shared.chat.led(seq, self.program, verdict, &known, failed);
+        tracing::info!(program = self.program.command(), read, kept, "a program that leads ended reading a sentence");
+        free();
+        shared.bump();
     }
 
     /// The end of a run that read a sentence: its answer, read strictly, becomes the step of
@@ -560,7 +660,7 @@ impl Run {
         }
         // Only a run that reads a sentence names a model, and only one the program offers:
         // an opencode without it uses its own.
-        let mut model = if matches!(self.job, Job::Understand) { understand::model(self.program) } else { None };
+        let mut model = if self.job.reads() { understand::model(self.program) } else { None };
         if let Some(named) = model
             && !writers::offers_model(shared, self.program, &self.path, dir, named).await
         {

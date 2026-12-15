@@ -52,7 +52,7 @@ use crate::{
 };
 
 /// What the shortcuts of the private part show: each about this contact.
-const SHORTCUTS: [Intent; 4] = [Intent::Files, Intent::Access, Intent::Pending, Intent::Tool];
+const SHORTCUTS: [Intent; 5] = [Intent::Files, Intent::Access, Intent::Use, Intent::Pending, Intent::Tool];
 
 fn action(c: &Contact) -> String {
     format!("/contacts/{}/klopf", c.device_id)
@@ -103,6 +103,13 @@ async fn take(shared: &Arc<Shared>, c: &Contact, said: Said) -> anyhow::Result<(
     let talk = shared.asides.of(&c.device_id);
     let known = understand::known(shared)?;
     let step = talk.say_about(said.clone(), &known, &c.device_id);
+    // "Do it", only for this contact: a button of a card about someone else does nothing.
+    if let Said::Run { who, .. } = &said {
+        if *who == c.device_id {
+            super::chat_use::run(shared, &talk, &said)?;
+        }
+        return Ok(());
+    }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
         Said::Open(_) => chat_ui::list(shared, &talk, place).await?,
