@@ -181,6 +181,8 @@ pub enum Said {
     /// inbox the card showed. What came after that stays new.
     MarkRead(Vec<(String, i64)>),
     Words(String),
+    /// "Look around", chosen as the first thing to do: what one can ask.
+    Help,
     /// Something from before Klopf restarted. What it was is not kept, only the card it led
     /// to ([`memory`]). No form says this.
     Kept,
@@ -477,6 +479,7 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
                 _ => Step::NotUnderstood(Reason::Unknown),
             };
         }
+        Said::Help => return Step::Help,
         // Nobody says this: it stands for what was said before a restart.
         Said::Kept => {
             return Step::NotUnderstood(Reason::Unknown);

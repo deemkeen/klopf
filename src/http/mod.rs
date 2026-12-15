@@ -22,6 +22,7 @@ mod check_ui;
 mod conversation;
 pub mod files;
 mod files_ui;
+mod first_ui;
 pub(crate) mod folders_ui;
 pub mod html;
 mod klopf_ui;

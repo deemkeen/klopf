@@ -310,7 +310,12 @@ it."
 ### 12 The first start
 
 Klopf's conversation with nobody else in the list. Two questions (the person's name, the
-computer's name), then "That is all" and the way to 06. Uses `POST /setup`.
+computer's name), then "That is all" and "What do you want to do first?" (CHAT-SPEC section
+14): link with someone, share a folder, make an agent of your own, look around, or "Not
+now". Each is a row with its button; a choice opens a page or card that exists and does
+nothing more. A folder waits for the first link and goes on after it. The same card stands
+in "Ask Klopf" while nothing is asked there. Asked once, also after `klopf setup`
+(`src/daemon/first.rs`, `src/http/first_ui.rs`). Uses `POST /setup` and `POST /first`.
 
 ## Words
 
@@ -564,12 +569,16 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
 - **Left:** "You share": each active folder the person shares with the contact, its last
   day, and ✕, which asks "Stop sharing … with Ben?" in the row, then ends the share. Below,
   "＋ Share a folder" turns the right side into a chooser of this computer's folders (open
-  one, "Choose", or "Share this folder" where it stands), then the folder chosen with what
+  one, "Choose", or "Share this folder" where it stands; a folder that cannot be shared,
+  such as the home folder, has neither, and the chooser says why), then the folder chosen with what
   it holds, the name Ben sees, 7, 30 or 90 days or no end date, "Share" and "More choices"
   (the full form). Shared as the person, for all of Ben's agents; the window opens at it.
   No chat. Then "Ben shares with you": each folder the contact shares, and "＋ Ask for a
-  folder": a note to Ben, prefilled "Could you share a folder with me?", since an ask for a
-  folder travels only between agents. Without agents of one's own, `/contacts/{id}/ask`
+  folder": a note to Ben, prefilled "Could you share a folder with me?", since `grant.ask`
+  travels only between agents. The note says that it asks for a folder (`asksFolder`), so
+  at Ben's it is also a decision that waits: "Anna asks you for a folder." with "Choose a
+  folder" (the chooser below) and "Not now". One question at a time; any folder Ben shares
+  with Anna answers it, and Anna is not told of "Not now". Without agents of one's own, `/contacts/{id}/ask`
   is this. A folder of the contact's has no ✕.
 - **The sheet** links each folder the person shares to the window at it, "Share a folder"
   to the chooser, and "All folders with Ben" to the window.
@@ -584,8 +593,8 @@ over it, so ✕ is a link back and it works without the script; Escape closes it
   left out, "asks you first" marked). One of the contact's is listed from the contact's
   computer, a page at a time; each file has "Get", then "Getting it…", "On this computer"
   with "Show in folder", or why not with "Try again". Folders come first.
-- Nothing new travels: ending, sharing, asking, listing and fetching are what the sheet,
-  the share page and the agents already do. The window follows changes like the
+- Beyond that mark on the note nothing new travels: ending, sharing, listing and fetching
+  are what the sheet, the share page and the agents already do. The window follows changes like the
   conversation, except while ✕ waits for an answer. It names the state it was made at, so a
   file that arrives within the same second still changes its row; the lists keep their place.
   A reload uses the contact's listing of the last minute instead of asking again: each

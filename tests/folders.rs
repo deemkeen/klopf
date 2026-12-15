@@ -232,3 +232,83 @@ async fn the_person_asks_for_a_folder_with_a_note() {
         || anna.store.person_notes(&ben_id, "").unwrap().iter().any(|m| m.text == "Could you share the receipts?");
     assert!(eventually(5, arrived).await, "the note did not arrive");
 }
+
+/// "Ask for a folder" in the window of `from`.
+async fn ask_for_folder(from: &TestDaemon, to: &TestDaemon, words: &str) -> String {
+    let fields = [("token", from.shared().token()), ("mode", "ask"), ("note", words)];
+    post_form(from, &format!("/contacts/{}/folders/ask", to.id()), &fields).await.1
+}
+
+/// The question is a decision that waits for the other person, below the words of the note.
+#[tokio::test]
+async fn a_person_asks_for_a_folder_and_the_other_answers_with_a_button() {
+    let w = world().await;
+    let (ben_id, anna_id) = (w.ben.id().to_string(), w.anna.id().to_string());
+    let (ben, anna) = (w.ben.shared(), w.anna.shared());
+    let html = ask_for_folder(&w.ben, &w.anna, "The photos of the trip, please?").await;
+    assert!(html.contains(&esc(&text::folder_asked("Anna"))), "{html}");
+    assert!(eventually(10, || anna.store.open_asks().unwrap().len() == 1).await, "Anna's Klopf holds the question");
+
+    // The words are the note, once; below them Klopf's question with both ways on.
+    let talk = format!("/contacts/{ben_id}");
+    let (_, html) = page(&w.anna, &talk).await;
+    assert!(html.contains("The photos of the trip, please?"), "{html}");
+    assert!(html.contains(&esc(&text::asks_you_for_folder("Ben"))), "{html}");
+    assert!(html.contains(&format!(r#"href="/contacts/{ben_id}/folders?mode=share">{}</a>"#, text::CHOOSE_A_FOLDER)));
+    let (_, home) = page(&w.anna, "/").await;
+    assert!(home.contains(&esc(&text::klopf_waits_in("Ben", 1))), "{home}");
+    let (_, sheet) = page(&w.anna, &format!("{talk}/sheet")).await;
+    assert!(!sheet.contains("_person"), "{sheet}");
+
+    // Asked again while it is open: another note, the same one question.
+    ask_for_folder(&w.ben, &w.anna, "Still there?").await;
+    assert!(eventually(10, || anna.store.person_notes(&ben_id, "").unwrap().len() == 2).await);
+    assert_eq!(anna.store.open_asks().unwrap().len(), 1);
+
+    // "Not now" ends it here, and Ben is told nothing.
+    let seq = anna.store.open_asks().unwrap()[0].seq;
+    let fields = [("token", anna.token()), ("back", talk.as_str())];
+    post_form(&w.anna, &format!("/waiting/incoming/{seq}/dismiss"), &fields).await;
+    let (_, html) = page(&w.anna, &talk).await;
+    assert!(!html.contains(&esc(&text::asks_you_for_folder("Ben"))), "{html}");
+
+    // Asked anew, and answered by sharing a folder.
+    ask_for_folder(&w.ben, &w.anna, "One more time?").await;
+    assert!(eventually(10, || anna.store.open_asks().unwrap().len() == 1).await);
+    let photos = folder(w._base.path(), "photos", &[("beach.txt", "sand")]);
+    share(&w.anna, &w.ben, "photos", &photos);
+    assert!(anna.store.open_asks().unwrap().is_empty(), "the folder is the answer");
+
+    // A plain note asks for nothing.
+    let c = ben.store.contact(&anna_id).unwrap().unwrap();
+    klopf::daemon::messages::send_as_person(ben, &c, "Thank you.", None).unwrap().unwrap();
+    assert!(eventually(10, || anna.store.person_notes(&ben_id, "").unwrap().len() == 4).await);
+    assert!(anna.store.open_asks().unwrap().is_empty());
+}
+
+/// A folder that cannot be shared has no button, and says why before anyone fills in a form.
+#[tokio::test]
+async fn the_chooser_offers_only_folders_that_can_be_shared() {
+    let w = world().await;
+    let url = format!("/contacts/{}/folders?mode=share", w.anna.id());
+    // Klopf's own folder, one above it, and one beside it.
+    let own = w.ben.shared().data_dir.canonicalize().unwrap();
+    let why = esc(grants::forbidden_sentence(grants::Forbidden::Klopf));
+    for how in ["browse", "pick"] {
+        let (_, html) = page(&w.ben, &format!("{url}&{how}={}", own.display())).await;
+        assert!(html.contains(&why) && !html.contains(text::SHARE_THIS_FOLDER), "{how}: {html}");
+        assert!(!html.contains(r#"id="fm-label""#), "{how}: no form for it");
+        assert!(html.contains(text::POINT_UP), "{how}: the way out stays");
+    }
+    let photos = folder(w._base.path(), "photos", &[("trip/beach.txt", "sand")]);
+    let (_, html) = page(&w.ben, &format!("{url}&browse={}", photos.display())).await;
+    assert!(html.contains(text::SHARE_THIS_FOLDER) && html.contains(&format!(">{}</a>", text::CHOOSE)), "{html}");
+    let (_, html) = page(&w.ben, &format!("{url}&pick={}", photos.display())).await;
+    assert!(html.contains(r#"id="fm-label""#), "{html}");
+
+    // An old page may still send it: refused as before, with the reason once.
+    let fields = [("token", w.ben.shared().token()), ("pick", own.to_str().unwrap()), ("label", "x"), ("until", "30")];
+    let (_, html) = post_form(&w.ben, &format!("/contacts/{}/folders/share", w.anna.id()), &fields).await;
+    assert_eq!(html.matches(&why).count(), 1, "{html}");
+    assert!(w.ben.shared().store.grants(GrantDirection::Given, None).unwrap().is_empty());
+}

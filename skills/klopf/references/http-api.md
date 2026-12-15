@@ -129,7 +129,7 @@ All of these are **your user's**.
 | Call | Does |
 | --- | --- |
 | `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
-| `GET /asks?direction=in` | Asks. `direction` is `in` or `out` |
+| `GET /asks?direction=in` | Asks. `direction` is `in` or `out`. With `ownAgent` and `peerAgent` `_person`, one person asked the other in a note: your user answers it in the portal, and `note` is empty |
 | `POST /asks/{seq}/dismiss` | Dismisses an incoming ask. **Your user's** |
 | `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent) |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |

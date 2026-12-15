@@ -48,6 +48,7 @@ use chrono::Local;
 use super::{
     chat_agent, chat_agents, chat_guide, chat_tool, chat_use,
     conversation::{klopf_bubble, waiting_count, work_link_from, you_bubble},
+    first_ui,
     folders_ui::{active, clean_dir, day_of, list_theirs},
     html::{Nav, Page, esc, short},
     klopf_ui::waits,
@@ -383,7 +384,7 @@ fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
 /// Keeps the turn, and does what its button stands for: "Open" lists, "Get" fetches,
 /// "Understand with …" starts that program for the sentence above it. Words and every other
 /// button do nothing here.
-async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()> {
+pub(super) async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()> {
     if let Said::Understand(program) = said {
         // Only where a sentence is open; the turn is kept before the program starts, so
         // that its answer finds it.
@@ -1996,6 +1997,7 @@ fn said_as(shared: &Shared, said: &Said) -> String {
             }
         }
         Said::Words(words) => words.clone(),
+        Said::Help => text::FIRST_LOOK.to_owned(),
         Said::Kept => String::new(),
     }
 }
@@ -2025,8 +2027,12 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
         ),
         " bubble--wide",
     );
+    // While Klopf asks a new person what to do first, that is the question here too.
+    let first = if turns.is_empty() { first_ui::question(shared, first_ui::From::Chat)? } else { None };
+    let asks_first = first.is_some();
     if turns.is_empty() {
-        stream.push_str(&card(Kind::Welcome, &esc(text::CHAT_QUESTION), &[], &shortcuts(token)));
+        stream
+            .push_str(&first.unwrap_or_else(|| card(Kind::Welcome, &esc(text::CHAT_QUESTION), &[], &shortcuts(token))));
     }
     if let Some(last) = turns.last() {
         stream.push_str(&self::stream(shared, &At::klopf(shared), &turns, &answer(shared, last)?));
@@ -2071,6 +2077,8 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
         // Nothing here changes by itself, but a fetch on its way and a program that reads a
         // sentence: the page follows them, and waits while someone types.
         live: match turns.last().map(|t| &t.step) {
+            // A link made meanwhile changes what comes first.
+            None if asks_first => Some(shared.rev()),
             Some(Step::Folder(place) | Step::File(place, _)) if fetching(shared, place) => Some(shared.rev()),
             Some(Step::Asked(_)) if shared.writing.now(understand::KEY).is_some() => Some(shared.rev()),
             // What a contact's computer answers to "Do it" appears by itself.

@@ -3231,9 +3231,39 @@ pub const SETUP_Q_NAME: &str = "What is your name?";
 pub const SETUP_Q_NAME_WHY: &str = "People see it when you link with them.";
 pub const SETUP_Q_DEVICE: &str = "And what do you call this computer?";
 pub const SETUP_Q_DEVICE_WHY: &str = "So people can tell your computers apart.";
-pub const SETUP_DONE: &str =
-    "That is all. Klopf starts with this computer from now on. Next, link with the first person.";
+pub const SETUP_DONE: &str = "That is all. Klopf starts with this computer from now on.";
 pub const LINK_WITH_SOMEONE: &str = "Link with someone";
+// What a new person wants to do first, asked once (CHAT-SPEC, C9).
+pub const FIRST_QUESTION: &str = "What do you want to do first?";
+pub const FIRST_ONE_WAY_IN: &str = "Choose one to begin with. The others stay open to you at any time.";
+pub const FIRST_LINK: &str = "Link with someone";
+pub const FIRST_LINK_WHAT: &str =
+    "Your computer and another person's, so that you can work together. You send an invite, or open one you got.";
+pub const FIRST_LINK_GO: &str = "Link";
+pub const FIRST_SHARE: &str = "Share a folder";
+pub const FIRST_SHARE_WHAT: &str =
+    "For example a folder with reports: one person may look into it and fetch files, for as long as you say.";
+pub const FIRST_SHARE_GO: &str = "Share";
+pub const FIRST_AGENT: &str = "Make an agent of your own";
+pub const FIRST_AGENT_WHAT: &str =
+    "A helper on this computer that answers messages, for example when the office is open. You can begin alone.";
+pub const FIRST_AGENT_GO: &str = "Make one";
+pub const FIRST_LOOK: &str = "Look around";
+pub const FIRST_LOOK_WHAT: &str = "What you can ask Klopf, with examples. Nothing starts.";
+pub const FIRST_LOOK_GO: &str = "Look";
+pub const FIRST_LATER: &str =
+    "If you choose “Not now”, Klopf does not ask again. “Ask Klopf” and “Link with someone new” stay in the list.";
+pub const FIRST_NOT_NOW: &str = "Not now";
+pub const FIRST_LEFT: &str =
+    "All right. “Ask Klopf” and “Link with someone new” are in the list whenever you want to begin.";
+pub const FIRST_OTHER: &str = "Choose something else";
+pub const FIRST_SHARE_LINK: &str = "First a link, then the folder";
+pub const FIRST_SHARE_LINK_WHAT: &str = "You share a folder with a person, so link with them first: you send an invite, or you open one you got. Klopf remembers that you want to share, and goes on here once you are linked.";
+pub const FIRST_SHARE_NOW: &str = "Now you can share your folder";
+pub const FIRST_SHARE_NOW_WHAT: &str =
+    "Klopf asks which folder and for how long. Nothing is shared before you confirm it.";
+/// The person follows: "with Ben".
+pub const FIRST_SHARE_WITH: &str = "Share with";
 pub const NOT_SET_UP: &str = "This computer · not set up yet";
 
 pub fn summary_greeting(name: &str) -> String {
@@ -3540,6 +3570,11 @@ pub fn held_in_waits(name: &str, own: &str) -> String {
 }
 pub fn asks_for_folder(name: &str, own: &str) -> String {
     format!("{name} asks {own} for a folder.")
+}
+
+/// The contact's person asks, in a note.
+pub fn asks_you_for_folder(name: &str) -> String {
+    format!("{name} asks you for a folder.")
 }
 
 // ---------- the portal: a locked contact (SPEC-UI 11) ----------

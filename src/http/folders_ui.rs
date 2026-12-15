@@ -251,7 +251,7 @@ async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, S
             if words.is_empty() {
                 Shown { note: Some((text::NOTE_EMPTY.to_owned(), false)), typed: f.clone(), ..Default::default() }
             } else {
-                match messages::send_as_person(shared, &c, &words, None)? {
+                match messages::ask_folder_as_person(shared, &c, &words)? {
                     Ok(_) => {
                         let q = FoldersQuery::default();
                         return page(shared, id, &q, Shown::said(text::folder_asked(&c.display_name()), true)).await;
@@ -483,7 +483,14 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
     let token = shared.token();
     let who = c.display_name();
     let typed = |k: &str| shown.typed.get(k).cloned();
-    let pick = typed("pick").or_else(|| q.pick.clone()).filter(|p| FsPath::new(p).is_dir());
+    let protected = grants::Protected::of(shared);
+    let refusal = |path: &str| grants::refusal(FsPath::new(path), &protected);
+    let picked = typed("pick").or_else(|| q.pick.clone()).filter(|p| FsPath::new(p).is_dir());
+    // A folder that cannot be shared gets no form: the chooser opens there and says why.
+    let (pick, refused) = match picked {
+        Some(p) if refusal(&p).is_some() => (None, Some(p)),
+        p => (p, None),
+    };
     let back = back_part(q);
     let browse_url = |path: &str| format!("{}?mode=share{back}&browse={}", base(c), notes::urlencode(path));
     let pick_url = |path: &str| format!("{}?mode=share{back}&pick={}", base(c), notes::urlencode(path));
@@ -531,7 +538,7 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
         return format!(r#"{title}{}"#, form(&format!("{}/share", base(c)), token, &body));
     }
 
-    let Some(listing) = grants::list_folder(q.browse.as_deref(), false) else {
+    let Some(listing) = grants::list_folder(refused.as_deref().or(q.browse.as_deref()), false) else {
         return format!(r#"{title}<p class="feedback bad">{}</p>"#, esc(text::FOLDER_NOT_OPENED));
     };
     let mut rows = String::new();
@@ -545,29 +552,40 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
     for name in &listing.folders {
         let path = FsPath::new(&listing.path).join(name);
         let path = path.to_string_lossy();
+        let choose = match refusal(&path) {
+            Some(_) => String::new(),
+            None => format!(
+                r#"<div class="fm__act"><a class="pill small" href="{}">{}</a></div>"#,
+                esc(&pick_url(&path)),
+                esc(text::CHOOSE)
+            ),
+        };
         rows.push_str(&format!(
-            r#"<li class="fm__entry"><a href="{}"><span class="fm__icon fm__icon--folder" aria-hidden="true"></span><span class="fm__name">{}</span></a><div class="fm__act"><a class="pill small" href="{}">{}</a></div></li>"#,
+            r#"<li class="fm__entry"><a href="{}"><span class="fm__icon fm__icon--folder" aria-hidden="true"></span><span class="fm__name">{}</span></a>{choose}</li>"#,
             esc(&browse_url(&path)),
             esc(name),
-            esc(&pick_url(&path)),
-            esc(text::CHOOSE),
         ));
     }
     if listing.folders.is_empty() {
         rows.push_str(&format!(r#"<li class="fm__entry fm__entry--none">{}</li>"#, esc(text::NO_FOLDERS_HERE)));
     }
-    let here = format!(
-        r#"<div class="fm__here"><span class="fm__where">{}</span><a class="pill pill--primary small" href="{}">{}</a></div>"#,
-        esc(&listing.path),
-        esc(&pick_url(&listing.path)),
-        esc(text::SHARE_THIS_FOLDER),
-    );
-    let note = match &shown.note {
-        Some((m, false)) => format!(r#"<p class="feedback bad">{}</p>"#, esc(m)),
-        _ => String::new(),
+    // The button, or in its place why there is none. After a refused form the window says it.
+    let (button, why) = match refusal(&listing.path) {
+        None => (
+            format!(
+                r#"<a class="pill pill--primary small" href="{}">{}</a>"#,
+                esc(&pick_url(&listing.path)),
+                esc(text::SHARE_THIS_FOLDER)
+            ),
+            String::new(),
+        ),
+        Some(_) if shown.note.is_some() => Default::default(),
+        Some(why) => (String::new(), format!(r#"<p class="hint">{}</p>"#, esc(why))),
     };
+    let here =
+        format!(r#"<div class="fm__here"><span class="fm__where">{}</span>{button}</div>{why}"#, esc(&listing.path));
     format!(
-        r#"{title}<p class="fm__intro">{}</p>{note}{here}<ul class="fm__entries">{rows}</ul>"#,
+        r#"{title}<p class="fm__intro">{}</p>{here}<ul class="fm__entries">{rows}</ul>"#,
         esc(text::CHOOSE_FOLDER_HINT)
     )
 }

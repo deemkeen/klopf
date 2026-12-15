@@ -196,6 +196,8 @@ A `result` that answers `grant.offer`, `grant.revoke`, `grant.ask` or `receipt.a
 
 `message.send` gains one optional field, `args.ref`, which points to a file in a folder the sender shares with the receiver: `{ "label": "results", "path": "report-2026.pdf" }`.
 
+A note from person to person may also carry `args.asksFolder: true` (SPEC-UI, U8): the sender asks the receiver for a folder. The receiver's Klopf keeps the text as the note it is and shows the question with a way to share a folder. It is left out when false, and ignored for and from agents. A Klopf that does not know it shows the note alone.
+
 ### Streams
 
 Stage 1 says: one stream per exchange, one frame each way. Stage 2 keeps that with two additions for `documents.read`:

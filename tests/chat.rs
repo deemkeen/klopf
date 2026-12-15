@@ -167,6 +167,7 @@ async fn the_preview_is_a_page_of_its_own_and_the_start_page_stays() {
     assert!(d.shared().chat.turns().is_empty(), "nothing is kept before the first start");
 
     set_up(&d, "Anna", "Office Mac");
+    klopf::daemon::first::end(d.shared()).unwrap(); // "Not now": tests/first.rs has the question
     let html = chat(&d).await;
     let main = main_of(&html);
     assert!(main.contains(&esc(text::CHAT_TITLE)) && main.contains(&esc(text::CHAT_SUB)));

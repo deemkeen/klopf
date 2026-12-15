@@ -265,6 +265,11 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
                 // of an answer to what they asked to do, and not of each call's.
                 let from = shared.store.contact(&device).ok().flatten().map(|c| c.display_name()).unwrap_or_default();
                 let file = args.file_ref.is_some();
+                // Person to person only. The words are the note; what waits is the question.
+                let asks_folder = args.asks_folder && req.from == PERSON;
+                if asks_folder && let Err(e) = shared.store.receive_ask(&device, &req.id, PERSON, PERSON, "") {
+                    tracing::error!("a note that asks for a folder: {e:#}");
+                }
                 let work = args.reply_to.as_deref().map(|r| shared.store.person_work_request(&device, r)).transpose();
                 match work {
                     Ok(Some(Some(asked))) if asked.to_agent == crate::tasks::TASKS_AGENT => {
@@ -274,6 +279,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
                         super::notices::notify(shared, super::notices::Cause::WorkAnswer { from })
                     }
                     Ok(Some(Some(_))) => {}
+                    _ if asks_folder => super::notices::notify(shared, super::notices::Cause::AskForFolder { from }),
                     _ => super::notices::notify(shared, super::notices::Cause::Note { from, file }),
                 }
             } else {
@@ -412,6 +418,18 @@ pub fn send_as_person(
 ) -> Result<Result<Message, SendError>> {
     // The device ID finds exactly this contact, whatever it is called.
     send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, true, None, true)
+}
+
+/// "Ask for a folder": a note to the contact's person that also says it asks for a folder.
+pub fn ask_folder_as_person(shared: &Shared, contact: &Contact, text: &str) -> Result<Result<Message, SendError>> {
+    // Known before the note can leave: the outbox reads it while it sends.
+    let id = new_id();
+    shared.store.note_asks_folder(&id, &contact.device_id)?;
+    let sent = send_message(shared, PERSON, &contact.device_id, text, None, None, None, true, Some(&id), true)?;
+    if sent.is_err() {
+        shared.store.forget_folder_note(&id)?;
+    }
+    Ok(sent)
 }
 
 /// A note the person writes to one of the contact's agents (SPEC-UI, U9), in answer to
@@ -676,6 +694,7 @@ fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Resul
         super::runner::prune_runs(shared)?;
         super::writing::prune(shared)?;
         super::chat::memory::prune(shared)?;
+        super::first::now(shared)?;
         *last_prune = Some(Instant::now());
     }
     let mut by_contact: HashMap<String, Vec<Message>> = HashMap::new();
@@ -752,6 +771,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
                 text: m.text.clone(),
                 reply_to: m.reply_to.clone(),
                 call: store.operator_call(&m.id)?.is_some(),
+                asks_folder: m.from_agent == PERSON && m.to_agent == PERSON && store.is_folder_note(&m.id)?,
                 file_ref: m
                     .ref_label
                     .clone()

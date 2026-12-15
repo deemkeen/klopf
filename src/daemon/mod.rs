@@ -11,6 +11,7 @@ pub mod diagnosis;
 pub mod documents;
 pub mod fetches;
 pub mod files;
+pub mod first;
 pub mod grants;
 pub mod inbox;
 pub mod linking;
@@ -442,6 +443,9 @@ impl Daemon {
         }
         if let Err(e) = writing::startup(&shared) {
             tracing::error!("writing at startup: {e:#}");
+        }
+        if let Err(e) = first::now(&shared) {
+            tracing::error!("the first goal at startup: {e:#}");
         }
         if let Err(e) = chat::memory::startup(&shared) {
             tracing::error!("the conversation with Klopf at startup: {e:#}");

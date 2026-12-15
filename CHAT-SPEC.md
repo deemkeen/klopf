@@ -355,3 +355,14 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - **Ein Tool in Arbeit** zeigt nach dem Start sofort seinen Entwurf. Was man beim Kontakt darf, weiß Klopf erst nach dessen Antwort; die Karte sagt das und geht von selbst weiter. Vorher wird nichts gesendet.
 - **Vergessen:** „Clear this conversation“ löscht den Verlauf auch aus der Datenbank und keinen Entwurf. Wer kein Kontakt mehr ist, nimmt seine Karten mit. Aufgeräumt wird beim Start und danach stündlich.
 - **Ablage:** zwei Arten von Einträgen in den vorhandenen Einstellungen (`chat.turns`, `chat.turns/<Gerät>`), als JSON mit Versionsnummer. Eine ältere Version von Klopf lässt sie unbeachtet liegen; einen Text, den diese Version nicht lesen kann, behandelt sie als leeren Verlauf.
+
+## 14. Nachtrag vom 15. Dezember 2026: C9, der Einstieg nach der Einrichtung
+
+**Entscheidung des Autors:** ein erstes Ziel zum Auswählen, passend zum Stand, jederzeit abzubrechen, ohne KI.
+
+- **Einmal gefragt.** Nach der ersten Einrichtung, im Portal oder mit `klopf setup`, fragt Klopf „What do you want to do first?“. Die Karte steht in Klopfs Unterhaltung auf der Startseite und in „Ask Klopf“, solange dort noch nichts gefragt wurde. Wer Klopf schon vorher eingerichtet hatte, wird nie gefragt.
+- **Vier Ziele:** sich verbinden, einen Ordner teilen, einen eigenen Agenten anlegen, sich umsehen. Jedes führt auf eine Seite oder Karte, die es schon gibt. Die Auswahl verbindet, teilt, legt an und startet nichts.
+- **Ohne Kontakt** sagt das Ziel „Ordner teilen“, dass erst eine Verbindung nötig ist, und merkt es sich. Ist jemand verbunden, steht dort je Kontakt der Weg zum Teilen, auch nach einem Neustart.
+- **Ende:** mit einer Wahl, die niemanden braucht, mit „Not now“ oder von selbst, sobald jemand verbunden ist (bei der offenen Frage) oder ein Ordner geteilt ist (bei diesem Ziel). Danach kommt die Frage nicht wieder, auch nicht, wenn Verbindung oder Freigabe später enden.
+- **Unverändert:** Startseite, Seitenleiste und alle Wege. Kein KI-Programm wird eingeschaltet.
+- **Offen:** ob neue Personen so ohne Hilfe ans Ziel kommen. Das zeigt erst der Vergleich mit echten Personen (Abschnitt 9), den C10 verlangt.

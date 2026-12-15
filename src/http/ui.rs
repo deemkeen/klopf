@@ -52,6 +52,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/", get(home))
         .route("/advanced", get(computer))
         .route("/setup", post(setup))
+        .route("/first", post(super::first_ui::choose))
         .route("/klopf/{what}/{key}/{action}", post(super::klopf_ui::action))
         .route("/chat", get(super::chat_ui::chat_get).post(super::chat_ui::chat_post))
         .route("/chat/clear", post(super::chat_ui::chat_clear))

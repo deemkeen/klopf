@@ -204,14 +204,7 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
     if let Some((name, device)) = &view.set_up {
         stream.push_str(&you_bubble(name));
         stream.push_str(&you_bubble(device));
-        stream.push_str(&klopf_bubble(
-            &format!(
-                r##"<p>{done}</p><div class="replies replies--left"><a class="pill pill--primary" href="/link">{link}</a></div>"##,
-                done = esc(text::SETUP_DONE),
-                link = esc(text::LINK_WITH_SOMEONE),
-            ),
-            "",
-        ));
+        stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(text::SETUP_DONE),), ""));
     }
     // Invites with a PIN that failed three times, or that a device without the PIN check
     // tried, in the last day.
@@ -225,6 +218,11 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
     }
     if let Some(e) = &view.error {
         stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(e)), ""));
+    }
+
+    // What a new person wants to do first, until they chose or said "Not now".
+    if let Some(question) = super::first_ui::question(shared, super::first_ui::From::Home)? {
+        stream.push_str(&question);
     }
 
     // The PIN, once. A live refresh keeps it (`data-keep`) until the other side typed it.

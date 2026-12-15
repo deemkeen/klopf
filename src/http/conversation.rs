@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     daemon::{Shared, approvals::Changes, checks},
-    store::{Contact, ContactState, ReceiptDirection, TaskState},
+    store::{Contact, ContactState, PERSON, ReceiptDirection, TaskState},
 };
 
 /// How many days a conversation shows before "Earlier".
@@ -736,6 +736,16 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
     // Asks for a folder from them.
     for a in shared.store.open_asks()?.into_iter().filter(|a| a.contact == c.device_id) {
         n += 1;
+        // Asked by the person, in a note that stands above: the folders window is the answer.
+        if a.own_agent == PERSON {
+            out.push_str(&klopf_bubble(&format!("<h3>{}</h3>", esc(&text::asks_you_for_folder(&who))), ""));
+            out.push_str(&format!(
+                r#"<div class="replies"><a class="pill pill--primary" href="{back}/folders?mode=share">{}</a>{}</div>"#,
+                esc(text::CHOOSE_A_FOLDER),
+                reply(&format!("/waiting/incoming/{}/dismiss", a.seq), token, text::NOT_NOW, "", &back, &[]),
+            ));
+            continue;
+        }
         if !a.note.is_empty() {
             out.push_str(&their_bubble(&text::they_wrote(&who), &format!("<p>{}</p>", esc(&a.note)), &initial));
         }

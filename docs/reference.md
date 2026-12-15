@@ -143,7 +143,10 @@ still helps with what the tools do not cover, such as linking and errors.
 
 First-run setup (your name and the name of this computer) happens with `klopf setup` or in
 the web UI, where Klopf asks the two questions one after the other and stores nothing before
-the second answer.
+the second answer. After
+it the portal asks once what you want to do first: link with someone, share a folder, make an
+agent of your own, or look around. "Not now" ends the question; sharing a folder waits until
+you are linked with someone.
 
 ## Klopf's conversation
 
@@ -397,11 +400,14 @@ without a PIN is under Advanced and in `klopf invite`.
 **Folders,** in the head of a contact's conversation, opens a window over it
 (`/contacts/<id>/folders`), laid out like a file manager. On the left are the folders you
 share with Ben, each with ✕ to stop sharing it (asked once more), and "＋ Share a folder"
-below them: on the right you open folders of this computer as in a file manager, choose one,
+below them: on the right you open folders of this computer as in a file manager, choose one (a folder
+that cannot be shared, such as your home folder, says why instead),
 see what it holds, keep or change the name Ben sees, pick 7, 30 or 90 days or no end date,
 and "Share" (hiding files or asking first is under "More choices"). Then come the folders
 Ben shares with you, and "＋ Ask for a folder", a note to Ben written there, since another
-person is asked with words. On the right is
+person is asked with words. In Ben's conversation with you it also waits as a question, with
+"Choose a folder" and "Not now"; you are not told of "Not now". A Klopf from before this
+shows Ben the note alone. On the right is
 what is in the chosen folder: one of yours shows what Ben sees in it, by the same rules as
 Ben's reads, and one of Ben's is listed from Ben's computer, with "Get" for each file and,
 once it is here, "Show in folder". Folders come first; a click on one goes into it, and the

@@ -122,6 +122,10 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
         s.set_setting(keys::DEVICE_LABEL, &l)?;
         card_changed = true;
     }
+    // The first setup: what comes next is asked once.
+    if current.name.is_none() && card_changed {
+        super::first::begin(shared)?;
+    }
     if card_changed {
         let v: u32 = s.setting(keys::CARD_VERSION)?.and_then(|v| v.parse().ok()).unwrap_or(0);
         s.set_setting(keys::CARD_VERSION, &(v + 1).to_string())?;

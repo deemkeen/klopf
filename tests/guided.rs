@@ -75,8 +75,14 @@ async fn a_folder_is_shared_for_30_days_with_one_file_that_asks_first() {
     let (_, html) = page(&ben, &url).await;
     assert!(html.contains(&esc(&text::which_folder("Anna"))) && html.contains(text::CHOOSE_A_FOLDER), "{html}");
     let html = press(&ben, &html, "choose", &[]).await;
-    assert!(html.contains(text::USE_THIS_FOLDER), "the chooser opens: {html}");
-    // "Use this folder" where the chooser stands: here the temporary folder, as if opened.
+    // It opens at the home folder, which cannot be shared: the reason, and no button.
+    let home = klopf::daemon::grants::forbidden_sentence(klopf::daemon::grants::Forbidden::Home);
+    assert!(html.contains(&esc(home)) && !html.contains(text::USE_THIS_FOLDER), "the chooser opens: {html}");
+    // In the temporary folder, as if opened, the button is there.
+    let up = klopf::daemon::settings::home_dir().unwrap().canonicalize().unwrap();
+    let up = format!("open:{}", up.parent().unwrap().display());
+    let html = press(&ben, &html, &up, &[("op", &format!("open:{path}"))]).await;
+    assert!(html.contains(text::USE_THIS_FOLDER), "{html}");
     let html = press(&ben, &html, "use", &[("browse", &path)]).await;
     assert!(html.contains(r#"<span class="folder-card__where">2 files · "#), "the folder as the answer: {html}");
 

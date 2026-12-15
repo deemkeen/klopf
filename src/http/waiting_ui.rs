@@ -219,16 +219,25 @@ pub(super) fn hold_section(shared: &Shared, c: &Contact, saved: Option<HoldSaved
         .into_iter()
         .filter(|a| a.contact == c.device_id)
         .map(|a| {
-            let share = format!(
-                "/contacts/{}/share?agent={}&to={}",
-                a.contact,
-                super::ui::url_encode(&a.own_agent),
-                super::ui::url_encode(&a.peer_agent)
-            );
+            let by_person = a.own_agent == crate::store::PERSON;
+            let share = if by_person {
+                format!("/contacts/{}/folders?mode=share", a.contact)
+            } else {
+                format!(
+                    "/contacts/{}/share?agent={}&to={}",
+                    a.contact,
+                    super::ui::url_encode(&a.own_agent),
+                    super::ui::url_encode(&a.peer_agent)
+                )
+            };
             format!(
                 r#"<li class="row" id="ask-{seq}"><div class="grow">{sentence}{note}</div><div class="actions"><a class="button" href="{share}">{share_label}</a>{dismiss}</div></li>"#,
                 seq = a.seq,
-                sentence = esc(&text::incoming_ask(&name, &a.peer_agent, &a.own_agent)),
+                sentence = esc(&if by_person {
+                    text::asks_you_for_folder(&name)
+                } else {
+                    text::incoming_ask(&name, &a.peer_agent, &a.own_agent)
+                }),
                 note = if a.note.is_empty() {
                     String::new()
                 } else {
