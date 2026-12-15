@@ -12,7 +12,7 @@
 //! leads back to it. Words that could be both lead to a question back.
 
 use super::{
-    Found, Intent, Known, Reason, Said, Seen, Step, find, plain, route, stands_in,
+    Found, Intent, Known, Reason, Said, Seen, Step, find, plain, read_among, route, stands_in,
     words::{self, Reading},
 };
 use crate::daemon::writers::Program;
@@ -163,6 +163,14 @@ pub(super) fn turn(
         Said::Make(act) => return act_step(act, last, making, &exists),
         // "Back to the tool" names nobody: it leads to the one in the making.
         Said::Words(typed) if making.is_some() && leads_back(typed) => return toward(None, making),
+        // "Which Ben?" is answered with a computer, also beside a "please".
+        Said::Words(_)
+            if matches!(last, Some(Step::Choose(Intent::Tool, ..)))
+                && matches!(route(said, last, seen, contacts), Step::Show(Intent::Tool, Some(_))) =>
+        {
+            let Step::Show(_, who) = route(said, last, seen, contacts) else { return (Step::Change, making) };
+            return toward(who, making);
+        }
         Said::Words(typed) if last.is_some_and(in_the_making) => {
             if let Some(m) = &mut making
                 && let Some(step) = typed_in(typed, last, m, contacts, written)
@@ -234,14 +242,28 @@ fn act_step(
 /// Words typed while the tool is what the conversation is about. `None`: they are not about
 /// it, and the rules read them as anywhere.
 fn typed_in(typed: &str, last: Option<&Step>, m: &mut Making, contacts: &[Known], written: bool) -> Option<Step> {
-    let read = words::read(typed);
+    let read = read_among(typed, contacts);
     let has = |list: &[&str]| read.tokens.iter().any(|t| list.contains(&t.as_str()));
     let named: Vec<&Known> = contacts.iter().filter(|c| stands_in(&plain(&c.name), &read.tokens)).collect();
     // "Anna", "bei Anna", "the laptop": a few words, not a sentence.
-    let short = read.tokens.len() <= 3;
+    let short = words::tokens(typed).len() <= 3;
     // Klopf asked what the tool shall do, and nothing says it yet.
     let awaits = m.words.is_empty() && !written && matches!(last, Some(Step::Show(Intent::Tool, _) | Step::Unsure(..)));
-    match &read.reading {
+    // What it shall do is said, and Klopf showed the card with it: a sentence that asks
+    // nothing and names nobody says more about it, also where it speaks of files or of
+    // starting something.
+    let says_it = read.tokens.first().is_some_and(|t| matches!(t.as_str(), "it" | "es" | "er"))
+        || has(&["soll", "sollen", "sollte", "should"]);
+    let more = ((awaits && says_it) || !m.words.is_empty() || (written && m.who.is_some()))
+        && named.is_empty()
+        && !read.asks
+        && (read.tokens.len() >= 4 || (says_it && read.tokens.len() == 3))
+        && !matches!(&read.reading, Reading::Topics(t) if t.iter().any(|i| matches!(i, Intent::Tool | Intent::Agent)))
+        && !matches!(read.reading, Reading::Blocked(Reason::Quoted) | Reading::Help)
+        && !has(LEAVES)
+        && !has(SENDS);
+    let reading = if more { &Reading::Nothing } else { &read.reading };
+    match reading {
         Reading::Help => None,
         // "Back to the tool."
         Reading::Topics(topics) if topics[..] == [Intent::Tool] => None,
@@ -250,11 +272,18 @@ fn typed_in(typed: &str, last: Option<&Step>, m: &mut Making, contacts: &[Known]
         // "Which files does Ben share?".
         Reading::Topics(topics)
             if awaits
+                && !(read.asks && words::says_mine(&read.tokens))
+                && !(read.wants && topics[..] == [Intent::Use])
                 && named.is_empty()
                 && topics.iter().all(|t| {
                     matches!(
                         t,
-                        Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere | Intent::Unread
+                        Intent::Files
+                            | Intent::Access
+                            | Intent::AccessHere
+                            | Intent::AccessThere
+                            | Intent::Unread
+                            | Intent::Use
                     )
                 }) =>
         {
@@ -295,6 +324,14 @@ fn typed_in(typed: &str, last: Option<&Step>, m: &mut Making, contacts: &[Known]
                     Found::Ask(which, ids) => Some(Step::Choose(Intent::Tool, which, ids)),
                     Found::Nobody => None,
                 };
+            }
+            // So does a computer's: "on the Studio Mac".
+            if m.who.is_none()
+                && words::tokens(typed).len() <= 5
+                && let Found::One(id) = find(&read, contacts)
+            {
+                m.who = Some(id);
+                return Some(Step::Show(Intent::Tool, m.who.clone()));
             }
             // A tool an AI program wrote is there: the words say what shall be different.
             if written && m.who.is_some() {

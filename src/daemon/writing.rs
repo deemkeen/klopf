@@ -259,8 +259,9 @@ pub(super) fn start_check(
 
 /// Starts a run in which `program` reads one sentence of "Ask Klopf" that the rules did not
 /// understand ([`understand`]). It gets Klopf's rules and the sentence, and nothing else.
+/// `seq` is the number of the turn that waits ([`chat::Talk::ask`]).
 /// `Err` is a sentence for the person; then nothing was started.
-pub fn start_understand(shared: &Arc<Shared>, program: Program, words: &str) -> Result<Result<(), String>> {
+pub fn start_understand(shared: &Arc<Shared>, program: Program, words: &str, seq: u64) -> Result<Result<(), String>> {
     if !understand::reads(program) {
         return Ok(Err(text::WRITE_NO_SUCH_PROGRAM.into()));
     }
@@ -268,7 +269,10 @@ pub fn start_understand(shared: &Arc<Shared>, program: Program, words: &str) -> 
         return Ok(Err(text::write_not_found(program.shown())));
     };
     let key = understand::KEY.to_owned();
-    launch(shared, Start { key, program, path, words, prompt: words.to_owned(), of: None, job: Job::Understand })
+    launch(
+        shared,
+        Start { key, program, path, words, prompt: words.to_owned(), of: None, job: Job::Understand { seq } },
+    )
 }
 
 /// Starts a run in which `program` reads a sentence of "Ask Klopf" because it leads
@@ -402,7 +406,7 @@ enum Job {
     /// Nothing: it reads the proposal `seq` of a contact and says what stands out.
     Check { contact: String, seq: i64, subject: Subject },
     /// Nothing: it reads one sentence of "Ask Klopf" and names the view it asks for.
-    Understand,
+    Understand { seq: u64 },
     /// As [`Job::Understand`], because the program leads: for the turn numbered `seq`.
     Lead { seq: u64 },
 }
@@ -414,14 +418,14 @@ impl Job {
             Job::Things { taken } => write::rules(taken),
             Job::Script { .. } => write::script_rules(),
             Job::Check { .. } => write::check_rules(),
-            Job::Understand => understand::RULES.to_owned(),
+            Job::Understand { .. } => understand::RULES.to_owned(),
             Job::Lead { .. } => understand::LEAD_RULES.to_owned(),
         }
     }
 
     /// A run that reads a sentence of "Ask Klopf": it is not recorded, and it is short.
     fn reads(&self) -> bool {
-        matches!(self, Job::Understand | Job::Lead { .. })
+        matches!(self, Job::Understand { .. } | Job::Lead { .. })
     }
 }
 
@@ -463,8 +467,8 @@ impl Run {
         if let Job::Lead { seq } = self.job {
             return self.led(&shared, seq, how, &out);
         }
-        if matches!(self.job, Job::Understand) {
-            return self.understood(&shared, how, &out);
+        if let Job::Understand { seq } = self.job {
+            return self.understood(&shared, seq, how, &out);
         }
         let shown = self.program.shown();
         let failed =
@@ -596,7 +600,7 @@ impl Run {
     /// The end of a run that read a sentence: its answer, read strictly, becomes the step of
     /// the turn that waits for it. An answer that is none, a failure and "Stop" lead back to
     /// the choices Klopf offers by itself. Nothing is recorded.
-    fn understood(&self, shared: &Shared, how: How, out: &[u8]) {
+    fn understood(&self, shared: &Shared, seq: u64, how: How, out: &[u8]) {
         let shown = self.program.shown();
         let free = || *shared.writing.now.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let answer = match how {
@@ -633,7 +637,7 @@ impl Run {
             Err(why) => (chat::Step::NotUnderstood(chat::Reason::Unknown), Some(why)),
         };
         // The person may have gone on meanwhile: then the answer belongs to nothing.
-        let kept = shared.chat.asked(self.program, step, failed);
+        let kept = shared.chat.asked(seq, self.program, step, failed);
         tracing::info!(program = self.program.command(), read, kept, "a program ended reading a sentence");
         free();
         shared.bump();

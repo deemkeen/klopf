@@ -228,7 +228,7 @@ async fn a_program_that_leads_reads_every_sentence_and_only_chooses() {
     let starts = programs.starts("claude");
     let html = lead(&anna, "off").await;
     assert!(main_of(&html).contains(r#"name="lead" value="claude""#));
-    let html = ask(&anna, "was liegt bei ben zum abholen").await;
+    let html = ask(&anna, "was gärt bei ben im keller").await;
     assert_eq!(programs.starts("claude"), starts);
     assert_eq!(last(&anna).by, None);
     assert!(main_of(&html).contains(r#"name="understand" value="claude""#));
@@ -286,7 +286,7 @@ async fn where_the_program_fails_the_rules_read_the_sentence() {
 
     // A sentence the rules do not understand either: no card, and no button for a program.
     clear(&anna).await;
-    let html = ask(&anna, "was liegt bei ben zum abholen").await;
+    let html = ask(&anna, "was gärt bei ben im keller").await;
     assert_eq!(last(&anna).step, Step::NotUnderstood(Reason::Unknown));
     let main = main_of(&html);
     assert!(main.contains(&esc(text::CHAT_UNKNOWN)) && !main.contains(r#"name="understand""#), "{main}");
@@ -668,7 +668,7 @@ async fn a_sentence_without_a_card_leads_to_the_page_that_exists() {
     let programs = Programs::for_daemon(&anna);
     programs.claude(r#"{"intent":"page_share","contact_hint":"Ben"}"#, "");
     clear(&anna).await;
-    let words = "ben soll an meine Urlaubsbilder ran";
+    let words = "ben gärt im keller";
     ask(&anna, words).await;
     press(&anna, &[("understand", "claude")]).await;
     idle(&anna).await;
@@ -691,7 +691,7 @@ async fn the_choice_stands_where_it_is_needed_and_earlier_lines_tell_what_happen
     link_by_invite(&anna, &ben).await;
     let programs = Programs::for_daemon(&anna);
     programs.claude(r#"{"intent":"none","contact_hint":""}"#, "");
-    let words = "was liegt bei ben zum abholen";
+    let words = "was gärt bei ben im keller";
     let html = ask(&anna, words).await;
     let main = main_of(&html);
     assert!(main.contains(&esc(text::CHAT_LEAD_OFFER)) && main.contains(&esc(&text::chat_lead_this(SHOWN))), "{main}");
@@ -792,4 +792,93 @@ async fn the_agents_of_a_contact_and_ones_own_have_a_card_each() {
     let html = ask(&anna, "wen kann ich bei Ben anschreiben lassen").await;
     assert_eq!(last(&anna).step, Step::Show(Intent::TheirAgents, Some(id)));
     assert!(main_of(&html).contains("books"));
+}
+
+/// CHAT-IMPROVE-SPEC, I5: what a program that leads gets of what was typed before. Each
+/// sentence carries a mark of its own, and the stand-in notes all it was given.
+#[tokio::test]
+async fn a_program_that_leads_gets_what_was_typed_since_it_was_turned_on() {
+    let (anna, ben, lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Office Mac");
+    set_up(&ben, "Ben", "Bürorechner");
+    link_by_invite(&anna, &ben).await;
+    let ben_id = ben.id().to_string();
+    let programs = Programs::for_daemon(&anna);
+    let answer = r#"{"intent":"contacts","contact_hint":"","say":""}"#;
+    programs.claude(answer, "");
+    programs.opencode("anthropic/claude-sonnet-5-5\n", answer);
+    // Types a sentence with a mark, and says which marks went to the program.
+    let marks = async |mark: &str, program: &str| -> Vec<String> {
+        let starts = programs.starts(program);
+        ask(&anna, &format!("wer ist hier alles dabei, bericht-{mark}.pdf")).await;
+        assert_eq!(programs.starts(program), starts + 1, "{mark}");
+        let got = format!("{}\n{}", programs.args(program).join("\n"), programs.noted(program, "stdin"));
+        let mut marks: Vec<String> =
+            got.split("bericht-").skip(1).map(|r| r.split('.').next().unwrap().into()).collect();
+        marks.sort();
+        marks.dedup();
+        marks
+    };
+
+    // Before it is on, no program reads, and what is typed then goes to none later.
+    ask(&anna, "wer ist hier, bericht-vorher.pdf").await;
+    ask(&anna, "kannst du das bitte mal bericht-offen.pdf").await;
+    assert_eq!(programs.starts("claude") + programs.starts("opencode"), 0);
+    lead(&anna, "claude").await;
+    assert_eq!(marks("a1", "claude").await, ["a1"]);
+    assert_eq!(marks("a2", "claude").await, ["a1", "a2"]);
+    // At most four from before.
+    for mark in ["a3", "a4", "a5"] {
+        marks(mark, "claude").await;
+    }
+    assert_eq!(marks("a6", "claude").await, ["a2", "a3", "a4", "a5", "a6"]);
+
+    // Off, and on again: anew, without the one typed in between.
+    lead(&anna, "off").await;
+    ask(&anna, "wer ist hier, bericht-zwischen.pdf").await;
+    lead(&anna, "claude").await;
+    assert_eq!(marks("b1", "claude").await, ["b1"]);
+
+    // Another program: anew.
+    lead(&anna, "opencode").await;
+    assert_eq!(marks("c1", "opencode").await, ["c1"]);
+    assert_eq!(marks("c2", "opencode").await, ["c1", "c2"]);
+
+    // A sentence the program before still read is none of the next one's.
+    lead(&anna, "claude").await;
+    programs.claude(answer, "sleep 30");
+    let starts = programs.starts("claude");
+    press(&anna, &[("q", "wer ist hier, bericht-halb.pdf")]).await;
+    assert!(eventually(5, || programs.starts("claude") > starts).await);
+    lead(&anna, "opencode").await;
+    assert_eq!(marks("d1", "opencode").await, ["d1"]);
+    programs.claude(answer, "");
+
+    // "Let … read this and every sentence": that one sentence, and none before it.
+    lead(&anna, "off").await;
+    ask(&anna, "wer ist hier, bericht-davor.pdf").await;
+    ask(&anna, "blubb bericht-diese.pdf").await;
+    assert_eq!(last(&anna).step, Step::NotUnderstood(Reason::Unknown));
+    let this = [("token", anna.shared().token()), ("lead", "claude"), ("this", "1")];
+    post_form(&anna, "/chat/lead", &this).await;
+    idle(&anna).await;
+    let got = programs.noted("claude", "stdin");
+    assert!(got.contains("bericht-diese.pdf") && got.contains("Before:\n- nothing\n"), "{got}");
+
+    // A private question beside a contact's conversation starts no program.
+    let all = |p: &Programs| p.starts("claude") + p.starts("opencode");
+    let before = all(&programs);
+    let q = [("token", anna.shared().token()), ("q", "wer ist hier, bericht-privat.pdf")];
+    post_form(&anna, &format!("/contacts/{ben_id}/klopf"), &q).await;
+    idle(&anna).await;
+    assert_eq!(all(&programs), before);
+
+    // After a restart it still reads, and nothing typed before comes along.
+    let anna = restart(anna, &lookup).await;
+    let programs = Programs::for_daemon(&anna);
+    programs.claude(answer, "");
+    ask(&anna, "wer ist hier, bericht-neu.pdf").await;
+    let got = programs.noted("claude", "stdin");
+    assert!(got.contains("Before:\n- nothing\n") && got.matches("bericht-").count() == 1, "{got}");
+    drop(ben);
 }

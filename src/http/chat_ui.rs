@@ -319,10 +319,12 @@ pub(super) async fn chat_lead(State(shared): State<Arc<Shared>>, axum::Form(f): 
         return stale();
     }
     let chosen = f.get("lead").and_then(|p| Program::parse(p)).filter(|p| understand::reads(*p));
+    let before = understand::lead_chosen(&shared);
     let set = shared.store.set_setting(understand::LEAD, chosen.map(Program::command).unwrap_or_default());
-    if chosen.is_none() && shared.chat.waits_for().is_some() {
+    if chosen != before && shared.chat.waits_for().is_some() {
         stop_reading(&shared).await;
     }
+    shared.chat.lead_anew();
     // Turned on from the card under a sentence the rules did not understand: the program
     // reads that sentence first.
     let read = match &set {
@@ -339,9 +341,9 @@ pub(super) async fn chat_lead(State(shared): State<Arc<Shared>>, axum::Form(f): 
 }
 
 /// What a program that leads gets beside Klopf's rules: what Klopf waits for, the names of
-/// the contacts, the person's last sentences with what Klopf showed, and the sentence.
-/// Nothing of a contact's but the name the person sees, and nothing of a file, a tool or a
-/// script.
+/// the contacts, up to four questions typed since the person turned it on, with what Klopf
+/// showed, and the sentence. Klopf adds nothing of a contact's but the name the person sees,
+/// and nothing of a file, a tool or a script; what the person types themselves goes as typed.
 fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
     let line = |s: &str, max: usize| -> String {
         s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(max).collect::<String>().trim().to_owned()
@@ -382,10 +384,9 @@ fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
     let mut before: Vec<String> = turns
         .iter()
         .rev()
+        .filter(|t| t.by.as_ref().is_some_and(|by| by.again))
         .filter_map(|t| match &t.said {
             Said::Words(words) => Some(format!("- \"{}\" -> {}", line(words, 160), earlier_words(&t.step))),
-            // From before a restart: the sentence is not kept.
-            Said::Kept => Some(format!("- (a sentence Klopf did not keep) -> {}", earlier_words(&t.step))),
             _ => None,
         })
         .take(4)
@@ -399,6 +400,17 @@ fn lead_prompt(shared: &Shared, typed: &str, known: &[chat::Known]) -> String {
     )
 }
 
+/// What the portal holds of the tool or the agent in the making. Whether the draft holds a
+/// tool an AI program wrote: words about it then say what shall be different.
+fn held_now(shared: &Shared) -> anyhow::Result<Now> {
+    let written = match making_contact(shared)? {
+        Some(c) => !work::draft(shared, &c.device_id)?.written_by.is_empty(),
+        None => false,
+    };
+    let (agent, agent_begun) = chat_agent::now(shared)?;
+    Ok(Now { written, tool_begun: chat_tool::begun(shared, &contacts(shared)?)?, agent, agent_begun })
+}
+
 /// Keeps the turn, and does what its button stands for: "Open" lists, "Get" fetches,
 /// "Understand with …" starts that program for the sentence above it. Words and every other
 /// button do nothing here.
@@ -406,10 +418,11 @@ pub(super) async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()>
     if let Said::Understand(program) = said {
         // Only where a sentence is open; the turn is kept before the program starts, so
         // that its answer finds it.
-        if let Some(words) = shared.chat.ask(program)
-            && let Err(why) = writing::start_understand(shared, program, &words)?
+        let now = held_now(shared)?;
+        if let Some((words, seq)) = shared.chat.ask(program, now)
+            && let Err(why) = writing::start_understand(shared, program, &words, seq)?
         {
-            shared.chat.asked(program, Step::NotUnderstood(Reason::Unknown), Some(why));
+            shared.chat.asked(seq, program, Step::NotUnderstood(Reason::Unknown), Some(why));
         }
         return Ok(());
     }
@@ -439,14 +452,7 @@ pub(super) async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()>
     if let Said::Agent(act) = said {
         return chat_agent::act(shared, act, &known).await;
     }
-    // What the portal holds of the tool or the agent in the making. Whether the draft holds
-    // a tool an AI program wrote: words about it then say what shall be different.
-    let written = match making_contact(shared)? {
-        Some(c) => !work::draft(shared, &c.device_id)?.written_by.is_empty(),
-        None => false,
-    };
-    let (agent, agent_begun) = chat_agent::now(shared)?;
-    let now = Now { written, tool_begun: chat_tool::begun(shared, &contacts(shared)?)?, agent, agent_begun };
+    let now = held_now(shared)?;
     // A program leads: it reads the sentence first. The turn is kept before it starts, so
     // that its answer finds it; where it cannot start, Klopf's rules read the sentence.
     if let Said::Words(typed) = &said
@@ -1462,7 +1468,7 @@ fn understand_offer(shared: &Shared, words: &str) -> String {
 fn lead_lines(programs: &[Program]) -> Vec<String> {
     let names: Vec<&str> = programs.iter().map(|p| p.shown()).collect();
     let mut lines = vec![
-        text::chat_lead_what(if let [one] = names[..] { one } else { "the program you choose" }),
+        text::chat_lead_what(if let [one] = names[..] { one } else { "The program you choose" }),
         text::CHAT_LEAD_NEVER.to_owned(),
         text::CHAT_LEAD_ONLY.to_owned(),
     ];

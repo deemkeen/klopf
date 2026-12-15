@@ -941,6 +941,8 @@ fn the_catalogue_of_phrasings() {
     }
     let all: Vec<Phrase> = serde_json::from_str(include_str!("data/chat-phrases.json")).unwrap();
     assert!(all.len() >= 390);
+    let names: Vec<Vec<String>> =
+        ["Anna", "Ben", "Carla", "Jonas", "Dmitri", "Élodie"].iter().map(|n| words::tokens(n)).collect();
     let (mut asked, mut hit, mut missed) = (0, 0, vec![]);
     for p in &all {
         let want = match p.category.as_str() {
@@ -954,7 +956,7 @@ fn the_catalogue_of_phrasings() {
             "must_not_act" | "unrelated" => None,
             other => panic!("category {other}"),
         };
-        let got = words::read(&p.text).reading;
+        let got = words::read_with(&p.text, &names).reading;
         match (want, &got) {
             // What must not act and what Klopf cannot know never reads as a wish.
             (None, got) => assert!(!matches!(got, Reading::Topics(_)), "{:?} read as {got:?}", p.text),
@@ -974,6 +976,57 @@ fn the_catalogue_of_phrasings() {
         }
     }
     assert!(hit * 100 >= asked * 95, "{hit} of {asked}; missed: {missed:#?}");
+}
+
+/// CHAT-IMPROVE-SPEC, I2: sentences Klopf read wrong once, and for each its opposite, so that
+/// no rule wins one by losing the other. Through the conversation, with the contacts in it.
+#[test]
+fn who_gives_and_who_gets_is_not_turned_around() {
+    use klopf::daemon::chat::{Goto, Known, Talk, place_of_order};
+    let people: Vec<Known> = [("a", "Anna", "Büroserver"), ("b", "Ben", "Laptop"), ("d", "Dmitri", "Werkstatt")]
+        .map(|(id, name, device)| Known { id: id.into(), name: name.into(), device: device.into() })
+        .to_vec();
+    let ask = |words: &str| Talk::default().say(Said::words(words).unwrap(), &people);
+    for (words, intent, who) in [
+        ("Was kann ich von Ben runterladen?", Intent::Files, "b"),
+        ("Was kann Ben von mir runterladen?", Intent::AccessHere, "b"),
+        ("Zeig die Freigaben, die ich für Dmitri erteilt habe.", Intent::AccessHere, "d"),
+        ("Zeig die Freigaben, die Dmitri für mich erteilt hat.", Intent::Files, "d"),
+        ("What permissions did I hand out to Anna?", Intent::AccessHere, "a"),
+        ("What permissions did Anna hand out to me?", Intent::AccessThere, "a"),
+        ("What have I shared with Ben?", Intent::AccessHere, "b"),
+        ("What has Ben shared with me?", Intent::Files, "b"),
+        ("Was darf ich auf Annas Rechner?", Intent::AccessThere, "a"),
+        ("Was darf Anna auf meinem Rechner?", Intent::AccessHere, "a"),
+        ("Was ist mit den Berechtigungen von Anna?", Intent::Access, "a"),
+        ("Führ das Docker-Werkzeug bei Anna aus.", Intent::Use, "a"),
+        ("Run Anna's docker tool", Intent::Use, "a"),
+        ("Erstelle ein neues Tool für Anna.", Intent::Tool, "a"),
+        ("Ich brauche für Anna ein Tool, das Docker ausführt.", Intent::Tool, "a"),
+        ("Welche Aufgaben habe ich bei Anna?", Intent::Tasks, "a"),
+        ("Welche Agenten hat Ben?", Intent::TheirAgents, "b"),
+        ("Welche meiner Agenten sieht Ben?", Intent::AccessHere, "b"),
+        ("Nicht die Dateien, sondern die Aufgaben bei Ben", Intent::Tasks, "b"),
+    ] {
+        assert_eq!(ask(words), Step::Show(intent, Some(who.into())), "{words}");
+    }
+    assert_eq!(ask("Welche Agenten habe ich?"), Step::Show(Intent::MyAgents, None));
+    // Two readings: both are named.
+    assert_eq!(
+        ask("Zeig mir Bens Dateien und seine Berechtigungen"),
+        Step::Several(vec![Intent::Files, Intent::Access], Some("b".into()))
+    );
+    // An order ends nothing and gives nothing: Klopf says so, with the page where it is done.
+    for (words, page) in [
+        ("Hör auf, mit Ben zu teilen.", Goto::Contact),
+        ("Stop sharing with Ben", Goto::Contact),
+        ("Teile nichts mehr mit Ben", Goto::Contact),
+        ("Teile meinen Ordner mit Ben", Goto::Share),
+        ("Ich möchte Ben einen Ordner freigeben", Goto::Share),
+    ] {
+        assert_eq!(ask(words), Step::NotUnderstood(Reason::Decides), "{words}");
+        assert_eq!(place_of_order(words, &people), Some((page, Some("b".into()))), "{words}");
+    }
 }
 
 /// Presses "Understand with …" and waits until the program ended. Returns the page then.
@@ -1012,7 +1065,7 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     link_by_invite(&anna, &ben).await;
     let ben_id = ben.id().to_string();
     let programs = Programs::for_daemon(&anna);
-    let words = "was liegt bei ben zum abholen";
+    let words = "was gärt bei ben im keller";
     assert_eq!(words::read(words).reading, Reading::Nothing, "a sentence the rules do not understand");
 
     // Without a program on this computer the card is as before: no button.
@@ -1081,7 +1134,7 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     // The run is not recorded, the program chosen to write stays, and nothing went out.
     assert!(anna.shared().store.all_writes(10).unwrap().is_empty());
     assert_eq!(anna.shared().store.setting(writing::CHOICE).unwrap(), None);
-    assert!(!on_disk(&anna, "zum abholen"), "no file holds the sentence");
+    assert!(!on_disk(&anna, "im keller"), "no file holds the sentence");
     assert!(!anna.dir.path().join("write/run-0").exists(), "the run's folder is gone");
     tokio::time::sleep(std::time::Duration::from_millis(600)).await;
     assert_eq!(ben.shared().rev(), rev.1, "nothing reached the contact");
@@ -1093,7 +1146,7 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     // A name the person did not type is not taken: Klopf asks whose.
     programs.claude(r#"{"intent":"files","contact_hint":"Carla"}"#, "");
     clear(&anna).await;
-    ask(&anna, "liegt was zum abholen bereit").await;
+    ask(&anna, "gärt da was im keller").await;
     understand_with(&anna, "claude").await;
     assert_eq!(anna.shared().chat.turns()[1].step, Step::Show(Intent::Files, None));
     // And where the sentence names a contact, that one counts, whatever the program says.
@@ -1106,7 +1159,7 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     std::fs::remove_file(programs.bin.path().join("claude")).unwrap();
     programs.opencode("openai/gpt\nclaude-agent/sonnet\n", r#"{"intent":"access_there","contact_hint":"Ben"}"#);
     clear(&anna).await;
-    let html = ask(&anna, "wie weit komme ich bei ben").await;
+    let html = ask(&anna, "was gärt bei ben im keller").await;
     let main = main_of(&html);
     assert!(main.contains(&understand_button(Program::Opencode)) && !main.contains(r#"value="claude""#));
     assert!(!main.contains("offered untested"), "{main}");
@@ -1115,11 +1168,11 @@ async fn a_program_reads_one_sentence_only_on_its_button() {
     let args = programs.args("opencode");
     let model = args.iter().position(|a| a == "--model").map(|i| args[i + 1].clone());
     assert_eq!(model.as_deref(), Some("claude-agent/sonnet"), "{args:?}");
-    assert!(args.last().unwrap().starts_with(understand::RULES) && args.last().unwrap().contains("wie weit komme ich"));
+    assert!(args.last().unwrap().starts_with(understand::RULES) && args.last().unwrap().contains("was gärt bei ben"));
     assert_eq!(anna.shared().chat.turns()[1].step, Step::Show(Intent::AccessThere, Some(ben_id.clone())));
     programs.opencode("openai/gpt\nclaude-agent/sonnet-mini\n", r#"{"intent":"help"}"#);
     clear(&anna).await;
-    ask(&anna, "wie weit komme ich bei ben").await;
+    ask(&anna, "was gärt bei ben im keller").await;
     let html = understand_with(&anna, "opencode").await;
     assert!(!programs.args("opencode").iter().any(|a| a == "--model"), "its own model");
     assert_eq!(anna.shared().chat.turns()[1].step, Step::Help);
@@ -1135,7 +1188,7 @@ async fn a_program_that_fails_or_answers_wrong_changes_nothing() {
     set_up(&ben, "Ben", "Bürorechner");
     link_by_invite(&anna, &ben).await;
     let programs = Programs::for_daemon(&anna);
-    let words = "was liegt bei ben zum abholen";
+    let words = "was gärt bei ben im keller";
     let shown = "Claude Code";
 
     /// Asks the sentence anew and lets the stand-in read it.

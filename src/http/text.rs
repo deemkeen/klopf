@@ -2937,15 +2937,30 @@ pub fn chat_switch_from_tool(who: Option<&str>) -> String {
         Some(who) => format!("a tool for {who}'s computer"),
         None => "a tool".to_owned(),
     };
-    format!(
-        "You are making {whose}. Its draft stays where it is; words that are in no draft yet are dropped when you start an agent."
-    )
+    format!("You began {whose}. Go on with it, or start an agent? Its draft stays where it is.")
 }
 pub fn chat_switch_from_agent(name: &str) -> String {
     let which = if name.is_empty() { "an agent".to_owned() } else { format!("the agent {name}") };
     format!(
-        "You are making {which}. An agent that was added stays as it is, with its script; words that are in no script yet are dropped when you start a tool."
+        "You began {which}. Go on with it, or start a tool? An agent that was added stays as it is, with its script."
     )
+}
+/// What only this conversation holds of it and the other one would drop. Each is a quote or
+/// a few words.
+pub fn chat_switch_drops(what: &[String]) -> String {
+    if what.is_empty() {
+        return "Starting the other drops nothing.".to_owned();
+    }
+    format!("Starting the other drops what is kept nowhere else: {}.", what.join(", "))
+}
+pub fn chat_switch_drops_name(name: &str) -> String {
+    format!("the name {name}")
+}
+/// The person's own words, cut where they are long.
+pub fn chat_switch_drops_words(words: &str) -> String {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(80).collect();
+    if cut.len() < line.len() { format!("“{}…”", cut.trim_end()) } else { format!("“{line}”") }
 }
 pub const CHAT_SWITCH_AGENT: &str = "Start an agent";
 pub fn chat_switch_tool(who: Option<&str>) -> String {
@@ -3158,11 +3173,10 @@ pub const CHAT_LEAD_SUMMARY: &str = "Let an AI program read what you type here";
 pub const CHAT_LEAD_WHY: &str = "Klopf reads typed words with fixed rules, and they miss a lot. One of your AI programs understands far more. This is off until you turn it on.";
 pub fn chat_lead_what(program: &str) -> String {
     format!(
-        "Then every sentence you type in this field goes to {program} first, with what Klopf waits for, your last sentences here and what Klopf showed for them, and the names of your contacts and their computers. That program sends it to its provider, and it may cost you."
+        "{program} will read what you type here and up to four earlier questions since you turned it on. It also gets what Klopf showed for them, what’s open, and the names of your contacts and their computers. This goes to its provider and may cost you."
     )
 }
-pub const CHAT_LEAD_NEVER: &str =
-    "It never gets a note or a message of a contact, a file or its name, a tool, a script or a record.";
+pub const CHAT_LEAD_NEVER: &str = "Klopf doesn’t add files, messages, tools or scripts. If you type a filename or paste text here, the program can read it too.";
 pub const CHAT_LEAD_ONLY: &str = "The program names one view from Klopf’s list, or says one short sentence when none fits. Klopf makes every card itself. Sending, running, approving and changing stay buttons.";
 pub fn chat_lead_fallback(secs: u64) -> String {
     format!(
@@ -3174,7 +3188,7 @@ pub fn chat_lead_turn_on(program: &str) -> String {
     format!("Let {program} read every sentence")
 }
 pub fn chat_lead_is_on(program: &str) -> String {
-    format!("{program} reads every sentence you type here: it goes to its provider.")
+    format!("{program} reads every sentence you type here: it goes to its provider and may cost you.")
 }
 pub const CHAT_LEAD_OFF: &str = "Turn off";
 pub fn chat_lead_missing(program: &str) -> String {
@@ -3356,6 +3370,10 @@ pub fn door_opened(name: &str) -> String {
 }
 pub fn tell_pin(name: &str) -> String {
     format!("Tell {name} this PIN by phone. {name} types it in.")
+}
+/// Above the six digits.
+pub fn pin_for(name: &str) -> String {
+    format!("The PIN for {name}:")
 }
 pub fn pin_was_shown(name: &str) -> String {
     format!("Klopf showed a PIN for {name}. It worked for 10 minutes.")

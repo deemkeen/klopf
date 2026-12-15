@@ -328,6 +328,10 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - Ein Satz des Programms wird als solcher gezeigt, ohne Markup und ohne Links, und löst nichts aus.
 - Nach dem Ausschalten startet kein Programm mehr ohne Knopf.
 
+### Geändert mit CHAT-IMPROVE-SPEC, I5
+
+Das Programm bekommt höchstens vier frühere Sätze, und nur solche, die seit dem Einschalten getippt wurden. Jedes Einschalten, Ausschalten und jeder Programmwechsel beginnt neu, ebenso ein Neustart. Einzige Ausnahme ist der angezeigte Satz bei „Let … read this and every sentence“. Klopf fügt weiterhin keine Dateinamen hinzu; was die Person selbst tippt, liest das Programm aber mit, und das steht jetzt so am Schalter.
+
 ## 12. Nachtrag vom 15. Dezember 2026: Ungelesenes und der Weg zu jeder Seite
 
 **Beobachtung.** Der Autor tippte auf beiden Testinstanzen viermal, dass Aktivitäten als gelesen markiert werden sollen. Klopf verstand es nie, und auch Claude Code fand nichts, weil die Liste nichts dafür enthielt. Die Seite versprach „Für alles andere führt Klopf zur Seite“ und tat es nicht. Das führende Programm war aus, sein Schalter stand zugeklappt unter dem Feld. Im Verlauf stand nach einem Lauf nur „Klopf did not understand this“.
@@ -353,7 +357,7 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - **Kein Lauf beginnt von selbst.** Ein Satz, den ein Programm beim Neustart noch las, ist weg.
 - **Karten zeigen den Stand von jetzt.** Die letzte Karte steht in voller Länge da und wird neu gebaut, mit den Prüfungen von jetzt. Frühere Karten sind eine Zeile mit Uhrzeit und „Show it now“. Alte Knöpfe gibt es nicht. Ist die Freigabe beendet oder der Vorschlag schon gesendet, sagt die Karte das.
 - **Ein Tool in Arbeit** zeigt nach dem Start sofort seinen Entwurf. Was man beim Kontakt darf, weiß Klopf erst nach dessen Antwort; die Karte sagt das und geht von selbst weiter. Vorher wird nichts gesendet.
-- **Vergessen:** „Clear this conversation“ löscht den Verlauf auch aus der Datenbank und keinen Entwurf. Wer kein Kontakt mehr ist, nimmt seine Karten mit. Aufgeräumt wird beim Start und danach stündlich.
+- **Vergessen:** „Clear this conversation“ löscht den Verlauf auch aus der Datenbank und keinen Entwurf. Wer kein Kontakt mehr ist, nimmt seine Karten mit. Aufgeräumt wird beim Start und danach stündlich, beide Male nach denselben Regeln (`memory::tidy`).
 - **Ablage:** zwei Arten von Einträgen in den vorhandenen Einstellungen (`chat.turns`, `chat.turns/<Gerät>`), als JSON mit Versionsnummer. Eine ältere Version von Klopf lässt sie unbeachtet liegen; einen Text, den diese Version nicht lesen kann, behandelt sie als leeren Verlauf.
 
 ## 14. Nachtrag vom 15. Dezember 2026: C9, der Einstieg nach der Einrichtung

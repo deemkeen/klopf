@@ -1,0 +1,404 @@
+// The flows of ../browser.rs. Each plays what a person does, with the mouse or the keyboard,
+// and checks what they see.
+import { createInterface } from 'node:readline';
+import { open, sleep } from './chrome.mjs';
+
+const { flow, look, url, more } = JSON.parse(process.env.KLOPF_SCENE);
+const answers = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+
+/// Asks the test for what another person does.
+async function hand(what) {
+  console.log('hand: ' + what);
+  return JSON.parse((await answers.next()).value);
+}
+
+function check(is, what, seen) {
+  if (!is) throw new Error(what + (seen === undefined ? '' : `: ${JSON.stringify(seen)}`));
+}
+
+const tab = await open(look);
+
+// ---------- what the flows share ----------
+
+const value = (css) => tab.run((css) => document.querySelector(css)?.value ?? null, css);
+const has = (words) => tab.until(`"${words}"`, (w) => document.getElementById('main')?.innerText.includes(w), words);
+const shows = async (words) => (await tab.text()).includes(words);
+
+/// How many questions the conversation holds.
+const asked = () => tab.run(() => document.querySelectorAll('#main .bubble--you').length);
+
+/// Types into the field of the start page, sends with Enter, and waits for the answer.
+async function ask(words) {
+  await tab.click('#ask-text');
+  await tab.type(words);
+  await tab.key('Enter');
+  await answered(words);
+}
+
+const answered = (words) =>
+  tab.until(`the answer to "${words}"`, (w) => document.getElementById('last')?.innerText.includes(w), words);
+
+/// Where the last question stands in the window, and what lies at its place.
+const last = () =>
+  tab.run(() => {
+    const r = document.getElementById('last').getBoundingClientRect();
+    return { top: r.top, height: innerHeight, width: document.documentElement.scrollWidth, window: innerWidth };
+  });
+
+/// The answer is what one sees: its question stands in the upper half, and nothing runs out
+/// of the window sideways.
+async function answerInSight() {
+  const at = await last();
+  check(at.top >= -1 && at.top < at.height / 2, 'the answer is not in sight', at);
+  check(at.width <= at.window, 'the page is wider than the window', at);
+}
+
+/// The field for the next question takes a click and the words.
+async function fieldReachable() {
+  await tab.click('#ask-text');
+  check(await tab.run(() => document.activeElement?.id === 'ask-text'), 'the field takes no focus');
+}
+
+const card = () =>
+  tab.run(() => {
+    let text = '';
+    for (let x = document.getElementById('last'); x; x = x.nextElementSibling) text += x.innerText + '\n';
+    return text;
+  });
+
+// ---------- the flows ----------
+
+const flows = {
+  async setup() {
+    await tab.go(url + '/');
+    await has(more.name);
+    await tab.click('input[name="name"]');
+    await tab.type('Anna');
+    await tab.key('Enter');
+    await has(more.device);
+    await tab.click('input[name="device_label"]');
+    await tab.run(() => document.querySelector('input[name="device_label"]').select());
+    await tab.type('Office Mac');
+    await tab.key('Enter');
+    await has(more.first);
+    // It waits over a reload, until it is answered.
+    await tab.reload();
+    await has(more.first);
+    await tab.click(`button[name="goal"][value="${more.goal}"]`);
+    await tab.until('the choice to be taken', (goal) => !document.querySelector(`button[name="goal"][value="${goal}"]`), more.goal);
+    if (more.goal === 'share') await has(more.link);
+    await tab.reload();
+    check(!(await shows(more.first)), 'the first question comes back');
+    check(!(await shows(more.name)) && !(await shows(more.device)), 'the setup comes back');
+    // Somebody to share with comes first: that stays, with the way to it.
+    if (more.goal === 'share') await has(more.link);
+    await fieldReachable();
+    await answerOrPageFits();
+  },
+
+  async question() {
+    await tab.go(url + '/');
+    await ask('Welche Ordner teilt Ben mit mir?');
+    check((await card()).includes('berichte'), 'no card with the folder', await card());
+    if (look.script) {
+      await answerInSight();
+      const focus = await tab.run(() => document.activeElement !== document.body && !!document.activeElement.closest('#main'));
+      check(focus, 'the focus is lost');
+    }
+    await ask('Und was darf er hier?');
+    check((await asked()) === 2, 'the question before is gone');
+    await (look.script ? answerInSight() : null);
+    await fieldReachable();
+    // A full view from the card, and back to the conversation.
+    const link = '#main a[href*="from=chat"]';
+    await tab.click(link);
+    await tab.until('the full view', () => location.pathname !== '/' || location.search !== '');
+    await tab.click('a', more.back);
+    await answered('Und was darf er hier?');
+    check((await asked()) === 2, 'the conversation is not as it was');
+    await answerOrPageFits();
+  },
+
+  async decisions() {
+    const waits = () => tab.run(() => document.querySelector('.askbox__waits')?.innerText || '');
+    await tab.go(url + '/');
+    await tab.click('button', more.open);
+    await tab.click('button', more.pin);
+    const pin = await tab.until('the PIN', () => document.querySelector('.pin-digits')?.innerText);
+    check(await shows(more.whose), 'the PIN does not say whose it is');
+    await hand('Ben');
+    await tab.until('the first decision', () => document.querySelector('#waiting')?.innerText.includes('Ben'));
+    await ask('Wer sind meine Kontakte?');
+    await answerInSight();
+    check((await waits()).startsWith('1 '), 'the field does not name what waits', await waits());
+    const digits = () => tab.run(() => document.querySelector('.pin-digits')?.innerText);
+    check((await digits()) === pin, 'what is shown once is gone after the question');
+    const before = (await last()).top;
+    await hand('Dmitri');
+    await tab.until('the second decision', () => document.querySelector('.askbox__waits')?.innerText.startsWith('2 '));
+    const after = (await last()).top;
+    check(Math.abs(after - before) <= 24, 'the answer jumped', { before, after });
+    await answerInSight();
+    check((await digits()) === pin, 'what is shown once is gone after the knock');
+    // From the field to what waits, and its buttons.
+    await tab.click('.askbox__waits a');
+    const inSight = () => {
+      const r = document.getElementById('waiting').getBoundingClientRect();
+      return r.top >= -1 && r.top < innerHeight;
+    };
+    await tab.until('what waits, in sight', inSight);
+    await tab.click('#waiting button', more.notNow);
+    // Two knocks of one second stand in either order.
+    await tab.until('one decision less', () => {
+      const text = document.getElementById('waiting').innerText;
+      return text.includes('Ben') !== text.includes('Dmitri');
+    });
+    check((await digits()) === pin, 'what is shown once is gone after a decision');
+    await answerOrPageFits();
+  },
+
+  async note() {
+    const there = `${url}/contacts/${more.ben}`;
+    const words = 'Kannst du dir den Plan ansehen?';
+    const state = () =>
+      tab.run(() => ({
+        text: document.getElementById('note-text').value,
+        to: document.getElementById('note-to').value,
+        file: document.querySelector('.modes__pane--write input[name="file"]')?.value,
+      }));
+    const same = (a, b, what) => check(JSON.stringify(a) === JSON.stringify(b), what, { a, b });
+    const mode = (id) => tab.click(`label[for="${id}"]`);
+    await tab.go(`${there}?attach=plans/house.pdf&to=diary`);
+    await mode('mode-write');
+    await tab.click('#note-text');
+    await tab.type(words);
+    const before = await state();
+    same(before, { text: words, to: 'diary', file: 'plans/house.pdf' }, 'the note is not begun as it should');
+    // Klopf is asked, in its own field.
+    await mode('mode-klopf');
+    await tab.click('#aside-text');
+    await tab.type('Was darf Ben hier?');
+    await tab.key('Enter');
+    await has('Was darf Ben hier?');
+    await tab.until('the empty field for Klopf', () => document.getElementById('aside-text')?.value === '');
+    same(await hand('notes'), [], 'the private question went to Ben');
+    await mode('mode-write');
+    same(await state(), before, 'the note changed while Klopf was asked');
+
+    // The other way round: a question begun, and the note sent.
+    await mode('mode-klopf');
+    await tab.click('#aside-text');
+    await tab.type('Welche Ordner');
+    await mode('mode-write');
+    await tab.click('.modes__pane--write button.pill--primary');
+    await tab.until('the note to be sent', () => document.getElementById('note-text')?.value === '');
+    const notes = await hand('notes');
+    check(notes.length === 1 && notes[0].includes(words) && notes[0].includes('diary'), 'not the one note for diary', notes);
+    check(!notes[0].includes('Welche Ordner'), 'the question went along');
+    await mode('mode-klopf');
+    check((await value('#aside-text')) === 'Welche Ordner', 'the question begun is gone', await value('#aside-text'));
+    await answerOrPageFits();
+  },
+
+  async tool() {
+    await tab.go(url + '/');
+    await ask('Erstelle ein neues Tool für Anna');
+    // Written by the stand-in, so that there is a draft.
+    const field = '#main textarea[name="words"], #main input[name="words"]';
+    await tab.click(field);
+    await tab.type('Zeig die Docker-Container');
+    await tab.click('button[value="write:claude"]');
+    await has(more.thing);
+    const draft = await hand('draft');
+    check(draft.anna && !draft.ben && draft.starts === 1, 'no draft for Anna', draft);
+
+    await ask('Welche Dateien teilt Ben?');
+    check((await card()).includes('berichte'), 'no card with the files of Ben', await card());
+    // A second one asks which to go on with, and moves nothing.
+    await ask('Erstelle ein neues Tool für Ben');
+    const asks = await card();
+    check(asks.includes('Anna') && asks.includes('Ben') && !asks.includes(more.thing), 'a second tool does not ask', asks);
+    await ask('Welche Dateien teilt Ben?');
+    await tab.click('button', more.goOn);
+    await tab.until('the tool for Anna', (thing) => {
+      let text = '';
+      for (let x = document.getElementById('last'); x; x = x.nextElementSibling) text += x.innerText;
+      return text.includes(thing) && text.includes('Anna');
+    }, more.thing);
+    const now = await hand('draft');
+    check(JSON.stringify(now) === JSON.stringify(draft), 'the draft moved', { draft, now });
+    await answerOrPageFits();
+  },
+
+  async slow() {
+    const reading = () => tab.until('the program to read', (w) => document.getElementById('main').innerText.includes(w), more.reading);
+    const done = () => tab.until('the end of reading', (w) => !document.getElementById('main').innerText.includes(w), more.reading);
+    await tab.go(url + '/');
+    await tab.click('.askbox__leads summary');
+    await tab.click('button', more.lead);
+    await tab.until('the program to lead', () => document.querySelector('.askbox__hint--led'));
+    // Typed on while it reads: the answer to the sentence before changes nothing.
+    await ask('wer ist hier eigentlich alles dabei');
+    await reading();
+    await hand('quick');
+    await ask('und was wartet auf mich');
+    await done();
+    const now = await card();
+    await sleep(3500);
+    check((await asked()) === 2 && (await card()) === now, 'an answer of before changed the last card', await card());
+    // Stopped: Klopf's rules answer, and nothing keeps turning.
+    await hand('slow');
+    await ask('Wer sind meine Kontakte?');
+    await reading();
+    await tab.click('button', more.stop);
+    await done();
+    const end = await card();
+    check(end.includes(more.stopped) && end.includes('Ben'), 'the rules did not answer', end);
+    check(await tab.run(() => !document.querySelector('[data-secs]')), 'something still counts');
+    await fieldReachable();
+    await answerOrPageFits();
+  },
+
+  async keyboard() {
+    await tab.go(url + '/');
+    // Goes on with Tab until `f` holds for what has the focus; everything on the way is seen.
+    const tabTo = async (what, f, ...args) => {
+      for (let n = 0; n < 200; n++) {
+        await tab.key('Tab');
+        const at = await tab.run(() => {
+          const a = document.activeElement;
+          if (!a || a === document.body) return null;
+          const r = a.getBoundingClientRect();
+          // A choice draws its focus on its label.
+          const shown = a.matches('.visually-hidden, .modes__radio') ? a.nextElementSibling : a;
+          const s = getComputedStyle(shown);
+          return {
+            what: a.outerHTML.slice(0, 160), top: r.top, bottom: r.bottom, window: innerHeight,
+            ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2, wide: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        if (!at) continue;
+        check(at.ring, 'the focus is not seen', at);
+        check(at.bottom > 0 && at.top < at.window, 'the focus is out of sight', at);
+        check(at.wide <= 0, 'the page is wider than the window', at);
+        if (await tab.run(f, ...args)) return;
+      }
+      throw new Error(`Tab does not reach ${what}`);
+    };
+    const atField = () => document.activeElement.id === 'ask-text';
+    await tabTo('the field', atField);
+    await tab.type('Welche Dateien teilt Ben?');
+    await tab.key('Enter');
+    await answered('Welche Dateien teilt Ben?');
+    await answerInSight();
+    await tabTo('"Open" of the folder', () => document.activeElement.matches('#main .folder button'));
+    await tab.key('Enter');
+    await has('nummer-12.pdf');
+    await answerInSight();
+    const tall = await tab.run(() => document.documentElement.scrollHeight - document.getElementById('last').offsetTop > innerHeight);
+    check(tall, 'the card is not longer than the window');
+    // From the long card on to the field below, and to the decision above.
+    await tabTo('the field below the card', atField);
+    await tab.type('Wer sind meine Kontakte?');
+    await tab.key('Enter');
+    await answered('Wer sind meine Kontakte?');
+    await tab.run(() => document.getElementById('waiting').scrollIntoView());
+    await tabTo('the decision', (w) => document.activeElement.matches('#waiting button') && document.activeElement.innerText.includes(w), more.open);
+    await tab.key('Enter');
+    await has(more.opened);
+    await answerOrPageFits();
+  },
+
+  async ended() {
+    await tab.go(url + '/');
+    await ask('Welche Dateien teilt Ben?');
+    await tab.click('#main .folder button', 'berichte');
+    await has('november.csv');
+    await ask('Wer sind meine Kontakte?');
+    await hand('end');
+    // Both cards from before show the state of now, and nothing is fetched by itself.
+    const again = () => tab.run(() => [...document.querySelectorAll('#main details')].filter((d) => !d.open).map((d) => d.querySelector('summary').innerText));
+    const folds = await again();
+    check(folds.length >= 2, 'the cards of before are not folded', folds);
+    for (const n of [0, 0]) {
+      const before = await asked();
+      await tab.run((n) => [...document.querySelectorAll('#main details:not([open])')].filter((d) => d.querySelector('form'))[n]?.querySelector('summary').click(), n);
+      await tab.click('#main details[open] form button');
+      await tab.until('the card of now', (n) => document.querySelectorAll('#main .bubble--you').length > n, before);
+      const now = await card();
+      check(!now.includes('november.csv') && !(await tab.run(() => !!document.querySelector('#last ~ * button[name="get"]'))), 'the card shows what was', now);
+    }
+    check((await hand('fetches')) === 0, 'something was fetched');
+    await answerOrPageFits();
+  },
+
+  async times() {
+    const measured = {};
+    const p = (all, part) => all.sort((a, b) => a - b)[Math.min(all.length - 1, Math.ceil(all.length * part) - 1)];
+    // From the press to the moment the card stands in the page and is drawn.
+    const time = (words, selector) =>
+      tab.run(
+        (words, selector) =>
+          new Promise((done) => {
+            const form = document.getElementById('ask-text').form;
+            const button = selector ? document.querySelector(selector) : form.querySelector('button');
+            if (words) document.getElementById('ask-text').value = words;
+            const old = document.getElementById('last');
+            const from = performance.now();
+            let reacts = null;
+            const look = () => {
+              if (reacts === null && button.disabled) reacts = performance.now() - from;
+              const now = document.getElementById('last');
+              if (now && now !== old) return requestAnimationFrame(() => done({ reacts: reacts ?? performance.now() - from, card: performance.now() - from }));
+              requestAnimationFrame(look);
+            };
+            button.click();
+            look();
+          }),
+        words,
+        selector,
+      );
+    const add = (name, ms) => (measured[name] ??= []).push(ms);
+    for (let n = 0; n < more.runs; n++) {
+      // Every run starts with the same, empty conversation.
+      await tab.go(url + '/');
+      const clear = async () => {
+        const body = new URLSearchParams({ token: document.querySelector('meta[name="klopf-token"]').content });
+        await (await fetch('/chat/clear', { method: 'POST', body })).text();
+      };
+      await tab.run(clear);
+      await tab.go(url + '/');
+      const list = await time(null, 'button[name="do"][value="contacts"]');
+      add('a shortcut answers the press', list.reacts);
+      add('the list of contacts', list.card);
+      add('a question to its card', (await time('Was darf Ben hier?')).card);
+    }
+    for (const [name, limit] of [['a shortcut answers the press', 100], ['the list of contacts', 300], ['a question to its card', 500]]) {
+      const all = measured[name];
+      console.log(`${name}: ${all.length} runs, median ${p(all, 0.5).toFixed(0)} ms, p95 ${p(all, 0.95).toFixed(0)} ms, limit ${limit} ms`);
+      check(p(all, 0.95) < limit, `${name} takes too long`);
+    }
+  },
+};
+
+/// Nothing runs out of the window sideways.
+async function answerOrPageFits() {
+  const wide = await tab.run(() => document.documentElement.scrollWidth - innerWidth);
+  check(wide <= 0, `the page is ${wide} pixels wider than the window`);
+}
+
+let failed;
+try {
+  if (url === undefined) throw new Error('no scene');
+  await flows[flow]();
+  check(tab.errors.length === 0, "the page's script failed", tab.errors);
+} catch (e) {
+  failed = e;
+}
+if (process.env.KLOPF_PICTURES) await tab.picture(`${process.env.KLOPF_PICTURES}/${flow}-${look.name}.png`).catch(() => {});
+await tab.close();
+if (failed) {
+  console.error(failed.stack);
+  if (tab.errors.length) console.error('In the page: ' + tab.errors.join('\n'));
+}
+process.exit(failed ? 1 : 0);

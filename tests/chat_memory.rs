@@ -295,3 +295,81 @@ async fn an_agent_in_the_making_is_found_again_and_a_waiting_sentence_is_not_ask
     assert_eq!(programs.starts("claude"), 1);
     drop(ben);
 }
+
+/// CHAT-IMPROVE-SPEC, I4: who is a contact no more is forgotten at the next clean-up, not only
+/// at a restart. Two computers are named Ben, so a name tells nobody apart.
+#[tokio::test]
+async fn the_regular_clean_up_forgets_one_ben_and_keeps_the_other() {
+    let (anna, ben, lookup, grant, _base) = two().await;
+    let other = start(&lookup).await;
+    set_up(&other, "Ben", "Laptop");
+    link_by_invite(&anna, &other).await;
+    let (gone, stays) = (ben.id().to_string(), other.id().to_string());
+    let token = anna.shared().token().to_owned();
+    for who in [&gone, &stays] {
+        say(&anna, &[("do", "files"), ("who", who)]).await;
+        post_form(&anna, &format!("/contacts/{who}/klopf"), &[("token", &token), ("q", "Was darf Ben?")]).await;
+    }
+    say(&anna, &[("do", "contacts")]).await;
+    say(&anna, &[("do", "tool"), ("who", &gone)]).await;
+    say(&anna, &[("make", "describe"), ("words", "Zeig die Container")]).await;
+    say(&anna, &[("who", &gone), ("grant", &grant.id), ("dir", ""), ("open", "")]).await;
+    let shared = anna.shared();
+    assert!(shared.chat.seen().is_some() && shared.chat.making().is_some());
+    let draft = || work::draft(shared, &gone).unwrap();
+    let draft_before = draft();
+
+    let (status, _) = api(&anna, Method::DELETE, &format!("/contacts/{gone}"), None).await;
+    assert!(status.is_success(), "{status}");
+    memory::prune(shared).unwrap();
+    let left = [Step::Show(Intent::Files, Some(stays.clone())), Step::Show(Intent::Contacts, None)];
+    let steps = |d: &TestDaemon| turns(d).into_iter().map(|t| t.step).collect::<Vec<_>>();
+    assert_eq!(steps(&anna), left);
+    assert!(shared.chat.seen().is_none() && shared.chat.making().is_none());
+    assert!(shared.asides.held(&gone).is_none() && shared.asides.held(&stays).is_some());
+    assert_eq!(draft(), draft_before, "no draft is touched");
+    let kept = |d: &TestDaemon| d.shared().store.setting(KEY).unwrap().unwrap();
+    let once = kept(&anna);
+    assert!(!once.contains(&gone));
+    assert!(shared.store.setting(&format!("{KEY}/{gone}")).unwrap().is_none());
+    assert!(!chat(&anna).await.contains(&esc(&text::chat_go_on_with(Some("Ben")))));
+    memory::prune(shared).unwrap();
+    assert_eq!(kept(&anna), once, "again changes nothing");
+    assert!(writing::idle(shared));
+
+    let anna = restart(anna, &lookup).await;
+    assert_eq!((steps(&anna), kept(&anna)), (left.to_vec(), once));
+    drop((ben, other));
+}
+
+/// When every card is too old, nothing offers to go on with a tool; its draft stays where
+/// drafts are.
+#[tokio::test]
+async fn an_old_conversation_offers_nothing_to_go_on_with() {
+    let (anna, ben, lookup, _grant, _base) = two().await;
+    let id = ben.id().to_string();
+    let saved = |age: chrono::Duration| {
+        let at = (chrono::Utc::now() - age).to_rfc3339();
+        format!(r#"{{"v":1,"turns":[{{"at":"{at}","card":"tool","who":"{id}"}}],"tool":{{"who":"{id}"}}}}"#)
+    };
+    let days = chrono::Duration::days(memory::DAYS);
+    anna.shared().store.set_setting(KEY, &saved(days + chrono::Duration::minutes(1))).unwrap();
+    let anna = restart(anna, &lookup).await;
+    assert!(anna.shared().chat.making().is_none() && turns(&anna).is_empty());
+
+    // It grows too old while Klopf runs.
+    anna.shared().store.set_setting(KEY, &saved(days - chrono::Duration::seconds(6))).unwrap();
+    let anna = restart(anna, &lookup).await;
+    assert!(anna.shared().chat.making().is_some(), "still kept");
+    let gone = || {
+        memory::prune(anna.shared()).unwrap();
+        turns(&anna).is_empty()
+    };
+    assert!(eventually(15, gone).await);
+    assert!(anna.shared().chat.making().is_none() && anna.shared().store.setting(KEY).unwrap().is_none());
+    let html = chat(&anna).await;
+    assert!(!html.contains(&esc(&text::chat_go_on_with(Some("Ben")))), "{html}");
+    let (status, _) = page(&anna, &format!("/contacts/{id}/work")).await;
+    assert_eq!(status, StatusCode::OK);
+    drop(ben);
+}

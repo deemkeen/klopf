@@ -13,7 +13,7 @@
 //! could be a question to Klopf lead to a question back.
 
 use super::{
-    Intent, Known, Reason, Step, plain, stands_in,
+    Intent, Known, Reason, Step, names_one, read_among,
     words::{self, Reading},
 };
 use crate::{daemon::writers::Program, store::valid_agent_name};
@@ -294,14 +294,15 @@ pub(super) fn typed_in(
     contacts: &[Known],
     now: AgentNow,
 ) -> Option<Step> {
-    let read = words::read(typed);
+    let read = read_among(typed, contacts);
     let has = |list: &[&str]| read.tokens.iter().any(|t| list.contains(&t.as_str()));
-    let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
+    let named = names_one(&read, contacts);
     // "Which agents does Ben have?" is a question, not what this one shall do.
-    if super::agents_asked(&read, contacts).is_some() {
+    if matches!(&read.reading, Reading::Topics(t) if t.iter().any(|i| matches!(i, Intent::TheirAgents | Intent::MyAgents)))
+    {
         return None;
     }
-    let short = read.tokens.len() <= 3;
+    let short = words::tokens(typed).len() <= 3;
     // Klopf asked what the agent shall do, and nothing says it yet.
     let awaits = m.words.is_empty()
         && !now.scripted
@@ -310,36 +311,62 @@ pub(super) fn typed_in(
     let unsure = |topics: &[Intent]| Some(Step::Agent(AgentAt::Unsure(clean(typed), topics.to_vec())));
     // "Use it" and "make it visible to Anna" decide nothing: the script before it is used,
     // and the card with who sees the agent.
+    // "It should only use my notes" says what it does; "use it" wants it in use.
+    let use_it = has(USES)
+        && (words::tokens(typed).len() <= 5 || read.tokens.first().is_some_and(|t| USES.contains(&t.as_str())));
     if short || !awaits {
-        if has(USES) && !has(LEAVES) {
+        if use_it && !has(LEAVES) {
             return if now.exists && now.scripted { Some(Step::Agent(AgentAt::Review)) } else { card };
         }
         if has(SEES) && now.exists {
             return card;
         }
     }
-    match &read.reading {
+    // What it shall do is said, and Klopf showed the card with it: a sentence that asks
+    // nothing and names nobody says more about it, also where it speaks of files or of
+    // starting something.
+    // "It should be friendly", "let it read only the notes": that is what it shall do.
+    let says_it = read.tokens.first().is_some_and(|t| matches!(t.as_str(), "it" | "er" | "es"))
+        || (read.tokens.first().is_some_and(|t| matches!(t.as_str(), "let" | "lass"))
+            && read.tokens.get(1).is_some_and(|t| matches!(t.as_str(), "it" | "ihn" | "es")));
+    let more = (!m.words.is_empty() || now.scripted || (awaits && says_it))
+        && !named
+        && (!read.asks || (awaits && says_it))
+        && read.tokens.len() >= 4
+        && !matches!(&read.reading, Reading::Topics(t) if t.iter().any(|i| matches!(i, Intent::Tool | Intent::Agent)))
+        && !matches!(read.reading, Reading::Blocked(Reason::Quoted) | Reading::Help)
+        && !has(LEAVES)
+        && !use_it;
+    let reading = if more { &Reading::Nothing } else { &read.reading };
+    match reading {
         Reading::Help => None,
         // "The agent shall answer questions about our documents" may be what it shall do.
         // With a contact's name it is a question, or a tool: the rules ask.
         Reading::Topics(topics) if topics[..] == [Intent::Agent] => {
             if awaits && !named && read.tokens.len() >= 5 {
-                unsure(topics)
+                unsure(&topics[..])
             } else {
                 None
             }
         }
         Reading::Topics(topics)
             if awaits
+                && !(read.asks && words::says_mine(&read.tokens))
+                && !(read.wants && topics[..] == [Intent::Use])
                 && !named
                 && topics.iter().all(|t| {
                     matches!(
                         t,
-                        Intent::Files | Intent::Access | Intent::AccessHere | Intent::AccessThere | Intent::Agent
+                        Intent::Files
+                            | Intent::Access
+                            | Intent::AccessHere
+                            | Intent::AccessThere
+                            | Intent::Agent
+                            | Intent::Use
                     )
                 }) =>
         {
-            unsure(topics)
+            unsure(&topics[..])
         }
         Reading::Topics(_) => None,
         Reading::Blocked(reason) => {

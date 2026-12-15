@@ -1,6 +1,6 @@
 //! The pages of the portal "Ask Klopf" leads to where it has no card of its own (CHAT-SPEC,
-//! section 12): a closed list. A sentence names one by its words ([`page`]), or an AI
-//! program names one by its key. Klopf shows what the page holds and the way to it; it
+//! section 12): a closed list. A sentence names one by its words
+//! ([`super::words::Read::page`]), or an AI program names one by its key. Klopf shows what the page holds and the way to it; it
 //! opens nothing and does nothing that is done there.
 
 /// A page that exists.
@@ -60,100 +60,6 @@ impl Goto {
     }
 }
 
-const NOTE: &[&str] = &["note", "notes", "notiz", "notizen"];
-const MESSAGE: &[&str] = &["message", "messages", "nachricht", "nachrichten"];
-const WRITES: &[&str] =
-    &["write", "schreib", "schreibe", "schreiben", "send", "sende", "senden", "schick", "schicke", "schicken"];
-const LINK: &[&str] = &[
-    "invite",
-    "invites",
-    "invitation",
-    "invitations",
-    "einladung",
-    "einladungen",
-    "einladen",
-    "koppeln",
-    "verknüpfen",
-];
-const AGENT: &[&str] = &["agent", "agenten", "agents"];
-const SHARE: &[&str] = &["share", "sharing", "teile", "teilen", "freigeben", "freigabe"];
-const FOLDER: &[&str] =
-    &["folder", "folders", "ordner", "file", "files", "datei", "dateien", "documents", "dokumente", "freigabe"];
-const STOPS: &[&str] = &["stop", "stopp", "stoppe", "stoppen", "beende", "beenden", "end", "unshare"];
-/// What is done on a contact's own page, whoever is named.
-const CONTACT: &[&str] = &[
-    "block",
-    "blockier",
-    "blockiere",
-    "blockieren",
-    "unblock",
-    "lock",
-    "unlock",
-    "sperre",
-    "sperren",
-    "entsperren",
-    "nickname",
-    "spitzname",
-    "spitznamen",
-    "rename",
-    "umbenennen",
-    "verify",
-    "pin",
-    "unlink",
-    "revoke",
-    "widerrufe",
-    "widerrufen",
-    "entzieh",
-    "entziehe",
-    "entziehen",
-];
-/// The same, but only beside a contact's name: "delete Ben", not "delete that".
-const REMOVES: &[&str] = &["remove", "entferne", "entfernen", "delete", "lösch", "lösche", "löschen", "weg"];
-const RECORDS: &[&str] =
-    &["record", "records", "protokoll", "protokolle", "aufzeichnung", "aufzeichnungen", "audit", "toolbox"];
-const ACTIVITY: &[&str] = &["activity", "activities", "aktivität", "aktivitäten", "verlauf", "history"];
-const COMPUTER: &[&str] = &[
-    "settings",
-    "setting",
-    "einstellung",
-    "einstellungen",
-    "address",
-    "adresse",
-    "notices",
-    "notification",
-    "notifications",
-    "benachrichtigung",
-    "benachrichtigungen",
-];
-
-/// The page the words are about, if they name one. `tokens` are [`super::words::Read`]'s;
-/// `named` says whether a contact's name stands in them. Asked only where the words are no
-/// wish Klopf has a card for.
-pub fn page(tokens: &[String], named: bool) -> Option<Goto> {
-    let has = |list: &[&str]| tokens.iter().any(|t| list.contains(&t.as_str()));
-    if has(NOTE) || (has(MESSAGE) && has(WRITES)) {
-        Some(Goto::Note)
-    } else if has(LINK) {
-        Some(Goto::Link)
-    } else if has(AGENT) {
-        Some(Goto::Agents)
-    } else if has(SHARE) && (named || has(FOLDER)) {
-        Some(if has(STOPS) { Goto::Contact } else { Goto::Share })
-    } else if tokens.iter().any(|t| t == "gib") && tokens.iter().any(|t| t == "frei") && (named || has(FOLDER)) {
-        Some(Goto::Share)
-    } else if has(CONTACT) || (named && has(REMOVES)) {
-        Some(Goto::Contact)
-    } else if has(RECORDS) {
-        Some(Goto::Records)
-    } else if has(ACTIVITY) || has(MESSAGE) {
-        Some(Goto::Activity)
-    } else if has(COMPUTER) {
-        Some(Goto::Computer)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,7 +67,8 @@ mod tests {
 
     #[test]
     fn words_name_a_page_that_exists_or_none() {
-        let at = |typed: &str, named: bool| page(&words::read(typed).tokens, named);
+        let names: Vec<Vec<String>> = ["Ben", "Carla", "Jonas"].iter().map(|n| words::tokens(n)).collect();
+        let at = |typed: &str, _named: bool| words::read_with(typed, &names).page;
         for (typed, named, want) in [
             ("where are the settings?", false, Some(Goto::Computer)),
             ("was ist meine Adresse", false, Some(Goto::Computer)),

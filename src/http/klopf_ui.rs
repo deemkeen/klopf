@@ -259,12 +259,22 @@ pub fn conversation(shared: &Shared, view: &View, asked: &Asked) -> anyhow::Resu
     let checked: Vec<String> =
         shared.store.contacts()?.into_iter().filter(|c| c.verified).map(|c| c.device_id).collect();
     let pin_slot = match &view.pin {
-        Some((contact, pin)) => format!(
-            r#"<div id="pin-shown" data-keep data-invite="{contact}">{bubble}</div>"#,
-            contact = esc(contact),
-            bubble =
-                klopf_bubble(&format!(r#"<p class="pin-digits">{}</p>"#, esc(&crate::proto::pin::spaced(pin))), ""),
-        ),
+        // With whose it is: it stays while other things happen above and below it.
+        Some((contact, pin)) => {
+            let name = shared.store.contact(contact)?.map(|c| c.display_name()).unwrap_or_default();
+            format!(
+                r#"<div id="pin-shown" data-keep data-invite="{contact}">{bubble}</div>"#,
+                contact = esc(contact),
+                bubble = klopf_bubble(
+                    &format!(
+                        r#"<p class="quiet">{}</p><p class="pin-digits">{}</p>"#,
+                        esc(&text::pin_for(&name)),
+                        esc(&crate::proto::pin::spaced(pin))
+                    ),
+                    ""
+                ),
+            )
+        }
         None => format!(r#"<div id="pin-shown" data-keep data-used="{}"></div>"#, esc(&checked.join(" "))),
     };
     stream.push_str(&pin_slot);

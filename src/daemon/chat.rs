@@ -20,6 +20,7 @@
 pub mod about;
 pub mod agent_making;
 pub mod guide;
+mod lexicon;
 pub mod making;
 pub mod memory;
 pub mod understand;
@@ -345,7 +346,20 @@ fn open(last: Option<&Step>) -> Option<Open> {
 
 /// Lower case, without marks: as [`words::read`] makes its tokens.
 fn plain(text: &str) -> Vec<String> {
-    words::read(text).tokens
+    words::tokens(text)
+}
+
+/// Reads a sentence, with the contacts as the people in it.
+fn read_among(typed: &str, contacts: &[Known]) -> Read {
+    let mut names: Vec<Vec<String>> = contacts.iter().map(|c| plain(&c.name)).collect();
+    // "Anna Maria" before "Anna", where both are contacts.
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    words::read_with(typed, &names)
+}
+
+/// Whether the words name a contact.
+fn names_one(read: &Read, contacts: &[Known]) -> bool {
+    contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens))
 }
 
 /// Whether `name` stands in `tokens` as whole words, its last word also as "Bens".
@@ -405,7 +419,15 @@ fn find(read: &Read, contacts: &[Known]) -> Found {
         return Found::Ask(which, ids);
     }
     if read.hint.is_empty() {
-        return Found::Nobody;
+        // Nobody is named, but a computer is: "on the Studio Mac". "My laptop" is none of it.
+        let by_device: Vec<&Known> = contacts
+            .iter()
+            .filter(|c| read.way != Some(words::Way::Here) && stands_in(&plain(&c.device), &read.tokens))
+            .collect();
+        return match by_device.as_slice() {
+            [one] => Found::One(one.id.clone()),
+            _ => Found::Nobody,
+        };
     }
     let typed = read.hint.join(" ");
     let close: Vec<String> = contacts
@@ -498,7 +520,7 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
         Said::Agent(_) => return Step::Show(Intent::Agent, None),
         Said::Words(typed) => typed,
     };
-    let read = words::read(typed);
+    let read = read_among(typed, contacts);
     // Words about the folder that is open: "the CSV", "bestellungen.csv". They choose a file
     // to look at; they never fetch it. A name of a contact in the words is a new question.
     let place = match last {
@@ -521,16 +543,30 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
             several => return Step::WhichFile(place.clone(), several.to_vec()),
         }
     }
-    // "Which agents does Ben have?" is about Ben's, "Which agents do I have?" about the
-    // person's; neither makes one.
-    if let Some(intent) = agents_asked(&read, contacts) {
-        return step_for(intent, find(&read, contacts));
-    }
+    let named = names_one(&read, contacts);
     match &read.reading {
+        Reading::Blocked(Reason::Negated) if !read.without.is_empty() => {
+            follows(&read, last, contacts).unwrap_or(Step::NotUnderstood(Reason::Negated))
+        }
         Reading::Blocked(reason) => Step::NotUnderstood(*reason),
         Reading::Help => Step::Help,
         Reading::Topics(topics) => match topics[..] {
-            [intent] => step_for(intent, find(&read, contacts)),
+            [intent] => match find(&read, contacts) {
+                // "What may he do here?", "And over there?": whom the card before was about.
+                // The same for a word that only answers "Which of the two?".
+                Found::Nobody
+                    if intent.about_a_contact()
+                        && !contacts.iter().any(|c| stands_in(&plain(&c.name), &read.without))
+                        && (read.refers || asked_about(last, intent)) =>
+                {
+                    Step::Show(intent, whom(last).filter(exists))
+                }
+                // "Anna has none yet, I will make her a tool."
+                Found::Nobody if read.refers => {
+                    step_for(intent, find(&Read { tokens: read.without.clone(), ..read.clone() }, contacts))
+                }
+                found => step_for(intent, found),
+            },
             _ => {
                 let contact = match find(&read, contacts) {
                     Found::One(id) => Some(id),
@@ -539,17 +575,21 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
                 Step::Several(topics.clone(), contact)
             }
         },
-        // No wish in the words. They may answer what Klopf asked last.
+        // No wish in the words. They may answer what Klopf asked last, or add to it.
         Reading::Nothing => {
+            let follows = follows(&read, last, contacts);
+            if let Some(step) = follows {
+                return step;
+            }
             // No card, but a page that exists: the way to it.
-            let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
-            if let Some(page) = guide::page(&read.tokens, named) {
+            if let Some(page) = read.page {
                 return guide_to(page, &read, contacts);
             }
             let Some(open) = open(last) else { return Step::NotUnderstood(Reason::Unknown) };
             let way = |w: Way| if w == Way::Here { Intent::AccessHere } else { Intent::AccessThere };
             if let (Intent::Access, Some(w)) = (open.intent, read.way)
                 && read.hint.is_empty()
+                && !named
             {
                 return Step::Show(way(w), open.contact.filter(exists));
             }
@@ -569,12 +609,110 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
     }
 }
 
-/// Which agents the words ask about, where they ask and make none.
-fn agents_asked(read: &Read, contacts: &[Known]) -> Option<Intent> {
-    if !matches!(read.reading, Reading::Topics(_)) {
-        return None;
+/// Whom the last card was about.
+fn whom(last: Option<&Step>) -> Option<String> {
+    match last? {
+        Step::Show(_, who) | Step::Several(_, who) | Step::Guide(_, who) => who.clone(),
+        Step::Folder(place) | Step::File(place, _) | Step::WhichFile(place, _) => Some(place.who.clone()),
+        _ => None,
     }
-    words::agents_asked(&read.tokens, contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens)))
+}
+
+/// Whether `intent` is an answer to what Klopf asked last about one contact: which way, or
+/// which of several views.
+fn asked_about(last: Option<&Step>, intent: Intent) -> bool {
+    match last {
+        Some(Step::Show(Intent::Access, Some(_))) => matches!(intent, Intent::AccessHere | Intent::AccessThere),
+        Some(Step::Several(of, Some(_))) => of.contains(&intent),
+        _ => false,
+    }
+}
+
+/// Words that choose by the order things were named in.
+const FIRST: &[&str] = &["first", "erste", "ersten", "erstes", "ersteren", "former"];
+const SECOND: &[&str] = &["second", "zweite", "zweiten", "zweites", "latter"];
+const LAST: &[&str] = &["last", "letzte", "letzten", "letztes"];
+/// "And the other way round?"
+const ROUND: &[&str] = &["umgekehrt", "andersrum", "andersherum", "versa", "round", "around"];
+
+/// Words without a wish that go on from the last card: "and Carla?", "the second one", "and
+/// the other way round?". `None` where they do not.
+fn follows(read: &Read, last: Option<&Step>, contacts: &[Known]) -> Option<Step> {
+    let says = |list: &[&str]| read.tokens.iter().any(|t| list.contains(&t.as_str()));
+    let nth = |count: usize| match () {
+        _ if says(FIRST) => Some(0),
+        _ if says(SECOND) => Some(1),
+        _ if says(LAST) => count.checked_sub(1),
+        _ => None,
+    };
+    let a = |group: lexicon::C| read.tokens.iter().any(|t| lexicon::classes(t).contains(&group));
+    match last? {
+        // "Not the laptop, the other one."
+        Step::Choose(intent, _, ids) if !read.without.is_empty() => {
+            let refused = |id: &&String| {
+                contacts.iter().find(|c| c.id == **id).is_some_and(|c| {
+                    let same = contacts.iter().filter(|o| o.name == c.name).count() > 1;
+                    stands_in(&plain(&c.device), &read.without) || (!same && stands_in(&plain(&c.name), &read.without))
+                })
+            };
+            match ids.iter().filter(|id| !refused(id)).collect::<Vec<_>>()[..] {
+                [one] if ids.len() > 1 => Some(Step::Show(*intent, Some(one.clone()))),
+                _ => None,
+            }
+        }
+        // "The one that is there", "a new one".
+        Step::Several(of, who)
+            if (a(lexicon::C::Exists) || a(lexicon::C::New))
+                && of.iter().any(|i| matches!(i, Intent::Tool | Intent::Agent)) =>
+        {
+            let made = |i: &&Intent| matches!(i, Intent::Tool | Intent::Agent);
+            let new = a(lexicon::C::New);
+            let intent = *of.iter().find(|i| made(i) == new)?;
+            Some(Step::Show(intent, who.clone().filter(|_| intent.takes_a_contact())))
+        }
+        // "And which do I have?"
+        Step::Show(Intent::TheirAgents, _) if read.adds && words::says_mine(&read.tokens) => {
+            Some(Step::Show(Intent::MyAgents, None))
+        }
+        Step::Show(Intent::MyAgents, _) if read.adds => match find(read, contacts) {
+            Found::Nobody => None,
+            found => Some(step_for(Intent::TheirAgents, found)),
+        },
+        Step::Choose(intent, which, ids) if !matches!(which, Which::Nobody(_)) => {
+            let id = ids.get(nth(ids.len())?)?;
+            Some(Step::Show(*intent, Some(id.clone())))
+        }
+        Step::Several(of, who) => {
+            let intent = *of.get(nth(of.len())?)?;
+            Some(Step::Show(intent, who.clone().filter(|_| intent.takes_a_contact())))
+        }
+        Step::Show(intent, Some(who)) if intent.about_a_contact() => {
+            let turned = match intent {
+                Intent::AccessHere => Some(Intent::AccessThere),
+                Intent::AccessThere => Some(Intent::AccessHere),
+                _ => None,
+            };
+            if says(ROUND)
+                && let Some(turned) = turned
+            {
+                return Some(Step::Show(turned, Some(who.clone())));
+            }
+            // "And at Carla's?": the same card for somebody else. A name in a sentence that
+            // says something else is none of it.
+            let short = read.adds || read.tokens.len() <= 3;
+            match find(read, contacts) {
+                Found::Nobody if read.adds && turned.is_some() => {
+                    let way = if read.way? == Way::Here { Intent::AccessHere } else { Intent::AccessThere };
+                    Some(Step::Show(way, Some(who.clone())))
+                }
+                Found::Ask(Which::Nobody(_), _) if !read.adds => None,
+                Found::Nobody => None,
+                found if short && read.page.is_none() => Some(step_for(*intent, found)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The way to a page: for a contact's page with the contact, where the words name one.
@@ -589,9 +727,8 @@ fn guide_to(page: Goto, read: &Read, contacts: &[Known]) -> Step {
 /// Where what the words order is done, for the card that says Klopf takes no order: the
 /// page, and the contact the words name (a device ID).
 pub fn place_of_order(typed: &str, contacts: &[Known]) -> Option<(Goto, Option<String>)> {
-    let read = words::read(typed);
-    let named = contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens));
-    match guide_to(guide::page(&read.tokens, named)?, &read, contacts) {
+    let read = read_among(typed, contacts);
+    match guide_to(read.page?, &read, contacts) {
         Step::Guide(page, who) => Some((page, who)),
         _ => None,
     }
@@ -621,6 +758,10 @@ pub struct By {
     pub rules: bool,
     /// One short sentence of the program's for the person, where it named no view.
     pub said: Option<String>,
+    /// A program that leads may read this turn again, as one of the questions before: it
+    /// was typed since the person turned that program on. Turning one on, or another, starts
+    /// anew ([`Talk::lead_anew`]).
+    pub again: bool,
 }
 
 /// What came of a program that leads, for the sentence it read.
@@ -649,11 +790,13 @@ struct Kept {
     not_done: Option<String>,
     /// What a button of the last turn did, for the card it stands in.
     done: Option<String>,
-    /// The sentence a program that leads reads now: its number, and what the portal held
-    /// when it was typed.
+    /// The sentence a program reads now: its number, and what the portal held when it was
+    /// given to the program.
     lead: Option<(u64, Now)>,
-    /// The number of the last sentence given to a program that leads.
+    /// The number of the last sentence given to a program.
     lead_seq: u64,
+    /// The last of them from before the person turned a program on, or another, or it off.
+    lead_before: u64,
 }
 
 /// The step for what the person said, and what is in the making after it: a tool, an agent
@@ -703,10 +846,9 @@ fn turn(
         }
         // "An agent for Anna": an agent is the person's own, on this computer; what runs on
         // Anna's computer is a tool. Klopf says so and offers both.
-        let read = words::read(typed);
+        let read = read_among(typed, contacts);
         if matches!(&read.reading, Reading::Topics(topics) if topics[..] == [Intent::Agent])
-            && contacts.iter().any(|c| stands_in(&plain(&c.name), &read.tokens))
-            && agents_asked(&read, contacts).is_none()
+            && names_one(&read, contacts)
         {
             let who = match find(&read, contacts) {
                 Found::One(id) => Some(id),
@@ -721,31 +863,91 @@ fn turn(
         let agent = if tool_after.is_some() { None } else { agent };
         return (step, tool_after, agent);
     }
+    let (step, mut tool, mut agent) = begin(step, if now.agent_begun { tool } else { tool_after }, agent, now);
+    if let (Said::Words(typed), Step::Show(Intent::Tool, _) | Step::Choose(Intent::Tool, ..), Some(m)) =
+        (said, &step, &mut tool)
+        && m.words.is_empty()
+        && !now.written
+        && let Some(does) = tool_does(typed, contacts)
+    {
+        m.words = does;
+    }
+    if let (Said::Words(typed), Step::Show(Intent::Agent, _), Some(m)) = (said, &step, &mut agent)
+        && m.name.is_empty()
+        && let Some(name) = agent_named(typed)
+    {
+        m.name = name;
+    }
+    (step, tool, agent)
+}
+
+/// Where a step begins a tool or an agent: the one place that decides whether Klopf asks first
+/// ([`Step::Switch`]), whoever read the sentence: the rules, a shortcut or a program. One
+/// thing is in the making at a time. While something of the other is begun, Klopf asks and
+/// changes nothing of it; a card nobody filled in gives way without a question. Any other
+/// step leaves both as they are.
+fn begin(
+    step: Step,
+    tool: Option<Making>,
+    agent: Option<AgentMaking>,
+    now: Now,
+) -> (Step, Option<Making>, Option<AgentMaking>) {
+    let wants_tool = match &step {
+        Step::Show(Intent::Tool, who) => Some(who.clone()),
+        Step::Choose(Intent::Tool, ..) => Some(None),
+        _ => None,
+    };
+    if let Some(who) = wants_tool {
+        if agent.is_some() && now.agent_begun {
+            return (Step::Switch(To::Tool(who)), tool, agent);
+        }
+        let (step, tool) = match step {
+            Step::Show(_, who) => making::toward(who, tool),
+            step => (step, Some(tool.unwrap_or_default())),
+        };
+        return (step, tool, None);
+    }
     match step {
-        Step::Show(Intent::Tool, _) | Step::Choose(Intent::Tool, ..) if agent.is_some() => {
-            if now.agent_begun {
-                let who = match step {
-                    Step::Show(_, who) => who,
-                    _ => None,
-                };
-                (Step::Switch(To::Tool(who)), tool, agent)
-            } else {
-                (step, tool_after, None)
-            }
-        }
-        Step::Show(Intent::Agent, _) if tool_after.is_some() => {
-            if now.tool_begun {
-                (Step::Switch(To::Agent), tool_after, None)
-            } else {
-                (step, None, Some(AgentMaking::default()))
-            }
-        }
+        Step::Show(Intent::Agent, _) if tool.is_some() && now.tool_begun => (Step::Switch(To::Agent), tool, agent),
         Step::Show(Intent::Agent, _) => (step, None, Some(agent.unwrap_or_default())),
-        step => (step, tool_after, agent),
+        step => (step, tool, agent),
     }
 }
 
+/// What a new tool shall do, where the sentence that asks for it says so too.
+fn tool_does(typed: &str, contacts: &[Known]) -> Option<String> {
+    read_among(typed, contacts).does
+}
+
+/// The name in "a new agent named books". It stands in the field of the card, and no agent
+/// is added.
+fn agent_named(typed: &str) -> Option<String> {
+    let words = words::tokens(typed);
+    let at = words.iter().position(|w| matches!(w.as_str(), "namens" | "named" | "called"))?;
+    words.get(at + 1).filter(|name| crate::store::valid_agent_name(name)).cloned()
+}
+
 impl Kept {
+    /// Puts another conversation in this one's place. The numbers of sentences given to a
+    /// program go on: an answer to a sentence of before must not fit one of after.
+    fn become_(&mut self, other: Kept) {
+        *self = Kept { lead_seq: self.lead_seq, ..other };
+    }
+
+    /// The sentence the last turn waits with was given to a program. Returns its number.
+    fn given(&mut self, now: Now) -> u64 {
+        self.lead_seq += 1;
+        self.lead = Some((self.lead_seq, now));
+        self.lead_seq
+    }
+
+    /// What the portal held when the sentence numbered `seq` was given to `program`, if the
+    /// conversation still waits for that answer.
+    fn waits(&self, seq: u64, program: Program) -> Option<Now> {
+        let (number, now) = self.lead?;
+        (number == seq && self.turns.back()?.step == Step::Asked(program)).then_some(now)
+    }
+
     fn keep(&mut self, turn: Turn) {
         self.not_done = None;
         self.done = None;
@@ -932,23 +1134,35 @@ impl Talk {
         }
     }
 
-    /// "Understand with …": keeps the turn and returns the sentence the program shall read.
-    /// `None`, and no turn, where no sentence is open.
-    pub fn ask(&self, program: Program) -> Option<String> {
+    /// "Understand with …": keeps the turn and returns the sentence the program shall read,
+    /// with the number its answer must name. `None`, and no turn, where no sentence is open.
+    pub fn ask(&self, program: Program, now: Now) -> Option<(String, u64)> {
         let words = self.open_words()?;
-        self.say(Said::Understand(program), &[]);
-        Some(words)
+        let mut kept = self.change();
+        kept.keep(Turn { said: Said::Understand(program), step: Step::Asked(program), by: None, at: memory::now() });
+        let seq = kept.given(now);
+        Some((words, seq))
+    }
+
+    /// The person turned a program on, chose another or turned it off: what was typed until
+    /// now goes to none.
+    pub fn lead_anew(&self) {
+        let mut kept = self.change();
+        // Also the one a program still reads.
+        kept.lead_before = kept.lead_seq;
+        for turn in &mut kept.turns {
+            if let Some(by) = &mut turn.by {
+                by.again = false;
+            }
+        }
     }
 
     /// The person typed `typed` while `program` leads: the turn is kept before the program
     /// starts, so that its answer finds it. Returns the number the answer must name.
     pub fn lead(&self, typed: String, program: Program, now: Now) -> u64 {
         let mut kept = self.change();
-        kept.lead_seq += 1;
-        let seq = kept.lead_seq;
-        kept.lead = Some((seq, now));
         kept.keep(Turn { said: Said::Words(typed), step: Step::Asked(program), by: None, at: memory::now() });
-        seq
+        kept.given(now)
     }
 
     /// The program that leads answered or failed, for the sentence numbered `seq`. Returns
@@ -961,86 +1175,49 @@ impl Talk {
         contacts: &[Known],
         failed: Option<String>,
     ) -> bool {
-        let mut kept = self.change();
-        let now = match (kept.lead, kept.turns.back()) {
-            (Some((waits, now)), Some(Turn { said: Said::Words(_), step: Step::Asked(p), .. }))
-                if waits == seq && *p == program =>
-            {
-                now
-            }
-            _ => return false,
-        };
-        kept.lead = None;
-        let (step, said) = match verdict {
-            Verdict::Step(step) => (step, None),
-            Verdict::Said(step, said) => (step, said),
+        let again = seq > self.lock().lead_before;
+        let by = |rules, said| By { program, failed, led: true, rules, said, again };
+        match verdict {
+            Verdict::Step(step) => self.put(seq, program, step, by(false, None)),
+            Verdict::Said(step, said) => self.put(seq, program, step, by(false, said)),
             // As if the person had typed it with no program: the rules read it, with what
             // is in the making.
             Verdict::Rules => {
+                let mut kept = self.change();
+                let Some(now) = kept.waits(seq, program) else { return false };
+                kept.lead = None;
                 let Some(Turn { said, .. }) = kept.turns.pop_back() else { return false };
                 let last = kept.turns.back().map(|t| t.step.clone());
-                let (step, making, agent) = turn(
-                    &said,
-                    last.as_ref(),
-                    kept.making.take(),
-                    kept.agent.take(),
-                    kept.seen.as_ref(),
-                    contacts,
-                    now,
-                );
-                kept.making = making;
+                let (tool, agent) = (kept.making.take(), kept.agent.take());
+                let (step, tool, agent) = turn(&said, last.as_ref(), tool, agent, kept.seen.as_ref(), contacts, now);
+                kept.making = tool;
                 kept.agent = agent;
-                let by = Some(By { program, failed, led: true, rules: true, said: None });
-                kept.turns.push_back(Turn { said, step, by, at: memory::now() });
-                return true;
+                kept.turns.push_back(Turn { said, step, by: Some(by(true, None)), at: memory::now() });
+                true
             }
-        };
-        drop(kept);
-        self.put(program, step, By { program, failed, led: true, rules: false, said })
-    }
-
-    /// The program that was asked answered or failed: the turn that waits for it gets the
-    /// step this led to. Returns false, and changes nothing, when no turn waits for it any
-    /// more: the person went on, and what was asked before is no answer to that.
-    pub fn asked(&self, program: Program, step: Step, failed: Option<String>) -> bool {
-        self.put(program, step, By { program, failed, led: false, rules: false, said: None })
-    }
-
-    fn put(&self, program: Program, step: Step, by: By) -> bool {
-        let mut kept = self.change();
-        match kept.turns.back_mut() {
-            Some(turn) if turn.step == Step::Asked(program) => {
-                turn.step = step.clone();
-                turn.by = Some(by);
-            }
-            _ => return false,
         }
-        // A sentence read as "a new tool" or "an agent" starts one, as the rules would have.
-        // What the person typed for the other one is not dropped without a question.
-        let typed = |m: &Making| !m.words.is_empty() || m.change.is_some();
-        let typed_agent = |m: &AgentMaking| !m.words.is_empty() || m.change.is_some();
-        let step = match step {
-            Step::Show(Intent::Tool, who) if kept.agent.as_ref().is_some_and(typed_agent) => {
-                Some(Step::Switch(To::Tool(who)))
-            }
-            Step::Show(Intent::Tool, who) => {
-                kept.agent = None;
-                let (step, making) = making::toward(who, kept.making.take());
-                kept.making = making;
-                Some(step)
-            }
-            Step::Show(Intent::Agent, _) if kept.making.as_ref().is_some_and(typed) => Some(Step::Switch(To::Agent)),
-            Step::Show(Intent::Agent, _) => {
-                kept.making = None;
-                kept.agent.get_or_insert_default();
-                None
-            }
-            _ => None,
-        };
-        if let Some(step) = step
-            && let Some(turn) = kept.turns.back_mut()
-        {
+    }
+
+    /// The program that was asked about the sentence numbered `seq` answered or failed: the
+    /// turn that waits for it gets the step this led to. Returns false, and changes nothing,
+    /// when no turn waits for it any more: the person went on, and what was asked before is
+    /// no answer to that.
+    pub fn asked(&self, seq: u64, program: Program, step: Step, failed: Option<String>) -> bool {
+        self.put(seq, program, step, By { program, failed, led: false, rules: false, said: None, again: false })
+    }
+
+    fn put(&self, seq: u64, program: Program, step: Step, by: By) -> bool {
+        let mut kept = self.change();
+        let Some(now) = kept.waits(seq, program) else { return false };
+        kept.lead = None;
+        // A sentence read as "a new tool" or "an agent" begins one, with the same question
+        // before it as where the rules read it.
+        let (step, tool, agent) = begin(step, kept.making.take(), kept.agent.take(), now);
+        kept.making = tool;
+        kept.agent = agent;
+        if let Some(turn) = kept.turns.back_mut() {
             turn.step = step;
+            turn.by = Some(by);
         }
         true
     }
@@ -1111,7 +1288,7 @@ impl Talk {
     /// Forgets the conversation and the list. Nothing else changes: no draft, no decision,
     /// no record, and no file that was fetched.
     pub fn clear(&self) {
-        *self.change() = Kept::default();
+        self.change().become_(Kept::default());
     }
 }
 
@@ -1216,8 +1393,10 @@ mod tests {
         assert_eq!(after(&which, "der Laptop von Ben"), Step::Show(Intent::Tool, Some("b1".into())));
         assert_eq!(after(&which, "der Laptop"), Step::Show(Intent::Tool, Some("b1".into())));
         assert_eq!(after(&which, "Bürorechner"), Step::Show(Intent::Tool, Some("b2".into())));
+        // The name of a computer that only one of them has.
+        assert_eq!(after(&whose, "Server"), Step::Show(Intent::Files, Some("c".into())));
         // Only among those Klopf asked about.
-        assert_eq!(after(&whose, "Server"), Step::NotUnderstood(Reason::Unknown));
+        assert_eq!(after(&which, "Katharina"), Step::Show(Intent::Tool, Some("k".into())));
         // A nod is no answer, and neither is a word Klopf does not know.
         assert_eq!(after(&whose, "ja"), Step::NotUnderstood(Reason::Decides));
         assert_eq!(after(&whose, "ok"), Step::NotUnderstood(Reason::Decides));

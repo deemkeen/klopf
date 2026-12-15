@@ -43,7 +43,7 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
             // Someone else named: this before anything the words may mean, also "send it to
             // Anna" and "not to Anna". Another contact of the same name is not someone else
             // while this one is named too.
-            let tokens = words::read(typed).tokens;
+            let tokens = words::tokens(typed);
             let named: Vec<&Known> = contacts.iter().filter(|c| stands_in(&plain(&c.name), &tokens)).collect();
             let this_too = named.iter().any(|c| c.id == about);
             let others: Vec<String> = named
@@ -60,7 +60,7 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
     // The rules of "Ask Klopf", as if this contact were the only one.
     match route(said, last, seen, std::slice::from_ref(this)) {
         // "Which agents are there?" beside Ben's conversation means Ben's.
-        Step::Show(Intent::MyAgents, _) if matches!(said, Said::Words(w) if !words::says_mine(&words::read(w).tokens)) => {
+        Step::Show(Intent::MyAgents, _) if matches!(said, Said::Words(w) if !words::says_mine(&words::tokens(w))) => {
             Step::Show(Intent::TheirAgents, here())
         }
         Step::Show(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents), _) => Step::Show(intent, None),

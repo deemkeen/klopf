@@ -29,7 +29,7 @@
 
 use std::time::Duration;
 
-use super::{Goto, Intent, Known, Reason, Step, find, guide_to, step_for, words};
+use super::{Goto, Intent, Known, Reason, Step, find, guide_to, read_among, step_for};
 use crate::daemon::{Shared, writers::Program};
 use crate::store::ContactState;
 
@@ -320,9 +320,9 @@ pub fn step(proposal: &Proposal, typed: &str, contacts: &[Known]) -> Step {
     match proposal {
         Proposal::Nothing => Step::NotUnderstood(Reason::Unknown),
         Proposal::Help => Step::Help,
-        Proposal::Page(page) => guide_to(*page, &words::read(typed), contacts),
+        Proposal::Page(page) => guide_to(*page, &read_among(typed, contacts), contacts),
         Proposal::Wish(intent, hint) => {
-            let mut read = words::read(typed);
+            let mut read = read_among(typed, contacts);
             read.hint = hint.iter().cloned().collect();
             step_for(*intent, find(&read, contacts))
         }

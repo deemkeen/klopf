@@ -199,7 +199,8 @@ read by rules on this computer, in English and German; unless you let a program 
 typing starts no AI program. The rules understand a few plain wishes: "Who is connected?", "What has Ben shared
 with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Anna", "Create
 an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
-CSV". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
+CSV". They also go on from the card before: "and Carla?", "the other way round", "the second
+one". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
 file?". Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
 "approve", no "fetch it" and no "run it" from them, and says so. "Run a tool at Ben's" and
 "my tasks at Ben's" lead to the two cards above, not to a new tool. "Mark messages as read"
@@ -219,11 +220,14 @@ the contact itself and makes the card. A wrong or missing answer changes nothing
 **An AI program can lead Ask Klopf.** The rules miss a lot, so under the field you can turn
 on, once, "Let Claude Code read every sentence" (or opencode). It is off until you do, and
 "Turn off" is beside it afterwards. While it is on, every sentence you type in that field
-goes to the program first, with Klopf's fixed rules, what Klopf waits for, your last
-sentences there with what Klopf showed for them, and the names of your contacts and their
-computers. It never gets a note or message of a contact, a file or its name, a tool, a
-script or a record. The program sends this to its provider, and it may cost you; the page
-says so before the click. The program answers with one line: a view from Klopf's list, that
+goes to the program first, with Klopf's fixed rules, what Klopf waits for, up to four earlier
+questions with what Klopf showed for them, and the names of your contacts and their
+computers. The earlier questions are only those you typed since you turned it on: turning it
+off and on again, or choosing another program, starts anew, and so does a restart. What you
+typed before goes to no program, except the one sentence shown above "Let Claude Code read
+this and every sentence". Klopf adds no file, message, tool or script; if you type a filename
+or paste text into the field, the program reads that too. The program sends this to its
+provider, and it may cost you; the page says so before the click. The program answers with one line: a view from Klopf's list, that
 the sentence belongs to what is open (then Klopf's rules read it, as for a tool you are
 describing), that it is an order (then Klopf says where that is done), or no view, with one
 short sentence that Klopf shows as the program's own and did not check. Klopf makes every
@@ -237,7 +241,8 @@ Apart from that, "Understand with …", and "Write it with …" and "Let … cha
 you type there goes to no contact, no agent and no AI program. What you type is kept in memory only and is gone when Klopf
 restarts. Which cards you saw, of whom and when, Klopf keeps on this computer for 7 days, at
 most 30 of them: after a restart they are still there, each shown as things are now, and a
-tool or an agent you were making goes on with its draft. "Show it now" beside an earlier card
+tool or an agent you were making goes on with its draft. When someone is a contact no more,
+the cards about them go within the hour, also without a restart, and drafts stay. "Show it now" beside an earlier card
 shows it again. "Clear my questions" forgets all of it and keeps your drafts.
 
 **A tool, made in Ask Klopf.** "New tool" asks what the computer should do and on whose
@@ -288,7 +293,9 @@ folder in your words shares no folder and does not keep a script inside it: a sc
 as you. "Write it yourself", throwing a script away, stopping its use and deleting the agent
 are on the script's page and the Agents page, which have "Back to Klopf". One thing is
 in the making at a time: a tool asked for while an agent is begun, or an agent while a tool
-is, is a question ("One thing at a time"), and neither is dropped without your click.
+is, is a question ("One thing at a time"), whether Klopf's rules or an AI program read your
+words. The card names what you would lose, such as a name or words that are in no draft yet,
+and neither is dropped without your click.
 "Cancel" asks what to leave; leaving keeps the agent and its script as they are.
 
 **A question about one contact, beside their conversation.** Under a contact's conversation

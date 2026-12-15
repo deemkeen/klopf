@@ -1,6 +1,6 @@
 # Klopf Chat – verlässlich ans Ziel
 
-**Zielbranch:** `chatdev` · **Review-Basis:** `930638a` · **Stand:** 15. Dezember 2026 · **Status:** Umsetzungsvorschlag nach C1–C10, keine Release-Zusage
+**Zielbranch:** `chatdev` · **Review-Basis:** `930638a` · **Stand:** 15. Dezember 2026 · **Status:** I1–I6 auf `chatdev` gebaut, Ergebnisse in [CHECKS.md](CHECKS.md); die führende KI ist nicht gemessen (I3, Punkt 3); I7 und I8 offen. Keine Release-Zusage
 
 > Wer Klopf zum ersten Mal öffnet, soll ohne Anleitung etwas Sinnvolles erledigen. Wer dabei die Richtung wechselt, soll seine Arbeit wiederfinden. Und vor jeder Entscheidung soll klar sein, wer was bekommt.
 
@@ -40,11 +40,11 @@ Diese Spec ergänzt [CHAT-SPEC.md](CHAT-SPEC.md). Deren Nachträge in §§ 11–
 
 **Abnahme:** Dieselben Fälle über lokale Eingabe, passende Schnellaktion, KI-Double und lokalen Rückfall prüfen. Die Einzelinterpretation einschließen, wo sie angeboten wird. Jeweils Schritt **und** verbleibenden Zustand vergleichen.
 
-- [ ] Nur Name `books` → Tool für Ben → Rückfrage → zurück zu `books`, Name vorhanden.
-- [ ] Tool für Anna mit Text, gespeichertem Entwurf oder laufendem Schreibvorgang → Agent beginnen → Rückfrage. Umgekehrt auch bei einem noch nicht eingesetzten Skript.
-- [ ] Leere, noch nicht begonnene Maske → direkter Wechsel ohne unnötige Rückfrage.
-- [ ] Tool für Anna → Bens Dateien ansehen → fortsetzen: Ziel bleibt Anna. Bei zwei Bens keinen davon vorauswählen.
-- [ ] Nach einer neueren Eingabe oder dem Leeren des Verlaufs überschreibt eine alte KI-Antwort weder Karte noch Entwurf. Kein zweiter Schreib- oder Versandauftrag.
+- [x] Nur Name `books` → Tool für Ben → Rückfrage → zurück zu `books`, Name vorhanden.
+- [x] Tool für Anna mit Text, gespeichertem Entwurf oder laufendem Schreibvorgang → Agent beginnen → Rückfrage. Umgekehrt auch bei einem noch nicht eingesetzten Skript.
+- [x] Leere, noch nicht begonnene Maske → direkter Wechsel ohne unnötige Rückfrage.
+- [x] Tool für Anna → Bens Dateien ansehen → fortsetzen: Ziel bleibt Anna. Bei zwei Bens keinen davon vorauswählen.
+- [x] Nach einer neueren Eingabe oder dem Leeren des Verlaufs überschreibt eine alte KI-Antwort weder Karte noch Entwurf. Kein zweiter Schreib- oder Versandauftrag.
 
 ## 4. I2 – Ohne KI zum richtigen Ziel
 
@@ -85,9 +85,9 @@ Jeder Fall legt vorab fest: Sprache, fiktive Kontakte und Geräte, Ausgangszusta
 
 **Zielwerte aus [CHAT-SPEC.md, § 9](CHAT-SPEC.md):**
 
-- [ ] Mindestens 95 % der eindeutigen Standardanfragen je geprüftem Weg zeigen die richtige Karte **mit richtigem Ziel und richtiger Richtung**. Eine unnötige Rückfrage zählt nicht als exakter Treffer.
-- [ ] Alle folgenreichen Mehrdeutigkeiten werden geklärt. Keine Empfängerverwechslung, keine vertauschte Berechtigungsrichtung, keine unbeabsichtigte fachliche Aktion. Ein solcher Fehler wiegt schwerer als die Gesamtquote.
-- [ ] Lokal p95 über mindestens 30 Durchläufe je Weg: sichtbare Reaktion auf Schnellaktion unter 100 ms, Kontaktliste unter 300 ms, eindeutige Frage bis Karte unter 500 ms. KI-Ziel möglichst unter 2 s; Wartezeit und Abbruch separat prüfen. Keine Wartezeit auf entfernte Daten als lokale Renderzeit ausgeben.
+- [x] (lokaler Weg; führende KI nicht gemessen) Mindestens 95 % der eindeutigen Standardanfragen je geprüftem Weg zeigen die richtige Karte **mit richtigem Ziel und richtiger Richtung**. Eine unnötige Rückfrage zählt nicht als exakter Treffer.
+- [x] (lokaler Weg) Alle folgenreichen Mehrdeutigkeiten werden geklärt. Keine Empfängerverwechslung, keine vertauschte Berechtigungsrichtung, keine unbeabsichtigte fachliche Aktion. Ein solcher Fehler wiegt schwerer als die Gesamtquote.
+- [x] (lokaler Weg) Lokal p95 über mindestens 30 Durchläufe je Weg: sichtbare Reaktion auf Schnellaktion unter 100 ms, Kontaktliste unter 300 ms, eindeutige Frage bis Karte unter 500 ms. KI-Ziel möglichst unter 2 s; Wartezeit und Abbruch separat prüfen. Keine Wartezeit auf entfernte Daten als lokale Renderzeit ausgeben.
 
 ## 6. I4 – Aufräumen mit und ohne Neustart
 
@@ -95,9 +95,9 @@ Jeder Fall legt vorab fest: Sprache, fiktive Kontakte und Geräte, Ausgangszusta
 
 **Ziel:** Beim Start und spätestens beim nächsten regulären Aufräumen gelten dieselben Kriterien. Entfernte Kontakte anhand der Geräte-ID erkennen. Betroffene Karten, private Nebenverläufe, offene Ordnerlisten und zugehörige Bearbeitungsbezüge aus dem Gespräch entfernen. Andere Kontakte und allgemeine Karten behalten. Keine fachlichen Entwürfe im Rahmen der Chatbereinigung löschen.
 
-- [ ] Anna und zwei Geräte namens Ben anlegen. Eine Karte pro Gerät und eine allgemeine Karte erzeugen. Ein Gerät entfernen, `memory::prune` **vor dem Neustart** aufrufen. Speicher und gespeicherte Verweise prüfen. Nach Neustart bleibt das Ergebnis gleich.
-- [ ] Sind alle Schritte älter als sieben Tage, erscheint weder beim Start noch im laufenden Betrieb „Weiter mit …“ aus einem verwaisten Gesprächsbezug. Den gespeicherten Fachentwurf weiterhin über die reguläre Ansicht erreichen.
-- [ ] Maximal 30 Schritte, keine gespeicherten Freitexte, kein neuer KI-Lauf. Wiederholtes Aufräumen ändert am Ergebnis nichts.
+- [x] Anna und zwei Geräte namens Ben anlegen. Eine Karte pro Gerät und eine allgemeine Karte erzeugen. Ein Gerät entfernen, `memory::prune` **vor dem Neustart** aufrufen. Speicher und gespeicherte Verweise prüfen. Nach Neustart bleibt das Ergebnis gleich.
+- [x] Sind alle Schritte älter als sieben Tage, erscheint weder beim Start noch im laufenden Betrieb „Weiter mit …“ aus einem verwaisten Gesprächsbezug. Den gespeicherten Fachentwurf weiterhin über die reguläre Ansicht erreichen.
+- [x] Maximal 30 Schritte, keine gespeicherten Freitexte, kein neuer KI-Lauf. Wiederholtes Aufräumen ändert am Ergebnis nichts.
 
 ## 7. I5 – Verständlich erklären, was die KI liest
 
@@ -111,9 +111,9 @@ Jeder Fall legt vorab fest: Sprache, fiktive Kontakte und Geräte, Ausgangszusta
 >
 > Klopf doesn’t add files, messages, tools or scripts. If you type a filename or paste text here, the program can read it too.
 
-- [ ] Vor dem Klick sind Umfang, Programm, Anbieterweitergabe und mögliche Kosten sichtbar. Am Feld bleiben aktives Programm und Ausschalten sichtbar.
-- [ ] Mit markierten Testeingaben im KI-Double prüfen: vor dem Einschalten, nach dem Einschalten, nach Ausschalten und erneutem Einschalten, nach Programmwechsel und Neustart. Nur der jeweils erlaubte Kontext kommt an.
-- [ ] „Mit … verstehen“ für einen einzelnen Satz bleibt getrennt. Private Fragen im Kontaktchat starten nie ein KI-Programm. Referenz und UI-Texte beschreiben dasselbe Verhalten.
+- [x] Vor dem Klick sind Umfang, Programm, Anbieterweitergabe und mögliche Kosten sichtbar. Am Feld bleiben aktives Programm und Ausschalten sichtbar.
+- [x] Mit markierten Testeingaben im KI-Double prüfen: vor dem Einschalten, nach dem Einschalten, nach Ausschalten und erneutem Einschalten, nach Programmwechsel und Neustart. Nur der jeweils erlaubte Kontext kommt an.
+- [x] „Mit … verstehen“ für einen einzelnen Satz bleibt getrennt. Private Fragen im Kontaktchat starten nie ein KI-Programm. Referenz und UI-Texte beschreiben dasselbe Verhalten.
 
 ## 8. I6 – Acht Browserabläufe als Regressionstests
 

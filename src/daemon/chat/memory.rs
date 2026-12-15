@@ -23,7 +23,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AgentAt, AgentMaking, Goto, Intent, KEEP, Kept, Making, Outcome, Place, Said, Step, Talk, Turn, UseOutcome,
+    Act, AgentAt, AgentMaking, Goto, Intent, KEEP, Kept, Making, Outcome, Place, Said, Step, Talk, To, Turn, UseOutcome,
 };
 use crate::{
     daemon::Shared,
@@ -176,24 +176,87 @@ fn read(text: &str, is_contact: &dyn Fn(&str) -> bool) -> Kept {
     let Some(saved) = serde_json::from_str::<Saved>(text).ok().filter(|s| s.v == VERSION) else {
         return Kept::default();
     };
-    let known = |who: &Option<String>| who.as_deref().is_none_or(is_contact);
     let mut turns: VecDeque<Turn> = saved
         .turns
         .into_iter()
-        .filter(|l| fresh(&l.at) && known(&l.who))
         .filter_map(|l| Some(Turn { at: l.at.clone(), step: step(l)?, said: Said::Kept, by: None }))
         .collect();
     while turns.len() > KEEP {
         turns.pop_front();
     }
     // One thing is in the making at a time.
-    let making = saved.tool.filter(|t| known(&t.who)).map(|t| Making { who: t.who, ..Default::default() });
+    let making = saved.tool.map(|t| Making { who: t.who, ..Default::default() });
     let agent = saved.agent.filter(|a| making.is_none() && valid_agent_name(&a.name)).map(|a| AgentMaking {
         name: a.name,
         on: a.on,
         ..Default::default()
     });
-    Kept { turns, making, agent, ..Default::default() }
+    if turns.is_empty() {
+        return Kept::default();
+    }
+    let mut kept = Kept { turns, making, agent, ..Default::default() };
+    tidy(&mut kept, is_contact);
+    kept
+}
+
+/// Takes out what is older than [`DAYS`] or about someone who is a contact no more: their
+/// cards, the list of their folder, and that their tool is in the making. Contacts are told
+/// apart by their device ID, never by a name. The one measure for the start and for the
+/// regular clean-up, so that a restart changes nothing. No draft is touched.
+fn tidy(kept: &mut Kept, is_contact: &dyn Fn(&str) -> bool) {
+    let known = |who: &Option<String>| who.as_deref().is_none_or(is_contact);
+    let maker = kept.making.as_ref().and_then(|m| m.who.clone());
+    // Whose tool the cards without a name are about: that of the last card that says it.
+    let mut tool_of = kept
+        .turns
+        .iter()
+        .find_map(|t| match &t.step {
+            Step::Show(Intent::Tool, who) => Some(who.clone()),
+            _ => None,
+        })
+        .is_none()
+        .then(|| maker.clone())
+        .flatten();
+    let before = kept.turns.len();
+    kept.turns.retain_mut(|t| {
+        let stays = match &mut t.step {
+            Step::Show(Intent::Tool, who) => {
+                if who.is_some() {
+                    tool_of.clone_from(who);
+                }
+                known(who)
+            }
+            Step::Show(_, who) | Step::Guide(_, who) | Step::Several(_, who) | Step::Unsure(_, _, who) => known(who),
+            Step::Folder(place) | Step::WhichFile(place, _) | Step::File(place, _) => is_contact(&place.who),
+            Step::Switch(To::Tool(who)) => known(who),
+            Step::Second(who) => is_contact(who) && known(&maker),
+            Step::Elsewhere(ids) => ids.iter().all(|id| is_contact(id)),
+            // "Which Ben?" names one who is gone: the question is asked anew.
+            Step::Choose(intent, _, ids) if !ids.iter().all(|id| is_contact(id)) => {
+                (t.step, t.said) = (Step::Show(*intent, None), Said::Kept);
+                true
+            }
+            Step::Change | Step::Review | Step::Sent(_) | Step::Left | Step::Leave => known(&tool_of),
+            _ => true,
+        };
+        if t.said.of().is_some_and(|who| !is_contact(who)) {
+            t.said = Said::Kept;
+        }
+        stays && fresh(&t.at)
+    });
+    if kept.seen.as_ref().is_some_and(|s| !is_contact(&s.place.who)) {
+        kept.seen = None;
+    }
+    if !known(&maker) {
+        kept.making = None;
+    }
+    if !known(&kept.larger) {
+        kept.larger = None;
+    }
+    // With the last card goes what was in the making: nothing here leads to it any more.
+    if before > 0 && kept.turns.is_empty() {
+        kept.become_(Kept::default());
+    }
 }
 
 /// Where a conversation is kept.
@@ -230,7 +293,7 @@ fn settle(shared: &Shared, talk: &Talk, key: String, is_contact: &dyn Fn(&str) -
     let held = shared.store.setting(&key)?;
     let kept = held.as_deref().map(|text| read(text, is_contact)).unwrap_or_default();
     if talk.home.set(Home { shared: shared.me.clone(), key, held: Mutex::new(held) }).is_ok() {
-        *talk.change() = kept;
+        talk.change().become_(kept);
     }
     Ok(())
 }
@@ -257,13 +320,15 @@ pub fn startup(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// Forgets what is older than [`DAYS`], and the questions about who is a contact no more.
+/// The regular clean-up: forgets what is older than [`DAYS`], and what is about who is a
+/// contact no more, in every conversation ([`tidy`]). It starts nothing.
 pub fn prune(shared: &Shared) -> Result<()> {
-    shared.chat.forget_old();
     let contacts = contacts(shared)?;
+    let is_contact = |id: &str| contacts.iter().any(|c| c == id);
+    shared.chat.tidy(&is_contact);
     for (id, talk) in shared.asides.all() {
-        if contacts.contains(&id) {
-            talk.forget_old();
+        if is_contact(&id) {
+            talk.tidy(&is_contact);
         } else {
             shared.asides.forget(&id);
         }
@@ -282,14 +347,20 @@ fn contacts(shared: &Shared) -> Result<Vec<String>> {
 }
 
 impl Talk {
-    /// Forgets the turns older than [`DAYS`]. When none is left, what was in the making is
-    /// so no more; its draft stays.
-    fn forget_old(&self) {
-        let mut kept = self.change();
-        let before = kept.turns.len();
-        kept.turns.retain(|t| fresh(&t.at));
-        if before > 0 && kept.turns.is_empty() {
-            *kept = Kept::default();
+    fn tidy(&self, is_contact: &dyn Fn(&str) -> bool) {
+        tidy(&mut self.change(), is_contact);
+    }
+}
+
+impl Said {
+    /// The contact a button is about, by their device ID.
+    fn of(&self) -> Option<&str> {
+        match self {
+            Said::Button(_, who) | Said::Make(Act::Describe { who, .. }) => who.as_deref(),
+            Said::Make(Act::Other(who)) => Some(who),
+            Said::Open(place) | Said::Pick(place, _) | Said::Back(place) | Said::Get(place, _) => Some(&place.who),
+            Said::Run { who, .. } => Some(who),
+            _ => None,
         }
     }
 }
@@ -298,7 +369,7 @@ impl Talk {
 mod tests {
     use super::*;
     use crate::daemon::{
-        chat::{Act, Reason, Which},
+        chat::{Reason, Which},
         writers::Program,
     };
 
@@ -391,6 +462,73 @@ mod tests {
         assert!(!text.contains(SECRET), "{text}");
         let agent = read(&text, &|_| true).agent.unwrap();
         assert!(agent.name == "uhr" && agent.on && agent.words.is_empty());
+    }
+
+    /// Two devices may carry one name: only the device ID says who is gone.
+    #[test]
+    fn who_is_a_contact_no_more_leaves_nothing_and_the_others_stay() {
+        let some = |id: &str| Some(id.to_owned());
+        let place = |id: &str| Place { who: id.into(), grant: "g".into(), dir: String::new() };
+        let show = |i: Intent, id: &str| Step::Show(i, some(id));
+        let mut k = kept(vec![
+            turn(Said::Kept, Step::Show(Intent::Contacts, None)),
+            turn(Said::Button(Intent::Files, some("b1")), show(Intent::Files, "b1")),
+            turn(Said::Open(place("b1")), Step::Folder(place("b1"))),
+            turn(Said::Kept, show(Intent::Files, "b2")),
+            turn(Said::Kept, show(Intent::Tool, "a")),
+            turn(Said::Kept, Step::Sent(Outcome::Went)),
+            turn(
+                Said::Kept,
+                Step::Choose(Intent::Tasks, Which::SameName("Ben".into()), vec!["b1".into(), "b2".into()]),
+            ),
+            turn(Said::Kept, Step::Second("b1".into())),
+            turn(Said::Kept, Step::Elsewhere(vec!["b1".into()])),
+            turn(Said::Kept, show(Intent::Tool, "b1")),
+            turn(Said::Kept, Step::Review),
+        ]);
+        k.making = Some(Making { who: some("b1"), ..Default::default() });
+        k.seen = Some(super::super::Seen {
+            place: place("b1"),
+            at: String::new(),
+            entries: vec![],
+            more: false,
+            problem: None,
+            note: None,
+        });
+        let is_contact = |id: &str| id != "b1";
+        let after_restart = read(&write(&k).unwrap(), &is_contact);
+        tidy(&mut k, &is_contact);
+        let left = [
+            Step::Show(Intent::Contacts, None),
+            show(Intent::Files, "b2"),
+            show(Intent::Tool, "a"),
+            Step::Sent(Outcome::Went),
+            Step::Show(Intent::Tasks, None),
+        ];
+        assert_eq!((steps(&k), steps(&after_restart)), (left.to_vec(), left.to_vec()));
+        assert!(k.making.is_none() && k.seen.is_none() && after_restart.making.is_none());
+        let once = write(&k).unwrap();
+        assert!(!once.contains("b1") && once == write(&after_restart).unwrap(), "{once}");
+        tidy(&mut k, &is_contact);
+        assert_eq!(write(&k).unwrap(), once, "again changes nothing");
+    }
+
+    #[test]
+    fn without_a_card_nothing_is_in_the_making() {
+        let old = (Utc::now() - Duration::days(DAYS) - Duration::minutes(1)).to_rfc3339();
+        let saved =
+            |at: &str, making: &str| format!(r#"{{"v":1,"turns":[{{"at":"{at}","card":"tool","who":"b"}}],{making}}}"#);
+        for making in [r#""tool":{"who":"b"}"#, r#""agent":{"name":"uhr","on":true}"#] {
+            assert!(read(&saved(&now(), making), &|_| true).turns.len() == 1);
+            let k = read(&saved(&old, making), &|_| true);
+            assert!(k.making.is_none() && k.agent.is_none() && k.turns.is_empty(), "{making}");
+        }
+        // The same while Klopf runs.
+        let mut k = kept(vec![turn(Said::Kept, Step::Show(Intent::Tool, Some("b".into())))]);
+        k.making = Some(Making { who: Some("b".into()), ..Default::default() });
+        k.turns[0].at = old;
+        tidy(&mut k, &|_| true);
+        assert!(k.making.is_none() && k.turns.is_empty());
     }
 
     #[test]

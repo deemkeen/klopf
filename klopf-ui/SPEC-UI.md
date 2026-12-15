@@ -693,9 +693,10 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
   and never reached the program. So the program reads first, and the rules are the fallback.
   - *One consent, not one per sentence.* Under the field, closed: "Let an AI program read
     what you type here". Opened, it says what goes where (every sentence typed in the field,
-    what Klopf waits for, the last sentences with what Klopf showed, the contacts' names and
-    computers), what never goes (a note or message of a contact, a file or its name, a tool,
-    a script, a record), that the provider gets it and it may cost, and the fallback; then
+    what Klopf waits for, up to four earlier questions since it was turned on with what Klopf
+    showed, the contacts' names and computers), what Klopf does not add (files, messages,
+    tools, scripts) and that a filename or text typed here is read too, that the provider gets
+    it and it may cost, and the fallback; then
     one button for each program Klopf lets read ("Let Claude Code read every sentence").
     Off by default. Under a sentence the rules did not understand the same choice stands
     open, before "Or only this one sentence"; turned on there, the program reads that
@@ -705,8 +706,10 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
   - *What starts it.* A sentence typed in the field of `/chat`, and nothing else: no button,
     no shortcut, and no question beside a contact's conversation.
   - *The run* is the run of C4 with other rules (`understand::LEAD_RULES`) and a longer
-    request: four parts the page makes, "Open", "Contacts", "Before" (the last four typed
-    sentences, each with the line Klopf keeps for it) and "Sentence". Names are cut to 40
+    request: four parts the page makes, "Open", "Contacts", "Before" (up to four sentences
+    typed since the person turned this program on, each with the line Klopf keeps for it) and
+    "Sentence". Turning on, off or over to another program empties "Before", also of a sentence
+    still being read (`Talk::lead_anew`); a sentence from before a restart is in none. Names are cut to 40
     characters and sentences to 160; no ID goes along. One program at a time: while one
     writes a tool, the rules read.
   - *The answer* is one line of JSON with `intent`, `contact_hint` and `say`, at most 1,024
@@ -762,6 +765,15 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
   the words: a link for each contact. Beside a conversation it is that contact's. An order
   ("block Ben") stays the card "Klopf takes no order", now with the page where it is done.
   A program names a page by its key, and Klopf finds whose.
+- **The same question on every way in.** A tool asked for while an agent is begun, or the
+  other way round, or a tool for a second contact, leads to the question which to go on with,
+  whether a shortcut, the rules, a program that leads or its failure read the words
+  (`begin` in `src/daemon/chat.rs` decides for all of them). The card names what a change
+  would drop: a name, or words in no draft yet. An empty form is left without a question.
+- **The rules read who does what to whom.** Groups of words (`chat/lexicon.rs`), then roles:
+  who gives, who gets, whose computer, what is refused, what is added to the card before
+  (`chat/words.rs`). Two plausible readings are both named; a name that is only close is
+  proposed, never taken. How often they are right: CHECKS.md.
 - **Earlier lines tell who read.** "Claude Code read this as “Tasks”, and Klopf showed it.",
   "Claude Code read the sentence and found no view of Klopf's for it.", the program's own
   sentence in quotes, or why it failed and that the rules read instead.
@@ -1183,7 +1195,7 @@ Built on `chatdev`.
 - **The page follows what changes** and waits while someone types. What is new above the answer
   one reads does not push it away. It does not follow while the person reads the whole of a
   proposal or script they are about to send or use. A PIN that shows once stays while one asks
-  something.
+  something, and says whose it is.
 - **The words on a shortcut, typed,** are the shortcut, and start no program. Not while a tool or
   an agent is in the making, where they may be its name.
 - **Typed words decide nothing,** also here, next to the buttons that do: "yes" under a knock

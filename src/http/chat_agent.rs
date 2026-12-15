@@ -698,15 +698,24 @@ pub(super) fn show(shared: &Shared, step: &Step, linked: &[Contact]) -> anyhow::
 pub(super) fn switch(shared: &Shared, to: &To, all: &[Contact]) -> String {
     let token = shared.token();
     let name = |id: &String| all.iter().find(|c| &c.device_id == id).map(|c| c.display_name());
-    let (from, buttons) = match to {
+    let drops = |words: &str, change: &Option<String>| -> Vec<String> {
+        [Some(words), change.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|w| !w.is_empty())
+            .map(text::chat_switch_drops_words)
+            .collect()
+    };
+    let (from, drops, buttons) = match to {
         To::Agent => {
-            let who = shared.chat.making().and_then(|m| m.who).as_ref().and_then(name);
+            let m = shared.chat.making().unwrap_or_default();
+            let who = m.who.as_ref().and_then(name);
             let buttons = format!(
                 r#"<button class="pill pill--primary" name="make" value="resume">{}</button>{}"#,
                 esc(text::CHAT_GO_ON),
                 button("other", text::CHAT_SWITCH_AGENT, "")
             );
-            (text::chat_switch_from_tool(who.as_deref()), buttons)
+            (text::chat_switch_from_tool(who.as_deref()), drops(&m.words, &m.change), buttons)
         }
         To::Tool(who) => {
             let m = shared.chat.agent().unwrap_or_default();
@@ -717,13 +726,17 @@ pub(super) fn switch(shared: &Shared, to: &To, all: &[Contact]) -> String {
                 esc(who.as_deref().unwrap_or_default()),
                 esc(&text::chat_switch_tool(who_name.as_deref()))
             );
-            (text::chat_switch_from_agent(&m.name), buttons)
+            let mut gone = drops(&m.words, &m.change);
+            if !m.on && !m.name.is_empty() {
+                gone.insert(0, text::chat_switch_drops_name(&m.name));
+            }
+            (text::chat_switch_from_agent(&m.name), gone, buttons)
         }
     };
     card(
         Kind::Asks,
         &esc(text::CHAT_SWITCH_TITLE),
-        &[&from, text::CHAT_TOOL_OR_AGENT],
+        &[&from, &text::chat_switch_drops(&drops), text::CHAT_TOOL_OR_AGENT],
         &form(token, "shortcuts", &buttons),
     )
 }
