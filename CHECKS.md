@@ -4349,5 +4349,26 @@ person's name.
 All tests: 759 passed, 0 failed, 10 not run by themselves (these nine, and one from before).
 Formatting, Clippy and the syntax of the scripts are clean.
 
+### Three findings of the author afterwards
+
+On the same day, on top of `ba9b3a9`. All three were seen again as failing tests first.
+
+1. **"My laptop" chose Ben's Laptop.** A computer's name in the words counted whosever it was,
+   and it dropped Anna from "Anna and Ben". Now Klopf looks at whose it is, and asks where that
+   is not plain; the same where a program read the sentence
+   (`whose_computer_is_named_decides_who_is_meant` in `tests/chat.rs`).
+2. **A program that leads left the card empty.** The name in "a new agent named books" and what
+   a tool shall do were only taken where the rules read. Both ways use one function now
+   (`what_was_typed_stands_in_the_card_on_every_way` in `tests/chat_same.rs`).
+3. **"Shared with my computer" showed what Ben may do here.** Who gives, who may fetch and who
+   has fetched are told apart now: Ben's files, the rights here, the records
+   (`a_computer_named_in_a_question_about_files_turns_nothing_around` in `tests/chat.rs`).
+
+The five sets read as before, with the same eight deviations. No new blind measure was made,
+so these findings show that the sets had too few sentences with the person's own computer in
+them.
+
+All tests: 762 passed, 0 failed, 10 not run by themselves; the nine in the browser passed too.
+
 Not checked: Firefox, Safari, a real phone (375 pixels are only a width), a screen reader, Linux,
 and these flows in the CI, where Node and Chrome would have to be set up.

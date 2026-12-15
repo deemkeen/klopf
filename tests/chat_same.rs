@@ -281,3 +281,58 @@ async fn a_late_answer_changes_nothing() {
     assert_eq!(chat.turns().pop().unwrap().step, Step::Show(Intent::Contacts, None));
     assert_eq!(programs.starts("claude"), 1);
 }
+
+/// What the sentence says of the new thing stands in its card, whoever read the sentence: a
+/// program that leads says no more than the card, and Klopf takes the rest from the words.
+#[tokio::test]
+async fn what_was_typed_stands_in_the_card_on_every_way() {
+    let (anna, ben, _carla, programs) = world().await;
+    let id = ben.id().to_string();
+    let chat = &anna.shared().chat;
+    for (words, answer, name, does) in [
+        ("Create a new agent named books", r#"{"intent":"agent"}"#, "books", ""),
+        ("Neuer Agent namens buecher", r#"{"intent":"agent"}"#, "buecher", ""),
+        (
+            "Create a new tool for Ben that checks the disk space",
+            r#"{"intent":"tool","contact_hint":"Ben"}"#,
+            "",
+            "checks the disk space",
+        ),
+        (
+            "Neues Tool für Ben: freien Speicher anzeigen",
+            r#"{"intent":"tool","contact_hint":"Ben"}"#,
+            "",
+            "freien Speicher anzeigen",
+        ),
+    ] {
+        for way in [Way::Rules, Way::Leads, Way::Fails] {
+            post(&anna, "/chat/clear", &[]).await;
+            if way != Way::Rules {
+                programs.claude(answer, if way == Way::Fails { "exit 3" } else { "" });
+                post(&anna, "/chat/lead", &[("lead", "claude")]).await;
+            }
+            ask(&anna, words).await;
+            post(&anna, "/chat/lead", &[("lead", "off")]).await;
+            let got = (
+                chat.agent().map(|a| a.name).unwrap_or_default(),
+                chat.making().map(|m| (m.who, m.words)).unwrap_or_default(),
+            );
+            let who = (!does.is_empty()).then(|| id.clone());
+            assert_eq!(got, (name.to_owned(), (who, does.to_owned())), "{way:?}: {words}");
+        }
+    }
+    assert!(anna.shared().store.agents().unwrap().is_empty(), "nothing is added");
+
+    // "Understand with …", for one sentence the rules do not read.
+    post(&anna, "/chat/clear", &[]).await;
+    ask(&anna, "kürbis kerne schälen namens kerne").await;
+    programs.claude(r#"{"intent":"agent"}"#, "");
+    post(&anna, "/chat", &[("understand", "claude")]).await;
+    idle(&anna).await;
+    assert_eq!(chat.agent().expect("an agent in the making").name, "kerne");
+
+    // What is begun already is not written over.
+    post(&anna, "/chat/lead", &[("lead", "claude")]).await;
+    ask(&anna, "Create a new agent named other").await;
+    assert_eq!(chat.agent().expect("the same agent").name, "kerne");
+}

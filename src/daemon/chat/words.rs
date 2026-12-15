@@ -69,9 +69,6 @@ pub struct Read {
     pub adds: bool,
     /// The words ask or want to be shown something; "only the newest ones" does not.
     pub asks: bool,
-    /// What a new tool shall do, as typed, where the sentence that asks for one says it: "a
-    /// tool for Ben **that empties the temp folder**".
-    pub does: Option<String>,
     /// "I want …", "I need …".
     pub wants: bool,
 }
@@ -728,6 +725,8 @@ const HELPS: &[&str] = &[
 
 fn roles(words: &[Word]) -> Roles {
     let mut r = Roles { i: words.iter().any(|w| w.a(C::I)), ..Default::default() };
+    let shared = words.iter().any(|w| w.any(&[C::ShareVerb, C::ShareNoun]) || w.one_of(&["available", "verfügbar"]));
+    let gives = shared || words.iter().any(|w| w.a(C::Give));
     for (k, w) in words.iter().enumerate() {
         let next = words.get(k + 1);
         // The word before it, past an article.
@@ -744,7 +743,17 @@ fn roles(words: &[Word]) -> Roles {
                 _ => r.me = true,
             }
         }
-        if w.a(C::Here) || (w.any(&[C::Mine, C::This]) && next.is_some_and(|n| n.any(&[C::Computer, C::Side]))) {
+        // "Shared with my computer", "für meinen Laptop freigegeben": it comes to me. Only
+        // elsewhere is my computer where something happens.
+        let my_computer = w.any(&[C::Mine, C::This]) && next.is_some_and(|n| n.any(&[C::Computer, C::Side]));
+        // "… hat Anna meinem Laptop freigegeben", "given my computer", "auf meinen Laptop".
+        let bare = !before.is_some_and(|b| b.any(&[C::At, C::From, C::To, C::On]));
+        let gets = (w.one_of(&["meinem", "diesem", "unserem"]) && bare)
+            || (w.one_of(&["meinen", "unseren"]) && before.is_some_and(|b| b.one_of(&["auf"])))
+            || before.is_some_and(|b| b.one_of(&["given", "gave", "give"]));
+        if my_computer && ((shared && to) || (gives && gets && !r.i)) {
+            r.me = true;
+        } else if w.a(C::Here) || my_computer {
             r.here = true;
         }
         // "auf meine Sachen", "in my folders": what is on this computer.
@@ -891,7 +900,6 @@ pub fn read_with(typed: &str, names: &[Vec<String>]) -> Read {
         reading => reading,
     };
     let too = words.len() <= 9 && words.last().is_some_and(|w| w.one_of(&["too", "auch", "well", "also"]));
-    let does = matches!(&reading, Reading::Topics(t) if t.contains(&Intent::Tool)).then(|| does_of(typed)).flatten();
     let (mut tokens, mut without) = (tokens_apart(typed), vec![]);
     if cut && !no {
         let raw: Vec<String> = typed.split_whitespace().map(|w| bare(w).to_lowercase()).collect();
@@ -905,19 +913,7 @@ pub fn read_with(typed: &str, names: &[Vec<String>]) -> Read {
         };
         (tokens, without) = (of(&kept_words), of(&dropped));
     }
-    Read {
-        reading,
-        tokens,
-        without,
-        hint,
-        way,
-        page,
-        refers,
-        adds: frame.adds || cut || too,
-        asks,
-        does,
-        wants: frame.want,
-    }
+    Read { reading, tokens, without, hint, way, page, refers, adds: frame.adds || cut || too, asks, wants: frame.want }
 }
 
 /// As [`tokens`], with "I'm" as two words.
@@ -957,9 +953,10 @@ fn typed_says_no(words: &[Word]) -> bool {
             && !says(&["anymore", "mehr", "more", "longer"]))
 }
 
-/// What a new tool shall do: what follows "that", "which" or "das" behind the word for the
-/// tool, or a colon.
-fn does_of(typed: &str) -> Option<String> {
+/// What a new tool shall do, as typed, where the sentence that asks for one says it: "a tool
+/// for Ben **that empties the temp folder**". It follows "that", "which" or "das" behind the
+/// word for the tool, or a colon.
+pub fn does_of(typed: &str) -> Option<String> {
     let raws: Vec<&str> = typed.split_whitespace().collect();
     let is_tool = |w: &&str| Word::of(&bare(w).to_lowercase()).any(&[C::Tool, C::Program]);
     let at = raws.iter().position(is_tool)?;
@@ -1398,8 +1395,14 @@ fn decide(words: &[Word], f: Frame) -> Told {
     {
         return topic(Intent::Use);
     }
-    // "Hat Ben meine Dateien heruntergeladen?" happened here.
-    if r.they && !r.i && has(C::Mine) && has(C::File) && has(C::Load) && asks {
+    // "Hat Ben meine Dateien heruntergeladen?" happened here, and is in the records. "Which of
+    // my files can Ben download?" asks what Ben may do.
+    if r.they && !r.i && (has(C::Mine) || r.here || r.from_me) && has(C::Load) && asks {
+        let fetched =
+            says(&["downloaded", "heruntergeladen", "runtergeladen", "fetched", "geholt", "abgeholt", "geladen"]);
+        if !fetched && (any(&[C::Can, C::May]) || says(&["able", "allowed", "erlaubt"])) {
+            return topic(Intent::AccessHere);
+        }
         return at_page(Goto::Records);
     }
     // "Jemand möchte sich mit mir verbinden", "what did Ben propose?"

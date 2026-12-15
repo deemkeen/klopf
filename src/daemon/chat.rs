@@ -374,6 +374,80 @@ fn stands_in(name: &[String], tokens: &[String]) -> bool {
     })
 }
 
+/// Whose a computer in the words is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// "My laptop", "this laptop", "the laptop of mine": the person's own.
+    Mine,
+    /// "Ben's laptop", "the laptop of Ben", "Ben's new laptop": whose name stands there.
+    Theirs(usize),
+    /// "The laptop", with no word for whose. `on`: something is done on it.
+    Open { on: bool },
+}
+
+/// Each time the computer called `device` stands in the words, whose it is. `names` are those
+/// of the contacts, and `Theirs` says which one.
+fn owners(device: &[String], tokens: &[String], names: &[Vec<String>]) -> Vec<Owner> {
+    use lexicon::C;
+    let a = |t: &String, groups: &[C]| lexicon::classes(t).iter().any(|c| groups.contains(c));
+    // Whose name ends at `end`, also as "Bens".
+    let ends = |end: usize| names.iter().position(|n| n.len() <= end && stands_in(n, &tokens[end - n.len()..end]));
+    let begins = |from: usize| {
+        names.iter().position(|n| from + n.len() <= tokens.len() && stands_in(n, &tokens[from..from + n.len()]))
+    };
+    let mut all = vec![];
+    for at in 0..(tokens.len() + 1).saturating_sub(device.len()) {
+        let behind = at + device.len();
+        if device.is_empty() || !stands_in(device, &tokens[at..behind]) {
+            continue;
+        }
+        // "… of Ben", "… von mir", "… here".
+        let of = tokens.get(behind).is_some_and(|t| a(t, &[C::From]) || t == "of");
+        let after = match tokens.get(behind) {
+            // "Ben (Laptop) here": the name right before it says more.
+            _ if ends(at).is_some() => None,
+            Some(t) if a(t, &[C::Here]) => Some(Owner::Mine),
+            _ if of && tokens.get(behind + 1).is_some_and(|t| a(t, &[C::Me, C::Mine])) => Some(Owner::Mine),
+            _ if of => begins(behind + 1).map(Owner::Theirs),
+            _ => None,
+        };
+        // "my old …", "Ben's new …": back to the word that says whose, past what describes it.
+        let mut owner = after;
+        let mut k = at;
+        while owner.is_none() && k > 0 && at - k < 3 {
+            let before = &tokens[k - 1];
+            owner = if a(before, &[C::Mine, C::This]) {
+                Some(Owner::Mine)
+            } else if let Some(who) = ends(k) {
+                Some(Owner::Theirs(who))
+            } else if a(before, &[C::On, C::At]) {
+                Some(Owner::Open { on: true })
+            } else if a(before, &[C::From, C::To, C::And]) {
+                Some(Owner::Open { on: false })
+            } else {
+                None
+            };
+            k -= 1;
+        }
+        // A computer somebody calls "My Laptop" says nothing in "on my laptop".
+        let called_mine = device.first().is_some_and(|t| a(t, &[C::Mine]));
+        all.push(if called_mine { Owner::Mine } else { owner.unwrap_or(Owner::Open { on: false }) });
+    }
+    all
+}
+
+/// Whether the words name this contact's computer, and not another's of that name: only then
+/// may it tell people apart. "What may Ben do on the laptop?" can be either's, so it does not.
+fn names_computer(c: &Known, read: &Read, contacts: &[Known]) -> bool {
+    let names: Vec<Vec<String>> = contacts.iter().map(|c| plain(&c.name)).collect();
+    let here = matches!(&read.reading, Reading::Topics(t) if t[..] == [Intent::AccessHere]);
+    owners(&plain(&c.device), &read.tokens, &names).into_iter().any(|owner| match owner {
+        Owner::Mine => false,
+        Owner::Theirs(who) => names[who] == plain(&c.name),
+        Owner::Open { on } => !(on && here),
+    })
+}
+
 /// How many single changes turn `a` into `b`.
 fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -402,10 +476,14 @@ enum Found {
 fn find(read: &Read, contacts: &[Known]) -> Found {
     let named: Vec<&Known> = contacts.iter().filter(|c| stands_in(&plain(&c.name), &read.tokens)).collect();
     if !named.is_empty() {
-        // The same name on several computers: the computer's name in the words tells them apart.
-        let by_device: Vec<&Known> =
-            named.iter().copied().filter(|c| stands_in(&plain(&c.device), &read.tokens)).collect();
-        let named = if by_device.is_empty() { named } else { by_device };
+        // The same name on several computers: the computer's name in the words tells them
+        // apart. It tells nobody else apart: of two people named, both stay.
+        let same = |a: &Known, b: &Known| a.name.to_lowercase() == b.name.to_lowercase();
+        let by_device: Vec<&Known> = named.iter().copied().filter(|c| names_computer(c, read, contacts)).collect();
+        let named: Vec<&Known> = named
+            .into_iter()
+            .filter(|c| by_device.iter().any(|d| d.id == c.id) || !by_device.iter().any(|d| same(d, c)))
+            .collect();
         if let [one] = named.as_slice() {
             return Found::One(one.id.clone());
         }
@@ -422,7 +500,7 @@ fn find(read: &Read, contacts: &[Known]) -> Found {
         // Nobody is named, but a computer is: "on the Studio Mac". "My laptop" is none of it.
         let by_device: Vec<&Known> = contacts
             .iter()
-            .filter(|c| read.way != Some(words::Way::Here) && stands_in(&plain(&c.device), &read.tokens))
+            .filter(|c| read.way != Some(words::Way::Here) && names_computer(c, read, contacts))
             .collect();
         return match by_device.as_slice() {
             [one] => Found::One(one.id.clone()),
@@ -596,7 +674,7 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
             // "Which Ben?" may be answered with the computer alone: "the laptop".
             if let Some(Step::Choose(_, _, ids)) = last {
                 let asked = contacts.iter().filter(|c| ids.contains(&c.id));
-                let by_device: Vec<&Known> = asked.filter(|c| stands_in(&plain(&c.device), &read.tokens)).collect();
+                let by_device: Vec<&Known> = asked.filter(|c| names_computer(c, &read, contacts)).collect();
                 if let [one] = by_device.as_slice() {
                     return Step::Show(open.intent, Some(one.id.clone()));
                 }
@@ -864,19 +942,8 @@ fn turn(
         return (step, tool_after, agent);
     }
     let (step, mut tool, mut agent) = begin(step, if now.agent_begun { tool } else { tool_after }, agent, now);
-    if let (Said::Words(typed), Step::Show(Intent::Tool, _) | Step::Choose(Intent::Tool, ..), Some(m)) =
-        (said, &step, &mut tool)
-        && m.words.is_empty()
-        && !now.written
-        && let Some(does) = tool_does(typed, contacts)
-    {
-        m.words = does;
-    }
-    if let (Said::Words(typed), Step::Show(Intent::Agent, _), Some(m)) = (said, &step, &mut agent)
-        && m.name.is_empty()
-        && let Some(name) = agent_named(typed)
-    {
-        m.name = name;
+    if let Said::Words(typed) = said {
+        fill(typed, &step, tool.as_mut(), agent.as_mut(), now);
     }
     (step, tool, agent)
 }
@@ -914,9 +981,27 @@ fn begin(
     }
 }
 
-/// What a new tool shall do, where the sentence that asks for it says so too.
-fn tool_does(typed: &str, contacts: &[Known]) -> Option<String> {
-    read_among(typed, contacts).does
+/// What the sentence that asks for a tool or an agent says of it already, put into the card:
+/// what the tool shall do, and the agent's name. The same whoever read the sentence: a program
+/// says no more than the card. What is there already stays.
+fn fill(typed: &str, step: &Step, tool: Option<&mut Making>, agent: Option<&mut AgentMaking>, now: Now) {
+    match step {
+        Step::Show(Intent::Tool, _) | Step::Choose(Intent::Tool, ..) => {
+            if let Some(m) = tool.filter(|m| m.words.is_empty() && !now.written)
+                && let Some(does) = words::does_of(typed)
+            {
+                m.words = does;
+            }
+        }
+        Step::Show(Intent::Agent, _) => {
+            if let Some(m) = agent.filter(|m| m.name.is_empty())
+                && let Some(name) = agent_named(typed)
+            {
+                m.name = name;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The name in "a new agent named books". It stands in the field of the card, and no agent
@@ -1212,7 +1297,15 @@ impl Talk {
         kept.lead = None;
         // A sentence read as "a new tool" or "an agent" begins one, with the same question
         // before it as where the rules read it.
-        let (step, tool, agent) = begin(step, kept.making.take(), kept.agent.take(), now);
+        let (step, mut tool, mut agent) = begin(step, kept.making.take(), kept.agent.take(), now);
+        // The sentence stands in the last turn, or above the button that gave it to a program.
+        let typed = kept.turns.iter().rev().take(2).find_map(|t| match &t.said {
+            Said::Words(typed) => Some(typed.clone()),
+            _ => None,
+        });
+        if let Some(typed) = typed {
+            fill(&typed, &step, tool.as_mut(), agent.as_mut(), now);
+        }
         kept.making = tool;
         kept.agent = agent;
         if let Some(turn) = kept.turns.back_mut() {

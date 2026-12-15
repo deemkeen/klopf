@@ -978,6 +978,142 @@ fn the_catalogue_of_phrasings() {
     assert!(hit * 100 >= asked * 95, "{hit} of {asked}; missed: {missed:#?}");
 }
 
+/// "My laptop" is the person's own computer, also where a contact's is called Laptop. Two
+/// people named stay two, and where it is not plain whose computer is meant, Klopf asks.
+#[test]
+fn whose_computer_is_named_decides_who_is_meant() {
+    use klopf::daemon::chat::{Known, Talk};
+    let people: Vec<Known> =
+        [("a", "Anna", "Studio Mac"), ("b1", "Ben", "Laptop"), ("b2", "Ben", "Bürorechner"), ("c", "Carla", "Server")]
+            .map(|(id, name, device)| Known { id: id.into(), name: name.into(), device: device.into() })
+            .to_vec();
+    let ask = |words: &str| Talk::default().say(Said::words(words).unwrap(), &people);
+    let asked = |words: &str| match ask(words) {
+        Step::Choose(intent, which, ids) => (intent, which, ids),
+        other => panic!("{words}: {other:?}"),
+    };
+    for words in [
+        "Was darf Ben auf meinem Computer?",
+        "Was darf Ben auf meinem Laptop?",
+        "Was darf Ben auf meinem Bürorechner?",
+        "Was darf Ben auf meinem alten Laptop?",
+        "Was darf Ben auf diesem Laptop?",
+        "Was darf Ben auf dem Laptop von mir?",
+        "Was darf Ben hier auf dem Laptop?",
+        "What can Ben do on my laptop?",
+        "What may Ben do on this laptop?",
+        "What may Ben do on our laptop?",
+    ] {
+        let (intent, which, ids) = asked(words);
+        assert_eq!(
+            (intent, which),
+            (Intent::AccessHere, klopf::daemon::chat::Which::SameName("Ben".into())),
+            "{words}"
+        );
+        assert_eq!(ids, ["b1", "b2"], "{words}");
+    }
+    // Somebody else's own name is plain, whatever computer is mine.
+    assert_eq!(ask("Was darf Carla auf meinem Laptop?"), Step::Show(Intent::AccessHere, Some("c".into())));
+    assert_eq!(ask("Was darf Carla auf meinem Studio Mac?"), Step::Show(Intent::AccessHere, Some("c".into())));
+    // Two people stay two, whosever computer is named.
+    for words in [
+        "Welche Rechte haben Anna und Ben auf meinem Laptop?",
+        "What may Anna and Ben do on my laptop?",
+        "Welche Rechte haben Anna und Ben auf dem Laptop?",
+    ] {
+        let (_, which, ids) = asked(words);
+        assert!(
+            which == klopf::daemon::chat::Which::Several
+                && ids.contains(&"a".to_owned())
+                && ids.contains(&"b1".to_owned()),
+            "{words}"
+        );
+    }
+    // Ben's own computer tells the two apart.
+    for (words, intent, who) in [
+        ("Was darf ich auf Bens Laptop?", Intent::AccessThere, "b1"),
+        ("Was darf ich auf Bens Bürorechner?", Intent::AccessThere, "b2"),
+        ("Was darf ich auf Bens neuem Laptop?", Intent::AccessThere, "b1"),
+        ("Was darf ich auf dem Laptop von Ben?", Intent::AccessThere, "b1"),
+        ("What may I do on Ben's laptop?", Intent::AccessThere, "b1"),
+        // Both computers are named: Klopf asks which way, at this Ben.
+        ("Was darf Bens Laptop auf meinem Bürorechner?", Intent::Access, "b1"),
+        ("Welche Dateien teilt Ben vom Laptop?", Intent::Files, "b1"),
+        ("Aufgaben bei Ben, Bürorechner", Intent::Tasks, "b2"),
+        ("Was darf Ben (Laptop) hier?", Intent::AccessHere, "b1"),
+        // Nobody is named, but a computer only one has.
+        ("Welche Aufgaben habe ich auf dem Bürorechner?", Intent::Tasks, "b2"),
+    ] {
+        assert_eq!(ask(words), Step::Show(intent, Some(who.into())), "{words}");
+    }
+    // The same where a program read the sentence: whom it means is Klopf's to find.
+    let led = |words: &str, intent| {
+        use klopf::daemon::chat::understand::{Proposal, step};
+        step(&Proposal::Wish(intent, Some("Ben".into())), words, &people)
+    };
+    for words in ["Was darf Ben auf meinem Laptop?", "Was darf Ben auf dem Laptop?", "What can Ben do on my laptop?"] {
+        assert!(matches!(led(words, Intent::AccessHere), Step::Choose(Intent::AccessHere, _, ids) if ids.len() == 2));
+    }
+    assert_eq!(
+        led("Was darf ich auf Bens Laptop?", Intent::AccessThere),
+        Step::Show(Intent::AccessThere, Some("b1".into()))
+    );
+    // My own is nobody's.
+    assert!(!matches!(ask("Was läuft auf meinem Laptop?"), Step::Show(_, Some(_))));
+}
+
+/// Who shares, who fetches, who has fetched, and whose computer something is on or goes to.
+#[test]
+fn a_computer_named_in_a_question_about_files_turns_nothing_around() {
+    use klopf::daemon::chat::{Goto, Known, Talk};
+    let people: Vec<Known> = [("a", "Anna", "Studio Mac"), ("b", "Ben", "Laptop")]
+        .map(|(id, name, device)| Known { id: id.into(), name: name.into(), device: device.into() })
+        .to_vec();
+    let ask = |words: &str| Talk::default().say(Said::words(words).unwrap(), &people);
+    for (words, intent) in [
+        // Ben gives, and it comes to me.
+        ("Welche Dateien hat Ben mit mir geteilt?", Intent::Files),
+        ("Welche Dateien hat Ben für meinen Laptop freigegeben?", Intent::Files),
+        ("Was hat Ben für meinen Computer freigegeben?", Intent::Files),
+        ("What has Ben shared with my computer?", Intent::Files),
+        ("Which files has Ben shared with my laptop?", Intent::Files),
+        ("Welche Ordner teilt Ben mit meinem Rechner?", Intent::Files),
+        ("Was hat Ben auf seinem Laptop für mich freigegeben?", Intent::Files),
+        ("Which files on Ben's laptop can I download?", Intent::Files),
+        ("Welche Dateien kann ich von Bens Laptop herunterladen?", Intent::Files),
+        ("Was hat Ben meinem Laptop freigegeben?", Intent::Files),
+        ("Was hat Ben auf meinen Laptop freigegeben?", Intent::Files),
+        ("Which folders did Ben make available to my laptop?", Intent::Files),
+        // I give, and it goes to Ben.
+        ("Was habe ich für Bens Computer freigegeben?", Intent::AccessHere),
+        ("What have I shared with Ben's laptop?", Intent::AccessHere),
+        ("Welche Ordner teile ich mit Bens Rechner?", Intent::AccessHere),
+        // Ben may fetch what is mine.
+        ("Which of my files can Ben download?", Intent::AccessHere),
+        ("Welche meiner Dateien kann Ben herunterladen?", Intent::AccessHere),
+        ("Welche meiner Dateien darf Ben herunterladen?", Intent::AccessHere),
+        ("Can Ben download files from my computer?", Intent::AccessHere),
+        ("Was kann Ben von meinem Laptop herunterladen?", Intent::AccessHere),
+        ("Is Ben able to download my photos?", Intent::AccessHere),
+        // The computer is where Ben acts, and nothing is shared with it.
+        ("What can Ben do with my computer?", Intent::AccessHere),
+        ("Was darf Ben auf meinem Computer?", Intent::AccessHere),
+    ] {
+        assert_eq!(ask(words), Step::Show(intent, Some("b".into())), "{words}");
+    }
+    // Ben has fetched: that is in the records.
+    for words in [
+        "Which of my files has Ben downloaded?",
+        "Welche meiner Dateien hat Ben heruntergeladen?",
+        "Hat Ben meine Dateien heruntergeladen?",
+        "Did Ben download my files?",
+        "What did Ben download from me?",
+        "Welche Dateien hat Ben von meinem Computer heruntergeladen?",
+    ] {
+        assert!(matches!(ask(words), Step::Guide(Goto::Records, _)), "{words}: {:?}", ask(words));
+    }
+}
+
 /// CHAT-IMPROVE-SPEC, I2: sentences Klopf read wrong once, and for each its opposite, so that
 /// no rule wins one by losing the other. Through the conversation, with the contacts in it.
 #[test]

@@ -717,7 +717,8 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
     `continue`, `order`, `help` or `none`. `say` counts only with `none` and `help`, as
     plain text of at most 280 characters; with a view it is thrown away.
   - *What Klopf does with it.* A view: the card, with "Claude Code read your sentence as …";
-    whom the sentence means Klopf finds itself, as in C4. `continue`: Klopf's rules read the
+    whom the sentence means Klopf finds itself, as in C4, and what it says of a new tool or
+    agent (its name, what it shall do) stands in the card as where the rules read it. `continue`: Klopf's rules read the
     sentence, with what is in the making. `order`: the card that says where that is done.
     `none`: "Claude Code found no view of Klopf's for this", its sentence under "Claude Code
     says:" with "That sentence is the program's own. Klopf did not check it.", and the
@@ -836,7 +837,10 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
   asks which first.
 - **Names.** A contact counts when their whole name stands in the words ("Ben", "Bens",
   "Ben's"). Two contacts with that name: Klopf asks which; the computer's name tells them
-  apart, typed along or as the answer. A name nobody has is said so, and all contacts are
+  apart, typed along or as the answer, where it is theirs: "Ben's laptop", "Ben (Laptop)".
+  "My laptop" and "this laptop" are the person's own and choose nobody; "What may Ben do on
+  the laptop?" can be either's, so Klopf asks. Of two people named, a computer's name leaves
+  both. A name nobody has is said so, and all contacts are
   offered; a close spelling is proposed, never taken. A name answers "Whose files?". Klopf
   never takes the name from an earlier turn.
 - **"Understand with …" (C4).** Under the card "Klopf did not understand this", and only

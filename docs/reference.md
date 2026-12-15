@@ -201,7 +201,8 @@ with me?", "What may Anna do here?", "Was darf ich bei Anna?", "New tool for Ann
 an agent", "What is waiting?", "help", and in an open folder the name of a file or "the
 CSV". They also go on from the card before: "and Carla?", "the other way round", "the second
 one". Where it is not plain whom or what you mean, Klopf asks back: "Which Ben?", "Which
-file?". Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
+file?". "My laptop" is always your own, also where a contact's computer is called Laptop;
+"Ben's laptop" tells two contacts named Ben apart. Typed words only choose what to look at: Klopf takes no "yes", no "send it", no
 "approve", no "fetch it" and no "run it" from them, and says so. "Run a tool at Ben's" and
 "my tasks at Ben's" lead to the two cards above, not to a new tool. "Mark messages as read"
 shows what is not read yet: the messages your agents have not fetched, with "Mark as read"
@@ -294,7 +295,8 @@ as you. "Write it yourself", throwing a script away, stopping its use and deleti
 are on the script's page and the Agents page, which have "Back to Klopf". One thing is
 in the making at a time: a tool asked for while an agent is begun, or an agent while a tool
 is, is a question ("One thing at a time"), whether Klopf's rules or an AI program read your
-words. The card names what you would lose, such as a name or words that are in no draft yet,
+words. What you said of it already stands in its card either way: the name in "a new agent
+named books", and what the tool shall do after "that" or a colon. The card names what you would lose, such as a name or words that are in no draft yet,
 and neither is dropped without your click.
 "Cancel" asks what to leave; leaving keeps the agent and its script as they are.
 
