@@ -246,7 +246,17 @@ code, kbd, pre, samp { font-family: var(--mono); }
   font-size: 13px; font-weight: 600; text-decoration: none; }
 .waits--none { background: var(--panel); }
 .earlier { align-self: center; font-size: 14px; font-weight: 600; color: var(--ink); }
-.waiting { display: flex; flex-direction: column; gap: var(--gap-stream); scroll-margin-top: 16px; }
+.waiting, .news { display: flex; flex-direction: column; gap: var(--gap-stream); scroll-margin-top: 16px; }
+/* The days before today, folded: a line in the middle, as the day lines are. */
+.before > summary { list-style: none; display: flex; justify-content: center; align-items: center; gap: var(--s2); min-height: var(--target); font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.before > summary::-webkit-details-marker { display: none; }
+.before[open] > summary { margin-bottom: var(--s2); }
+#last, #pin-shown { scroll-margin-top: 16px; }
+.askbox__waits { margin: 0; }
+.askbox__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s4); }
+.askbox__foot > details[open] { flex-basis: 100%; }
+.askbox__foot .askbox__clear button { min-height: var(--target); padding: 0 var(--s1); }
+.askbox__more > p.quiet { margin: 0 0 var(--s2); padding: 0 var(--s1); font-size: 14px; max-width: 68ch; }
 .looks-choice { align-self: flex-end; max-width: 440px; text-align: right; }
 .msg { display: flex; gap: var(--s2); align-items: flex-end; max-width: 600px; }
 .msg > svg, .msg > .avatar { flex: none; }
@@ -1159,6 +1169,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
   display: flex; flex-direction: column; gap: var(--s1); }
 .fm__side h3 { margin: var(--s3) var(--s2) var(--s1); font-size: 13px; color: var(--muted); font-weight: 600; }
 .fm__side h3:first-child { margin-top: var(--s1); }
+.fm__body p a:not(.pill) { color: var(--ink); text-underline-offset: 3px; }
 .fm__folders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .fm__folder { position: relative; display: flex; flex-wrap: wrap; align-items: center; border-radius: var(--r-row); }
 .fm__folder > a { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); padding: var(--s2); border-radius: var(--r-row);
@@ -1231,8 +1242,6 @@ body:has(.modal-backdrop) { overflow: hidden; }
 
 /* ---------- "Ask Klopf", the preview (CHAT-SPEC) ---------- */
 
-.side .avatar--ask { background: var(--panel); color: var(--ink); border: 1.5px solid var(--ink); }
-.side .avatar--ask .dot { fill: currentColor; stroke: none; }
 /* The five shortcuts: one form, its buttons in a row that wraps. */
 .stream .bubble form.shortcuts, .askbox form.shortcuts { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--s2); margin: 0; }
 /* One line per contact: who, then what leads on. */
@@ -1358,9 +1367,10 @@ p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap
 /* Every fold of a page opens the same way: a chevron at the end of its line that turns. */
 .fold > summary, .sheet-fold > summary, .fold-in > summary { list-style: none; cursor: pointer; min-height: var(--target); }
 .fold > summary::-webkit-details-marker, .sheet-fold > summary::-webkit-details-marker, .fold-in > summary::-webkit-details-marker { display: none; }
-.fold > summary::after, .sheet-fold > summary::after, .fold-in > summary::after {
+.fold > summary::after, .sheet-fold > summary::after, .fold-in > summary::after, .before > summary::after {
   content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 auto; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.fold[open] > summary::after, .sheet-fold[open] > summary::after, .fold-in[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.fold[open] > summary::after, .sheet-fold[open] > summary::after, .fold-in[open] > summary::after, .before[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.before > summary::after { margin-left: 0; }
 .fold > summary { display: flex; align-items: center; gap: 0 var(--s3); font-weight: 650; }
 .fold > summary h2 { margin: 0; }
 .fold > summary .visibility { margin: 0; font-size: 14px; font-weight: 400; color: var(--muted); flex: 1; min-width: 0; overflow-wrap: anywhere; }

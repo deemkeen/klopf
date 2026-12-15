@@ -90,7 +90,7 @@ async fn a_new_installation_is_set_up_and_a_knock_is_opened_and_checked_on_one_p
     let (status, done) = post_form(&anna, &action, &pairs).await;
     assert_eq!(status, StatusCode::OK);
     assert!(done.contains(text::SETUP_DONE), "{done}");
-    assert!(done.contains(text::NO_FREE_TEXT));
+    assert!(done.contains(text::FIRST_QUESTION) && done.contains(r#"name="q""#));
 
     // Ben knocks. Klopf says what it cannot know yet, and asks.
     knock(&ben, &anna).await;
@@ -199,4 +199,55 @@ async fn the_daily_summary_comes_once_from_six_in_the_morning() {
     assert!(!summary::make_due_at(anna.shared(), at(23, 59)).unwrap());
     let (_, klopf) = page(&anna, "/").await;
     assert_eq!(klopf.matches(&esc(&text::summary_greeting("Anna"))).count(), 1, "{klopf}");
+}
+
+/// What Klopf says by itself and what one asks it are one conversation: by time, the days
+/// before today folded, and a decision that waits always in sight of the field.
+#[tokio::test]
+async fn what_waits_stays_in_sight_while_one_asks() {
+    let (ben, anna, _l) = start_pair().await;
+    set_up(&ben, "Ben", "Studio laptop");
+    set_up(&anna, "Anna", "Office Mac");
+    klopf::daemon::first::end(anna.shared()).unwrap();
+    // Two days ago: a summary. It folds; nothing of today does.
+    anna.shared().store.add_summary("2026-01-01", "Good morning, long ago.").unwrap();
+    let db = rusqlite::Connection::open(anna.shared().data_dir.join("klopf.sqlite")).unwrap();
+    let before = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+    assert_eq!(db.execute("UPDATE klopf_messages SET at = ?1", [&before]).unwrap(), 1);
+    let at = |html: &str, what: &str| html.find(what).unwrap_or_else(|| panic!("no {what:?} in {html}"));
+    let html = home(&anna).await;
+    let fold = html.split(r#"id="klopf-before""#).nth(1).unwrap().split("</details>").next().unwrap();
+    assert!(fold.contains("Good morning, long ago.") && !fold.contains(text::CHAT_QUESTION), "{fold}");
+
+    // Nothing asked yet: the knock, then what one can do, then the field.
+    knock(&ben, &anna).await;
+    let html = home(&anna).await;
+    let order = [at(&html, text::KNOCK_HEADING), at(&html, text::CHAT_QUESTION), at(&html, r#"id="ask-text""#)];
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(!html.contains("askbox__waits"));
+
+    // Asked: the answer stands last, the knock right above it, and the field names it.
+    let fields = [("token", anna.shared().token()), ("do", "contacts")];
+    let (status, html) = post_form(&anna, "/chat", &fields).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r##"data-url="/#last""##));
+    let order = [at(&html, r#"id="waiting""#), at(&html, r#"id="last""#), at(&html, "askbox__waits")];
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(html.contains(r##"<a class="waits" href="#waiting">1 decision waits</a>"##), "{html}");
+    assert!(!html.contains(text::CHAT_QUESTION), "the welcome is gone once something was asked");
+
+    // "Yes", typed next to the knock's buttons, opens no door.
+    let fields = [("token", anna.shared().token()), ("q", "yes, open the door")];
+    let (_, html) = post_form(&anna, "/chat", &fields).await;
+    let ben_is = anna.shared().store.contact(&ben.id().to_string()).unwrap().unwrap().state;
+    assert_eq!(ben_is, ContactState::PendingIn);
+
+    // The button answers below what was asked, and the page stands there.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let html = press(&anna, &html, text::OPEN_THE_DOOR).await;
+    assert!(html.contains(r##"data-url="/#news""##));
+    let order = [at(&html, r#"id="last""#), at(&html, r#"id="news""#), at(&html, text::CHECK_WITH_PIN)];
+    assert!(order.is_sorted(), "{order:?}");
+    let html = press(&anna, &html, text::CHECK_WITH_PIN).await;
+    assert!(html.contains(r##"data-url="/#pin-shown""##) && html.contains("pin-digits"));
 }

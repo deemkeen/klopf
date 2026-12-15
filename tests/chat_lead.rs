@@ -30,7 +30,7 @@ use serde_json::json;
 const SHOWN: &str = "Claude Code";
 
 async fn chat(d: &TestDaemon) -> String {
-    let (status, html) = page(d, "/chat").await;
+    let (status, html) = page(d, "/").await;
     assert_eq!(status, StatusCode::OK);
     html
 }

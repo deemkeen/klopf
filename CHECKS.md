@@ -4226,3 +4226,20 @@ Visible words beside the side list, before and after, at 1280 x 800:
   without a label, no id twice, no error in the console.
 
 Not checked: Safari and Firefox, a screen reader, a real phone, and people who do not know Klopf.
+
+## The start page where one asks Klopf
+
+On 15 December 2026, on macOS, branch `chatdev`, with four test daemons with made-up data and
+headless Chrome at 1280 x 800 and 375 x 812, light and dark, and once without the script. No AI
+program ran.
+
+- Played: the first setup with "Not now", a knock opened and a PIN shown, questions in between,
+  "Clear my questions", a full view from a card and the way back, earlier days folded.
+- A second knock that arrived while an answer was read moved the answer by 12 pixels.
+- Found and fixed on the way: an error in the page's script that stopped all of it, which the
+  automated tests do not see; a PIN that vanished with the next question; an answer that stayed
+  below the edge of the window; "Find files", typed, taken for a person's name.
+- No sideways scrolling, no text under 4.5:1, no id twice, and no error in the console at the end.
+
+Not checked: Safari and Firefox, a screen reader, a real phone, and an AI program that leads on
+this page.

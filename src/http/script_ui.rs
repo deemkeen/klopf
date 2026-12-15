@@ -176,7 +176,7 @@ fn shell(shared: &Shared, a: &Agent, url: String, live: Option<u64>, back: (&str
     // This agent is in the making in "Ask Klopf": the way back there.
     let chat = if shared.chat.agent_on().is_some_and(|name| name == a.name) {
         format!(
-            r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+            r##"<p class="back back--chat"><a href="/#last">{}</a> <span class="quiet">{}</span></p>"##,
             esc(text::BACK_TO_ASK_KLOPF),
             esc(text::CHAT_AGENT_MAKING_HERE)
         )

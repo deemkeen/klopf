@@ -1,7 +1,6 @@
-//! "What do you want to do first?" (CHAT-SPEC, C9): one card, in Klopf's conversation at `/`
-//! and in "Ask Klopf" while nothing is asked there yet. Where the question stands is
-//! [`crate::daemon::first`]'s. Every button is a way to a page or card that exists; none
-//! links, shares or starts anything.
+//! "What do you want to do first?" (CHAT-SPEC, C9): one card in Klopf's conversation at `/`.
+//! Where the question stands is [`crate::daemon::first`]'s. Every button is a way to a page or
+//! card that exists; none links, shares or starts anything.
 
 use std::sync::Arc;
 
@@ -20,28 +19,11 @@ use crate::daemon::{
     linking,
 };
 
-/// Where the card stands, and where a button of it leads back to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum From {
-    Home,
-    Chat,
-}
-
-impl From {
-    fn key(self) -> &'static str {
-        match self {
-            From::Home => "home",
-            From::Chat => "chat",
-        }
-    }
-}
-
-fn button(shared: &Shared, from: From, goal: &str, class: &str, says: &str, what: Option<&str>) -> String {
+fn button(shared: &Shared, goal: &str, class: &str, says: &str, what: Option<&str>) -> String {
     let named = what.map(|w| format!(r#" aria-label="{}""#, esc(w))).unwrap_or_default();
     format!(
-        r#"<form method="post" action="/first"><input type="hidden" name="token" value="{}"><input type="hidden" name="from" value="{}"><button class="pill{class}" name="goal" value="{goal}"{named}>{}</button></form>"#,
+        r#"<form method="post" action="/first"><input type="hidden" name="token" value="{}"><button class="pill{class}" name="goal" value="{goal}"{named}>{}</button></form>"#,
         esc(shared.token()),
-        from.key(),
         esc(says)
     )
 }
@@ -55,9 +37,9 @@ fn choice(title: &str, what: &str, way: &str) -> String {
 }
 
 /// The card, where there is one to show.
-pub(super) fn question(shared: &Shared, from: From) -> anyhow::Result<Option<String>> {
+pub(super) fn question(shared: &Shared) -> anyhow::Result<Option<String>> {
     let Some(now) = first::now(shared)? else { return Ok(None) };
-    let press = |goal: &str, class: &str, says: &str, what: Option<&str>| button(shared, from, goal, class, says, what);
+    let press = |goal: &str, class: &str, says: &str, what: Option<&str>| button(shared, goal, class, says, what);
     let not_now = press("not-now", "", text::FIRST_NOT_NOW, None);
     Ok(Some(match now {
         First::Ask => {
@@ -133,12 +115,11 @@ pub(super) async fn choose(State(shared): State<Arc<Shared>>, axum::Form(f): Fie
     if !token_ok(&shared, &f) {
         return stale();
     }
-    let home = f.get("from").is_some_and(|w| w == From::Home.key());
     let done = match f.get("goal").map(String::as_str) {
         _ if !linking::is_set_up(&shared).unwrap_or(false) => Ok(()),
         Some("share") => first::share(&shared),
         Some("ask") => first::ask_again(&shared),
-        // Both are cards of "Ask Klopf", and need no one else.
+        // Both are cards Klopf shows for a question, and need no one else.
         Some(goal @ ("agent" | "look")) => {
             let said = if goal == "agent" { Said::Button(Intent::Agent, None) } else { Said::Help };
             let shown = match first::end(&shared) {
@@ -148,17 +129,10 @@ pub(super) async fn choose(State(shared): State<Arc<Shared>>, axum::Form(f): Fie
             return render(&shared, shown.and_then(|()| chat_ui::page(&shared)));
         }
         Some("not-now") => match first::end(&shared) {
-            Ok(()) if home => {
-                return render(&shared, ui::home_with_notice(&shared, (text::FIRST_LEFT.to_owned(), true)));
-            }
-            done => done,
+            Ok(()) => return render(&shared, ui::home_with_notice(&shared, (text::FIRST_LEFT.to_owned(), true))),
+            failed => failed,
         },
         _ => Ok(()),
     };
-    let page = match done {
-        Err(e) => Err(e),
-        Ok(()) if home => ui::home_with_klopf(&shared, Default::default()),
-        Ok(()) => chat_ui::page(&shared),
-    };
-    render(&shared, page)
+    render(&shared, done.and_then(|()| ui::home_with_klopf(&shared, Default::default())))
 }

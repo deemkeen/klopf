@@ -248,15 +248,6 @@ fn status(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
     ))
 }
 
-/// Whether what the person sent last still waits: then the page follows what comes back.
-pub(super) fn waits(shared: &Shared, c: &Contact) -> anyhow::Result<bool> {
-    Ok(work::requests(shared, &c.device_id)?
-        .iter()
-        .rev()
-        .find(|r| matches!(r.asked, Asked::Propose(_) | Asked::Change(_)))
-        .is_some_and(|r| r.outcome.is_none()))
-}
-
 /// "Claude Code is writing…" with "Stop".
 fn writing_now(token: &str, n: &writing::Now) -> String {
     let says =
@@ -270,7 +261,7 @@ fn writing_now(token: &str, n: &writing::Now) -> String {
             token,
             "shortcuts",
             &format!(
-                r##"{}<a class="pill small" href="/chat#last">{}</a>"##,
+                r##"{}<a class="pill small" href="/#last">{}</a>"##,
                 make_button("stop", text::WRITE_STOP, " small"),
                 esc(text::CHAT_LOOK_AGAIN)
             )

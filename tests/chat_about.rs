@@ -459,12 +459,12 @@ async fn cards_beside_a_conversation_are_about_its_contact_and_full_views_lead_b
             .await;
     assert_eq!(status, StatusCode::OK);
     assert!(main_of(&html).contains(&format!(r#"href="{at_ben}/folders?from=chat""#)), "{}", main_of(&html));
-    let to_chat = format!(r##"<p class="back back--chat"><a href="/chat#last">{}</a>"##, text::BACK_TO_ASK_KLOPF);
+    let to_chat = format!(r##"<p class="back back--chat"><a href="/#last">{}</a>"##, text::BACK_TO_ASK_KLOPF);
     let (_, window) = page(&anna, &format!("{at_ben}/folders?from=chat")).await;
     assert!(window.contains(&to_chat) && window.contains(text::CHAT_BACK_HINT) && !window.contains(&back));
     let (_, sheet) = page(&anna, &format!("{at_ben}/sheet")).await;
     assert!(sheet.contains(&to_chat));
-    page(&anna, "/chat").await;
+    page(&anna, "/").await;
     let (_, sheet) = page(&anna, &format!("{at_ben}/sheet")).await;
     assert!(!sheet.contains("back--chat"));
     // Without a question beside the conversation there is no card to lead back to.
@@ -490,7 +490,7 @@ async fn cards_beside_a_conversation_are_about_its_contact_and_full_views_lead_b
     assert!(aside.contains(&esc(&text::chat_about_pending_title("Ben"))), "{aside}");
     assert!(
         aside.contains(&esc(&text::chat_about_nothing_waits("Ben")))
-            && aside.contains(text::CHAT_ABOUT_WAITS_ELSEWHERE)
+            && aside.contains(&esc(text::CHAT_ABOUT_WAITS_ELSEWHERE))
     );
 
     // A tool and an agent of one's own are made in "Ask Klopf". The card says so and its

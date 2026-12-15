@@ -231,7 +231,7 @@ fn writing_now(token: &str, n: &writing::Now) -> String {
             token,
             "shortcuts",
             &format!(
-                r##"{}<a class="pill small" href="/chat#last">{}</a>"##,
+                r##"{}<a class="pill small" href="/#last">{}</a>"##,
                 button("stop", text::WRITE_STOP, " small"),
                 esc(text::CHAT_LOOK_AGAIN)
             )

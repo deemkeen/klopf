@@ -156,7 +156,7 @@ fn shell(shared: &Shared, c: &Contact, url: String, live: Option<u64>, back: (&s
     // A tool for this contact is in the making in "Ask Klopf": the way back there.
     let chat = if shared.chat.making().is_some_and(|m| m.who.as_deref() == Some(c.device_id.as_str())) {
         format!(
-            r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+            r##"<p class="back back--chat"><a href="/#last">{}</a> <span class="quiet">{}</span></p>"##,
             esc(text::BACK_TO_ASK_KLOPF),
             esc(&text::chat_making_here(&c.display_name()))
         )

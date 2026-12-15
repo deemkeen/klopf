@@ -1,8 +1,9 @@
-//! "Ask Klopf · Preview" (CHAT-SPEC, C1 to C7), at `/chat`: the person's private way in. A
-//! greeting in plain words, the shortcuts and a field for a question.
+//! "Ask Klopf" (CHAT-SPEC, C1 to C7): what the person asks, in Klopf's conversation on the start
+//! page. The shortcuts, a field for a question, and the answers. [`super::klopf_ui`] puts them
+//! in one stream with what Klopf says by itself.
 //!
-//! The page is beside the portal, not in place of it: `/` and every other page stay as they
-//! are. A shortcut and a question go the same way, through [`chat::route`], and end in a
+//! Every page of the portal stays. The forms post to `/chat`, which was a page of its own
+//! before. A shortcut and a question go the same way, through [`chat::route`], and end in a
 //! card. There are four kinds: the welcome, a card that shows, a card that asks back, and a
 //! card that says why nothing happened.
 //!
@@ -42,20 +43,21 @@ use std::{
     sync::Arc,
 };
 
-use axum::{extract::State, response::Response};
-use chrono::Local;
+use axum::{
+    extract::State,
+    response::{Redirect, Response},
+};
+use chrono::{DateTime, Local};
 
 use super::{
     chat_agent, chat_agents, chat_guide, chat_tool, chat_use,
-    conversation::{klopf_bubble, waiting_count, work_link_from, you_bubble},
-    first_ui,
+    conversation::{klopf_bubble, local, waiting_count, work_link_from, you_bubble},
     folders_ui::{active, clean_dir, day_of, list_theirs},
-    html::{Nav, Page, esc, short},
+    html::{Page, esc, short},
     klopf_ui::waits,
     notes,
     sheet::day,
-    side::{self, KLOPF_ICON},
-    text,
+    side, text,
     ui::{Fields, render, stale, token_ok},
     work_ui::{WhyNot, why},
 };
@@ -95,7 +97,7 @@ pub(super) struct At<'a> {
 impl<'a> At<'a> {
     /// In "Ask Klopf".
     pub(super) fn klopf(shared: &'a Shared) -> At<'a> {
-        At { talk: &shared.chat, action: "/chat".into(), from: "chat", again: "/chat#last".into() }
+        At { talk: &shared.chat, action: "/chat".into(), from: "chat", again: "/#last".into() }
     }
 
     /// The link to a full view, with where the person comes from.
@@ -104,8 +106,9 @@ impl<'a> At<'a> {
     }
 }
 
-pub(super) async fn chat_get(State(shared): State<Arc<Shared>>) -> Response {
-    render(&shared, page(&shared))
+/// `GET /chat`, where "Ask Klopf" was a page of its own: the conversation is at `/` now.
+pub(super) async fn chat_get() -> Redirect {
+    Redirect::to("/")
 }
 
 /// A shortcut or an answer to a question back (`do`, with `who` where the button names a
@@ -123,12 +126,27 @@ pub(super) async fn chat_post(State(shared): State<Arc<Shared>>, axum::Form(f): 
         return render(&shared, page(&shared));
     }
     if linking::is_set_up(&shared).unwrap_or(false)
-        && let Some(said) = said(&f)
+        && let Some(said) = said(&f).map(|s| as_button(&shared, s))
         && let Err(e) = take(&shared, said).await
     {
         return render(&shared, Err(e));
     }
     render(&shared, page(&shared))
+}
+
+/// The words on a shortcut, typed, are the shortcut: "Find files" is nobody's name. Not while
+/// a tool or an agent is being made, where words may be its name or what it should do.
+fn as_button(shared: &Shared, said: Said) -> Said {
+    let Said::Words(words) = &said else { return said };
+    let chat = &shared.chat;
+    if (chat.making().is_some() && !chat.paused()) || (chat.agent().is_some() && !chat.agent_paused()) {
+        return said;
+    }
+    let is = |i: &Intent| label(*i).eq_ignore_ascii_case(words.trim());
+    match Intent::SHORTCUTS.iter().find(|i| is(i)) {
+        Some(intent) => Said::Button(*intent, None),
+        None => said,
+    }
 }
 
 /// What a form of this page says.
@@ -502,7 +520,7 @@ pub(super) async fn list(shared: &Arc<Shared>, talk: &Talk, place: &Place) -> an
     Ok(())
 }
 
-/// "Clear this conversation": the turns are forgotten. Drafts, decisions and records are
+/// "Clear my questions": the turns are forgotten. Drafts, decisions and records are
 /// not part of it and stay.
 pub(super) async fn chat_clear(State(shared): State<Arc<Shared>>, axum::Form(f): Fields) -> Response {
     if !token_ok(&shared, &f) {
@@ -1817,18 +1835,21 @@ pub(super) fn earlier(shared: &Shared, at: &At, turn: &Turn) -> String {
 /// The turns: each with what was said and one line, the last with `answer` in full. Where
 /// Klopf restarted in between, a line says what it kept.
 pub(super) fn stream(shared: &Shared, at: &At, turns: &[Turn], answer: &str) -> String {
+    (0..turns.len()).map(|i| turn_html(shared, at, turns, i, answer)).collect()
+}
+
+fn turn_html(shared: &Shared, at: &At, turns: &[Turn], i: usize, answer: &str) -> String {
+    let t = &turns[i];
+    let last = i + 1 == turns.len();
     let mut html = String::new();
-    for (i, t) in turns.iter().enumerate() {
-        let last = i + 1 == turns.len();
-        if i == 0 && t.said == Said::Kept {
-            html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_BEFORE_RESTART)));
-        }
-        if i > 0 && t.said != Said::Kept && turns[i - 1].said == Said::Kept {
-            html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_SINCE_RESTART)));
-        }
-        html.push_str(&said_bubble(shared, t, last));
-        html.push_str(&if last { answer.to_owned() } else { earlier(shared, at, t) });
+    if i == 0 && t.said == Said::Kept {
+        html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_BEFORE_RESTART)));
     }
+    if i > 0 && t.said != Said::Kept && turns[i - 1].said == Said::Kept {
+        html.push_str(&format!(r#"<p class="stream__note">{}</p>"#, esc(text::CHAT_SINCE_RESTART)));
+    }
+    html.push_str(&said_bubble(shared, t, last));
+    html.push_str(&if last { answer.to_owned() } else { earlier(shared, at, t) });
     html
 }
 
@@ -2002,42 +2023,40 @@ fn said_as(shared: &Shared, said: &Said) -> String {
     }
 }
 
-/// The page. Without turns: the greeting and the shortcuts. With turns: what was said, and
-/// the answer to the last of them in full.
+/// Klopf's conversation after something was asked or pressed here: it stands at the answer.
 pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
-    if !linking::is_set_up(shared)? {
-        return Ok(super::klopf_ui::first_start(shared.token(), None, None, None));
-    }
-    let token = shared.token();
-    let turns: Vec<Turn> = shared.chat.turns();
     // The person is back from a full view they opened from a card.
     shared.chat.came_back();
+    super::ui::home_after_turn(shared)
+}
 
+/// What the person asked, as Klopf's conversation at `/` shows it ([`super::klopf_ui`]).
+pub(super) struct Asked {
+    /// The turns with when they were said, oldest first. The last has its answer in full.
+    pub(super) turns: Vec<(DateTime<Local>, String)>,
+    /// What stands under the conversation: the field, and what goes with it.
+    pub(super) foot: String,
+    /// Whether the page may follow what changes. It may not while the person reads the whole
+    /// of a draft or a script they are about to send or use, unless a program writes it.
+    pub(super) live: bool,
+}
+
+/// What Klopf offers while nothing was asked yet.
+pub(super) fn welcome(shared: &Shared) -> String {
+    card(Kind::Welcome, &esc(text::CHAT_QUESTION), &[text::CHAT_GREETING], &shortcuts(shared.token()))
+}
+
+pub(super) fn asked(shared: &Shared) -> anyhow::Result<Asked> {
+    let token = shared.token();
+    let turns: Vec<Turn> = shared.chat.turns();
     let lead = understand::lead_program(shared);
-    let mut stream = klopf_bubble(
-        &format!(
-            r#"<p>{}</p><details class="more" id="chat-more"><summary>{}</summary><p>{}</p><p>{}</p><p>{}</p><p>{}</p></details>"#,
-            esc(text::CHAT_GREETING),
-            esc(text::CHAT_MORE),
-            esc(&match lead {
-                Some(program) => text::chat_private_led(program.shown()),
-                None => text::CHAT_PRIVATE.to_owned(),
-            }),
-            esc(text::CHAT_TWO_BUTTONS),
-            esc(text::CHAT_KEPT),
-            esc(text::CHAT_PREVIEW)
-        ),
-        " bubble--wide",
-    );
-    // While Klopf asks a new person what to do first, that is the question here too.
-    let first = if turns.is_empty() { first_ui::question(shared, first_ui::From::Chat)? } else { None };
-    let asks_first = first.is_some();
-    if turns.is_empty() {
-        stream
-            .push_str(&first.unwrap_or_else(|| card(Kind::Welcome, &esc(text::CHAT_QUESTION), &[], &shortcuts(token))));
-    }
+    let mut said = vec![];
     if let Some(last) = turns.last() {
-        stream.push_str(&self::stream(shared, &At::klopf(shared), &turns, &answer(shared, last)?));
+        let answer = answer(shared, last)?;
+        for (i, t) in turns.iter().enumerate() {
+            let at = local(&t.at).unwrap_or_else(Local::now);
+            said.push((at, turn_html(shared, &At::klopf(shared), &turns, i, &answer)));
+        }
     }
 
     // The question field: a form of its own, with its own button and its own words.
@@ -2061,51 +2080,43 @@ pub(super) fn page(shared: &Shared) -> anyhow::Result<Page> {
     // A tool in the making stays one click away while the conversation is about something else.
     foot.push_str(&chat_tool::go_on(shared, &contacts(shared)?)?);
     foot.push_str(&chat_agent::go_on(shared)?);
-    if !turns.is_empty() {
-        foot.push_str(&format!(
-            r#"<details class="askbox__more"><summary>{more}</summary>{shortcuts}</details><form method="post" action="/chat/clear" class="askbox__clear"><input type="hidden" name="token" value="{token}"><button class="linklike">{clear}</button></form>"#,
-            more = esc(text::CHAT_SHORTCUTS),
-            shortcuts = shortcuts(token),
-            token = esc(token),
-            clear = esc(text::CHAT_CLEAR),
-        ));
-    }
-
-    Ok(Page {
-        nav: Nav::None,
-        kind: "chat",
-        // After a turn the page stands at what was just said.
-        url: if turns.is_empty() { "/chat".into() } else { "/chat#last".into() },
-        // Nothing here changes by itself, but a fetch on its way and a program that reads a
-        // sentence: the page follows them, and waits while someone types.
-        live: match turns.last().map(|t| &t.step) {
-            // A link made meanwhile changes what comes first.
-            None if asks_first => Some(shared.rev()),
-            Some(Step::Folder(place) | Step::File(place, _)) if fetching(shared, place) => Some(shared.rev()),
-            Some(Step::Asked(_)) if shared.writing.now(understand::KEY).is_some() => Some(shared.rev()),
-            // What a contact's computer answers to "Do it" appears by itself.
-            Some(Step::Show(Intent::Use | Intent::TheirAgents, Some(_))) => Some(shared.rev()),
-            // A program writes for the draft, or what was sent waits for its answer.
-            Some(Step::Show(Intent::Tool, _) | Step::Change | Step::Review | Step::Sent(_)) => {
-                match making_contact(shared)? {
-                    Some(c) if shared.writing.now(&c.device_id).is_some() => Some(shared.rev()),
-                    // The card follows what the contact's computer answers.
-                    Some(c) if not_heard(shared, &c)? => Some(shared.rev()),
-                    Some(c) if turns.last().is_some_and(|t| t.step == Step::Sent(Outcome::Went)) => {
-                        chat_tool::waits(shared, &c)?.then(|| shared.rev())
-                    }
-                    _ => None,
-                }
-            }
-            // A program writes the agent's script.
-            Some(Step::Show(Intent::Agent, _) | Step::Agent(_)) if chat_agent::follows(shared)? => Some(shared.rev()),
-            _ => None,
+    // What goes with the field, in one row. Each opens under it.
+    let shown = if turns.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<details class="askbox__more" id="chat-shortcuts"><summary>{}</summary>{}</details>"#,
+            esc(text::CHAT_SHORTCUTS),
+            shortcuts(token)
+        )
+    };
+    let clear = if turns.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<form method="post" action="/chat/clear" class="askbox__clear"><input type="hidden" name="token" value="{}"><button class="linklike">{}</button></form>"#,
+            esc(token),
+            esc(text::CHAT_CLEAR)
+        )
+    };
+    foot.push_str(&format!(
+        r#"<div class="askbox__foot">{shown}<details class="askbox__more" id="chat-more"><summary>{}</summary><p class="quiet">{}</p><p class="quiet">{}</p><p class="quiet">{}</p><p class="quiet">{}</p></details>{clear}</div>"#,
+        esc(text::CHAT_MORE),
+        esc(&match lead {
+            Some(program) => text::chat_private_led(program.shown()),
+            None => text::CHAT_PRIVATE.to_owned(),
+        }),
+        esc(text::CHAT_TWO_BUTTONS),
+        esc(text::CHAT_PAGES),
+        esc(text::CHAT_KEPT),
+    ));
+    let live = match turns.last().map(|t| &t.step) {
+        Some(Step::Review) => match making_contact(shared)? {
+            Some(c) => shared.writing.now(&c.device_id).is_some() || not_heard(shared, &c)?,
+            None => false,
         },
-        side: true,
-        body: format!(
-            r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{title}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream" id="chat">{stream}</div><div class="askbox" id="ask">{foot}</div>"#,
-            title = esc(text::CHAT_TITLE),
-            sub = esc(text::CHAT_SUB),
-        ),
-    })
+        Some(Step::Agent(AgentAt::Review)) => chat_agent::follows(shared)?,
+        _ => true,
+    };
+    Ok(Asked { turns: said, foot, live })
 }

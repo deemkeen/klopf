@@ -9,7 +9,7 @@ use std::{collections::HashMap, sync::Arc};
 use axum::{
     Form, Router,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -289,6 +289,8 @@ struct HomeView {
     approval: Option<(String, bool)>,
     /// What Klopf's conversation shows beyond its stream.
     klopf: super::klopf_ui::View,
+    /// The person asked something or pressed a button of a card: the page stands there.
+    after_turn: bool,
 }
 
 /// "This computer" under Advanced, at `/advanced`: invites, a link to paste, the address and
@@ -324,7 +326,17 @@ pub(super) fn computer_with_link(
     computer_page(shared, ComputerView { link: Some(answer), pin_for, ..Default::default() })
 }
 
-async fn home(State(shared): State<Arc<Shared>>) -> Response {
+/// Klopf's conversation after a question of the person, at its answer.
+pub(super) fn home_after_turn(shared: &Shared) -> anyhow::Result<Page> {
+    home_page(shared, HomeView { after_turn: true, ..Default::default() })
+}
+
+async fn home(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    // Opened by the person, not followed by the script: they are back from a full view that
+    // they opened from a card.
+    if !headers.contains_key("x-klopf-live") {
+        shared.chat.came_back();
+    }
     render(&shared, home_page(&shared, HomeView::default()))
 }
 
@@ -357,13 +369,15 @@ fn home_page(shared: &Shared, view: HomeView) -> anyhow::Result<Page> {
         .as_ref()
         .map(|(m, ok)| format!(r#"<div class="notice-line">{}</div>"#, feedback(m, *ok)))
         .unwrap_or_default();
+    let asked = super::chat_ui::asked(shared)?;
+    let place = if view.after_turn && !asked.turns.is_empty() { "#last" } else { view.klopf.place() };
     Ok(Page {
         nav: Nav::None,
         kind: "home",
-        url: "/".into(),
-        live: Some(rev),
+        url: format!("/{place}"),
+        live: asked.live.then_some(rev),
         side: true,
-        body: format!("{notice}{}", super::klopf_ui::conversation(shared, &view.klopf)?),
+        body: format!("{notice}{}", super::klopf_ui::conversation(shared, &view.klopf, &asked)?),
     })
 }
 
@@ -1508,7 +1522,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         // This agent is in the making in "Ask Klopf": the way back there.
         let chat = if shared.chat.agent_on().is_some_and(|name| name == a.name) {
             format!(
-                r##"<p class="back back--chat"><a href="/chat#last">{}</a> <span class="quiet">{}</span></p>"##,
+                r##"<p class="back back--chat"><a href="/#last">{}</a> <span class="quiet">{}</span></p>"##,
                 esc(text::BACK_TO_ASK_KLOPF),
                 esc(text::CHAT_AGENT_MAKING_HERE)
             )

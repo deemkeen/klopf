@@ -1,8 +1,8 @@
 # Klopf Chat – „Was möchtest du tun?“
 
-**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachträge vom 15. Dezember 2026 in den Abschnitten 11 bis 14
+**Zielbranch:** `chatdev` · **Basis:** Klopf 0.7.1 (`2376583` auf `main`) · **Stand:** 14. Dezember 2026, Nachträge vom 15. Dezember 2026 in den Abschnitten 11 bis 16
 
-**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. C0 bis C9 sind auf `chatdev` gebaut (Stand 15. Dezember 2026), dazu die Nachträge in den Abschnitten 11 bis 15. C10 ist in anderer Form gemacht (Abschnitt 15); der Vergleich durch Nutzer ist offen. Was die Seite genau tut, steht in [SPEC-UI](klopf-ui/SPEC-UI.md), U12.
+**Status:** Build-Spec für eine optionale 0.8-Preview. Keine Release-Zusage. C0 bis C9 sind auf `chatdev` gebaut (Stand 15. Dezember 2026), dazu die Nachträge in den Abschnitten 11 bis 16. C10 ist in anderer Form gemacht (Abschnitt 15); der Vergleich durch Nutzer ist offen. Die Unterhaltung mit Klopf ist die Startseite (Abschnitt 16). Was die Seite genau tut, steht in [SPEC-UI](klopf-ui/SPEC-UI.md), U12 und U14.
 
 > Der Mensch beschreibt sein Vorhaben. Klopf zeigt die passende Oberfläche. Der Mensch entscheidet.
 
@@ -374,4 +374,13 @@ Gebaut am 15. Dezember 2026 auf `chatdev`; was die Seite genau tut, steht in `kl
 - **Geprüft:** alle Seiten in fünf Testinstanzen mit erfundenen Daten, breit und am Handy, hell und dunkel, einzelne ohne JavaScript. Die Zahlen stehen in `CHECKS.md`.
 - **Gebaut:** was in `klopf-ui/SPEC-UI.md`, U13, steht. Für „Klopf fragen“: ein Gruß aus zwei Sätzen, der lange Text dazu ist zugeklappt.
 - **Nicht gemacht:** die 300 Eingaben aus Abschnitt 8, der Vergleich mit echten Personen (Abschnitt 9) und Safari oder Firefox.
-- **Offen bleibt** die Entscheidung des Autors, ob der Chat die Startseite wird.
+- **Danach entschieden:** Der Chat wird die Startseite (Abschnitt 16).
+
+## 16. Nachtrag vom 15. Dezember 2026: Die Unterhaltung mit Klopf ist die Startseite
+
+**Entscheidung des Autors** nach C10. Sie ersetzt in Abschnitt 4 „die Preview ersetzt `/` nicht“ und in Abschnitt 9 den schrittweisen Rollout nach einem Vergleich durch Nutzer.
+
+- **Eine Unterhaltung statt zwei.** `/` zeigt nach der Zeit geordnet, was Klopf von sich aus sagt und was die Person fragt, darunter ein Feld. Eine eigene Seite „Ask Klopf · Preview“ gibt es nicht mehr; `/chat` führt auf die Startseite.
+- **Wartende Entscheidungen bleiben in Sicht:** am Ende, oder direkt über der letzten Antwort und dann auch als Hinweis am Feld. Sie werden nie zugeklappt.
+- **Unverändert:** Getippte Worte entscheiden, senden und ändern nichts. Kein KI-Programm ist eingeschaltet, bis die Person es einschaltet. Alle Seiten, Wege und Befehle bleiben.
+- **Offen:** ob neue Personen sich so besser zurechtfinden. Ein Vergleich mit echten Personen hat nicht stattgefunden.

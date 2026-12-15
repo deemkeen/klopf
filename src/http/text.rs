@@ -1625,7 +1625,7 @@ pub fn still_checking(program: &str, who: &str) -> String {
     format!("{program} is still reading what {who} proposed.")
 }
 pub fn still_understanding(program: &str) -> String {
-    format!("{program} is still reading a sentence of “Ask Klopf”.")
+    format!("{program} is still reading a sentence you typed to Klopf.")
 }
 // A check of a proposal by the person's AI program (SPEC-WRITE, "A check of a proposal").
 /// Before the decision, above a button for each program.
@@ -2056,7 +2056,7 @@ pub fn ran_command(agent: &str) -> String {
 // ---------- the portal (SPEC-UI) ----------
 
 pub const SIDE_HEADING: &str = "Who works with you";
-pub const KLOPF_ROW: &str = "On this computer";
+pub const KLOPF_ROW: &str = "Ask here, only for you";
 pub const ONLINE_WORD: &str = "online";
 pub const OFFLINE_WORD: &str = "offline";
 pub const NOTHING_WAITS: &str = "Nothing waits for you.";
@@ -2262,11 +2262,8 @@ pub fn back_to_conversation(who: &str) -> String {
 
 // Klopf's own conversation.
 
-// ---------- "Ask Klopf", the preview (CHAT-SPEC) ----------
+// ---------- what one asks Klopf, on the start page (CHAT-SPEC) ----------
 
-pub const CHAT_ROW: &str = "Ask Klopf";
-pub const CHAT_ROW_STATUS: &str = "Preview · only for you";
-pub const CHAT_TITLE: &str = "Ask Klopf · Preview";
 pub const CHAT_SUB: &str = "Only for you. What you type here goes to no contact.";
 pub const CHAT_QUESTION: &str = "What would you like to do?";
 /// The greeting: what the page does, in two sentences. The rest folds under it.
@@ -2275,7 +2272,7 @@ pub const CHAT_GREETING: &str =
 pub const CHAT_MORE: &str = "What happens with what I type?";
 pub const CHAT_PRIVATE: &str = "Here you ask Klopf, and nobody else. What you type on this page goes to no contact and no agent. It goes to an AI program only when you press a button that names the program: under a sentence Klopf did not understand, or to write a tool or a script from your words.";
 pub const CHAT_TWO_BUTTONS: &str = "Klopf answers from what this computer holds, and typed words only choose what to look at. A button that does more says so before the click: opening a folder of a contact asks their computer for its list, “Get” fetches a file, “Send to …” sends a draft you read, “Do it on …'s computer” runs one thing a contact approved, once, and the buttons of an agent add it, use its script or show it, one thing each.";
-pub const CHAT_KEPT: &str = "For 7 days Klopf keeps on this computer which cards you saw here, and of whom, so that they are still here after a restart. What you type is kept in memory only and is gone then. “Clear this conversation” forgets all of it; your drafts stay.";
+pub const CHAT_KEPT: &str = "For 7 days Klopf keeps on this computer which cards you saw here, and of whom, so that they are still here after a restart. What you type is kept in memory only and is gone then. “Clear my questions” forgets all of it; your drafts stay.";
 /// Above the turns from before a restart.
 pub const CHAT_BEFORE_RESTART: &str =
     "From before Klopf restarted. Klopf kept which cards you saw, not what you typed.";
@@ -2296,7 +2293,7 @@ pub const CHAT_SHOW_NOW: &str = "Show it now";
 pub fn chat_show_now_what(what: &str) -> String {
     format!("Show it now: {what}")
 }
-pub const CHAT_PREVIEW: &str = "This is a preview. Every page you know stays where it is, and a button here does what that page does. For everything else Klopf leads you to the page.";
+pub const CHAT_PAGES: &str = "A button here does what the page for it does. Every page is still in the list and under Advanced, and where Klopf has no answer of its own it leads you there.";
 pub const CHAT_DO_CONTACTS: &str = "Contacts";
 pub const CHAT_DO_FILES: &str = "Find files";
 pub const CHAT_DO_ACCESS: &str = "Permissions";
@@ -2455,7 +2452,7 @@ pub fn chat_showed(what: &str) -> String {
     format!("Klopf showed “{what}”.")
 }
 pub const CHAT_SHORTCUTS: &str = "Show the shortcuts";
-pub const CHAT_CLEAR: &str = "Clear this conversation";
+pub const CHAT_CLEAR: &str = "Clear my questions";
 pub const CHAT_NO_CONTACTS: &str = "You are not linked with anyone yet.";
 pub const CHAT_NO_CONTACTS_NEXT: &str =
     "Link with someone first: you send an invite, or you open one you got. Opening the guide creates no invite.";
@@ -2511,7 +2508,7 @@ pub const CHAT_MAKE_HOLDS: &str = "The draft holds:";
 pub fn chat_make_one_more(who: &str) -> String {
     format!("One more tool for {who}'s computer")
 }
-pub const CHAT_MAKE_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the draft, with empty fields. It stays on this computer, and “Back to Ask Klopf” there leads here again.";
+pub const CHAT_MAKE_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the draft, with empty fields. It stays on this computer, and “Back to Klopf” there leads here again.";
 pub const CHAT_MAKE_REVIEW: &str = "Check the whole proposal";
 pub const CHAT_MAKE_REVIEW_HINT: &str = "It shows every part with its command before anything goes.";
 pub const CHAT_MAKE_PARTS: &str = "See or change the parts";
@@ -2525,7 +2522,7 @@ pub const CHAT_MAKE_DRAFT_KEPT: &str =
 pub fn chat_make_writing_wait(program: &str) -> String {
     format!("{program} is still writing for this draft. It can go when the program has ended.")
 }
-pub const BACK_TO_ASK_KLOPF: &str = "Back to Ask Klopf";
+pub const BACK_TO_ASK_KLOPF: &str = "Back to Klopf";
 pub fn chat_making_here(who: &str) -> String {
     format!("You are making a tool for {who} there.")
 }
@@ -2671,12 +2668,12 @@ pub const CHAT_PENDING_HINT: &str =
     "A decision is made where it waits, with its own buttons. Opening the page decides nothing.";
 pub fn chat_waits_klopf(n: u64) -> String {
     if n == 1 {
-        "1 decision waits for you in Klopf's conversation.".into()
+        "1 question of Klopf's waits for you here.".into()
     } else {
-        format!("{n} decisions wait for you in Klopf's conversation.")
+        format!("{n} questions of Klopf's wait for you here.")
     }
 }
-pub const CHAT_OPEN_KLOPF: &str = "Open Klopf's conversation";
+pub const CHAT_OPEN_KLOPF: &str = "Show it";
 
 // The cards with what this computer holds (C3).
 pub const CHAT_REACHED_HINT: &str =
@@ -2834,7 +2831,7 @@ pub fn chat_agent_wait(program: &str) -> String {
 }
 pub const CHAT_AGENT_NEEDS: &str = "Say what it needs: which files, which programs, which service on the internet. Naming a folder shares no folder and does not keep the script inside it: a script runs as you and can read what you can.";
 pub const CHAT_AGENT_HINT_DRAFT: &str = "It gets no tools: it cannot read your files or run anything here. What it writes is a draft. Writing it starts nothing and shows the agent to nobody.";
-pub const CHAT_AGENT_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the script. It stays on this computer, and “Back to Ask Klopf” there leads here again.";
+pub const CHAT_AGENT_YOURSELF_HINT: &str = "“Write it yourself” opens the form of the script. It stays on this computer, and “Back to Klopf” there leads here again.";
 pub fn chat_agent_reach(name: &str) -> String {
     format!("Who can reach {name}")
 }
@@ -3040,19 +3037,19 @@ pub fn chat_about_tool_title(who: &str) -> String {
 }
 pub fn chat_about_tool(who: &str) -> String {
     format!(
-        "A tool is made in Ask Klopf, one at a time. Going there sends nothing to {who}: a proposal goes only with “Send to {who}”."
+        "A tool is made in Klopf's conversation, one at a time. Going there sends nothing to {who}: a proposal goes only with “Send to {who}”."
     )
 }
 pub fn chat_about_make_tool(who: &str) -> String {
-    format!("Make a tool for {who} in Ask Klopf")
+    format!("Make a tool for {who} with Klopf")
 }
 pub const CHAT_ABOUT_AGENT_TITLE: &str = "An agent of your own";
 pub fn chat_about_agent(who: &str) -> String {
     format!(
-        "An agent of your own is not about {who}: it runs on this computer and answers whoever you show it to. It is made in Ask Klopf. Going there adds nothing."
+        "An agent of your own is not about {who}: it runs on this computer and answers whoever you show it to. It is made in Klopf's conversation. Going there adds nothing."
     )
 }
-pub const CHAT_ABOUT_MAKE_AGENT: &str = "Make an agent in Ask Klopf";
+pub const CHAT_ABOUT_MAKE_AGENT: &str = "Make an agent with Klopf";
 pub fn chat_about_pending_title(who: &str) -> String {
     format!("What waits for you from {who}")
 }
@@ -3060,10 +3057,10 @@ pub fn chat_about_nothing_waits(who: &str) -> String {
     format!("Nothing from {who} waits for your decision.")
 }
 pub const CHAT_ABOUT_TO_WAITING: &str = "Show it in the conversation";
-pub const CHAT_ABOUT_WAITS_ELSEWHERE: &str = "What waits in other conversations is shown in Ask Klopf.";
+pub const CHAT_ABOUT_WAITS_ELSEWHERE: &str = "What waits in other conversations is named in Klopf's conversation.";
 pub const CHAT_ABOUT_NO_PROGRAM: &str =
-    "No AI program reads here. In Ask Klopf one can read a sentence, on a button that names it.";
-pub const CHAT_ABOUT_OPEN_KLOPF: &str = "Open Ask Klopf";
+    "No AI program reads here. In Klopf's conversation one can read a sentence, on a button that names it.";
+pub const CHAT_ABOUT_OPEN_KLOPF: &str = "Open Klopf's conversation";
 /// On a full view opened from a card beside a conversation.
 pub fn chat_about_back(who: &str) -> String {
     format!("Back to what you asked Klopf about {who}")
@@ -3256,9 +3253,8 @@ pub fn chat_tasks_what(who: &str) -> String {
     )
 }
 
-pub const KLOPF_SUB: &str = "What belongs to no one else: knocks, reminders, the daily summary";
-/// Followed by the link to "Ask Klopf".
-pub const NO_FREE_TEXT: &str = "Here Klopf asks, and you answer with a button. To ask something yourself:";
+/// The days before today, folded.
+pub const KLOPF_BEFORE: &str = "Earlier days";
 pub const SUMMARY_NOBODY: &str = "Nobody worked on this computer yesterday.";
 pub const SUMMARY_DETAILS: &str = "The details are in each conversation.";
 pub const OPEN_THE_DOOR: &str = "Open the door";
@@ -3300,11 +3296,10 @@ pub const FIRST_AGENT_GO: &str = "Make one";
 pub const FIRST_LOOK: &str = "Look around";
 pub const FIRST_LOOK_WHAT: &str = "What you can ask Klopf, with examples. Nothing starts.";
 pub const FIRST_LOOK_GO: &str = "Look";
-pub const FIRST_LATER: &str =
-    "If you choose “Not now”, Klopf does not ask again. “Ask Klopf” and “Link with someone new” stay in the list.";
+pub const FIRST_LATER: &str = "If you choose “Not now”, Klopf does not ask again. You can ask Klopf below at any time, and “Link with someone new” stays in the list.";
 pub const FIRST_NOT_NOW: &str = "Not now";
 pub const FIRST_LEFT: &str =
-    "All right. “Ask Klopf” and “Link with someone new” are in the list whenever you want to begin.";
+    "All right. Ask Klopf below, or choose “Link with someone new” in the list, whenever you want to begin.";
 pub const FIRST_OTHER: &str = "Choose something else";
 pub const FIRST_SHARE_LINK: &str = "First a link, then the folder";
 pub const FIRST_SHARE_LINK_WHAT: &str = "You share a folder with a person, so link with them first: you send an invite, or you open one you got. Klopf remembers that you want to share, and goes on here once you are linked.";

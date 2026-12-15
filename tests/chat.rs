@@ -41,7 +41,7 @@ use klopf::{
 use reqwest::StatusCode;
 
 async fn chat(d: &TestDaemon) -> String {
-    let (status, html) = page(d, "/chat").await;
+    let (status, html) = page(d, "/").await;
     assert_eq!(status, StatusCode::OK);
     html
 }
@@ -155,12 +155,12 @@ fn on_disk(d: &TestDaemon, words: &str) -> bool {
 }
 
 #[tokio::test]
-async fn the_preview_is_a_page_of_its_own_and_the_start_page_stays() {
+async fn the_start_page_is_where_one_asks_klopf() {
     let lookup = MemoryLookup::new();
     let d = start(&lookup).await;
 
     // Before the first start there is nothing to ask: the page is the first start.
-    let (_, html) = page(&d, "/chat").await;
+    let (_, html) = page(&d, "/").await;
     assert!(html.contains(text::SETUP_HELLO) && !html.contains(text::CHAT_QUESTION));
     let (status, _) = post_form(&d, "/chat", &[("token", d.shared().token()), ("q", "hello")]).await;
     assert_eq!(status, StatusCode::OK);
@@ -170,7 +170,7 @@ async fn the_preview_is_a_page_of_its_own_and_the_start_page_stays() {
     klopf::daemon::first::end(d.shared()).unwrap(); // "Not now": tests/first.rs has the question
     let html = chat(&d).await;
     let main = main_of(&html);
-    assert!(main.contains(&esc(text::CHAT_TITLE)) && main.contains(&esc(text::CHAT_SUB)));
+    assert!(main.contains(&esc(text::CHAT_SUB)) && main.contains(text::NOTHING_WAITS));
     assert!(main.contains(text::CHAT_QUESTION) && main.contains("ask-card--welcome"));
     assert!(main.contains(&esc(text::CHAT_PRIVATE)) && main.contains(&esc(text::CHAT_KEPT)));
     for (key, label) in [
@@ -183,22 +183,25 @@ async fn the_preview_is_a_page_of_its_own_and_the_start_page_stays() {
         assert!(main.contains(&format!(r#"name="do" value="{key}">{label}</button>"#)), "{label}");
     }
     assert!(main.contains(r#"name="q""#) && main.contains(&format!(">{}</button>", text::CHAT_ASK)));
-    // Every form of the page posts to the preview, and none is the note field.
+    // Every form of the page posts to Klopf, and none is the note field.
     for form in main.split("<form").skip(1) {
         let action = form.split(r#"action=""#).nth(1).unwrap().split('"').next().unwrap();
         assert!(action == "/chat" || action == "/chat/clear", "{action}");
     }
     assert!(!main.contains("note__text") && !main.contains(&format!(">{}</button>", text::NOTE_SEND)));
-    assert!(!main.contains("data-live"), "the page is not pulled from under typed words");
+    assert!(main.contains("data-live"), "what waits appears by itself");
 
-    // The start page: its conversation as before, and no question field. The side list
-    // leads to the preview from every page.
-    let (_, home) = page(&d, "/").await;
-    let main = main_of(&home);
-    assert!(main.contains(text::NO_FREE_TEXT) && main.contains(text::NOTHING_WAITS));
-    assert!(main.contains(r#"<a href="/chat">"#) && !main.contains(r#"name="q""#));
-    assert!(home.contains(r#"<a class="side-row" href="/chat">"#) && home.contains(text::CHAT_ROW_STATUS));
-    assert!(html.contains(r#"<a class="side-row" href="/chat" aria-current="page">"#));
+    // The address of the former page of its own leads here, and the side list has one row of
+    // Klopf's.
+    let (status, there) = page(&d, "/chat").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(there.contains(r#"data-page="home" data-url="/""#), "{there}");
+    assert!(html.contains(r#"<a class="side-row" href="/" aria-current="page">"#) && !html.contains(r#"href="/chat"#));
+
+    // The words on a shortcut, typed, are the shortcut.
+    ask(&d, "find files").await;
+    assert_eq!(d.shared().chat.turns().pop().unwrap().said, Said::Button(Intent::Files, None));
+    clear(&d).await;
 
     // A form of an older page of the portal is refused.
     let (status, _) = post_form(&d, "/chat", &[("token", "old"), ("do", "contacts")]).await;
@@ -231,7 +234,7 @@ async fn a_shortcut_leads_to_the_page_that_exists() {
     assert!(html.contains(&text::chat_contacts(1)) && html.contains(text::CHAT_CONTACTS_HINT));
     assert!(html.contains(&format!(r#"<a class="pill" href="/contacts/{id}"><span>{who}</span></a>"#)), "{html}");
     // The page stands at what was just said, and says it as the person's words.
-    assert!(html.contains(r#"data-url="/chat#last""#));
+    assert!(html.contains(r#"data-url="/#last""#));
     assert!(html.contains(&format!(r#"<div class="bubble bubble--you" id="last">{}</div>"#, text::CHAT_DO_CONTACTS)));
 
     // Whose files: Klopf asks back. The button is the next turn, and it leads nowhere yet.
@@ -550,7 +553,7 @@ async fn typed_words_reach_nobody_and_are_written_nowhere() {
     // The check itself works: a name the database does hold is found.
     assert!(on_disk(&anna, "Bürorechner"), "the check reads the data directory");
 
-    // "Clear this conversation" forgets it. Nothing else changes.
+    // "Clear my questions" forgets it. Nothing else changes.
     assert!(html.contains(&format!(">{}</button>", text::CHAT_CLEAR)));
     let (status, cleared) = post_form(&anna, "/chat/clear", &[("token", anna.shared().token())]).await;
     assert_eq!(status, StatusCode::OK);
@@ -669,7 +672,7 @@ async fn cards_show_what_this_computer_holds_and_ask_nobody() {
     let may = Some(serde_json::json!({ "mayPropose": true }));
     let (status, body) = api(&ben, reqwest::Method::PATCH, &format!("/contacts/{anna_id}"), may).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (_, html) = page(&ben, "/chat").await;
+    let (_, html) = page(&ben, "/").await;
     assert!(main_of(&html).contains(&text::chat_may_propose(7)), "{html}");
 
     // C, there: what Anna may do on Ben's computer, as her computer knows it. No question
@@ -763,10 +766,9 @@ async fn a_folder_is_listed_on_its_button_and_a_file_fetched_only_by_get() {
     );
     assert!(main.contains(&format!("/contacts/{ben_id}/folders?f=theirs:{}&amp;from=chat", theirs.id)), "open larger");
     assert!(html.contains(&format!(r#"<div class="bubble bubble--you" id="last">{}</div>"#, esc("Open “november”"))));
-    let (_, again) = page(&anna, "/chat").await;
+    let (_, again) = page(&anna, "/").await;
     assert!(main_of(&again).contains("kunden.csv"));
     assert_eq!(lists(&ben), 1, "the list Klopf holds is shown again");
-    assert!(!again.contains("data-live"), "nothing on its way, so the page stays as it is");
 
     // Words choose among the files of the open folder. Two fit: Klopf asks which.
     let html = ask(&anna, "Nur die CSV.").await;
@@ -798,7 +800,7 @@ async fn a_folder_is_listed_on_its_button_and_a_file_fetched_only_by_get() {
     assert!(html.contains(&esc("Get kunden.csv")), "{html}");
     let done = || store.fetches(None, 10).unwrap()[0].state == FetchState::Done;
     assert!(eventually(10, done).await, "the file did not arrive");
-    let (_, html) = page(&anna, "/chat").await;
+    let (_, html) = page(&anna, "/").await;
     let main = main_of(&html);
     assert!(main.contains(text::FETCHED_HERE) && !main.contains(r#"name="get" value="kunden.csv""#), "{main}");
     let copy = store.fetches(None, 10).unwrap().remove(0).local_path.unwrap();
@@ -831,7 +833,7 @@ async fn a_folder_is_listed_on_its_button_and_a_file_fetched_only_by_get() {
     grants::end(ben.shared(), &mine.id).unwrap().unwrap();
     let ended = || store.grants(GrantDirection::Received, None).unwrap()[0].state != GrantState::Active;
     assert!(eventually(5, ended).await, "the end of the share did not arrive");
-    let (_, html) = page(&anna, "/chat").await;
+    let (_, html) = page(&anna, "/").await;
     let main = main_of(&html);
     assert!(main.contains(text::CHAT_SHARE_GONE) && !main.contains(r#"name="get""#), "{main}");
     let html = press_for(&anna, "files", &ben_id).await;
@@ -1222,7 +1224,6 @@ async fn a_program_that_fails_or_answers_wrong_changes_nothing() {
     let (_, html) = post_form(&anna, "/chat", &[("token", anna.shared().token()), ("stop", "1")]).await;
     assert!(writing::idle(anna.shared()), "the page waited for the end");
     back(&html, &text::chat_read_failed(shown), &text::chat_stopped(shown));
-    assert!(!html.contains("data-live"));
 
     // The person goes on while it reads: it is ended, and its answer belongs to nothing.
     clear(&anna).await;
@@ -1425,6 +1426,7 @@ async fn a_tool_is_made_in_the_conversation_and_goes_only_on_send() {
 
     // "Send to Anna" under the whole proposal: it goes, once.
     let html = make(&ben, "review", &[]).await;
+    assert!(!html.contains("data-live"), "what one is about to send does not change under one's eyes");
     let version = version_in(&html);
     assert_eq!(version, work::version(&anna_id, &draft()));
     let html = make(&ben, "send", &[("version", &version)]).await;

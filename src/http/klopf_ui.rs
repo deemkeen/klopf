@@ -1,4 +1,5 @@
-//! Klopf's own conversation (SPEC-UI, U2, design 07), at `/`: what belongs to no contact.
+//! Klopf's own conversation (SPEC-UI, U2 and U14, design 07), at `/`: the start page. What
+//! belongs to no contact, and what the person asks Klopf ([`super::chat_ui`]).
 //! The daily summary, a knock (Open the door, Not now, Block), the PIN check after opening,
 //! a share that ends soon (30 more days, Let it end), and where a contact's decisions wait.
 //! And the first start (12): two questions, then "That is all".
@@ -12,9 +13,10 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{DateTime, Duration, Local, NaiveDate};
 
 use super::{
+    chat_ui::Asked,
     conversation::{Kind, day_line, event, klopf_bubble, local, reply, waiting_count, you_bubble},
     html::{Page, esc},
     side::KLOPF_ICON,
@@ -84,6 +86,19 @@ pub struct View {
     pub error: Option<String>,
     /// The first start just ended: the name and the computer's name the person gave.
     pub set_up: Option<(String, String)>,
+    /// A button of Klopf's was pressed just now: the page stands at what came of it.
+    pub answered: bool,
+}
+
+impl View {
+    /// The place on the page where this shows what is new.
+    pub fn place(&self) -> &'static str {
+        match self {
+            View { pin: Some(_), .. } => "#pin-shown",
+            View { answered: true, .. } => "#news",
+            _ => "",
+        }
+    }
 }
 
 fn date(t: &str) -> String {
@@ -180,8 +195,19 @@ fn knock_html(c: &Contact, token: &str) -> String {
     )
 }
 
-/// Klopf's conversation: the head, the stream and what waits, as one block of HTML.
-pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
+/// One thing in the stream.
+struct Item {
+    at: DateTime<Local>,
+    html: String,
+    /// What the person asked last, with the answer in full.
+    last_asked: bool,
+}
+
+/// Klopf's conversation: the head, the stream, what waits, and the field for a question, as
+/// one block of HTML. What Klopf said by itself and what the person asked stand in one stream,
+/// by time. The days before today fold. What waits for a decision never does: it stands at the
+/// end, or right above what the person asked last, if nothing came after that.
+pub fn conversation(shared: &Shared, view: &View, asked: &Asked) -> anyhow::Result<String> {
     let token = shared.token();
     let today = Local::now().date_naive();
     let since_day = today - Duration::days(DAYS - 1);
@@ -191,16 +217,19 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
         .map(|t| t.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_default();
 
-    let mut stream = String::new();
-    let mut last_day: Option<NaiveDate> = None;
-    for (at, html) in history(shared, &since)? {
-        let day = at.date_naive();
-        if last_day != Some(day) {
-            stream.push_str(&day_line(day, today));
-            last_day = Some(day);
-        }
-        stream.push_str(&html);
+    let mut items: Vec<Item> =
+        history(shared, &since)?.into_iter().map(|(at, html)| Item { at, html, last_asked: false }).collect();
+    for (i, (at, html)) in asked.turns.iter().enumerate() {
+        items.push(Item { at: *at, html: html.clone(), last_asked: i + 1 == asked.turns.len() });
     }
+    items.sort_by_key(|i| i.at);
+    let ends_asked = items.last().is_some_and(|i| i.last_asked);
+    if let Some(newest) = items.last_mut().filter(|_| view.answered && view.error.is_none() && !ends_asked) {
+        newest.html = format!(r#"<div class="news" id="news">{}</div>"#, newest.html);
+    }
+
+    // What is of this moment, between the two.
+    let mut stream = String::new();
     if let Some((name, device)) = &view.set_up {
         stream.push_str(&you_bubble(name));
         stream.push_str(&you_bubble(device));
@@ -217,13 +246,14 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
         stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&sentence)), ""));
     }
     if let Some(e) = &view.error {
-        stream.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(e)), ""));
+        let says = klopf_bubble(&format!("<p>{}</p>", esc(e)), "");
+        stream.push_str(&format!(r#"<div class="news" id="news">{says}</div>"#));
     }
 
     // What a new person wants to do first, until they chose or said "Not now".
-    if let Some(question) = super::first_ui::question(shared, super::first_ui::From::Home)? {
-        stream.push_str(&question);
-    }
+    let first = super::first_ui::question(shared)?;
+    let asks_first = first.is_some();
+    stream.push_str(&first.unwrap_or_default());
 
     // The PIN, once. A live refresh keeps it (`data-keep`) until the other side typed it.
     let checked: Vec<String> =
@@ -318,11 +348,65 @@ pub fn conversation(shared: &Shared, view: &View) -> anyhow::Result<String> {
     if !elsewhere.is_empty() {
         elsewhere = format!(r#"<div id="elsewhere" class="waiting" data-start="here">{elsewhere}</div>"#);
     }
+    let mut now = format!("{stream}{elsewhere}{waiting}");
+    if asked.turns.is_empty() && !asks_first {
+        now.push_str(&super::chat_ui::welcome(shared));
+    }
+
+    // With nothing to decide the page opens at its end, where the field is.
+    if !ends_asked && !asks_first && n + theirs == 0 {
+        now.push_str(r#"<span data-start="end" hidden></span>"#);
+    }
+
+    // The days before today fold, up to what the person asked last.
+    let today_from = items.iter().position(|i| i.at.date_naive() >= today).unwrap_or(items.len());
+    let folded = items.iter().position(|i| i.last_asked).map_or(today_from, |last| last.min(today_from));
+    let rows = |items: &[Item], between: &str| {
+        let mut out = String::new();
+        let mut last_day: Option<NaiveDate> = None;
+        for i in items {
+            if i.last_asked && ends_asked {
+                out.push_str(between);
+            }
+            let day = i.at.date_naive();
+            if last_day != Some(day) {
+                out.push_str(&day_line(day, today));
+                last_day = Some(day);
+            }
+            // The page opens here when nothing waits and nothing came after it.
+            if i.last_asked && ends_asked && n + theirs == 0 {
+                out.push_str(&format!(r#"<div class="news" data-start="here">{}</div>"#, i.html));
+            } else {
+                out.push_str(&i.html);
+            }
+        }
+        out
+    };
+    let before = match folded {
+        0 => String::new(),
+        _ => format!(
+            r#"<details class="before" id="klopf-before"><summary>{}</summary><div class="news">{}</div></details>"#,
+            esc(text::KLOPF_BEFORE),
+            rows(&items[..folded], "")
+        ),
+    };
+    let rest = rows(&items[folded..], &now);
+    let now = if ends_asked { "" } else { &now };
+    // What waits stands above the answer then: one click away from the field.
+    let still = if ends_asked && n + theirs > 0 {
+        format!(
+            r#"<p class="askbox__waits"><a class="waits" href="{}">{}</a></p>"#,
+            if n > 0 { "#waiting" } else { "#elsewhere" },
+            esc(&text::waits_elsewhere(n + theirs))
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
-        r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream" id="klopf">{pill}{stream}{elsewhere}{waiting}<p class="foot-note">{no_text}</p></div>"#,
+        r#"<header class="head"><div class="head__top"><div class="head__who">{KLOPF_ICON}<div><h1 class="head__name">{brand}</h1><span class="head__sub">{sub}</span></div></div></div></header><div class="stream" id="klopf">{pill}{before}{rest}{now}</div><div class="askbox" id="ask">{still}{foot}</div>"#,
         brand = esc(text::BRAND),
-        sub = esc(text::KLOPF_SUB),
-        no_text = format_args!(r#"{} <a href="/chat">{}</a>"#, esc(text::NO_FREE_TEXT), esc(text::CHAT_ROW)),
+        sub = esc(text::CHAT_SUB),
+        foot = asked.foot,
     ))
 }
 
@@ -335,7 +419,7 @@ pub(super) async fn action(
     if !token_ok(&shared, &f) {
         return stale();
     }
-    let view = act(&shared, &what, &key, &action).await;
+    let view = act(&shared, &what, &key, &action).await.map(|v| View { answered: true, ..v });
     render(&shared, view.and_then(|v| super::ui::home_with_klopf(&shared, v)))
 }
 

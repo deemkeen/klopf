@@ -143,7 +143,8 @@
   // A conversation opens at what waits for a decision, or else at its end.
   function openAt() {
     const s = document.querySelector('[data-start]');
-    if (!s) return false;
+    // On a phone `/people` is the list: Klopf's conversation is there, but not shown.
+    if (!s || document.getElementById('main').dataset.page === 'people') return false;
     if (s.dataset.start === 'end') toEnd();
     else s.scrollIntoView({ block: 'start' });
     return true;
@@ -162,6 +163,9 @@
     const from = location.pathname;
     const app = doc.querySelector('.app');
     const oldApp = document.querySelector('.app');
+    // A PIN that shows once stays while one asks Klopf something below it.
+    const old = document.getElementById('main');
+    if (old?.dataset.page === 'home' && main.dataset.page === 'home') keepAnswers(old, main);
     // The frame changes (the first start has no side list): take the whole of it.
     if (app && oldApp && !side !== !oldSide) oldApp.replaceWith(app);
     else document.getElementById('main').replaceWith(main);
@@ -189,7 +193,10 @@
     }
     init();
     // To where something happened.
-    if (there) show(unfold(there));
+    // In Klopf's conversation to what was just asked or pressed, with as much of the answer
+    // below it as fits; elsewhere only if one does not see it yet.
+    if (there && place && main.dataset.page === 'home') there.scrollIntoView({ block: 'start' });
+    else if (there) show(unfold(there));
     if (answer) show(answer);
     else if (!there && !openAt() && url && url.split('?')[0] !== from) scrollTo(0, 0);
   }
@@ -359,9 +366,13 @@
     // What someone folded open stays open.
     const open = new Set([...main.querySelectorAll('details[open][id]')].map((d) => d.id));
     for (const d of fresh.querySelectorAll('details[id]')) if (open.has(d.id)) d.open = true;
+    // Something new above what one reads must not push it away: the answer stays in place.
+    const before = main.querySelector('#last')?.getBoundingClientRect().top;
     main.replaceWith(fresh);
     scrollBack(places);
+    const answer = fresh.querySelector('#last');
     if (follow) toEnd();
+    else if (answer && before !== undefined && before < innerHeight) scrollBy(0, answer.getBoundingClientRect().top - before);
     init();
     return true;
   }

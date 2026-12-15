@@ -1,7 +1,7 @@
 # Klopf UI: build spec
 
 Dec 11, 2026 · written against Klopf 0.4.1, commit `b16876f` · U0 to U11 are built and
-released, U12 is a preview on the branch `chatdev`
+released, U12 to U14 are on the branch `chatdev`
 
 The local web UI becomes a conversation. Each contact is one row in a side list and one
 stream of messages; Klopf asks, and the person answers with a button. This spec changes how
@@ -144,8 +144,8 @@ Each exists as a class in `reference/portal.css` and once in `reference/componen
 
 ## The side list
 
-- **Rows:** Klopf first, always. Under it, on the branch `chatdev`, the row "Ask Klopf"
-  (U12): the way into the preview. Then every accepted contact. A pending knock is not a row;
+- **Rows:** Klopf first, always: the start page, where one also asks (U14). Then every accepted
+  contact. A pending knock is not a row;
   it is a message in Klopf's conversation.
 - **Order below Klopf:** contacts with something waiting first, then by the time of the
   last event, newest first.
@@ -267,8 +267,8 @@ Uses: `POST /invite`, `POST /link`, the PIN actions under `/contacts/{id}/…`.
   know yet whether that is true." Replies: "Open the door", "Not now", "Block". After
   opening, Klopf offers the PIN check: "Check with a PIN", "Later".
 - **A share that ends within 3 days:** replies "30 more days", "Let it end".
-- No note field. Below the stream: "Here Klopf asks, and you answer with a button. To ask
-  something yourself:", with the link to "Ask Klopf" (U12).
+- No note field. Below the stream is the field "Ask Klopf" (U12, U14): words typed there go to
+  no contact and decide nothing.
 
 ### 08 Share a folder, guided
 
@@ -322,8 +322,8 @@ Klopf's conversation with nobody else in the list. Two questions (the person's n
 computer's name), then "That is all" and "What do you want to do first?" (CHAT-SPEC section
 14): link with someone, share a folder, make an agent of your own, look around, or "Not
 now". Each is a row with its button; a choice opens a page or card that exists and does
-nothing more. A folder waits for the first link and goes on after it. The same card stands
-in "Ask Klopf" while nothing is asked there. Asked once, also after `klopf setup`
+nothing more. A folder waits for the first link and goes on after it. It stands in
+place of "What would you like to do?" while it is open. Asked once, also after `klopf setup`
 (`src/daemon/first.rs`, `src/http/first_ui.rs`). Uses `POST /setup` and `POST /first`.
 
 ## Words
@@ -660,23 +660,23 @@ program, and that this is no proof. "Check again" folds out the same buttons.
 
 **Done when** the decision is in sight below all of it, at every step of it.
 
-## U12 Ask Klopf, a preview
+## U12 Ask Klopf
 
 On the branch `chatdev` only. [CHAT-SPEC.md](../CHAT-SPEC.md) is the plan; this is what its
 steps C1 to C9 and its sections 11 to 14 (an AI program leads, three more ways, the way to
 every page, what a restart keeps, and the first goal) built. The inventory before it is
 [CHAT-C0.md](../CHAT-C0.md).
 
-- **A page of its own, `/chat`.** The side list has the row "Ask Klopf · Preview · only for
-  you". Klopf's conversation at `/` is as before, with a link here below it.
+- **On the start page.** It was a page of its own, `/chat`, until U14 put it into Klopf's
+  conversation at `/`. Where this section says "the page", it means that part.
 - **Plain words first.** The greeting is two sentences: ask for what you want to see, and typed
-  words alone send, decide and change nothing. Folded under "What happens with what I type?"
+  words alone send, decide and change nothing. Folded under the field, under "What happens with what I type?"
   the page says that what is typed here goes to no contact and no
   agent, and to an AI program only on a button that names the program (under a sentence
   Klopf did not understand, or to write a tool or a script from the words); that Klopf
   answers from what this computer holds and typed words only choose what to look at; which
   buttons do more (opening a folder of a contact, "Get", "Send to …", and the buttons of an
-  agent, one thing each); what Klopf keeps and for how long, and that this is a preview.
+  agent, one thing each); that every page stays; and what Klopf keeps and for how long.
 - **After a restart (C8, CHAT-SPEC section 13).** The cards of the last seven days are there,
   at most 30, named as their buttons are, under the line "From before Klopf restarted. Klopf
   kept which cards you saw, not what you typed." The last card stands in full, made from the
@@ -872,7 +872,7 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
   - *The draft card*: "Anna · Office Mac · draft, not sent yet", every part of the draft
     (also those made on the draft's page), the field, "Write it with …" for each program
     Klopf found with the hints of the draft's page, "Write it yourself" (the form, which has
-    "Back to Ask Klopf"), and "Check the whole proposal". Under it what was sent last and
+    "Back to Klopf"), and "Check the whole proposal". Under it what was sent last and
     where it stands.
   - *Words type, buttons act.* Words typed while the tool is in front are added to what it
     should do. Where they read as a wish for files or permissions, as an order or as a
@@ -918,7 +918,7 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
     gets the reason of the Agents page.
   - *The agent's card*: what it does with a message now ("In use", "Not in use yet", no
     script), the field, "Write it with …" for each program Klopf found, "Write it yourself"
-    (the form of the script, which has "Back to Ask Klopf"), a sentence on what to name
+    (the form of the script, which has "Back to Klopf"), a sentence on what to name
     (files, programs, services) and that naming a folder shares none and confines no script,
     and "Who can reach …".
   - *A written script is a draft.* It is marked with the program and what it assumed.
@@ -981,7 +981,7 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
 - **Full views with the way back (C7).** "Open larger", the sheet and the work page opened
   from a card carry where the person comes from (`from=chat`, `from=klopf`). The folders
   window, the sheet and the work page of that contact then show one line under their head,
-  "Back to Ask Klopf" or "Back to what you asked Klopf about Ben", on every step inside
+  "Back to Klopf" or "Back to what you asked Klopf about Ben", on every step inside
   them, until the person is back: the link leads to the last answer (`#last`), which is
   made from the state of now. No card opens a second copy of a big form.
 - **Only the last answer is a card.** An earlier one is a line, "Klopf showed “Contacts”.",
@@ -989,9 +989,9 @@ every page, what a restart keeps, and the first goal) built. The inventory befor
 - **Typed words are not stored.** The turns live in the daemon's memory, 30 at most, a question
   500 characters at most, and one folder list. The words and the list are in no file and no
   log, and gone after a restart; which cards were shown is kept for seven days (C8, above).
-  "Clear this conversation" forgets all of it at once and changes nothing else: a draft,
+  "Clear my questions" forgets all of it at once and changes nothing else: a draft,
   an agent and a fetched file stay.
-- **What the preview adds to Klopf:** nothing between computers. The list of a folder and
+- **What asking adds to Klopf:** nothing between computers. The list of a folder and
   "Get" are the calls of the folders window, with the same line in the contact's activity;
   "Understand with …" starts a program of the
   person's on this computer, as "Write it with …" does. "Write it with …", "Let … change
@@ -1111,14 +1111,17 @@ question counts as one):
 | Add an agent | 2 and the form: Advanced, Agents | 2 and the form: row, "New agent" |
 | An agent with a script by an AI program, in use and shown to a contact | 8 and the words: Advanced, Agents, "Add agent", "Let your AI write what it does", "Write it with …", the contact's box, "Use this script", "Show it to Anna" | 8 and the words: row, "New agent", "Add agent", "Write it with …", "Read it before it is used", the contact's box, "Use this script", "Show it to Anna"; the whole script is read before it is used, and each step says what it does not do |
 
-With several contacts a question that names one saves the choice. The preview is not
+The numbers are from before U14. "Row" is the click on "Ask Klopf" in the side list, which the
+start page no longer needs: from there each way in the last column is one click shorter.
+
+With several contacts a question that names one saves the choice. Asking is not
 shorter in clicks for what the side list and a contact's page already show; it is one place
 to ask, it says what a click will do, and two of its cards show what no page shows without
 asking another computer: the permissions there as known, and the draft before the work page.
 
 **Not yet:** making a tool or an agent, and "Understand with …", beside a contact's
 conversation (cards there lead to Ask Klopf), a private question that survives a restart,
-a switch that turns the preview off, more of a long folder than twelve entries
+more of a long folder than twelve entries
 and its next page (the folders window has them), a search in a folder, revealing a fetched
 file from the card, changing a permission from a card, a script written by hand inside the
 conversation (the form of the script's page does it), a program asked where the rules were sure and wrong (nothing offers the
@@ -1160,11 +1163,39 @@ Left as they are, and why: the tools in Records with their command and hash, sin
 evidence; the small buttons "Copy", "Save" and "Remove" on a phone; "End task" without a second
 question, since stopping must be quick.
 
+## U14 The conversation with Klopf is the start page
+
+Decided by the author on 15 December 2026, after C10: "Ask Klopf" (U12) becomes the start page.
+Built on `chatdev`.
+
+- **One conversation, not two.** `/` shows in one stream, by time, what Klopf says by itself (the
+  summary, a knock, a share that ends, what one answered) and what the person asked, with one
+  field below. The side list has one row for Klopf, "Ask here, only for you". `GET /chat` leads
+  to `/`; the forms still post to `/chat`.
+- **A decision that waits never goes under.** It stands at the end of the stream. While the
+  person asks, the answer stands last, what waits right above it, and the field shows "1 decision
+  waits", which leads there. After a button of Klopf's the order turns: what came of it stands
+  last, and the page stands at it. The badge in the side list counts as before. The
+  page opens at what waits, or else at its end, where the field is.
+- **Folded:** the days before today ("Earlier days"), the shortcuts once something was asked,
+  and "What happens with what I type?". While nothing was asked, "What would you like to do?"
+  shows the shortcuts openly; for a new person "What do you want to do first?" stands there.
+- **The page follows what changes** and waits while someone types. What is new above the answer
+  one reads does not push it away. It does not follow while the person reads the whole of a
+  proposal or script they are about to send or use. A PIN that shows once stays while one asks
+  something.
+- **The words on a shortcut, typed,** are the shortcut, and start no program. Not while a tool or
+  an agent is in the making, where they may be its name.
+- **Typed words decide nothing,** also here, next to the buttons that do: "yes" under a knock
+  opens no door.
+
+**Not done:** no setting brings the old start page back; nothing that was on it is gone.
+
 ## Known limits
 
-- **A chat invites typing.** In the released portal Klopf does not answer free text and has no
-  model on this side. Klopf's own conversation says so once. "Ask Klopf" (U12)
-  is the preview of another answer.
+- **A chat invites typing.** In the released portal (0.7.1) Klopf does not answer free text and
+  says so once. On `chatdev` it answers with cards (U12, U14), and with rules alone it misses a
+  lot until the person lets one of their AI programs read.
 - **Three places are enough for one person and a few providers.** A person with forty
   contacts needs a search, which is not here.
 - **The portal is this computer's.** A server without a screen keeps `klopf watch`.

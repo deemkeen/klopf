@@ -154,8 +154,11 @@ what is unread. Long names are shortened there; the side list has them in full.
 
 ## Klopf's conversation
 
-The web UI opens with Klopf's own conversation: what belongs to no contact. Each contact's
-decisions wait in their own conversation; Klopf's conversation names who has some.
+The web UI opens with Klopf's own conversation: what belongs to no contact, and what you ask
+Klopf in the field below it. Both stand in one stream, by time; the days before today fold
+under "Earlier days". Each contact's decisions wait in their own conversation; Klopf's
+conversation names who has some. What waits never folds: it stands at the end, or right above
+the answer to what you asked last, and then the field names it ("1 decision waits").
 
 - **A knock.** "Someone knocks. They call themselves Dana · Studio laptop. Klopf cannot
   know yet whether that is true." "Open the door" links (as `klopf accept`), "Not now"
@@ -174,12 +177,13 @@ decisions wait in their own conversation; Klopf's conversation names who has som
 - **An invite that failed**: its PIN was typed wrong three times, or a computer whose Klopf
   is too old tried it.
 
-What you answered stays in the conversation as Klopf's message; a PIN never does. Here Klopf
-asks, and you answer with a button; a link leads to "Ask Klopf", where you ask.
+What you answered stays in the conversation as Klopf's message; a PIN never does. What you
+typed decides none of these: they are buttons.
 
-**Ask Klopf, a preview (branch `chatdev` only, in no release).** The side list has the row
-"Ask Klopf", which opens `/chat`: seven shortcuts (Contacts, Find files, Permissions, Use a
-tool, Tasks, New tool, New agent) and a field for a question. The answer is a card made from what this
+**Ask Klopf (branch `chatdev` only, in no release).** The start page has seven shortcuts
+(Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New agent) and the field "Ask
+Klopf". "What happens with what I type?" under it says where your words go. `/chat`, where
+this was a page of its own, leads to the start page. The answer is a card made from what this
 computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
 what a contact may do on this computer, what you may do on theirs as far as earlier answers
 told, the folders a contact shares with you, your draft of tools for their computer, your
@@ -234,7 +238,7 @@ you type there goes to no contact, no agent and no AI program. What you type is 
 restarts. Which cards you saw, of whom and when, Klopf keeps on this computer for 7 days, at
 most 30 of them: after a restart they are still there, each shown as things are now, and a
 tool or an agent you were making goes on with its draft. "Show it now" beside an earlier card
-shows it again. "Clear this conversation" forgets all of it and keeps your drafts.
+shows it again. "Clear my questions" forgets all of it and keeps your drafts.
 
 **A tool, made in Ask Klopf.** "New tool" asks what the computer should do and on whose
 computer; you type it or use the field, and choose the contact with a button or their name.
@@ -249,7 +253,7 @@ names every part of the draft, with the command of each tool and the program it 
 sends exactly the version you read: if the draft changed in another window, Klopf shows it
 again and sends nothing, and a second click sends nothing twice. Typing "send it" or
 "approve" only shows the whole proposal; "yes" does nothing. "Write it yourself", taking a
-part out and throwing the draft away are on the draft's page, which has "Back to Ask Klopf".
+part out and throwing the draft away are on the draft's page, which has "Back to Klopf".
 A question about something else pauses the tool: "Go on with: the tool for Anna" stays
 under the field while something of it is begun. A tool for another contact is a second one; Klopf asks which to go on
 with, and moves nothing from one draft to the other. "Cancel" asks what to leave: leaving
@@ -282,7 +286,7 @@ visible" does none of this: "use it" only shows the script. There is no button t
 script to try it; a contact who sees the agent writes to it as to every agent. Naming a
 folder in your words shares no folder and does not keep a script inside it: a script runs
 as you. "Write it yourself", throwing a script away, stopping its use and deleting the agent
-are on the script's page and the Agents page, which have "Back to Ask Klopf". One thing is
+are on the script's page and the Agents page, which have "Back to Klopf". One thing is
 in the making at a time: a tool asked for while an agent is begun, or an agent while a tool
 is, is a question ("One thing at a time"), and neither is dropped without your click.
 "Cancel" asks what to leave; leaving keeps the agent and its script as they are.
@@ -301,7 +305,7 @@ here, what you may do there, their folders, a file and "Get", what waits from th
 or an agent is not made here, and no AI program reads here: the card has one button that
 opens Ask Klopf for it. Klopf keeps these questions as it keeps Ask Klopf, apart for each
 contact, until "Clear these questions". "Open larger", the sheet and the work page opened
-from a card show "Back to Ask Klopf" or "Back to what you asked Klopf about Ben" until you
+from a card show "Back to Klopf" or "Back to what you asked Klopf about Ben" until you
 are back.
 
 A contact's conversation also holds what waits for your OK from that contact: a message or

@@ -161,7 +161,7 @@ fn in_klopf(shared: &Shared, intent: Intent, who: Option<&Contact>, says: &str) 
 }
 
 fn open_klopf() -> String {
-    format!(r#"<a class="pill" href="/chat">{}</a>"#, esc(text::CHAT_ABOUT_OPEN_KLOPF))
+    format!(r#"<a class="pill" href="/">{}</a>"#, esc(text::CHAT_ABOUT_OPEN_KLOPF))
 }
 
 /// Other contacts were named: the way to each of their conversations, by name.
@@ -392,7 +392,7 @@ fn panel(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
             clear = esc(text::CHAT_ABOUT_CLEAR),
         ));
     }
-    foot.push_str(&format!(r#"<p class="aside__all"><a href="/chat">{}</a></p>"#, esc(text::CHAT_ABOUT_ALL)));
+    foot.push_str(&format!(r#"<p class="aside__all"><a href="/">{}</a></p>"#, esc(text::CHAT_ABOUT_ALL)));
 
     Ok(format!(
         r#"<section class="aside" id="klopf" aria-labelledby="aside-title"><header class="aside__head">{KLOPF_ICON}<div><h2 class="aside__title" id="aside-title">{title} {who}</h2><p class="aside__sub">{sub}</p></div></header><div class="stream aside__stream">{stream}</div><div class="askbox">{foot}</div></section>"#,
@@ -475,7 +475,7 @@ pub(super) fn way_back(shared: &Shared, c: &Contact, chat_named: bool) -> String
     };
     let mut out = String::new();
     if !chat_named && shared.chat.is_larger(&c.device_id) {
-        out.push_str(&line("/chat#last", text::BACK_TO_ASK_KLOPF, text::CHAT_BACK_HINT));
+        out.push_str(&line("/#last", text::BACK_TO_ASK_KLOPF, text::CHAT_BACK_HINT));
     }
     if shared.asides.held(&c.device_id).is_some_and(|t| t.is_larger(&c.device_id)) {
         out.push_str(&line(

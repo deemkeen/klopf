@@ -1,6 +1,6 @@
 //! CHAT-SPEC, C8: what is left of "Ask Klopf" after a restart. The cards are, each made from
 //! the state of then, and whose tool was in the making with its draft; nothing that was
-//! typed is, and no program starts again. "Clear this conversation" forgets the cards and no
+//! typed is, and no program starts again. "Clear my questions" forgets the cards and no
 //! draft.
 
 mod common;
@@ -29,7 +29,7 @@ async fn say(d: &TestDaemon, fields: &[(&str, &str)]) -> String {
 }
 
 async fn chat(d: &TestDaemon) -> String {
-    page(d, "/chat").await.1
+    page(d, "/").await.1
 }
 
 fn turns(d: &TestDaemon) -> Vec<Turn> {
