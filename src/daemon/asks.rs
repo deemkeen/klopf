@@ -64,7 +64,9 @@ impl AskError {
 /// Whether what `from` sends to `contact` is held. With the hold switch on, only agents the
 /// person made visible to the contact may send to it at all.
 pub fn held_for(shared: &Shared, contact: &Contact, from: &str) -> Result<Result<bool, AskError>> {
-    if !contact.hold_outgoing {
+    // "Ask me before it sends" of an app (SPEC-APPS) holds as the contact's switch does.
+    let app_asks = shared.store.app(from)?.is_some_and(|a| a.ask_first);
+    if !contact.hold_outgoing && !app_asks {
         return Ok(Ok(false));
     }
     let visible = shared.store.agent(from)?.is_some_and(|a| a.visible_to_contact(&contact.device_id));

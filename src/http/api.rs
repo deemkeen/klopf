@@ -619,6 +619,11 @@ pub async fn put_visibility(
     let mut ids = Vec::with_capacity(v.contacts.len());
     for reference in &v.contacts {
         if reference.trim() == ALL {
+            match shared.store.is_app(&name) {
+                Ok(true) => return error(StatusCode::CONFLICT, text::APP_NOT_EVERYONE),
+                Ok(false) => {}
+                Err(e) => return internal(e),
+            }
             ids.push(ALL.to_owned());
             continue;
         }
@@ -720,7 +725,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
 }
 
 /// How long `POST /messages` waits for the first try before it answers `queued`.
-const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const FIRST_TRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<NewMessage>) -> Response {
     let file_ref = new.file_ref.as_ref().map(|r| (r.share.as_str(), r.path.as_str()));
@@ -940,7 +945,9 @@ pub async fn list_grants(State(shared): State<Arc<Shared>>, Query(q): Query<Gran
 }
 
 /// A field that can be left out, or set to `null`.
-fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+pub(super) fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)
 }
 

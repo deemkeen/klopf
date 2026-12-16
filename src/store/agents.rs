@@ -235,6 +235,14 @@ impl Store {
         self.agents_of("SELECT name FROM agents WHERE kind = 'own' ORDER BY name")
     }
 
+    /// The own agents that may share a folder or fetch for the person: all but apps
+    /// (SPEC-APPS). Sharing shows the agent to the contact, and the person ticks an app's contacts.
+    pub fn agents_without_apps(&self) -> Result<Vec<Agent>> {
+        self.agents_of(
+            "SELECT name FROM agents WHERE kind = 'own' AND name NOT IN (SELECT agent FROM apps) ORDER BY name",
+        )
+    }
+
     fn agents_of(&self, query: &str) -> Result<Vec<Agent>> {
         let names: Vec<String> = {
             let conn = self.conn();

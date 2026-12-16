@@ -75,11 +75,11 @@ pub struct Message {
     pub inbox_pos: Option<i64>,
 }
 
-const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos";
+pub(super) const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos";
 /// The number of columns in [`COLUMNS`]: the index of a column added after them.
 const N_COLUMNS: usize = 18;
 
-fn from_row(r: &Row) -> rusqlite::Result<Message> {
+pub(super) fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
     Ok(Message {
         seq: r.get(0)?,
@@ -186,7 +186,7 @@ pub struct Unread {
     pub upto: i64,
 }
 
-fn cursor_key(agent: &str) -> String {
+pub(super) fn cursor_key(agent: &str) -> String {
     format!("inbox_cursor:{agent}")
 }
 

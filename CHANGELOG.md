@@ -5,6 +5,14 @@ the newest comes first. A release takes its text from its section here.
 
 ## Unreleased
 
+The database moves to version 20; an older Klopf does not open it.
+
+- **The Claude app can be one of your agents**, also on your phone: it writes to the contacts you choose
+  and reads their answers. `klopf app reach` opens a way in of its own that serves nothing else, and
+  `klopf app add claude-app --for claude --to ben` prints the key to enter in Claude. You need an HTTPS
+  address that leads to your computer, for example from Tailscale Funnel, NetBird or your own proxy.
+  Each message of the app waits until you send it, unless you add it with `--send-at-once`. It is closed until you
+  open it, and so far there is only the command line for it.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
   decided. It stayed there after his answer and contradicted it.
 

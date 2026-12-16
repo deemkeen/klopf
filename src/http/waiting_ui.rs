@@ -255,7 +255,7 @@ fn ask_page(
 ) -> anyhow::Result<Page> {
     let token = shared.token();
     let name = c.display_name();
-    let agents = shared.store.agents()?;
+    let agents = shared.store.agents_without_apps()?;
     let (agent, to, note) = typed;
     let through = if agents.len() == 1 {
         format!(r#"<input type="hidden" name="agent" value="{}">"#, esc(&agents[0].name))
@@ -311,13 +311,13 @@ fn linked(shared: &Shared, id: &str) -> anyhow::Result<Option<Contact>> {
 
 pub(super) async fn ask_get(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
     // Without agents of one's own, the person asks with words, in the folders window.
-    if shared.store.agents().is_ok_and(|a| a.is_empty()) {
+    if shared.store.agents_without_apps().is_ok_and(|a| a.is_empty()) {
         let q = super::folders_ui::FoldersQuery::mode("ask");
         return render(&shared, super::folders_ui::page(&shared, &id, &q, Default::default()).await);
     }
     let page = (|| {
         let Some(c) = linked(&shared, &id)? else { return contact_page(&shared, &id, ContactView::default()) };
-        let agent = shared.store.agents()?.first().map(|a| a.name.clone()).unwrap_or_default();
+        let agent = shared.store.agents_without_apps()?.first().map(|a| a.name.clone()).unwrap_or_default();
         // The contact's agent: the one with a share to us, if there is exactly one.
         let received = shared.store.grants(crate::store::GrantDirection::Received, Some(&c.device_id))?;
         // The person is no agent to ask.

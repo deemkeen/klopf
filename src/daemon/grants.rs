@@ -87,7 +87,7 @@ pub fn expires_at<Tz: TimeZone>(until: Until, today: NaiveDate, tz: &Tz) -> Resu
     Ok(Some(end_of_day(date, tz).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)))
 }
 
-fn expires_now(until: Until) -> Result<Option<String>, GrantError> {
+pub(crate) fn expires_now(until: Until) -> Result<Option<String>, GrantError> {
     expires_at(until, Local::now().date_naive(), &Local)
 }
 
@@ -195,6 +195,9 @@ pub fn refusal(path: &Path, protected: &Protected) -> Option<&'static str> {
 pub enum GrantError {
     #[error("You have no agent with that name.")]
     NoSuchAgent,
+    /// An app's agent (SPEC-APPS): sharing would show it to the contact.
+    #[error("{0} is an app, and an app cannot share folders. Choose another agent, or share the folder yourself.")]
+    IsApp(String),
     #[error("You have more than one agent. Choose the one that shares.")]
     ChooseAgent,
     #[error("There is no contact with that name or ID.")]
@@ -304,7 +307,12 @@ pub struct Created {
 
 /// The own agent that shares: the named one, or the only one.
 pub fn own_agent(shared: &Shared, agent: Option<&str>) -> Result<Result<String, GrantError>> {
-    let agents = shared.store.agents()?;
+    let agents = shared.store.agents_without_apps()?;
+    if let Some(name) = agent.map(str::trim)
+        && shared.store.is_app(name)?
+    {
+        return Ok(Err(GrantError::IsApp(name.to_owned())));
+    }
     Ok(match agent.map(str::trim).filter(|a| !a.is_empty()) {
         Some(name) if agents.iter().any(|a| a.name == name) => Ok(name.to_owned()),
         // The person shares in person (SPEC-UI, U6): only the portal and the API name the mailbox.
@@ -549,6 +557,10 @@ pub struct ChangeGrant {
 pub fn change(shared: &Arc<Shared>, id: &str, req: ChangeGrant) -> Result<Result<Grant, GrantError>> {
     let store = &shared.store;
     let Some(g) = store.given_grant(id)? else { return Ok(Err(GrantError::NoSuchGrant)) };
+    // A share that ended may belong to an earlier agent of an app's name: it stays ended.
+    if store.is_app(&g.own_agent)? {
+        return Ok(Err(GrantError::IsApp(g.own_agent)));
+    }
     let exceptions = match req.exceptions.as_deref().map(check_exceptions) {
         Some(Ok(e)) => e,
         Some(Err(e)) => return Ok(Err(e)),

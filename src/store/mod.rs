@@ -2,6 +2,7 @@
 
 mod agents;
 mod approvals;
+mod apps;
 mod asks;
 mod contacts;
 mod documents;
@@ -32,6 +33,7 @@ pub use agents::{
     clean_description, valid_agent_name, valid_mailbox,
 };
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
+pub use apps::{App, NewApp};
 pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, Reach, find_in};
 pub use documents::{
@@ -646,9 +648,24 @@ CREATE TABLE writes (
 );
 "#;
 
+/// Version 20: apps that reach this Klopf from outside (SPEC-APPS). `key_hash` is the SHA-256
+/// of the key; the key itself is nowhere. `expires_at` is NULL for "until Disconnect".
+const SCHEMA_V20: &str = r#"
+CREATE TABLE apps (
+    agent        TEXT PRIMARY KEY REFERENCES agents (name) ON DELETE CASCADE,
+    provider     TEXT NOT NULL CHECK (provider IN ('claude', 'chatgpt')),
+    key_hash     TEXT UNIQUE,
+    ask_first    INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT,
+    last_used_at TEXT
+);
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
     SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
+    SCHEMA_V20,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
@@ -693,6 +710,11 @@ pub mod keys {
     pub const INBOX_POS: &str = "inbox_pos";
     /// The limit: starts or calls an hour, and messages per conversation.
     pub const LIMIT: &str = "limit";
+    /// SPEC-APPS: whether apps can reach this Klopf, the address they use on the internet, and
+    /// the address and port here.
+    pub const APPS_ON: &str = "apps_on";
+    pub const APPS_ADDRESS: &str = "apps_address";
+    pub const APPS_LISTEN: &str = "apps_listen";
 }
 
 /// The limit unless the person set another (SPEC-TASKS, "The limit").

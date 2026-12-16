@@ -204,7 +204,12 @@ pub fn start_for_note(shared: &Shared, m: &crate::store::Message) -> Result<Resu
 /// Klopf on the other side still knows the name.
 pub fn local_agent(shared: &Shared, grant: &Grant) -> Result<String> {
     Ok(if grant.own_agent == crate::store::ALL {
-        shared.store.agents()?.into_iter().next().map_or_else(|| crate::store::PERSON.to_owned(), |a| a.name)
+        shared
+            .store
+            .agents_without_apps()?
+            .into_iter()
+            .next()
+            .map_or_else(|| crate::store::PERSON.to_owned(), |a| a.name)
     } else {
         grant.own_agent.clone()
     })

@@ -233,7 +233,7 @@ fn share(shared: &Arc<Shared>, c: &Contact, g: &Guide) -> anyhow::Result<Result<
 /// Who shares: the person or the agent chosen, or the one an incoming ask named. Without own
 /// agents, always the person. `None` while the person still has to choose.
 fn sharer(shared: &Shared, g: &Guide) -> anyhow::Result<Option<String>> {
-    let agents = shared.store.agents()?;
+    let agents = shared.store.agents_without_apps()?;
     Ok(if g.agent == PERSON || agents.iter().any(|a| a.name == g.agent) {
         Some(g.agent.clone())
     } else if agents.is_empty() {
@@ -500,14 +500,14 @@ pub(super) fn page(shared: &Shared, c: &Contact, g: &Guide) -> anyhow::Result<Pa
     let Some(sharer) = sharer(shared, g)? else {
         s.push_str(&klopf_says(&text::who_shares(&name), text::WHO_SHARES_WHY));
         let mut choices = vec![(format!("agent:{PERSON}"), text::SHARER_YOU.to_owned(), true)];
-        for a in shared.store.agents()? {
+        for a in shared.store.agents_without_apps()? {
             choices.push((format!("agent:{}", a.name), a.name.clone(), false));
         }
         let refs: Vec<(&str, &str, bool)> = choices.iter().map(|(o, l, p)| (o.as_str(), l.as_str(), *p)).collect();
         s.push_str(&replies(&action, token, g, &refs));
         return Ok(frame(shared, c, &s));
     };
-    if !shared.store.agents()?.is_empty() {
+    if !shared.store.agents_without_apps()?.is_empty() {
         s.push_str(&you_bubble(if sharer == PERSON { text::SHARER_YOU } else { &sharer }));
     }
 

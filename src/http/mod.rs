@@ -10,6 +10,7 @@
 //!    may load to this server. HTML pages are never cached, because they carry the token.
 
 pub mod api;
+pub mod apps;
 pub mod asks;
 mod chat_about;
 mod chat_agent;
@@ -163,6 +164,10 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/agents/{name}/visibility", axum::routing::put(api::put_visibility))
         .route("/agents/{name}/on-message", axum::routing::put(api::put_on_message))
         .route("/agents/{name}/on-message/resume", post(api::resume_command))
+        .route("/apps", get(apps::list).post(apps::add))
+        .route("/apps/reach", get(apps::get_reach).put(apps::put_reach))
+        .route("/apps/{name}", axum::routing::patch(apps::change).delete(apps::remove))
+        .route("/apps/{name}/key", post(apps::new_key))
         .route("/conversations/{id}/continue", post(api::continue_conversation))
         .route("/runs", get(api::list_runs))
         .route("/messages", post(api::post_message))

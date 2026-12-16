@@ -3,6 +3,7 @@
 pub mod acks;
 pub mod agents;
 pub mod approvals;
+pub mod apps;
 pub mod asks;
 pub mod calls;
 pub mod chat;
@@ -152,6 +153,8 @@ pub struct Shared {
     pub asides: chat::about::Asides,
     /// The agents each contact showed us lately, for pages that list them.
     pub(crate) known_agents: agents::KnownAgents,
+    /// The way in for apps (SPEC-APPS).
+    pub apps: apps::Apps,
     /// Set by `POST /api/shutdown`: whoever runs the daemon stops it.
     stop: tokio::sync::Notify,
     /// This value itself, so that a new connection can start a pull in the background.
@@ -357,6 +360,7 @@ pub struct Daemon {
     shared: Arc<Shared>,
     router: Router,
     http: crate::http::Server,
+    apps: crate::apps::Server,
 }
 
 impl Daemon {
@@ -424,6 +428,7 @@ impl Daemon {
             writing: Default::default(),
             chat: Default::default(),
             asides: Default::default(),
+            apps: Default::default(),
             stop: tokio::sync::Notify::new(),
             me: me.clone(),
         });
@@ -454,12 +459,13 @@ impl Daemon {
             tracing::error!("calls at startup: {e:#}");
         }
         let http = crate::http::serve(listeners, shared.clone());
+        let apps = crate::apps::spawn(shared.clone());
         if let Err(e) = running::announce(&shared) {
             tracing::warn!("cannot tell other daemons on this computer about this one: {e:#}");
         }
 
         tracing::info!(device = %shared.id().fmt_short(), port = shared.http_port(), "daemon started");
-        Ok(Daemon { shared, router, http })
+        Ok(Daemon { shared, router, http, apps })
     }
 
     pub fn id(&self) -> EndpointId {
@@ -491,7 +497,7 @@ impl Daemon {
 
     pub async fn shutdown(self) {
         running::withdraw(&self.shared);
-        self.http.shutdown().await;
+        tokio::join!(self.http.shutdown(), self.apps.shutdown());
         if let Err(e) = self.router.shutdown().await {
             tracing::warn!("shutting down the endpoint: {e}");
         }

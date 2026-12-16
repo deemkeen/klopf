@@ -556,6 +556,101 @@ pub const MCP_CONFIG_LABEL: &str = "Other MCP clients";
 pub const CLI_SEND_LABEL: &str = "Send a message";
 pub const CLI_INBOX_LABEL: &str = "Read new messages";
 pub const NO_SUCH_AGENT: &str = "You have no agent with that name.";
+
+// Apps (SPEC-APPS).
+pub const CLAUDE_APP: &str = "Claude app. Anthropic can read what you write here.";
+pub const NO_SUCH_APP: &str = "You have no app with that name.";
+pub const APP_TAKEN: &str =
+    "You already have an agent with that name. An app always gets a new one. Choose another name.";
+pub const APP_BAD_PROVIDER: &str = "Klopf connects the Claude app. Write claude.";
+pub const APP_CHATGPT_LATER: &str =
+    "ChatGPT takes no key. It needs a sign-in that this Klopf does not have yet. Claude works.";
+pub const APP_NOT_EVERYONE: &str = "An app knows only the contacts you choose, never all of them. Name each one.";
+pub const APP_BAD_DAYS: &str = "Choose 1 to 3,650 days.";
+pub const APP_BAD_ADDRESS: &str =
+    "Write the address as https://klopf.example.org, without a port or a path. Apps call port 443 only.";
+pub const APP_BAD_LISTEN: &str = "Klopf listens for apps on an address of this computer only, with a port, such as \
+     127.0.0.1:7560 or one in a private network or VPN. What it sends there is not encrypted.";
+pub const APP_NEEDS_ADDRESS: &str = "Give the address on the internet first, such as https://klopf.example.org.";
+pub fn app_waiting_for_address(ip: &str) -> String {
+    format!("Waiting for {ip} on this computer.")
+}
+pub fn app_port_taken(port: u16) -> String {
+    format!("Another program uses port {port}.")
+}
+pub fn app_cannot_listen(at: &str) -> String {
+    format!("Klopf cannot listen on {at}.")
+}
+pub const NO_APPS: &str = "No apps. Add one with `klopf app add`.";
+pub fn app_reach_line(r: &crate::daemon::apps::Reach) -> String {
+    let mut s = match (r.on, r.state.as_str()) {
+        (false, _) => return "Apps cannot reach this Klopf.".into(),
+        (_, "listening") => format!("Apps can reach this Klopf. It listens on {}.", r.listen),
+        _ => format!(
+            "Apps cannot reach this Klopf yet. {} Klopf keeps trying.",
+            r.reason.as_deref().unwrap_or("It is opening the port.")
+        ),
+    };
+    if let Some(a) = &r.connector {
+        s.push_str(&format!(" Address for apps: {a}"));
+    }
+    if r.wrong_keys > 0 {
+        let calls = if r.wrong_keys == 1 { "1 call".to_owned() } else { format!("{} calls", r.wrong_keys) };
+        s.push_str(&format!("\n{calls} with a wrong key in the last hour."));
+    }
+    s
+}
+/// `claude-app (Claude), knows Ben. Asks before it sends. Key until 16 March 2027.`
+pub fn app_line(
+    a: &crate::http::apps::AppView,
+    name_of: &dyn Fn(&str) -> String,
+    day: &dyn Fn(&str) -> String,
+) -> String {
+    let provider = if a.app.provider == "claude" { "Claude" } else { "ChatGPT" };
+    let names = a.contacts.iter().map(|id| name_of(id)).collect::<Vec<_>>();
+    let knows = if names.is_empty() { "nobody".to_owned() } else { names.join(", ") };
+    let sends = if a.app.ask_first { "Its messages wait until you send them." } else { "It sends at once." };
+    let key = match &a.app.expires_at {
+        Some(e) if a.ended => format!("Its key ended on {}.", day(e)),
+        Some(e) => format!("Its key ends on {}.", day(e)),
+        None => "Its key has no end.".to_owned(),
+    };
+    let used = match &a.app.last_used_at {
+        Some(t) => format!(" Last call on {}.", day(t)),
+        None => String::new(),
+    };
+    format!("{} ({provider}) knows {knows}. {sends} {key}{used}", a.app.name)
+}
+pub fn app_new_key(name: &str) -> String {
+    format!("{name} has a new key. The old one no longer works.")
+}
+pub fn app_removed(name: &str) -> String {
+    format!(
+        "{name} is disconnected and its key no longer works. Its messages stay. \
+         `klopf agent remove {name}` deletes its agent too."
+    )
+}
+pub const APP_ENTER: &str = "Enter this in the app, where you add a custom connector:";
+pub const APP_ENTER_ADDRESS: &str = "Address";
+pub const APP_ENTER_HEADER: &str = "Request header";
+pub const APP_ENTER_VALUE: &str = "Its value";
+pub const APP_NO_ADDRESS_YET: &str = "(none yet, see below)";
+pub const APP_KEY_ONCE: &str = "Klopf shows this key only now. Whoever has it can write as this app.";
+pub const APP_NOT_REACHABLE_YET: &str =
+    "Apps cannot reach this Klopf yet. Turn it on with `klopf app reach --address <https address>`.";
+/// What a stranger at the door gets. It does not name Klopf.
+pub const APP_NOT_SIGNED_IN: &str = "Not signed in.\n";
+pub const APP_TOO_MANY_CALLS: &str = "Too many calls at the same time.\n";
+/// What the app's model reads.
+pub const APP_DISCONNECTED: &str = "Your user disconnected this app from Klopf.";
+pub const APP_NO_SUCH_MESSAGE: &str = "There is no message with that ID.";
+pub const APP_FILE_NOTE: &str = "You cannot open this file here. Your user can fetch it in Klopf on their computer.";
+pub const APP_NO_COMMANDS: &str =
+    "An app can send messages to people and their agents, but no calls or proposals for tasks. Write it as a sentence.";
+pub fn app_limit(limit: u32) -> String {
+    format!("This app has sent {limit} messages in the last hour, which is the limit in Klopf. Try again later.")
+}
+
 pub const ONLY_LINKED: &str = "You can only show agents to linked contacts.";
 /// Stage 3: "When a message arrives".
 pub const BAD_COMMAND: &str =

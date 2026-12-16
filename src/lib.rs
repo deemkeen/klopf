@@ -6,6 +6,7 @@
 #[cfg(not(unix))]
 compile_error!("Klopf does not support Windows yet.");
 
+pub mod apps;
 pub mod client;
 pub mod connect;
 pub mod daemon;

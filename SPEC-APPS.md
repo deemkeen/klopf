@@ -133,10 +133,11 @@ Where they differ from the tools of the same name in `klopf mcp`:
   Claude takes about 150,000; 100 messages of 16 KiB would be ten times that.
 - **`klopf_request` has no `ref_share` and `ref_path`.** An inbox item that points to a file
   says so, with the note that the person can fetch it in Klopf. Milestone 4 changes both.
-- **`klopf_request` refuses a text that is a JSON object with a `kind`**, whoever the receiver
-  is. Klopf sends task calls as ordinary messages with such a text (SPEC-TASKS, "How
-  requests travel"). Without this rule an app could call tasks and the diagnosis with a
-  plain message. `klopf_contacts` also leaves out `tasks` and `diagnose`.
+- **`klopf_request` refuses a text that is a JSON object with a `kind` or an `op`**, whoever the
+  receiver is. Klopf sends proposals and task calls as ordinary messages with such a text
+  (SPEC-TASKS, "How requests travel"): a proposal has a `kind`, a call only an `op`. Without this
+  rule an app could call tasks and the diagnosis with a plain message. `klopf_contacts`
+  also leaves out `tasks` and `diagnose`, and neither can be a receiver.
 - **`klopf_status` knows this app's messages only.** The API call behind today's tool takes
   any ID.
 - **`klopf_contacts` leaves out the names of the contacts' computers.**
@@ -499,7 +500,8 @@ klopf app key <name>                                              # a new key, t
 klopf app remove <name>
 ```
 
-`klopf app add` and `klopf app key` print the key once. `klopf agent show` and `klopf agent hide` work for an
+Until milestone 6, `--for chatgpt` is refused with the reason. A new key keeps the end date; if that
+has passed, it ends after 90 days. `klopf app add` and `klopf app key` print the key once. `klopf agent show` and `klopf agent hide` work for an
 app like the ticks.
 
 ### API and MCP
@@ -573,7 +575,7 @@ Automated, with two daemons and a client for Streamable HTTP in the test:
   and neither the log nor the database contains it.
 - Another agent's message ID in `klopf_status`, and an unticked contact in `klopf_request`: the same
   answer as for something that does not exist.
-- A `task.call` and a `task.propose` as the text of `klopf_request`, to `tasks`, `diagnose`, a task's agent
+- A call (`{"op": …}`) and a `task.propose` as the text of `klopf_request`, to `tasks`, `diagnose`, a task's agent
   and an ordinary agent: refused, and nothing leaves the computer.
 - An answer that gets lost: the message comes again until `klopf_seen`.
 - "Everyone", a share for an app's agent and an existing agent as an app are refused, over
@@ -640,9 +642,9 @@ Automated, with two daemons and a client for Streamable HTTP in the test:
 
 ## Verify first
 
-Nothing is built in Klopf. On Dec 16, 2026 a test server with two harmless tools ran on the
-author's Mac, with `rmcp` 3.12.1 set up as under "The protocol", behind NetBird Cloud. The
-author added it to Claude. The run is in `CHECKS.md`.
+Milestone 1 was built on Dec 16, 2026, after its part below had passed. For that, a test server
+with two harmless tools ran on the author's Mac, with `rmcp` 3.12.1 set up as under "The
+protocol", behind NetBird Cloud. The author added it to Claude. The run is in `CHECKS.md`.
 
 Before milestone 1, all three passed:
 

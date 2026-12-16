@@ -52,6 +52,20 @@ what happens when a message arrives, and where files and data go. The skill in
     klopf mcp --agent <name>                             # the MCP server, started by an agent
     klopf hook --agent <name>                            # new messages for Claude Code's prompt hook
 
+Apps from outside (see [Apps](#apps) below):
+
+    klopf app reach --address <https address>   # open the way in for apps
+                                                # --listen <ip:port>: where your tunnel or proxy finds
+                                                # Klopf, at first 127.0.0.1:7560
+                                                # without options: as it was before
+    klopf app off                               # close it; the apps and their keys stay
+    klopf app add <name> --for claude --to <contact>…   # a new agent for the app, and its key, shown once
+                                                # --send-at-once: its messages do not wait for you
+                                                # --days <n>: the key ends then, 90 by default; --no-end
+    klopf app list [--json]                     # the apps, and whether they can reach this Klopf
+    klopf app key <name>                        # a new key, shown once; the old one ends now
+    klopf app remove <name>                     # disconnect it; its messages stay
+
 Shared folders:
 
     klopf share <folder> --as <label> --with <contact>[/<agent>]   # for 30 days; --days, --until, --no-end
@@ -636,6 +650,41 @@ messages from Ben before my agents get them."
 With it on, Ben's messages wait in Ben's conversation with their full text until you click "Pass on" or
 "Discard". Ben is not told. Proposals and calls to `tasks`, `diagnose` and task agents are
 not held: Klopf reads them itself, and the toolbox and the task's approvals decide them.
+
+## Apps
+
+The Claude app, also on a phone, can be one more agent of yours: it writes to the contacts you
+choose and reads their answers. It calls Klopf over the internet, so it needs an HTTPS address that
+leads to this computer, from a tunnel or proxy that you run, such as Tailscale Funnel, NetBird's reverse
+proxy or your own.
+
+    klopf app reach --address https://klopf.example.org
+    klopf app add claude-app --for claude --to ben
+
+The second command prints what to enter in Claude, under "Add custom connector": the address, which ends
+in `/mcp`, and the request header `authorization` with the key. Klopf shows the key once and stores only
+its hash.
+
+- **What is there:** one path, `/mcp`, on a port of its own. The web UI and the API are never at that
+  address. Without the key every call gets the same 401, everything else a 404.
+- **Where Klopf listens:** `127.0.0.1:7560`, or with `--listen` another address of this computer in a
+  private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
+  `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
+  yet or the port is taken, Klopf tries again every 10 seconds.
+- **What the app can do:** five tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+  `klopf_seen` (which does), `klopf_request` and `klopf_status`. It cannot approve or release anything,
+  share or open a folder, call or propose tasks, or change a setting.
+- **Whom it knows:** the contacts named with `--to`. Anyone else gets the answer of someone who does
+  not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
+  old messages too. "All contacts" is refused.
+- **Its messages wait for you**, in the conversation and in `klopf held`, unless you added it with
+  `--send-at-once`.
+- **Limits:** the limit of `klopf settings` counts its messages in an hour, 60 unless changed. 4 calls at
+  the same time, 256 KiB each. `klopf_inbox` waits at most 25 seconds.
+- **Who reads along:** Anthropic reads what Claude reads, and so may whoever runs the proxy that
+  decrypts. Klopf writes the first into the description of the app's agent, which your contacts see.
+
+ChatGPT takes no key and needs a sign-in, which Klopf does not have yet.
 
 ## Files
 

@@ -399,6 +399,11 @@ enum Command {
         #[command(subcommand)]
         command: ReceiptCommand,
     },
+    /// Connect the Claude app, also on your phone, as one more agent of yours.
+    App {
+        #[command(subcommand)]
+        command: AppCommand,
+    },
     /// Add an agent, or choose who sees it.
     Agent {
         #[command(subcommand)]
@@ -597,6 +602,55 @@ enum ReceiptCommand {
     },
     /// Check an exported receipt. Needs no daemon and no contact.
     Verify { file: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum AppCommand {
+    /// Let apps reach this Klopf, through an address on the internet that you set up with
+    /// Tailscale Funnel, NetBird or a proxy of your own. Only the apps' way in is there, never
+    /// the web UI.
+    Reach {
+        /// The address on the internet, such as https://klopf.example.org. Left out: the one
+        /// from before.
+        #[arg(long, value_name = "HTTPS-ADDRESS")]
+        address: Option<String>,
+        /// Where your tunnel or proxy finds Klopf: an address of this computer, on loopback or in
+        /// a private network, and a port. Left out: the one from before, at first 127.0.0.1:7560.
+        #[arg(long, value_name = "IP:PORT")]
+        listen: Option<String>,
+    },
+    /// Close the apps' way in. The apps and their keys stay.
+    Off,
+    /// Add an app as a new agent and print its key, once.
+    Add {
+        /// The name of its agent, a new one, such as claude-app.
+        name: String,
+        /// Whose app it is: claude.
+        #[arg(long = "for", value_name = "PROVIDER")]
+        provider: String,
+        /// A contact the app may write to and hear from. Any number of contacts.
+        #[arg(long, value_name = "CONTACT", required = true, num_args = 1..)]
+        to: Vec<String>,
+        /// Send its messages at once. Left out: each one waits until you send it in Klopf.
+        #[arg(long)]
+        send_at_once: bool,
+        /// The key ends after this many days. Left out: 90.
+        #[arg(long, conflicts_with = "no_end")]
+        days: Option<u32>,
+        /// The key works until you remove the app.
+        #[arg(long)]
+        no_end: bool,
+    },
+    /// List the apps, and whether they can reach this Klopf.
+    List {
+        /// One JSON line instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Make a new key for an app and print it, once. The old one ends now.
+    Key { name: String },
+    /// Disconnect an app: its key ends now and no contact sees its agent. Its messages stay.
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -947,6 +1001,7 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", text::blocked(&c.display_name()));
             Ok(())
         }
+        Command::App { command } => app(&client()?, command).await,
         Command::Agent { command } => {
             let connect = klopf::connect::Connect::new(&std::path::absolute(&data_dir)?, cli.port);
             agent(&client()?, &connect, command).await
@@ -1703,6 +1758,67 @@ fn agent_json(a: &klopf::store::Agent, name_of: &dyn Fn(&str) -> String) -> serd
         v["paused"] = serde_json::json!(on.paused);
     }
     v
+}
+
+async fn app(client: &Client, command: AppCommand) -> Result<()> {
+    use klopf::{daemon::apps::ReachUpdate, http::apps::NewApp};
+    match command {
+        AppCommand::Reach { address, listen } => {
+            let r = client.set_app_reach(&ReachUpdate { on: Some(true), address, listen }).await?;
+            println!("{}", text::app_reach_line(&r));
+        }
+        AppCommand::Off => {
+            let r = client.set_app_reach(&ReachUpdate { on: Some(false), ..Default::default() }).await?;
+            println!("{}", text::app_reach_line(&r));
+        }
+        AppCommand::Add { name, provider, to, send_at_once, days, no_end } => {
+            let days = if no_end { Some(None) } else { days.map(Some) };
+            let new = NewApp { name, provider, contacts: to, ask_first: !send_at_once, days };
+            let a = client.add_app(&new).await?;
+            let contacts = client.contacts().await?;
+            println!("{}", text::app_line(&a, &|id| name_of(&contacts, id), &day));
+            print_app_key(client, &a).await?;
+        }
+        AppCommand::List { json } => {
+            let (apps, reach) = (client.apps().await?, client.app_reach().await?);
+            if json {
+                println!("{}", serde_json::json!({ "reach": reach, "apps": apps }));
+                return Ok(());
+            }
+            println!("{}", text::app_reach_line(&reach));
+            if apps.is_empty() {
+                println!("{}", text::NO_APPS);
+            }
+            let contacts = client.contacts().await?;
+            for a in &apps {
+                println!("{}", text::app_line(a, &|id| name_of(&contacts, id), &day));
+            }
+        }
+        AppCommand::Key { name } => {
+            let a = client.new_app_key(&name).await?;
+            println!("{}", text::app_new_key(&a.app.name));
+            print_app_key(client, &a).await?;
+        }
+        AppCommand::Remove { name } => {
+            client.remove_app(&name).await?;
+            println!("{}", text::app_removed(&name));
+        }
+    }
+    Ok(())
+}
+
+/// What to enter in the app. The key is printed here and nowhere else.
+async fn print_app_key(client: &Client, a: &klopf::http::apps::AppView) -> Result<()> {
+    let reach = client.app_reach().await?;
+    println!("\n{}", text::APP_ENTER);
+    println!("  {:<15} {}", text::APP_ENTER_ADDRESS, reach.connector.as_deref().unwrap_or(text::APP_NO_ADDRESS_YET));
+    println!("  {:<15} authorization", text::APP_ENTER_HEADER);
+    println!("  {:<15} Bearer {}", text::APP_ENTER_VALUE, a.key.as_deref().unwrap_or_default());
+    println!("\n{}", text::APP_KEY_ONCE);
+    if !reach.on {
+        println!("{}", text::APP_NOT_REACHABLE_YET);
+    }
+    Ok(())
 }
 
 async fn agent(client: &Client, connect: &klopf::connect::Connect, command: AgentCommand) -> Result<()> {

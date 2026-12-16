@@ -185,7 +185,7 @@ All of these are **your user's**.
 | `POST /agents/{name}/on-message/resume` | Ends the pause after the limit's number of starts in an hour. 409 if the command is not paused. **Your user's** |
 | `POST /conversations/{id}/continue` | The conversation of message `id`, any of its messages, may start the command again, for as many messages as the limit says; `klopf continue`. Returns `limit`, the messages the conversation may now hold. 404 if there is no such message. **Your user's** |
 | `GET /runs?agent=<name>&limit=<n>` | The runs of an agent's command, newest first, 50 unless `limit` says otherwise, at most 500: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`). **Your user's** |
-| `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf sets who sees them from the contact's switches. **Your user's** |
+| `PUT /agents/{name}/visibility` with `{"contacts": ["<device-id>", …]}` or `["*"]` | Replaces the whole list. Read it first and send it back changed. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf sets who sees them from the contact's switches. 409 for `["*"]` with an app's agent. **Your user's** |
 | `DELETE /agents/{name}` | Deletes the agent; 409 for `tasks`, `diagnose` and task agents, which Klopf runs itself. **Your user's** |
 
 The body of `PUT /agents/{name}/on-message`; only `level` is required:
@@ -206,6 +206,21 @@ yet. A `command` that is only `scripts/<agent>` in the data directory is a scrip
 wrote, or let their AI program write, in the portal: Klopf starts it once for each message and
 sends back what it prints. Writing one and putting it in use belongs to the portal; the API
 has nothing for it. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
+
+## Apps
+
+All of it is **your user's**. An app is an agent of its own that reaches Klopf from outside with
+a key, at a listener of its own that serves only its five MCP tools. This API is never there.
+
+| Call | Does |
+| --- | --- |
+| `GET /apps` | The apps: `name`, `provider`, `contacts` (device IDs), `askFirst`, `createdAt`, `expiresAt` (`null`: no end), `ended`, `lastUsedAt`. Never a key |
+| `POST /apps` with `{"name": "claude-app", "provider": "claude", "contacts": ["ben"]}` | Adds one with a new agent. Also `askFirst` (default `true`: its messages are held) and `days` until its key ends (default 90, at most 3,650, `null` for no end). The answer has `key`, which cannot be read again. 409 for an agent that exists and for `*` |
+| `PATCH /apps/{name}` | Changes `askFirst`, `contacts` (the whole new list) or `days`, counted from today |
+| `POST /apps/{name}/key` | A new key, in `key`; the old one ends at once. The end date stays; if it has passed, the new one is in 90 days |
+| `DELETE /apps/{name}` | Disconnects it: the key ends and its agent is hidden. The agent and its messages stay |
+| `GET /apps/reach` | `on`, `address`, `connector` (what to enter in the app), `listen`, `state` (`off`, `listening`, `waiting`), `reason`, `wrongKeys` (calls with a wrong key in the last hour) |
+| `PUT /apps/reach` with `{"on": true, "address": "https://klopf.example.org", "listen": "127.0.0.1:7560"}` | Opens or closes the way in. What is left out stays. 400 for an address to listen on that is neither loopback nor private |
 
 ## Settings and status
 
@@ -229,7 +244,8 @@ with any of these fields except `scanner` and `notices` changes them; all are **
 user's**. `notifyWaiting` is the switch "Tell me when something waits for me";
 `notices` says whether this computer can show notices at all. `limit` (60 unless set, 1 to
 1,000) counts the starts of a command in an hour, the messages of a conversation that
-can start it, and the calls of each task (and of a contact's diagnosis) in an hour; a change shows in Activity and gives a notice. `inviteOnly: true` drops every
+can start it, the calls of each task (and of a contact's diagnosis) in an hour, and the messages of
+each app in an hour; a change shows in Activity and gives a notice. `inviteOnly: true` drops every
 knock without a valid invite. `verifiedOnly: true` shares folders only with contacts
 verified with a PIN. `scanner` says whether a scanner command is set; it is set only in
 `config.json` in the data directory, never through the API.

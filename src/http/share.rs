@@ -245,7 +245,7 @@ impl Notes {
         match e {
             GrantError::Forbidden(_) => self.folder = m,
             GrantError::BadLabel | GrantError::LabelTaken | GrantError::LabelOfKlopf => self.label = m,
-            GrantError::NoSuchAgent | GrantError::ChooseAgent => self.through = m,
+            GrantError::NoSuchAgent | GrantError::ChooseAgent | GrantError::IsApp(_) => self.through = m,
             GrantError::BadPeerAgent => self.to = m,
             GrantError::BadDate | GrantError::DatePassed => self.until = m,
             GrantError::BadPath | GrantError::TooManyExceptions => self.exceptions = m,
@@ -436,7 +436,8 @@ pub(super) async fn share_get(
         };
         // A new share is three questions; changing one, or "More choices", is the full form.
         if grant.is_none() && q.advanced.is_none() {
-            let agent = q.agent.filter(|a| shared.store.agents().is_ok_and(|l| l.iter().any(|x| &x.name == a)));
+            let agent =
+                q.agent.filter(|a| shared.store.agents_without_apps().is_ok_and(|l| l.iter().any(|x| &x.name == a)));
             let mut guide = super::share_guide::Guide::fresh(agent, q.to);
             guide.back_to_folders = q.back.as_deref() == Some("folders");
             return super::share_guide::page(&shared, &c, &guide);
@@ -453,7 +454,9 @@ pub(super) async fn share_get(
         }
         // "Share a folder" on an incoming ask: through the agent asked, for the one that asked.
         if form.grant.is_none() {
-            if let Some(a) = q.agent.filter(|a| shared.store.agents().is_ok_and(|l| l.iter().any(|x| &x.name == a))) {
+            if let Some(a) =
+                q.agent.filter(|a| shared.store.agents_without_apps().is_ok_and(|l| l.iter().any(|x| &x.name == a)))
+            {
                 form.agent = a;
             }
             if let Some(t) = q.to.filter(|t| valid_agent_name(t)) {
@@ -723,7 +726,7 @@ async fn share_page(shared: &Shared, c: &Contact, form: &ShareForm, notes: Notes
         Some(g) => text::change_share_title(&g.label, &name),
         None => text::share_title(&name),
     };
-    let agents = shared.store.agents()?;
+    let agents = shared.store.agents_without_apps()?;
     let browse = form.browse.as_deref();
 
     // Folder.

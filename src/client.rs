@@ -433,6 +433,36 @@ impl Client {
         self.put(&format!("/agents/{}/on-message", percent_encode(name)), update).await
     }
 
+    // ---------- apps (SPEC-APPS) ----------
+
+    pub async fn apps(&self) -> Result<Vec<crate::http::apps::AppView>, ClientError> {
+        self.get("/apps").await
+    }
+
+    /// Adds an app. The answer holds its key, which cannot be shown again.
+    pub async fn add_app(&self, new: &crate::http::apps::NewApp) -> Result<crate::http::apps::AppView, ClientError> {
+        self.post("/apps", new).await
+    }
+
+    pub async fn new_app_key(&self, name: &str) -> Result<crate::http::apps::AppView, ClientError> {
+        self.post(&format!("/apps/{}/key", percent_encode(name)), &serde_json::json!({})).await
+    }
+
+    pub async fn remove_app(&self, name: &str) -> Result<(), ClientError> {
+        self.delete(&format!("/apps/{}", percent_encode(name))).await
+    }
+
+    pub async fn app_reach(&self) -> Result<crate::daemon::apps::Reach, ClientError> {
+        self.get("/apps/reach").await
+    }
+
+    pub async fn set_app_reach(
+        &self,
+        update: &crate::daemon::apps::ReachUpdate,
+    ) -> Result<crate::daemon::apps::Reach, ClientError> {
+        self.put("/apps/reach", update).await
+    }
+
     /// The runs of an agent's command, newest first.
     pub async fn runs(&self, name: &str, limit: u32) -> Result<Vec<crate::store::Run>, ClientError> {
         self.get(&format!("/runs?agent={}&limit={limit}", percent_encode(name))).await

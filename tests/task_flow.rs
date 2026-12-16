@@ -792,3 +792,38 @@ async fn a_call_to_an_ordinary_agent_is_refused_and_reaches_no_inbox() {
     assert_eq!(status, StatusCode::OK, "{inbox}");
     assert_eq!(inbox.as_array().map(Vec::len), Some(0), "nothing arrived for books: {inbox}");
 }
+
+/// SPEC-APPS: a call of a task is an ordinary message with `op` in it. So a plain message can
+/// start an approved tool, and an app must not be able to send one.
+#[tokio::test]
+async fn an_app_cannot_call_a_task_with_a_message() {
+    let w = world().await;
+    proposed(&w, json!({ "tools": [cert_expiry()] })).await;
+    let seq = waiting(&w.anna, "proposal").await["seq"].as_i64().unwrap();
+    assert_eq!(allow(&w, seq, json!({})).await.0, StatusCode::OK);
+    let mut t = task("proj-123");
+    t["tools"] = json!([]);
+    t["ops"] = json!([{ "tool": "cert_expiry", "fix": { "domain": "shop.example" } }]);
+    let id = proposed(&w, t).await;
+    let seq = waiting(&w.anna, "proposal").await["seq"].as_i64().unwrap();
+    allow(&w, seq, json!({ "changes": "ask" })).await;
+    assert_eq!(answer(&w, &id).await.state, "approved");
+
+    let port = open_for_apps(&w.ben).await;
+    let new = json!({ "name": "claude-app", "provider": "claude", "contacts": ["Anna"], "askFirst": false });
+    let (status, app) = api(&w.ben, Method::POST, "/apps", Some(new)).await;
+    assert_eq!(status, StatusCode::CREATED, "{app}");
+    let key = app["key"].as_str().unwrap();
+    for text in [r#"{"op":"cert_expiry"}"#, " {\"op\": \"help\"}\n"] {
+        let args = json!({ "to": "anna/ben-proj-123", "text": text });
+        let said = app_tool(port, key, "klopf_request", args).await.unwrap_err();
+        assert!(said.contains("no calls or proposals"), "{said}");
+    }
+    assert_eq!(w.ben.shared().store.written_since("claude-app", "2020-01-01T00:00:00Z").unwrap(), 0);
+
+    // Why the rule is needed: the same text from an ordinary agent runs the tool.
+    let body = json!({ "from": "dev", "to": "anna/ben-proj-123", "text": r#"{"op":"cert_expiry"}"# });
+    let (_, m) = api(&w.ben, Method::POST, "/messages", Some(body)).await;
+    let a = reply_to(&w, m["id"].as_str().unwrap()).await;
+    assert_eq!(a["output"], "shop.example 2027-03-01\n", "{a}");
+}

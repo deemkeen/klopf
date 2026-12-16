@@ -420,3 +420,40 @@ impl Programs {
         self.noted(name, "args").split_terminator('\0').map(str::to_owned).collect()
     }
 }
+
+// ---------- apps (SPEC-APPS) ----------
+
+/// Turns the apps' way in on, at a free port. Returns the port.
+pub async fn open_for_apps(d: &TestDaemon) -> u16 {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let body = serde_json::json!({
+        "on": true, "address": "https://klopf.example.org", "listen": format!("127.0.0.1:{port}"),
+    });
+    let (status, reach) = api(d, reqwest::Method::PUT, "/apps/reach", Some(body)).await;
+    assert_eq!((status.as_u16(), reach["state"].as_str()), (200, Some("listening")), "{reach}");
+    port
+}
+
+/// A call of an app's server, as Claude makes it: no session, plain JSON.
+pub async fn app_post(port: u16, key: &str, method: &str, params: serde_json::Value) -> reqwest::Response {
+    klopf::client::local_http_client()
+        .post(format!("http://127.0.0.1:{port}/mcp"))
+        .bearer_auth(key)
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .json(&serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Calls a tool as an app. `Err` holds the sentence of a refusal.
+pub async fn app_tool(port: u16, key: &str, tool: &str, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let r = app_post(port, key, "tools/call", serde_json::json!({ "name": tool, "arguments": args })).await;
+    let status = r.status();
+    let text = r.text().await.unwrap();
+    assert_eq!(status.as_u16(), 200, "{tool}: {text}");
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let said = v["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{tool}: {v}")).to_owned();
+    if v["result"]["isError"] == true { Err(said) } else { Ok(serde_json::from_str(&said).unwrap()) }
+}

@@ -388,7 +388,8 @@ impl Store {
         tx.execute("DELETE FROM diagnosis WHERE contact = ?1", [device_id])?;
         tx.execute("DELETE FROM settings WHERE key = 'refused_proposal:' || ?1", [device_id])?;
         tx.execute(
-            "DELETE FROM visibility WHERE contact = ?1 AND agent IN (SELECT name FROM agents WHERE kind = 'klopf')",
+            "DELETE FROM visibility WHERE contact = ?1 AND agent IN (SELECT name FROM agents WHERE kind = 'klopf' \
+             UNION SELECT agent FROM apps)",
             [device_id],
         )?;
         let n = tx.execute(

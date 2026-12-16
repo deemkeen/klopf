@@ -19,7 +19,7 @@ use crate::{
         msg::{AgentInfo, Agents, AgentsList, ErrorCode, ErrorMsg, Msg, encode},
     },
     store::{
-        Agent, ChangedBy, CommandBlock, ContactState, Level, Lookup, OnMessage, Triggers, clean_description,
+        ALL, Agent, ChangedBy, CommandBlock, ContactState, Level, Lookup, OnMessage, Triggers, clean_description,
         valid_agent_name,
     },
 };
@@ -314,8 +314,18 @@ pub fn delete(shared: &Shared, name: &str) -> anyhow::Result<bool> {
     Ok(gone)
 }
 
+/// An app knows the ticked contacts only, never all of them (SPEC-APPS). The callers refuse it
+/// with a sentence; this is the last line.
+fn not_everyone(shared: &Shared, name: &str, everyone: bool) -> anyhow::Result<()> {
+    if everyone && shared.store.is_app(name)? {
+        anyhow::bail!("an app cannot be shown to everyone");
+    }
+    Ok(())
+}
+
 /// Replaces who sees an agent. `contacts` holds device IDs of accepted contacts, or `*`.
 pub fn set_visibility(shared: &Shared, name: &str, contacts: &[String]) -> anyhow::Result<()> {
+    not_everyone(shared, name, contacts.iter().any(|c| c == ALL))?;
     shared.store.set_visibility(name, contacts)?;
     shared.bump();
     Ok(())
@@ -323,6 +333,7 @@ pub fn set_visibility(shared: &Shared, name: &str, contacts: &[String]) -> anyho
 
 /// Shows an agent to one contact (or `*`), or hides it from them.
 pub fn set_visible(shared: &Shared, name: &str, contact: &str, visible: bool) -> anyhow::Result<()> {
+    not_everyone(shared, name, visible && contact == ALL)?;
     shared.store.set_visible(name, contact, visible)?;
     shared.bump();
     Ok(())

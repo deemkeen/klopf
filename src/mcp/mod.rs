@@ -215,7 +215,7 @@ struct FetchOut {
 }
 
 /// The sentence an agent sees with a state (SPEC-STAGE2, "MCP tools").
-fn state_note(state: &str, reason: Option<&str>) -> Option<String> {
+pub(crate) fn state_note(state: &str, reason: Option<&str>) -> Option<String> {
     match state {
         "held" => Some(text::AGENT_HELD.into()),
         "working" | "queued" => Some(text::AGENT_WORKING.into()),
@@ -275,12 +275,12 @@ struct AgentOut {
     description: String,
 }
 
-fn json(value: &impl Serialize) -> CallToolResult {
+pub(crate) fn json(value: &impl Serialize) -> CallToolResult {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| "null".into());
     CallToolResult::success(vec![ContentBlock::text(text)])
 }
 
-fn refused(message: impl Into<String>) -> CallToolResult {
+pub(crate) fn refused(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 

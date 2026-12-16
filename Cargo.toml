@@ -36,7 +36,7 @@ infer = "0.22"
 iroh = "1.6"
 rand = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json"] }
-rmcp = { version = "3.12.1", features = ["server", "macros", "transport-io"] }
+rmcp = { version = "3.12.1", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }

@@ -1472,7 +1472,12 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         let action = format!("/agents/{}/visibility", a.name);
         let saved = |contact: &str| view.saved.as_ref().is_some_and(|(n, c)| *n == a.name && c == contact);
         let everyone = a.visible_to_all();
-        let mut switches = switch(&action, token, &[("contact", ALL)], text::ALL_CONTACTS, everyone, false, saved(ALL));
+        // An app knows the ticked contacts only: no switch for everyone.
+        let mut switches = if shared.store.is_app(&a.name)? {
+            String::new()
+        } else {
+            switch(&action, token, &[("contact", ALL)], text::ALL_CONTACTS, everyone, false, saved(ALL))
+        };
         if linked.is_empty() {
             switches.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW)));
         } else {
@@ -1700,6 +1705,10 @@ pub(super) fn save_switch(shared: &Shared, agent: &str, contact: &str, visible: 
         return Ok(false);
     }
     if contact == ALL {
+        // An app knows the ticked contacts only.
+        if shared.store.is_app(agent)? {
+            return Ok(false);
+        }
         // All contacts on replaces the single choices; off hides the agent from everyone.
         let list = if visible { vec![ALL.to_owned()] } else { vec![] };
         agents::set_visibility(shared, agent, &list)?;
