@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Messages in Klopf</title>
+<style>
+/*base.css*/
+ul { list-style: none; margin: 0; padding: 0; }
+.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.head h1 { flex: 1; }
+.head button { margin: -8px 0; padding: 0; border: 0; color: var(--quiet); font-size: 14px; font-weight: 500; text-decoration: underline;
+  text-underline-offset: 3px; }
+#back { margin-right: 6px; }
+#people { margin-top: 8px; }
+#people li + li { border-top: 1px solid var(--line); }
+#people li > * { position: relative; display: block; width: 100%; min-height: 56px; padding: 8px 0; }
+#people button { padding-right: 28px; border-radius: 0; background: transparent; color: var(--ink); font-weight: 400; text-align: left; }
+#people button::after { content: ""; position: absolute; right: 6px; top: 50%; width: 8px; height: 8px; margin-top: -5px;
+  border: solid var(--quiet); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+#people button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+#people b { font-weight: 600; overflow-wrap: anywhere; }
+#people span { display: block; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
+#people .quote { color: var(--ink); white-space: pre-wrap; }
+#talk { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+#talk li { max-width: 88%; align-self: flex-start; }
+#talk li.mine { align-self: flex-end; }
+#talk .body { padding: 8px 12px; border-radius: 12px; background: var(--sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
+#talk .mine .body { background: var(--ink); color: var(--paper); }
+#talk p { font-size: 13px; }
+#talk .mine p { text-align: right; }
+#talk .new { font-weight: 600; color: var(--ink); }
+.more { margin-top: 10px; }
+#write { margin-top: 14px; }
+label { display: block; color: var(--quiet); font-size: 14px; }
+select, textarea { width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+select { min-height: 44px; margin-bottom: 8px; }
+textarea { display: block; min-height: 68px; resize: vertical; }
+select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="head">
+    <button type="button" class="plain" id="back" hidden>Back</button>
+    <h1 id="title" tabindex="-1">Klopf</h1>
+    <button type="button" class="plain" id="refresh" hidden>Refresh</button>
+  </div>
+  <p id="about" hidden></p>
+  <ul id="people" hidden></ul>
+  <button type="button" class="plain more" id="earlier" hidden>Show earlier messages</button>
+  <ul id="talk" aria-label="Messages" hidden></ul>
+  <!-- No form: the frame of a card may send none. -->
+  <div id="write" hidden>
+    <label id="toline" for="words"></label>
+    <select id="to" aria-label="To" hidden></select>
+    <textarea id="words" maxlength="16000"></textarea>
+  </div>
+  <div class="foot">
+    <button type="button" id="send" hidden>Send</button>
+    <button type="button" class="plain" id="seen" hidden>Mark as read</button>
+    <p id="say" role="status">Looking in Klopf…</p>
+  </div>
+</main>
+<script>
+/*base.js*/
+const FEW = 6;
+// After one's own message the card looks for an answer, for a minute.
+const LOOKS = 12, EVERY = 5000;
+let people = null, talk = null, shown = FEW, looks = 0, view = 0;
+
+const contact = address => address.split("/")[0];
+function when(t) {
+  const d = new Date(t), now = new Date();
+  const time = { hour: "2-digit", minute: "2-digit", timeZone: context.timeZone };
+  const day = x => x.toLocaleDateString("en", { timeZone: context.timeZone });
+  return d.toLocaleString(context.locale, day(d) === day(now) ? time : { day: "numeric", month: "short", ...time });
+}
+const clear = () => ["back", "refresh", "about", "people", "earlier", "talk", "write", "send", "seen"].forEach(id => show($(id), false));
+
+// ---------- a list: contacts, or new messages ----------
+
+function row(name, lines, open) {
+  const li = el("li"), b = el(host.serverTools ? "button" : "div");
+  if (host.serverTools) { b.type = "button"; b.onclick = () => work(b, open); }
+  b.append(el("b", "", name), ...lines);
+  li.append(b);
+  return li;
+}
+
+function contacts(list) {
+  people = () => contacts(list);
+  clear();
+  $("title").textContent = "Your contacts";
+  show($("people"), list.length > 0);
+  $("people").replaceChildren(...list.map(c => {
+    const agents = c.agents.map(a => a.to.split("/").pop()).join(", ");
+    const line = c.note ?? (agents ? `Agents: ${agents}` : c.person ? "In person" : "Shows no agent");
+    const to = [...c.agents.map(a => a.to), ...(c.person ? [c.contact] : [])];
+    return row(c.name, [el("span", "", line)], () => load(c.contact, to));
+  }));
+  say(list.length ? "" : "No contact is ticked for this app in Klopf.");
+}
+
+function fresh(r) {
+  people = () => fresh(r);
+  clear();
+  $("title").textContent = "New messages";
+  show($("people"), r.messages.length > 0);
+  $("people").replaceChildren(...r.messages.map(m =>
+    row(m.from, [el("span", "quote", m.text.length > 300 ? m.text.slice(0, 300) + "…" : m.text), el("span", "", when(m.receivedAt))],
+      () => load(contact(m.from)))));
+  if (r.messages.length) mark(r.messages.at(-1).id, () => { fresh({ messages: [] }); say("Marked as read."); });
+  say(r.messages.length ? (r.more ? "There are more after these." : "") : "No new messages.");
+}
+
+function mark(id, then) {
+  show($("seen"), !!host.serverTools);
+  $("seen").onclick = () => work($("seen"), async () => { await tool("klopf_seen", { id }); await then(); });
+}
+
+// ---------- one conversation ----------
+
+async function load(who, to) {
+  const mine = ++view;
+  const t = await tool("klopf_conversation", { contact: who });
+  if (mine !== view) return;
+  t.writeTo = [...new Set([...t.writeTo, ...(to ?? [])])];
+  const other = talk?.contact !== t.contact;
+  if (other) { shown = FEW; looks = 0; $("words").value = ""; }
+  conversation(t);
+  if (other && people) $("title").focus();
+}
+
+function conversation(t) {
+  talk = t;
+  clear();
+  const tools = !!host.serverTools;
+  $("title").textContent = t.name;
+  show($("back"), !!people);
+  show($("refresh"), tools);
+  const part = t.messages.slice(-shown);
+  show($("talk"), part.length > 0);
+  show($("earlier"), part.length < t.messages.length);
+  $("talk").replaceChildren(...part.map(m => {
+    const li = el("li", m.to ? "mine" : "");
+    li.append(el("div", "body", m.text));
+    if (m.file) li.append(el("p", "", `With the file ${m.file.path}`));
+    const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state];
+    const meta = el("p", "", `${m.to ? `To ${m.to}` : m.from}, ${when(m.at)}`);
+    if (m.unread) meta.append(" ", el("span", "new", "New"));
+    li.append(meta);
+    if (state) li.append(el("p", m.state === "rejected" || m.state === "expired" ? "bad" : "new", state));
+    return li;
+  }));
+  const can = tools && t.writeTo.length > 0;
+  show($("write"), can);
+  show($("send"), can);
+  if (can) {
+    const before = $("to").value;
+    $("to").replaceChildren(...t.writeTo.map(a => new Option(a, a)));
+    if (t.writeTo.includes(before)) $("to").value = before;
+    show($("to"), t.writeTo.length > 1);
+    $("toline").textContent = t.writeTo.length > 1 ? "Write to" : `Write to ${t.writeTo[0]}`;
+  }
+  if (t.markUpTo) mark(t.markUpTo, () => load(t.contact));
+  say(part.length ? "" : t.note ?? "No messages yet.");
+  wait();
+}
+
+let timer;
+function wait() {
+  clearTimeout(timer);
+  const m = talk?.messages.at(-1);
+  if (!host.serverTools || !m?.to || m.state === "rejected" || m.state === "expired" || Date.now() - Date.parse(m.at) > 120000 || looks >= LOOKS) return;
+  const mine = view;
+  timer = setTimeout(async () => {
+    if (mine !== view) return;
+    if (busy || document.hidden) return wait();
+    looks++;
+    try { await load(talk.contact); } catch { wait(); }
+  }, EVERY);
+}
+
+$("back").onclick = () => { view++; clearTimeout(timer); talk = null; people(); $("title").focus(); };
+$("refresh").onclick = () => work($("refresh"), () => load(talk.contact));
+$("earlier").onclick = () => { shown = Infinity; conversation(talk); };
+$("send").onclick = () => work($("send"), async () => {
+  const text = $("words").value.trim(), to = talk.writeTo.length > 1 ? $("to").value : talk.writeTo[0];
+  if (!text) { $("words").focus(); return; }
+  say("Sending…");
+  // It answers the newest message from there, unless one has written since.
+  const newest = talk.messages.findLast(m => m.to === to || m.from === to);
+  try {
+    await tool("klopf_request", { to, text, ...(newest?.from ? { reply_to: newest.id } : {}) });
+  } catch (e) {
+    throw e.refused ? e : new Error("No answer from Klopf. It may have been sent: click Refresh before you send it again.");
+  }
+  $("words").value = "";
+  looks = 0;
+  await load(talk.contact);
+});
+
+// ---------- what came with the call ----------
+
+async function take(r) {
+  const v = said(r);
+  if (Array.isArray(v)) return contacts(v);
+  if (v.writeTo) return conversation(v);
+  if (v.messages) return fresh(v);
+  // A message was sent: its conversation, or what became of it.
+  if (host.serverTools) return load(contact(v.to));
+  $("title").textContent = `To ${v.to}`;
+  say({ done: "Delivered.", held: "Waits in Klopf on your computer." }[v.state] ?? v.reason ?? v.state);
+}
+
+begin("klopf-messages", { input: () => {}, result: take });
+</script>
+</body>
+</html>

@@ -5,6 +5,7 @@
 //! other end is a proxy, so there is no check of the account as in [`crate::http::peer`]: the
 //! app's key decides. Every request passes [`gate`] before anything else sees it.
 
+mod cards;
 mod listener;
 mod tools;
 

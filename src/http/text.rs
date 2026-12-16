@@ -865,8 +865,8 @@ pub const APP_FILE_MORE: &str =
     "This is not all of it. Call klopf_read again with the same file and this `next` as `after`.";
 pub const APP_FILE_BAD_AFTER: &str =
     "This `after` does not fit any more. Call klopf_read without it, from the beginning of the file.";
-pub const APP_FILE_OTHER: &str = "You cannot see its content here. It is in the Klopf folder on your user's computer, and \
-     they can open it there.";
+pub const APP_FILE_OTHER: &str = "Klopf shows you no content of this type, only its name and size. Your user can save the file \
+     with Download on the card, or open it in Klopf. Do not look for it on their computer.";
 pub const APP_FILE_CHANGED: &str =
     "Your user changed or moved this file after it arrived. Call klopf_read again without `after` to get it anew.";
 pub const APP_FILE_READ_NOTE: &str = "Read it with klopf_read.";

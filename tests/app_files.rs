@@ -187,6 +187,46 @@ async fn it_reads_only_what_two_people_agreed_on() {
     assert_eq!(w.tool("klopf_list", list).await.unwrap_err(), none);
 }
 
+/// The card gets a file in pieces, and only one the app has read.
+#[tokio::test]
+async fn the_card_gets_the_whole_file() {
+    let w = world().await;
+    let all: Vec<u8> = [b"%PDF-1.4\n".to_vec(), (0..250_000u32).map(|i| (i % 253) as u8).collect()].concat();
+    std::fs::write(w.folder.path().join("scan.pdf"), &all).unwrap();
+    w.tick("ben/books/receipts", true).await;
+    let m = meta(&w.read_receipt("scan.pdf").await.unwrap());
+    let note = m["note"].as_str().unwrap();
+    assert!(note.contains("Do not look for it on their computer") && !note.contains("folder"), "{note}");
+    let part = async |change: Value| {
+        let mut args = json!({
+            "from": "ben/books", "share": "receipts", "path": "scan.pdf", "fetch": m["fetch"], "offset": 0,
+        });
+        args.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        w.tool("klopf_file_part", args).await
+    };
+    let (mut data, mut offset) = (String::new(), 0);
+    while offset < all.len() as u64 {
+        let v = part(json!({ "offset": offset })).await.unwrap();
+        assert_eq!(
+            (v["size"].as_u64(), v["offset"].as_u64()),
+            (Some(all.len() as u64), Some(offset)),
+            "{}",
+            v["bytes"]
+        );
+        assert!(v["data"].as_str().unwrap().len() <= 140_000);
+        data.push_str(v["data"].as_str().unwrap());
+        offset += v["bytes"].as_u64().unwrap();
+    }
+    assert!(data_encoding::BASE64.decode(data.as_bytes()).unwrap() == all, "put together it is the file");
+    assert_eq!(part(json!({ "offset": 99_999_999 })).await.unwrap()["bytes"], 0);
+
+    for bad in [json!({ "path": "private/bank.txt" }), json!({ "fetch": "x" }), json!({ "share": "other" })] {
+        assert!(part(bad.clone()).await.is_err(), "{bad}");
+    }
+    w.tick("ben/books/receipts", false).await;
+    assert_eq!(part(json!({})).await.unwrap_err(), text::APP_NO_FOLDER);
+}
+
 #[tokio::test]
 async fn a_tick_ends_with_the_share_and_with_the_contact() {
     let w = world().await;

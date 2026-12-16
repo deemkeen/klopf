@@ -183,7 +183,7 @@ tick, and what it reads is at Anthropic. Ben sees in the receipts that `claude-a
 wants to be asked first, Claude says so, and you ask again later.
 
 Claude gets texts, 200,000 characters at a time, and images up to 3 MiB. Of other types, such as PDF, it gets name and size;
-the file is in your Klopf folder. A folder Ben shares anew is not ticked, and unticking Ben unticks the folders too.
+you save the file with **Download** on its card. A folder Ben shares anew is not ticked, and unticking Ben unticks the folders too.
 
 **Give Ben a text file.** "Write this table into sums.csv and send it to Ben's books." The file goes with a message, as text
 of at most 100,000 bytes: `txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `toml` or `log`. With "Ask me before it
@@ -192,12 +192,26 @@ app's key ends or you disconnect it. Ben keeps what Ben has fetched.
 
 An attachment from your chat does not reach Klopf this way, only text that Claude writes.
 
+## Cards in the chat
+
+Claude shows small pages of Klopf's in the chat, in the desktop app and on the phone:
+
+- **Contacts:** "Show me my Klopf contacts." Tap one to see your conversation and to write.
+- **Messages:** "Anything new from Ben?" and "Show my conversation with Ben." **Send** sends as `claude-app`, with "Ask me
+  before it sends" only after your click in Klopf. After sending, the card looks for an answer for a minute; later, use **Refresh**.
+- **A file:** what it is, the start of a text or the image, and **Download**. That fetches the whole file from your computer,
+  also a PDF, and Claude asks before it saves it. 9 MB took about half a minute on a phone.
+
+Claude does not see what you write on a card until it looks itself: ask it to. Where Ben has to allow something, or a message
+waits for you, the card says so; you decide that in Klopf, never on a card. What a card shows passes through
+Anthropic, as everything the app reads.
+
 ## When it does not work
 
 | What you see | What it means |
 | --- | --- |
 | Claude says the connector cannot be reached | The computer sleeps, the way in is closed, or the address leads elsewhere. [Check the address](#check-the-address) |
-| Claude shows tools of an earlier connector | Open a new chat. If that does not help, remove the connector and add it again with a new key |
+| Claude shows tools of an earlier connector, or no cards after an update of Klopf | Let Claude load the tools again in the connector's settings, then open a new chat. If that does not help, remove the connector and add it again with a new key |
 | Claude says it is not signed in (401), or "credential was rejected" | The key is wrong or has ended, or `Bearer ` is there twice or not at all. Make a new key on the page Apps |
 | "Waiting for 100.92.0.7 on this computer" | The VPN is not up yet. Klopf tries again every 10 seconds |
 | "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |

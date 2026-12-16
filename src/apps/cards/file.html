@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A file from Klopf</title>
+<style>
+/*base.css*/
+pre { margin: 12px 0 0; padding: 10px 12px; max-height: 216px; overflow: hidden; background: var(--sunk); border-radius: 8px;
+  font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+img { display: block; margin: 12px auto 0; max-width: 100%; max-height: 320px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">A file from Klopf</h1>
+  <p id="about"></p>
+  <pre id="text" hidden></pre>
+  <img id="image" alt="" hidden>
+  <div class="foot">
+    <button type="button" id="act" hidden></button>
+    <p id="say" role="status">Getting the file…</p>
+  </div>
+</main>
+<script>
+/*base.js*/
+const IMAGES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const MOST_SHOWN = 3 * 1024 * 1024;
+const AT_ONCE = 3;
+let args = {}, file = null;
+
+const named = path => path.split("/").pop();
+function size(n) {
+  const f = (v, unit) => `${new Intl.NumberFormat(context.locale, { maximumFractionDigits: 1 }).format(v)} ${unit}`;
+  return n < 1024 ? f(n, "bytes") : n < 1048576 ? f(n / 1024, "KB") : f(n / 1048576, "MB");
+}
+
+function draw() {
+  if (!args.path) return;
+  $("name").textContent = named(args.path);
+  const from = `From ${args.from}, folder ${args.share}`;
+  $("about").textContent = file?.size === undefined ? from : `${size(file.size)}. ${from}`;
+}
+function button(label, run) {
+  $("act").textContent = label;
+  $("act").onclick = () => work($("act"), run);
+  show($("act"), true);
+}
+
+async function take(r) {
+  file = null;
+  show($("act"), false);
+  draw();
+  file = said(r);
+  whole = null;
+  args = { ...args, path: file.path };
+  draw();
+  if (file.state !== "done") {
+    if (host.serverTools) button("Check again", again);
+    return say(file.state === "needs_approval" ? "The other person has to allow this file." : "It is on its way.");
+  }
+  const body = r.content[1];
+  const first = !file.characters || file.characters.from === 0;
+  const text = body?.type === "text" && first ? body.text.split("\n").slice(0, 10).join("\n").slice(0, 1200) : "";
+  $("text").textContent = text;
+  show($("text"), text !== "");
+  if (host.downloadFile && host.serverTools) {
+    button("Download", download);
+    say("");
+  } else {
+    say("This app offers no download. Open Klopf on your computer to see the file.");
+  }
+  const mime = IMAGES[file.type];
+  if (!mime) return;
+  if (body?.type === "image") return picture(mime, body.data);
+  // Some apps, such as Claude on Android, keep the image from the card: it gets it itself.
+  if (host.serverTools && file.size <= MOST_SHOWN) await all().then(w => picture(mime, w.data), () => {});
+}
+function picture(mime, data) {
+  $("image").alt = named(file.path);
+  $("image").src = `data:${mime};base64,${data}`;
+  show($("image"), true);
+}
+
+async function again() {
+  say("Looking…");
+  await take(await ask("tools/call", { name: "klopf_read", arguments: { from: args.from, share: args.share, path: args.path } }));
+}
+
+// The whole file in Base64, in pieces, once.
+let whole = null, tell = () => {};
+function all() {
+  return whole ??= get().catch(e => { whole = null; throw e; });
+}
+async function get() {
+  const at = offset => tool("klopf_file_part", { from: args.from, share: args.share, path: args.path, fetch: file.fetch, offset });
+  const one = await at(0);
+  const parts = [one.data], left = [];
+  for (let o = one.bytes; one.bytes > 0 && o < one.size; o += one.bytes) left.push(o);
+  let here = one.bytes;
+  tell(here / (one.size || 1));
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    for (let o; (o = left.shift()) !== undefined;) {
+      const v = await at(o);
+      parts[o / one.bytes] = v.data;
+      here += v.bytes;
+      tell(here / one.size);
+    }
+  }));
+  return { mimeType: one.mimeType, data: parts.join("") };
+}
+
+async function download() {
+  tell = part => say(`Getting it from your computer: ${Math.round(100 * part)} %`);
+  try {
+    const w = await all();
+    say("Your app asks you now.");
+    const r = await ask("ui/download-file", { contents: [{ type: "resource", resource: {
+      uri: `file:///${named(args.path)}`, mimeType: w.mimeType, blob: w.data,
+    } }] });
+    r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
+  } finally { tell = () => {}; }
+}
+
+begin("klopf-file", { input: a => { args = a; draw(); }, result: take });
+</script>
+</body>
+</html>

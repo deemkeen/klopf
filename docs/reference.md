@@ -675,10 +675,14 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** eight tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
-  `klopf_seen` (which does), `klopf_request` and `klopf_status` for messages, `klopf_folders`, `klopf_list` and
-  `klopf_read` for files. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
+- **What the app can do:** ten tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+  `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
+  `klopf_status` for messages, `klopf_folders`, `klopf_list` and
+  `klopf_read` for files, and `klopf_file_part`, which only a card uses. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
   change a setting.
+- **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages and files as
+  small pages in the chat. On them you can write, mark messages as read, and save a file of up to 10 MiB through the app. They
+  load nothing from elsewhere and approve nothing. What a card shows passes through the app's provider too.
 - **What it reads:** the folders you tick for it, in its card or with `klopf app folder claude-app ben/books/receipts`
   (`--off` takes the tick away; `ben/receipts` is one Ben shares in person). A contact has to share the folder with the app's agent or with all
   your agents. None is ticked at first, and a tick ends with the share and with the contact. Each read is a fetch: the

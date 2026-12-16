@@ -323,7 +323,7 @@ async fn only_the_key_opens_and_it_is_written_nowhere() {
 // ---------- the tools ----------
 
 #[tokio::test]
-async fn it_speaks_both_revisions_and_offers_eight_tools() {
+async fn it_speaks_both_revisions_and_offers_ten_tools() {
     let w = world().await;
     let hello =
         json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
@@ -360,8 +360,9 @@ async fn it_speaks_both_revisions_and_offers_eight_tools() {
     let v = newest("tools/list", json!({ "_meta": meta })).await;
     let names: Vec<&str> =
         v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    let eight = ["contacts", "folders", "inbox", "list", "read", "request", "seen", "status"];
-    assert_eq!(names, eight.map(|n| format!("klopf_{n}")));
+    let ten =
+        ["contacts", "conversation", "file_part", "folders", "inbox", "list", "read", "request", "seen", "status"];
+    assert_eq!(names, ten.map(|n| format!("klopf_{n}")));
     let v = newest("tools/call", json!({ "name": "klopf_contacts", "arguments": {}, "_meta": meta })).await;
     assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("ben/books"), "{v}");
 
@@ -479,6 +480,116 @@ async fn a_message_comes_again_until_it_is_seen() {
     }
     assert_eq!(got.concat(), "012345678");
     assert!(parts > 1, "one answer was enough: the test is too small");
+}
+
+/// The conversation with one contact: both directions, nothing of others, and a message to mark
+/// only where that marks nothing unseen.
+#[tokio::test]
+async fn it_shows_a_conversation() {
+    let w = world().await;
+    let talk = async |who: &str| w.tool("klopf_conversation", json!({ "contact": who })).await;
+    // Nothing yet: Ben's agents say whom one can write to. Carl is as unknown as one who is not there.
+    let v = talk("ben").await.unwrap();
+    assert_eq!(
+        (&v["contact"], &v["messages"], &v["writeTo"]),
+        (&json!("ben"), &json!([]), &json!(["ben/books"])),
+        "{v}"
+    );
+    let unknown = talk("dora").await.unwrap_err();
+    for who in ["carl", "carl/law", "", "/", "tax"] {
+        assert_eq!(talk(who).await.unwrap_err(), unknown, "{who}");
+    }
+
+    // What others at Anna's write to Ben stays out, and so does what came before the app.
+    let body = json!({ "from": "tax", "to": "ben/books", "text": "From tax" });
+    api(&w.anna, Method::POST, "/messages", Some(body)).await;
+    let body = json!({ "from": "books", "to": "anna/tax", "text": "To tax" });
+    api(&w.ben, Method::POST, "/messages", Some(body)).await;
+    w.tool("klopf_request", json!({ "to": "ben/books", "text": "Question" })).await.unwrap();
+    w.write_to_app(&w.ben, "books", "Answer").await;
+    let v = talk(" Ben/books ").await.unwrap();
+    let m = v["messages"].as_array().unwrap();
+    let texts: Vec<_> = m.iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["Question", "Answer"], "{v}");
+    assert_eq!((&m[0]["to"], &m[0]["state"]), (&json!("ben/books"), &json!("done")), "{v}");
+    assert_eq!((&m[1]["from"], &m[1]["unread"], &m[1]["untrusted"]), (&json!("ben/books"), &json!(true), &json!(true)));
+    assert_eq!(v["markUpTo"], m[1]["id"], "{v}");
+    assert_eq!(w.unread().await, ["Answer"], "looking marks nothing");
+
+    // With Carl's message in between, marking Ben's newest would mark Carl's as well.
+    api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "contacts": ["Ben", "Carl"] }))).await;
+    w.write_to_app(&w.carl, "law", "From Carl").await;
+    w.write_to_app(&w.ben, "books", "Later").await;
+    let v = talk("ben").await.unwrap();
+    assert_eq!(v["markUpTo"], v["messages"][1]["id"], "{v}");
+    w.tool("klopf_seen", json!({ "id": v["markUpTo"] })).await.unwrap();
+    assert_eq!(w.unread().await, ["From Carl", "Later"]);
+    assert_eq!(talk("ben").await.unwrap()["markUpTo"], Value::Null);
+
+    // A long one is cut at its old end.
+    let long = "\"ä\" ".repeat(3200);
+    for i in 0..9 {
+        w.write_to_app(&w.ben, "books", &format!("{i} {long}")).await;
+    }
+    let args = json!({ "name": "klopf_conversation", "arguments": { "contact": "ben" } });
+    let r: Value = app_post(w.port, &w.key, "tools/call", args).await.json().await.unwrap();
+    let said = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(said.chars().count() <= 100_000, "{}", said.chars().count());
+    let v: Value = serde_json::from_str(said).unwrap();
+    assert_eq!(v["more"], true);
+    assert!(v["messages"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap().starts_with("8 "));
+
+    // A new app of the same name does not see what the first one wrote.
+    api(&w.anna, Method::DELETE, "/apps/claude-app", None).await;
+    api(&w.anna, Method::DELETE, "/agents/claude-app", None).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (_, app) = add_app(&w.anna, json!({ "name": "claude-app", "provider": "claude", "contacts": ["Ben"] })).await;
+    let args = json!({ "contact": "ben" });
+    let v = app_tool(w.port, app["key"].as_str().unwrap(), "klopf_conversation", args).await.unwrap();
+    assert_eq!(v["messages"], json!([]), "{v}");
+}
+
+/// The cards (MCP Apps): each tool that names one leads to a page that loads nothing.
+#[tokio::test]
+async fn its_cards_are_whole_pages() {
+    let w = world().await;
+    let ask = async |method: &str, params: Value| -> Value {
+        app_post(w.port, &w.key, method, params).await.json().await.unwrap()
+    };
+    let v = ask("tools/list", json!({})).await;
+    let mut with = vec![];
+    for t in v["result"]["tools"].as_array().unwrap() {
+        let ui = &t["_meta"]["ui"];
+        if t["name"] == "klopf_file_part" {
+            assert_eq!(ui["visibility"], json!(["app"]), "{t}");
+        }
+        let Some(uri) = ui["resourceUri"].as_str() else { continue };
+        with.push(t["name"].as_str().unwrap().to_owned());
+        let page = ask("resources/read", json!({ "uri": uri })).await;
+        let page = &page["result"]["contents"][0];
+        assert_eq!(
+            (page["uri"].as_str(), &page["mimeType"]),
+            (Some(uri), &json!("text/html;profile=mcp-app")),
+            "{page}"
+        );
+        let html = page["text"].as_str().unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>") && !html.contains("/*base."), "{uri}");
+        // Nothing from elsewhere, and other people's words never as HTML.
+        for bad in ["http:", "https:", "src=\"", "href=", "<form", "innerHTML", "insertAdjacentHTML", "eval("] {
+            assert!(!html.contains(bad), "{uri} has {bad}");
+        }
+    }
+    with.sort();
+    assert_eq!(with, ["klopf_contacts", "klopf_conversation", "klopf_inbox", "klopf_read", "klopf_request"]);
+    let v = ask("resources/list", json!({})).await;
+    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 2, "{v}");
+    for bad in ["ui://klopf/other", "ui://klopf", "file:///etc/hosts", ""] {
+        assert!(ask("resources/read", json!({ "uri": bad })).await["error"].is_object(), "{bad}");
+    }
+    assert!(
+        ask("resources/read", json!({ "uri": "ui://klopf/file/00000000" })).await["result"].is_object(),
+        "an older one"
+    );
 }
 
 #[tokio::test]

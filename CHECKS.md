@@ -4451,3 +4451,20 @@ shared a made-up folder with all of Anna's agents; the author ticked it for the 
 
 Not tried: 400,000 characters, images above 2.6 MB, a text in several parts with the real app. Whether the run included
 the phone was not noted, nor whether an answer was in fact read and only not marked.
+
+## The file card in the Claude app
+
+On 16 December 2026, the first card of milestone 5 of `SPEC-APPS.md`, over NetBird Cloud, with the same test Klopfs. The
+author asked for three files in the Claude app on Android (1.261211.51), and looked at the desktop app too.
+
+- **The card appears** for a custom connector, without sessions, after the author let Claude load the tools again.
+- **Download worked** for all three: 69 bytes in 0.6 seconds, 297 KB in 2.4 and 9 MB in 33.8 on the phone. Claude asks first.
+- **No picture on the phone:** the card of an image had none on Android, but did on the desktop. Android hands the card no
+  image. The card now gets it itself.
+- **Seen on the way:** for the PDF, Klopf had told Claude that the file is in the Klopf folder on the computer. Claude then
+  asked for access to `~/Klopf`, where files of every contact are. Klopf no longer says where a file is.
+
+The card for contacts and messages was built afterwards. The author tried the cards again the same day and found them
+good; single steps were not noted.
+
+Not tried: an iPhone. Whether the saved files open was not noted.

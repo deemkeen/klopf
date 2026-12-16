@@ -18,6 +18,7 @@ use common::*;
 use iroh::address_lookup::memory::MemoryLookup;
 use klopf::{
     daemon::{
+        agents,
         grants::{self, CreateGrant, Until},
         linking::{self, LinkOutcome},
         work,
@@ -27,7 +28,7 @@ use klopf::{
         link::{address_text, parse_target},
         msg::now,
     },
-    store::{ContactState, GrantDirection, GrantState},
+    store::{ALL, ContactState, GrantDirection, GrantState},
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -348,6 +349,106 @@ async fn an_app_and_its_key() {
         play("app", look, &anna, words, async |what| {
             let key = what.strip_prefix("call ").expect("a call");
             json!(app_tool(port, key, "klopf_contacts", json!({})).await.is_ok())
+        })
+        .await;
+    }
+}
+
+/// An app that shows cards: `chat.html`, the pages of the cards with the rules the standard sets
+/// for a card that names no address, and a way on to Klopf with the key.
+async fn chat_app(port: u16, key: String) -> String {
+    use axum::{Router, extract::Path, http::header, response::Html, routing};
+    const RULES: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+                         img-src 'self' data:; media-src 'self' data:; connect-src 'none'";
+    async fn ask(port: u16, key: &str, method: &str, params: Value) -> Value {
+        app_post(port, key, method, params).await.json().await.unwrap()
+    }
+    let (k1, k2) = (key.clone(), key);
+    let card = async move |Path(tool): Path<String>| {
+        let tools = ask(port, &k1, "tools/list", json!({})).await;
+        let tools = tools["result"]["tools"].as_array().unwrap().clone();
+        let uri = tools.iter().find(|t| t["name"] == tool).unwrap()["_meta"]["ui"]["resourceUri"].clone();
+        let page = ask(port, &k1, "resources/read", json!({ "uri": uri })).await;
+        let page = &page["result"]["contents"][0];
+        assert_eq!(page["mimeType"], "text/html;profile=mcp-app");
+        ([(header::CONTENT_SECURITY_POLICY, RULES)], Html(page["text"].as_str().unwrap().to_owned()))
+    };
+    let rpc = async move |body: String| {
+        let v: Value = serde_json::from_str(&body).unwrap();
+        ask(port, &k2, v["method"].as_str().unwrap(), v["params"].clone()).await.to_string()
+    };
+    let chat = async || Html(include_str!("browser/chat.html"));
+    let app = Router::new()
+        .route("/", routing::get(chat))
+        .route("/favicon.ico", routing::get(async || ""))
+        .route("/card/{tool}", routing::get(card))
+        .route("/rpc", routing::post(rpc));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    at
+}
+
+/// SPEC-APPS, "Cards in the chat": what the person does on the cards in Claude.
+#[tokio::test]
+#[ignore = "needs Chrome and Node"]
+async fn cards_in_the_chat() {
+    for look in LOOKS {
+        let lookup = MemoryLookup::new();
+        let (anna, ben) = (person(&lookup, "Anna", "Office Mac").await, person(&lookup, "Ben", "Laptop").await);
+        link_by_invite(&anna, &ben).await;
+        agents::add(ben.shared(), "books", "").unwrap().unwrap();
+        agents::set_visibility(ben.shared(), "books", &[ALL.into()]).unwrap();
+        let port = open_for_apps(&anna).await;
+        let new = json!({ "name": "claude-app", "provider": "claude", "contacts": ["Ben"] });
+        let (_, app) = api(&anna, Method::POST, "/apps", Some(new)).await;
+        let key = app["key"].as_str().unwrap().to_owned();
+
+        let folder = tempfile::Builder::new().prefix("receipts").tempdir().unwrap();
+        let root = folder.path().canonicalize().unwrap();
+        std::fs::write(root.join("november.csv"), "shop,sum\nbakery,12.40\n").unwrap();
+        let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        std::fs::write(root.join("photo.png"), data_encoding::BASE64.decode(dot.as_bytes()).unwrap()).unwrap();
+        // More than four pieces.
+        let scan = [b"%PDF-1.4\n".to_vec(), (0..400_001u32).map(|i| (i % 251) as u8).collect()].concat();
+        std::fs::write(root.join("scan.pdf"), &scan).unwrap();
+        let req = CreateGrant {
+            agent: Some("books".into()),
+            contact: anna.id().to_string(),
+            to_agent: "*".into(),
+            label: "receipts".into(),
+            folder: root.to_string_lossy().into_owned(),
+            exceptions: vec![],
+            until: Until::Days(30),
+            ask_in_return: false,
+        };
+        grants::create(ben.shared(), req).unwrap().unwrap();
+        let body = json!({ "folder": "ben/books/receipts", "on": true });
+        let mut ticked = false;
+        for _ in 0..100 {
+            let (status, _) = api(&anna, Method::PUT, "/apps/claude-app/folders", Some(body.clone())).await;
+            ticked = status.is_success();
+            if ticked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(ticked, "the share arrived");
+
+        let write = async |text: &str, reply_to: Option<String>| {
+            let m = json!({ "from": "books", "to": "anna/claude-app", "text": text, "reply_to": reply_to });
+            let (status, m) = api(&ben, Method::POST, "/messages", Some(m)).await;
+            assert!(status.is_success(), "{m}");
+            json!(true)
+        };
+        let last = || ben.shared().store.inbox("books", 0, 100).unwrap().pop();
+        let chat = chat_app(port, key).await;
+        play("cards", look, &anna, json!({ "chat": chat, "scan": scan.len() }), async |what| match what {
+            "answer" => write("Yes. <img src=x onerror=alert(1)>", last().map(|m| m.id)).await,
+            "news" => write("The sums are ready.", None).await,
+            "unread" => json!(anna.shared().store.unread().unwrap()),
+            "last" => json!({ "replyTo": last().unwrap().reply_to.is_some() }),
+            what => panic!("the flow asks for {what}"),
         })
         .await;
     }

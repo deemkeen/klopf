@@ -186,6 +186,21 @@ impl Store {
         Ok(stmt.query_map(params![name, after, limit], messages::from_row)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// What an app and one contact wrote to each other since the app was connected, newest first.
+    /// What waits for the person's OK before it reaches the inbox is not there.
+    pub fn app_conversation(&self, name: &str, contact: &str, since: &str, limit: u32) -> Result<Vec<Message>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM messages WHERE contact = ?2 AND created_at >= ?3
+               AND ((direction = 'out' AND from_agent = ?1) OR (direction = 'in' AND to_agent = ?1 AND inbox_pos > 0))
+             ORDER BY seq DESC LIMIT ?4",
+            messages::COLUMNS
+        ))?;
+        Ok(stmt
+            .query_map(params![name, contact, since, limit], messages::from_row)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The place of a message in an app's inbox, by its ID. Two contacts can use the same ID:
     /// then the oldest after `after` counts, so that no more is marked as read than was meant.
     pub fn app_inbox_pos(&self, name: &str, id: &str, after: i64) -> Result<Option<i64>> {

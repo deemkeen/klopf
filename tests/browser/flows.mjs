@@ -355,6 +355,123 @@ const flows = {
     check(!(await key()), 'a reload shows the key again');
   },
 
+  async cards() {
+    const inside = (f, ...a) => tab.run(`(...a) => { const $ = (c) => document.getElementById('card').contentDocument?.querySelector(c); return (${f})($, ...a); }`, ...a);
+    const until = (what, f, ...a) => tab.until(what, `(...a) => { const d = document.getElementById('card').contentDocument; const $ = (c) => d?.querySelector(c); return (${f})($, ...a); }`, ...a);
+    const text = () => inside(($) => $('main').innerText);
+    const reads = async (words) => {
+      await until(`"${words}" on the card`, ($, w) => $('main')?.innerText.includes(w), words).catch(async (e) => {
+        throw new Error(`${e.message}\nthe card: ${await text()}`);
+      });
+    };
+    /// A press where the thing is, as a finger does it.
+    const press = async (css, label = '') => {
+      const at = await until(`${css} ${label}`, ($, css, label) => {
+        const d = $('body').ownerDocument;
+        const e = [...d.querySelectorAll(css)].find((x) => x.checkVisibility() && x.innerText.includes(label));
+        if (!e || e.hasAttribute('aria-disabled')) return null;
+        e.scrollIntoView({ block: 'nearest' });
+        const outer = d.defaultView.frameElement;
+        let r = e.getBoundingClientRect(), o = outer.getBoundingClientRect();
+        if (o.top + r.bottom > innerHeight || o.top + r.top < 0) scrollBy(0, o.top + r.top - innerHeight / 2);
+        r = e.getBoundingClientRect(); o = outer.getBoundingClientRect();
+        if (r.height < 44 && e.tagName === 'BUTTON') throw new Error(`${css} is only ${r.height} high`);
+        return { x: o.left + r.left + r.width / 2, y: o.top + r.top + r.height / 2 };
+      }, css, label);
+      await sleep(80);
+      for (const type of ['mousePressed', 'mouseReleased'])
+        await tab.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
+    };
+    const open = async (tool, args = {}, how = {}) => {
+      await tab.go('about:blank');
+      await tab.go(`${more.chat}/#${encodeURIComponent(JSON.stringify({ tool, args, dark: look.dark, ...how }))}`);
+    };
+    const fits = async (what) => {
+      const wide = await inside(($) => { const d = $('body').ownerDocument; return d.documentElement.scrollWidth - d.defaultView.innerWidth; });
+      check(wide <= 0, `${what} is ${wide} pixels too wide`);
+      // The app learns the height from the card.
+      await until(`all of ${what}`, ($) => $('body').getBoundingClientRect().height - $('body').ownerDocument.defaultView.innerHeight <= 1);
+      if (process.env.KLOPF_PICTURES) await tab.picture(`${process.env.KLOPF_PICTURES}/card-${what.replaceAll(' ', '-')}-${look.name}.png`);
+    };
+
+    // Contacts, and from there a conversation.
+    await open('klopf_contacts');
+    await reads('Agents: books');
+    await fits('the contacts');
+    await press('#people button', 'Ben');
+    await reads('No messages yet.');
+    await press('#words');
+    await tab.type('Did the <b>bakery</b> write?');
+    await press('#send');
+    await reads('Did the <b>bakery</b> write?');
+    await hand('answer');
+    // It comes without a click.
+    await reads('Yes. <img src=x onerror=alert(1)>');
+    check(await inside(($) => !$('#talk img') && !$('#talk b')), 'a message became HTML');
+    await reads('New');
+    await fits('a conversation');
+    // What one is writing stays when the card looks again.
+    await press('#words');
+    await tab.type('Thanks');
+    await press('#refresh');
+    await sleep(300);
+    check((await inside(($) => $('#words').value)) === 'Thanks', 'the draft is gone');
+    await press('#seen');
+    await until('the mark to go', ($) => $('#seen').hidden);
+    check((await hand('unread')) === 0, 'it is still unread');
+    await press('#send');
+    await reads('To ben/books');
+    await until('the field to be empty', ($) => $('#words').value === '');
+    check((await hand('last')).replyTo === true, 'the message answers none');
+    await press('#back');
+    await reads('Your contacts');
+
+    // New messages.
+    await open('klopf_inbox');
+    await reads('No new messages.');
+    await fits('no news');
+    await hand('news');
+    await open('klopf_inbox');
+    await reads('The sums are ready.');
+    await fits('new messages');
+    await press('#people button', 'ben/books');
+    await reads('Write to');
+    await open('klopf_inbox');
+    await press('#seen');
+    await reads('Marked as read.');
+
+    // A message Claude sent shows its conversation, and one that is refused says why.
+    await open('klopf_request', { to: 'ben/books', text: 'From the chat' });
+    await reads('From the chat');
+    await open('klopf_request', { to: 'ben/books', text: 'From a plain chat' }, { bare: true });
+    await reads('Delivered.');
+    await open('klopf_conversation', { contact: 'dora' });
+    await reads('There is no contact with that name');
+
+    // Files.
+    const file = (path) => ({ from: 'ben/books', share: 'receipts', path });
+    await open('klopf_read', file('november.csv'));
+    await reads('bakery,12.40');
+    await fits('a text');
+    await press('#act', 'Download');
+    await reads('Handed to your app');
+    for (const android of [false, true]) {
+      await open('klopf_read', file('photo.png'), { android });
+      await until('the image', ($) => $('#image').naturalWidth > 0);
+      await fits(android ? 'an image on Android' : 'an image');
+    }
+    await open('klopf_read', file('scan.pdf'));
+    await press('#act', 'Download');
+    await reads('Handed to your app');
+    const [scan] = await tab.run(() => window.saved);
+    check(scan.uri === 'file:///scan.pdf' && scan.size === more.scan && scan.start === '%PDF-1.4', 'another file was saved', scan);
+    await fits('a pdf');
+    await open('klopf_read', file('scan.pdf'), { bare: true });
+    await reads('This app offers no download.');
+    await open('klopf_read', file('missing.txt'));
+    await reads('There is no such file');
+  },
+
   async times() {
     const measured = {};
     const p = (all, part) => all.sort((a, b) => a - b)[Math.min(all.length - 1, Math.ceil(all.length * part) - 1)];

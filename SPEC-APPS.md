@@ -1,6 +1,6 @@
 # Claude and ChatGPT as agents of yours: build spec
 
-Dec 16, 2026 · milestones 1, 2 and 4 are built, and 4 passed with the real Claude app. Milestone 3 passed for NetBird Cloud with the real Claude
+Dec 16, 2026 · milestones 1, 2, 4 and 5 are built. 4 and 5 passed with the real Claude app. Milestone 3 passed for NetBird Cloud with the real Claude
 app, see `CHECKS.md`; Tailscale Funnel and an own domain are open
 
 An AI program on the same computer can already use Klopf: `klopf mcp --agent <name>` speaks
@@ -110,7 +110,7 @@ An app is an agent plus a key plus two settings.
 
 ## The tools
 
-Five tools at first, eight with those under "Files", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
+Five tools at first, eight with those under "Files", ten with those under "Cards in the chat", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
 ask for; a tool without `readOnlyHint` counts as writing in ChatGPT and asks every time.
 
 | Tool | Does | Hint |
@@ -222,19 +222,30 @@ ChatGPT says that it implements the same standard.
 
 | Card | Comes with | Shows | The person can |
 | --- | --- | --- | --- |
-| `ui://klopf/contacts` | `klopf_contacts` | The ticked contacts, their agents, who cannot be reached now | Open the conversation |
-| `ui://klopf/conversation` | `klopf_inbox`, `klopf_conversation`, `klopf_request` | The messages between this app and one contact, and the state of each | Answer, mark as read |
+| `ui://klopf/messages` | `klopf_contacts` | The ticked contacts, their agents, who cannot be reached now | Open the conversation |
+| the same | `klopf_conversation`, `klopf_request` | The messages between this app and one contact, and the state of each | Write, mark as read |
+| the same | `klopf_inbox` | The new messages | Open the conversation, mark as read |
 | `ui://klopf/file` | `klopf_read` | Name, size, who shares it, the start of a text or the image | Download |
 
+Contacts and messages are one page, since one opens the other. After the name comes a part that changes with the page,
+so that an app does not show an old one from its store.
+
 - **`klopf_conversation`** is a new tool, read only: the last 50 messages between this app and one
-  ticked contact. The model needs it too, since a new chat knows nothing of the last one.
+  ticked contact, since the app was connected. The model needs it too, since a new chat knows nothing of the last
+  one. `markUpTo` is the message to mark with `klopf_seen`, and only there where that marks nothing of another contact.
 - **`klopf_file_part`** is for the card only (`visibility: ["app"]`): one piece of a file the app read,
   96 KiB, in base64. The app must hide such a tool from the model, but Klopf does not rely on
-  it: the tool gives nothing `klopf_read` could not name. It carries files up to 10 MiB, the
+  it: the tool gives only files `klopf_read` brought. It carries files up to 10 MiB, the
   most Klopf fetches today.
+- **The image:** Claude on Android hands the card no image of the answer, on the desktop it does. Where it is missing, the
+  card gets it in pieces itself.
+- **Where a file lies is not said to the model.** The note for a PDF once named the Klopf folder on the computer,
+  and Claude asked for access to all of `~/Klopf`, with files of contacts not ticked for it.
+- **No form:** the frame of a card may not submit one, so Send is a plain button.
+- **An answer that comes soon:** for a minute after a message of one's own the card looks every 5 seconds.
 - **Download** goes through `ui/download-file`, which Claude documents and the standard does not
-  have. The card asks the app whether it offers it. Without it there is no button but a
-  sentence where the file lies. Claude asks the person before each download and refuses some
+  have. The card asks the app whether it offers it. Without it there is no button but the
+  advice to open Klopf. Claude asks the person before each download and refuses some
   types, such as `.js`.
 - **An answer from the card** calls `klopf_request`. Claude asks for no permission when a card calls a
   tool of its own server. With "Ask me before it sends" it still waits in Klopf, and the card
@@ -685,12 +696,10 @@ much more it takes, and whether a phone takes as much, is open.
 
 Before milestone 5:
 
-1. Whether cards appear in Claude's phone apps. Its documentation has guidelines for them
-   but does not say so plainly.
-2. That a card appears when Klopf runs without sessions. Claude names the extension
-   `io.modelcontextprotocol/ui` in every call, so Klopf can see who shows cards. A call from the
-   phone named it too, which does not prove that the phone shows one.
-3. `ui/download-file` in Claude for a custom connector, and how long 10 MiB take in pieces.
+1. **Cards on the phone: passed** on Android. Not tried on an iPhone.
+2. **Cards without sessions: passed.** Claude had to load the tools again first.
+3. **`ui/download-file` with a custom connector: passed** on Android. 9 MB took 34 seconds there, 10 in a test page
+   over the same address.
 4. What ChatGPT offers for a download from a card.
 
 Before milestone 6: a custom MCP server in the author's ChatGPT, and the exact client ID and
