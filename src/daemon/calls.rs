@@ -53,6 +53,12 @@ pub fn work_dir(shared: &Shared, agent: &str) -> PathBuf {
     shared.data_dir.join("tasks").join(agent)
 }
 
+/// The same folder, once a program of the task has run and while it is there.
+pub fn work_dir_here(shared: &Shared, agent: &str) -> Option<PathBuf> {
+    // A link in its place leads elsewhere.
+    Some(work_dir(shared, agent)).filter(|d| d.symlink_metadata().is_ok_and(|m| m.is_dir()))
+}
+
 /// What an agent offers a contact: its operations, or a refusal of every call, such as
 /// `locked`.
 #[derive(Debug, Clone)]

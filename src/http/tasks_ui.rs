@@ -242,6 +242,11 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool, alone: bool)
     } else {
         String::new()
     };
+    let folder = view.folder.as_deref().map_or(String::new(), |f| {
+        let fields: &[(&str, &str)] = if alone { &[("page", "record")] } else { &[] };
+        buttons.push_str(&button_form(&path("folder"), token, text::OPEN_TASK_FOLDER, "secondary", fields));
+        format!(r#"<p class="hint task-folder">{} <code>{}</code></p>"#, esc(text::TASK_FOLDER), esc(f))
+    });
     let ops: String = view.ops.iter().map(|o| format!("<li>{}</li>", esc(o))).collect();
     let purpose = if view.purpose.is_empty() {
         String::new()
@@ -250,7 +255,7 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool, alone: bool)
     };
     let changes = if t.ask_each_time { text::CHANGES_ASK } else { text::CHANGES_NOW };
     Ok(format!(
-        r#"<div class="task task-{state}" id="task-{agent}"><h3>{sentence}</h3><ul class="proposal">{ops}</ul>{purpose}<p class="hint">{changes_label} {changes} · <code>{agent}</code></p><div class="actions">{buttons}</div>{ask}{lines}</div>"#,
+        r#"<div class="task task-{state}" id="task-{agent}"><h3>{sentence}</h3><ul class="proposal">{ops}</ul>{purpose}<p class="hint">{changes_label} {changes} · <code>{agent}</code></p>{folder}<div class="actions">{buttons}</div>{ask}{lines}</div>"#,
         state = esc(view.state.as_str()),
         agent = esc(&t.agent),
         sentence = esc(&view.sentence),
@@ -284,6 +289,23 @@ pub(super) async fn task_action(
                 shared.store.delete_task(&agent)?;
                 shared.bump();
             }
+            "folder" => {
+                // The folder of a task that is here, never one that the page names.
+                let note = match crate::daemon::calls::work_dir_here(&shared, &agent) {
+                    Some(dir) => {
+                        super::notes::open_folder(&dir);
+                        (text::TASK_FOLDER_OPENED.to_owned(), true)
+                    }
+                    None => (text::TASK_FOLDER_GONE.to_owned(), false),
+                };
+                if f.get("page").map(String::as_str) == Some("record") {
+                    return record_page(&shared, &agent, Some(note));
+                }
+                return tasks_page_with(
+                    &shared,
+                    View { contact: task.contact, note: Some(note), ..Default::default() },
+                );
+            }
             _ => {}
         }
         if f.get("page").map(String::as_str) == Some("home") {
@@ -298,25 +320,27 @@ pub(super) async fn task_action(
 /// `GET /tasks/{agent}/export` from the page: the evidence as a JSON download.
 /// The record of one task: what it may do, every step, and the export.
 pub(super) async fn record(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {
+    render(&shared, record_page(&shared, &agent, None))
+}
+
+fn record_page(shared: &Shared, agent: &str, note: Option<(String, bool)>) -> anyhow::Result<Page> {
     let rev = shared.rev();
-    let page = (|| -> anyhow::Result<Page> {
-        let Some(t) = shared.store.task(&agent)? else { return tasks_page(&shared) };
-        let who = shared.store.contact(&t.contact)?.map(|c| c.display_name()).unwrap_or_default();
-        Ok(Page {
-            nav: Nav::Tasks,
-            kind: "record",
-            url: format!("/tasks/{}", t.agent),
-            live: Some(rev),
-            side: true,
-            body: format!(
-                r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{card}</section>"#,
-                id = esc(&t.contact),
-                back = esc(&text::back_to_conversation(&who)),
-                card = task_card(&shared, &t, false, true)?,
-            ),
-        })
-    })();
-    render(&shared, page)
+    let Some(t) = shared.store.task(agent)? else { return tasks_page(shared) };
+    let who = shared.store.contact(&t.contact)?.map(|c| c.display_name()).unwrap_or_default();
+    Ok(Page {
+        nav: Nav::Tasks,
+        kind: "record",
+        url: format!("/tasks/{}", t.agent),
+        live: Some(rev),
+        side: true,
+        body: format!(
+            r#"<p class="back"><a href="/contacts/{id}">{back}</a></p><section class="card">{note}{card}</section>"#,
+            id = esc(&t.contact),
+            back = esc(&text::back_to_conversation(&who)),
+            card = task_card(shared, &t, false, true)?,
+            note = note.map(|(said, ok)| super::html::feedback(&said, ok)).unwrap_or_default(),
+        ),
+    })
 }
 
 pub(super) async fn export(State(shared): State<Arc<Shared>>, Path(agent): Path<String>) -> Response {

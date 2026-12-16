@@ -4108,6 +4108,11 @@ pub fn file_checked(size: &str) -> String {
     )
 }
 pub const SHOW_IN_FOLDER: &str = "Show in folder";
+/// On a task: where its programs run, and what they left there.
+pub const TASK_FOLDER: &str = "Its programs run in this folder, and files they make are there:";
+pub const OPEN_TASK_FOLDER: &str = "Open the folder";
+pub const TASK_FOLDER_OPENED: &str = "The folder is open on the computer Klopf runs on.";
+pub const TASK_FOLDER_GONE: &str = "The folder is not there any more.";
 pub const SHOWN_IN_FOLDER: &str = "The folder is open on this computer.";
 pub fn file_gone(who: &str) -> String {
     format!("{who} no longer shares this folder with you.")

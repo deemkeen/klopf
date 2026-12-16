@@ -439,6 +439,9 @@ pub struct TaskView {
     /// an ended task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rights: Option<String>,
+    /// The folder on this computer its programs run in, once one has run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Everything from its contact is locked: no call of it runs, whatever its `state`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contact_locked: bool,
@@ -489,6 +492,7 @@ pub fn task_view(shared: &Shared, t: &crate::store::TaskRow) -> anyhow::Result<T
         ended_by: t.ended_by.clone(),
         ops,
         rights,
+        folder: crate::daemon::calls::work_dir_here(shared, &t.agent).map(|d| d.display().to_string()),
     })
 }
 

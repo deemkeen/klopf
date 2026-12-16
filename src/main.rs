@@ -1334,6 +1334,9 @@ async fn run(cli: Cli) -> Result<()> {
             } else if t.timeline.is_empty() {
                 println!("{}", text::EMPTY_TIMELINE);
             } else {
+                if let Some(folder) = t.task.as_ref().and_then(|t| t.folder.as_deref()) {
+                    println!("{} {}", text::TASK_FOLDER, terminal_safe(folder));
+                }
                 for line in &t.timeline {
                     println!("{}  {}", short_time(&line.entry.at), terminal_safe(&line.sentence));
                     // A call: the version that ran and its output, indented.

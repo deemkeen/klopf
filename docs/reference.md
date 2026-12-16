@@ -887,6 +887,8 @@ toolbox: the tools that contact may use here, each one approved by you.
   repeated request gets the stored answer and does not run again. The limit (`klopf
   settings`) also counts calls: at most that many programs per hour for each task, and for
   the diagnosis per contact; past it calls get `rate_limited`.
+- **What a tool leaves behind,** such as a file it made, is in that folder. The task's record names it once a program has run,
+  with "Open the folder", and so does `klopf task show <agent>`.
 - **A program that needs a login** does not find it by itself, because `HOME` is that
   folder and not the owner's home: it starts as if nobody had ever logged in. Claude Code,
   for example, answers "Not logged in · Please run /login", although the owner is logged

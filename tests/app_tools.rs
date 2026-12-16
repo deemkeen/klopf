@@ -159,3 +159,31 @@ async fn without_a_pin_there_are_no_tools() {
     let v = app_tool(port, &key, "klopf_tools", json!({ "contact": "ben" })).await.unwrap();
     assert_eq!((&v["tools"], v["note"].as_str()), (&json!([]), Some(text::app_tools_need_pin("Ben").as_str())), "{v}");
 }
+
+/// What a tool leaves behind is in the folder of the task, and Ben learns where that is.
+#[tokio::test]
+async fn ben_finds_the_folder_of_the_task() {
+    let w = world().await;
+    let record = format!("/tasks/{}", w.task);
+    let folder = async || api(&w.ben, Method::GET, &record, None).await.1["task"]["folder"].clone();
+    assert!(folder().await.is_null(), "nothing has run");
+    assert!(!page(&w.ben, &record).await.1.contains(text::TASK_FOLDER));
+
+    w.tool("klopf_tools", json!({ "contact": "ben" })).await.unwrap();
+    let v = w.tool("klopf_run", w.renew("bakery")).await.unwrap();
+    decide(&w.ben, "allow", json!({})).await;
+    w.result(&v["id"]).await;
+    let dir = w.ben.shared().data_dir.join("tasks").join(&w.task);
+    assert_eq!(folder().await, json!(dir));
+    let (_, html) = page(&w.ben, &record).await;
+    assert!(html.contains(text::TASK_FOLDER) && html.contains(&esc(dir.to_str().unwrap())), "{html}");
+    assert!(html.contains(text::OPEN_TASK_FOLDER), "{html}");
+
+    // A link in its place leads nowhere, and neither does a folder that is gone.
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(w.ben.dir.path(), &dir).unwrap();
+    assert!(folder().await.is_null());
+    let token = w.ben.shared().token();
+    let (_, html) = post_form(&w.ben, &format!("{record}/folder"), &[("token", token), ("page", "record")]).await;
+    assert!(html.contains(text::TASK_FOLDER_GONE) && !html.contains(text::TASK_FOLDER_OPENED), "{html}");
+}

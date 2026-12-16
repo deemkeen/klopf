@@ -4483,8 +4483,8 @@ the task.
 - **From the Claude app:** four calls, one of the calendar, one of the running time and two of the file. All ran at once and
   answered without an error, and both files were there. Ben's records name the calls as those of `claude-app`.
 - **One tick:** the folder Ben shares and the tools came with the tick at Ben, without another one.
-- **Seen on the way:** the author did not find the files. Klopf does not tell Ben where the folder of a task is; only the
-  reference does.
+- **Seen on the way:** the author did not find the files. Klopf did not tell Ben where the folder of a task is; only the
+  reference did. The task's record shows it now, with a button that opens it.
 
 Not tried with the real app: a change that waits for Ben's OK, since Ben had approved the task to run right away, a tool that
 deletes, and "Ask me before it sends". The automated tests cover the three. Whether the calls came from the card or from

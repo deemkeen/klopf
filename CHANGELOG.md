@@ -28,6 +28,8 @@ The database moves to version 20; an older Klopf does not open it.
   it or all your agents, and use the tools they allowed you. What that is stands below the contact on the page Apps.
 - **The Claude app uses a contact's tools,** also on a card: a field for each value, "Look" or "Run", and the result below. Ben
   allowed each tool, and a change waits for Ben if Ben wants to be asked. New for the app: `klopf_tools`, `klopf_look`, `klopf_run`.
+- **The folder of a task:** its record shows where its programs run and where files they make are, with "Open the folder".
+  `klopf task show` names it too, and the API has it as `folder`.
 - **A folder for one agent:** the window "Share a folder" asks who can read it, the person with all agents or one agent alone.
   "More choices" keeps the folder you chose.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has

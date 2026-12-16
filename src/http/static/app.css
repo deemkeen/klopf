@@ -1416,4 +1416,5 @@ main .card a:not(.button):not(.pill):not(.rowlink) { color: var(--ink); text-und
 .app-days > label.check { margin: 0; }
 .app-called { font-weight: 600; }
 .app-folders { list-style: none; margin: 0 0 var(--s2); padding-left: var(--s6); }
+.task-folder code { overflow-wrap: anywhere; }
 .held-file { max-height: 20em; overflow: auto; }

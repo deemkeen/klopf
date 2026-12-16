@@ -504,17 +504,36 @@ fn reveal_command(os: Desktop, file: &std::path::Path) -> (&'static str, Vec<Str
     }
 }
 
-/// Opens the file manager at a file. A thread waits for the program, so nothing is left
-/// behind once it ends.
+/// The same for a folder: what is in it is shown.
+fn open_command(os: Desktop, folder: &std::path::Path) -> (&'static str, Vec<String>) {
+    let path = folder.display().to_string();
+    match os {
+        Desktop::MacOs => ("open", vec![path]),
+        Desktop::Windows => ("explorer", vec![format!("\"{path}\"")]),
+        Desktop::Other => ("xdg-open", vec![path]),
+    }
+}
+
+const HERE: Desktop = if cfg!(target_os = "macos") {
+    Desktop::MacOs
+} else if cfg!(windows) {
+    Desktop::Windows
+} else {
+    Desktop::Other
+};
+
+/// Opens the file manager at a file.
 pub(super) fn reveal(file: &std::path::Path) {
-    let os = if cfg!(target_os = "macos") {
-        Desktop::MacOs
-    } else if cfg!(windows) {
-        Desktop::Windows
-    } else {
-        Desktop::Other
-    };
-    let (program, args) = reveal_command(os, file);
+    start(reveal_command(HERE, file));
+}
+
+/// Opens a folder in the file manager.
+pub(super) fn open_folder(folder: &std::path::Path) {
+    start(open_command(HERE, folder));
+}
+
+/// A thread waits for the program, so nothing is left behind once it ends.
+fn start((program, args): (&'static str, Vec<String>)) {
     let mut cmd = std::process::Command::new(program);
     #[cfg(windows)]
     {
@@ -565,6 +584,9 @@ mod reveal_tests {
         let f = Path::new("/Users/ben/Klopf/Erik/for ben/a b.pdf");
         assert_eq!(reveal_command(Desktop::MacOs, f), ("open", vec!["-R".into(), f.display().to_string()]));
         assert_eq!(reveal_command(Desktop::Other, f), ("xdg-open", vec!["/Users/ben/Klopf/Erik/for ben".into()]));
+        let d = std::path::Path::new("/Users/ben/Library/klopf/tasks/anna-certs");
+        assert_eq!(open_command(Desktop::MacOs, d), ("open", vec![d.display().to_string()]));
+        assert_eq!(open_command(Desktop::Other, d), ("xdg-open", vec![d.display().to_string()]));
         let w = Path::new(r"C:\Users\Ben\Klopf\Erik\for ben\a b.pdf");
         assert_eq!(
             reveal_command(Desktop::Windows, w),
