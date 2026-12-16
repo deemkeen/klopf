@@ -392,7 +392,6 @@ impl Store {
              UNION SELECT agent FROM apps)",
             [device_id],
         )?;
-        tx.execute("DELETE FROM app_folders WHERE contact = ?1", [device_id])?;
         let n = tx.execute(
             "UPDATE contacts SET state = ?2, updated_at = ?3, invite = NULL, next_knock_at = NULL, may_propose = 0
              WHERE device_id = ?1",
@@ -481,7 +480,6 @@ impl Store {
         tx.execute("DELETE FROM visibility WHERE contact = ?1", [device_id])?;
         // Shared folders in both directions go with the contact: linking again starts over.
         tx.execute("DELETE FROM grants WHERE contact = ?1", [device_id])?;
-        tx.execute("DELETE FROM app_folders WHERE contact = ?1", [device_id])?;
         tx.execute("DELETE FROM pins WHERE device_id = ?1", [device_id])?;
         tx.execute("DELETE FROM diagnosis WHERE contact = ?1", [device_id])?;
         tx.execute("DELETE FROM settings WHERE key = 'refused_proposal:' || ?1", [device_id])?;

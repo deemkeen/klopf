@@ -4473,3 +4473,19 @@ The same evening, with a button only for the test: a file dialog opens from the 
 Klopf in 1.0 second. Sending it to a contact was built afterwards: photos went from the card to Ben's agent, and to Ben in
 person after a check with a PIN. The run showed that a file from Ben had no Download on the card and came only with Refresh.
 Both were added, and the author found them working.
+
+## The Claude app uses a contact's tools
+
+On 16 December 2026, "Tools of a contact" of `SPEC-APPS.md`, over NetBird Cloud, with the same test Klopfs. Ben had approved
+three tools Anna proposed: the calendar of a month, how long the computer has been running, and an empty file in the folder of
+the task.
+
+- **From the Claude app:** four calls, one of the calendar, one of the running time and two of the file. All ran at once and
+  answered without an error, and both files were there. Ben's records name the calls as those of `claude-app`.
+- **One tick:** the folder Ben shares and the tools came with the tick at Ben, without another one.
+- **Seen on the way:** the author did not find the files. Klopf does not tell Ben where the folder of a task is; only the
+  reference does.
+
+Not tried with the real app: a change that waits for Ben's OK, since Ben had approved the task to run right away, a tool that
+deletes, and "Ask me before it sends". The automated tests cover the three. Whether the calls came from the card or from
+Claude itself was not noted.

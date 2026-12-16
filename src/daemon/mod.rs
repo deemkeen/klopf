@@ -3,6 +3,7 @@
 pub mod acks;
 pub mod agents;
 pub mod app_files;
+pub mod app_tools;
 pub mod approvals;
 pub mod apps;
 pub mod asks;

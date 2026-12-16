@@ -69,10 +69,6 @@ pub enum AppError {
     NeedsAddress,
     #[error("{}", text::APP_BAD_WAY)]
     BadWay,
-    #[error("{}", text::APP_BAD_FOLDER)]
-    BadFolder,
-    #[error("{}", text::APP_NO_SUCH_FOLDER)]
-    NoSuchFolder,
 }
 
 // ---------- apps ----------

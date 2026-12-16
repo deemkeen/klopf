@@ -109,7 +109,7 @@ function begin(name, on) {
       return post(known ? { id: m.id, result: {} } : { id: m.id, error: { code: -32601, message: "Method not found" } });
     }
     if (m.method === "ui/notifications/tool-input") on.input(p.arguments ?? {});
-    if (m.method === "ui/notifications/tool-result") Promise.resolve(on.result(p)).catch(e => say(e.message, true));
+    if (m.method === "ui/notifications/tool-result") (async () => on.result(p))().catch(e => say(e.message, true));
     if (m.method === "ui/notifications/tool-cancelled") say("The app stopped before the answer was here.");
     if (m.method === "ui/notifications/host-context-changed") look(p);
   });

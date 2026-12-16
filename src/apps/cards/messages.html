@@ -185,7 +185,6 @@ function conversation(t) {
 /// The file of a message: its name, and Download where this app may read it.
 function attached(f) {
   const line = el("p", "", `With the file ${f.path}`);
-  if (f.notTicked) return [line, el("p", "", `To open it here, tick the folder ${f.share} for this app in Klopf on your computer, under Advanced, Apps.`)];
   if (!f.from || !host.serverTools || !host.downloadFile) return [line];
   const b = el("button", "plain link", "Download");
   b.type = "button";

@@ -360,13 +360,6 @@ impl Store {
             return Ok(Received::Stale);
         }
         let now = now();
-        // A share that ended took its ticks along, also when it comes back.
-        tx.execute(
-            "DELETE FROM app_folders WHERE contact = ?1 AND grant_id = ?2 AND EXISTS (
-                 SELECT 1 FROM grants WHERE direction = 'received' AND contact = ?1 AND id = ?2
-                    AND (state != 'active' OR julianday(expires_at) <= julianday(?3)))",
-            params![g.contact, g.id, now],
-        )?;
         tx.execute(
             "INSERT INTO grants (direction, contact, id, version, own_agent, peer_agent, label, expires_at, state,
                                  body, sig, created_at, updated_at)

@@ -187,11 +187,12 @@ impl Store {
     }
 
     /// What an app and one contact wrote to each other since the app was connected, newest first.
-    /// What waits for the person's OK before it reaches the inbox is not there.
+    /// What waits for the person's OK before it reaches the inbox is not there, nor are calls of tools.
     pub fn app_conversation(&self, name: &str, contact: &str, since: &str, limit: u32) -> Result<Vec<Message>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
             "SELECT {} FROM messages WHERE contact = ?2 AND created_at >= ?3
+               AND id NOT IN (SELECT id FROM operator_calls WHERE from_agent = ?1)
                AND ((direction = 'out' AND from_agent = ?1) OR (direction = 'in' AND to_agent = ?1 AND inbox_pos > 0))
              ORDER BY seq DESC LIMIT ?4",
             messages::COLUMNS
@@ -217,32 +218,18 @@ impl Store {
             .optional()?)
     }
 
-    /// The folders contacts of an app share with it or with all agents, and whether the
-    /// person ticked each for it. The caller looks at the end dates.
-    pub fn app_folders(&self, name: &str) -> Result<Vec<(Grant, bool)>> {
+    /// The folders an app may read: of the contacts it knows, and shared with its agent or with
+    /// all agents. One a contact shares with another agent only stays that agent's.
+    pub fn app_folders(&self, name: &str) -> Result<Vec<Grant>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {}, EXISTS (SELECT 1 FROM app_folders f
-                                WHERE f.agent = ?1 AND f.contact = grants.contact AND f.grant_id = grants.id)
-             FROM grants WHERE direction = 'received' AND state = 'active' AND own_agent IN (?1, '*')
+            "SELECT {} FROM grants WHERE direction = 'received' AND state = 'active' AND own_agent IN (?1, '*')
                AND contact IN (SELECT v.contact FROM visibility v JOIN contacts c ON c.device_id = v.contact
                                WHERE v.agent = ?1 AND c.state = 'accepted')
              ORDER BY label, peer_agent, id",
             grants::COLUMNS
         ))?;
-        let rows = stmt.query_map([name], |r| Ok((grants::row(r)?, r.get(16)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// Ticks a folder for an app, or takes the tick away.
-    pub fn set_app_folder(&self, name: &str, contact: &str, grant: &str, on: bool) -> Result<()> {
-        let sql = if on {
-            "INSERT INTO app_folders (agent, contact, grant_id) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING"
-        } else {
-            "DELETE FROM app_folders WHERE agent = ?1 AND contact = ?2 AND grant_id = ?3"
-        };
-        self.conn().execute(sql, params![name, contact, grant])?;
-        Ok(())
+        Ok(stmt.query_map([name], grants::row)?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Notes that an app asked for a file, until [`Store::app_read_given`].

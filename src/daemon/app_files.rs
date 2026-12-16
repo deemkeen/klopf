@@ -1,8 +1,7 @@
 //! Files and apps (SPEC-APPS, "Files"): the folders an app may read, and the files it
 //! gives a contact.
 //!
-//! Reading needs two people: the contact shared the folder with the app's agent or with all
-//! agents, and the person ticked it for the app. A file an app gives is written by Klopf into
+//! An app reads what contacts ticked for it share with its agent or with all agents. A file an app gives is written by Klopf into
 //! `apps/<agent>/<contact>` in the data directory and shared from there. While its message is
 //! held, the file is in the database only, where no share reaches it. The app itself writes text
 //! files; any other comes from the person, who attaches it to a card, and arrives in pieces.
@@ -17,19 +16,17 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 
 use super::{
-    Shared,
-    apps::AppError,
-    asks,
+    Shared, asks,
     fetches::{self, StartError},
     files, grants, messages,
-    messages::{SendError, normalize_time, parse_target},
+    messages::{SendError, normalize_time},
     typecheck::{self, DEFAULT_GROUPS, Group},
     written::private_dir,
 };
 use crate::{
     http::text,
     proto::{msg::new_id, path::valid_segment},
-    store::{Contact, Fetch, FetchState, Grant, Lookup, Message, valid_agent_name},
+    store::{Contact, Fetch, FetchState, Grant, Message, valid_agent_name},
 };
 
 /// The largest file an app can give a contact, in bytes.
@@ -50,66 +47,17 @@ const DIR: &str = "apps";
 
 // ---------- folders an app may read ----------
 
-/// A folder a contact shares with an app's agent or with all agents.
-#[derive(Debug, Clone)]
-pub struct Folder {
-    pub grant: Grant,
-    /// Whether the person ticked it for the app.
-    pub on: bool,
-}
-
-/// The folders the person can tick for an app: of contacts it knows, and shared now.
-pub fn offered(shared: &Shared, app: &str) -> Result<Vec<Folder>> {
+/// The folders an app may read now: those that contacts it knows share with it or with all agents.
+pub fn folders(shared: &Shared, app: &str) -> Result<Vec<Grant>> {
     let now = Utc::now();
     let mut found = shared.store.app_folders(app)?;
-    found.retain(|(g, _)| g.expires_at.as_deref().is_none_or(|e| normalize_time(e).is_some_and(|e| e > now)));
-    Ok(found.into_iter().map(|(grant, on)| Folder { grant, on }).collect())
-}
-
-/// The folders an app may read now.
-pub fn ticked(shared: &Shared, app: &str) -> Result<Vec<Grant>> {
-    Ok(offered(shared, app)?.into_iter().filter(|f| f.on).map(|f| f.grant).collect())
-}
-
-/// Ticks a folder for an app, or takes the tick away.
-pub fn tick(shared: &Shared, app: &str, contact: &str, grant: &str, on: bool) -> Result<Result<(), AppError>> {
-    if !shared.store.is_app(app)? {
-        return Ok(Err(AppError::NoSuchApp));
-    }
-    if on && !offered(shared, app)?.iter().any(|f| f.grant.contact == contact && f.grant.id == grant) {
-        return Ok(Err(AppError::NoSuchFolder));
-    }
-    shared.store.set_app_folder(app, contact, grant, on)?;
-    tracing::info!(app, on, "a folder for an app");
-    shared.bump();
-    Ok(Ok(()))
-}
-
-/// As [`tick`], for a folder written `contact/agent/share`, or `contact/share` for one the
-/// contact's person shares.
-pub fn tick_named(shared: &Shared, app: &str, folder: &str, on: bool) -> Result<Result<(), AppError>> {
-    if !shared.store.is_app(app)? {
-        return Ok(Err(AppError::NoSuchApp));
-    }
-    let named = folder.trim().rsplit_once('/').and_then(|(from, share)| Some((parse_target(from)?, share)));
-    let Some(((contact, agent), share)) = named else { return Ok(Err(AppError::BadFolder)) };
-    let contact = match shared.store.find_contact(contact)? {
-        Lookup::Found(c) => c.device_id,
-        Lookup::NotFound => return Ok(Err(AppError::NoSuchContact)),
-        Lookup::Ambiguous => return Ok(Err(AppError::Ambiguous)),
-    };
-    let found = offered(shared, app)?
-        .into_iter()
-        .find(|f| f.grant.contact == contact && f.grant.peer_agent == agent && f.grant.label == share);
-    match found {
-        Some(f) => tick(shared, app, &contact, &f.grant.id, on),
-        None => Ok(Err(AppError::NoSuchFolder)),
-    }
+    found.retain(|g| g.expires_at.as_deref().is_none_or(|e| normalize_time(e).is_some_and(|e| e > now)));
+    Ok(found)
 }
 
 // ---------- reading ----------
 
-/// Gets a file of a ticked folder for an app and waits up to `limit`. The same call goes on
+/// Gets a file of a folder the app may read, for an app and waits up to `limit`. The same call goes on
 /// where one before it stopped waiting. The caller says [`Store::app_read_given`] once the app
 /// has the answer.
 ///
@@ -379,10 +327,11 @@ impl From<SendError> for Refusal {
     }
 }
 
-fn over_limit(shared: &Shared, app: &str) -> Result<Option<Refusal>> {
+/// Why an app may send nothing more in this hour. Calls of tools count too.
+pub(super) fn over_limit(shared: &Shared, app: &str) -> Result<Option<String>> {
     let hour_ago = super::linking::before(Duration::from_secs(3600));
     let limit = shared.store.limit()?;
-    Ok((shared.store.written_since(app, &hour_ago)? >= limit).then(|| Refusal::Said(text::app_limit(limit))))
+    Ok((shared.store.written_since(app, &hour_ago)? >= limit).then(|| text::app_limit(limit)))
 }
 
 /// Sends a message of an app, or holds it. A file goes into the contact's folder first and the
@@ -393,7 +342,7 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
         Some(Given::Attached(name, bytes)) => (name, bytes, check_attached(name, bytes)),
         None => {
             let _one = shared.apps.sending();
-            if let Some(no) = over_limit(shared, m.app)? {
+            if let Some(no) = over_limit(shared, m.app)?.map(Refusal::Said) {
                 return Ok(Err(no));
             }
             let sent = messages::send_with_ref(shared, m.app, m.to, m.text, m.reply_to, None, m.deadline)?;
@@ -407,7 +356,7 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
     if m.text.trim().is_empty() {
         return Ok(Err(SendError::Empty.into()));
     }
-    if let Some(no) = over_limit(shared, m.app)? {
+    if let Some(no) = over_limit(shared, m.app)?.map(Refusal::Said) {
         return Ok(Err(no));
     }
     let held = |shared: &Shared| asks::held_for(shared, m.contact, m.app);
@@ -435,7 +384,7 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
     }
     let label = label(m.app);
     let file_ref = placed.as_deref().map(|name| (label.as_str(), name));
-    let sent = match over_limit(shared, m.app)? {
+    let sent = match over_limit(shared, m.app)?.map(Refusal::Said) {
         Some(no) => Err(no),
         // Disconnected, or the contact unticked, while its computer heard of the share.
         None if !shared.store.agent(m.app)?.is_some_and(|a| a.visible_to_contact(&m.contact.device_id)) => {
@@ -491,15 +440,12 @@ pub(super) fn clear(shared: &Shared, seq: i64) -> Result<()> {
     Ok(())
 }
 
-/// The share an incoming message points into, if it is one the app may read or could be ticked for.
-/// One of the sender comes first, then one that is ticked.
-pub fn folder_of_note<'a>(folders: &'a [Folder], m: &Message) -> Option<&'a Folder> {
+/// The share an incoming message points into, if it is one the app may read. One of the sender
+/// comes first.
+pub fn folder_of_note<'a>(folders: &'a [Grant], m: &Message) -> Option<&'a Grant> {
     let label = m.ref_label.as_deref()?;
-    let with_label = || folders.iter().filter(|f| f.grant.contact == m.contact && f.grant.label == label);
-    with_label()
-        .find(|f| f.grant.peer_agent == m.from_agent)
-        .or_else(|| with_label().find(|f| f.on))
-        .or_else(|| with_label().next())
+    let with_label = || folders.iter().filter(|g| g.contact == m.contact && g.label == label);
+    with_label().find(|g| g.peer_agent == m.from_agent).or_else(|| with_label().next())
 }
 
 #[cfg(test)]

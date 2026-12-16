@@ -185,7 +185,7 @@ pub fn tasks(shared: &Shared, contact: &str) -> Result<Vec<Task>> {
         }
     }
     // What the calls answered last tells whether a task was locked or ended there.
-    let calls = calls(shared, contact)?;
+    let calls = calls_by(shared, contact, None)?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for t in out.iter_mut().filter(|t| t.open()) {
         let Some(agent) = &t.agent else { continue };
@@ -227,8 +227,14 @@ pub struct Call {
 
 /// The calls the person sent to `contact`, oldest first.
 pub fn calls(shared: &Shared, contact: &str) -> Result<Vec<Call>> {
+    calls_by(shared, contact, Some(PERSON))
+}
+
+/// The calls to `contact` from `by`, or from everyone here. What became of a call of an app
+/// tells as much about a task as one of the person's.
+fn calls_by(shared: &Shared, contact: &str, by: Option<&str>) -> Result<Vec<Call>> {
     let mut out = vec![];
-    for (c, params, sent_at) in shared.store.operator_calls_of(contact, PERSON)? {
+    for (c, params, sent_at) in shared.store.operator_calls_of(contact, by)? {
         let values: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&params).unwrap_or_default();
         let values = values
             .into_iter()
@@ -348,7 +354,8 @@ pub fn ask_what_i_may(shared: &Shared, c: &Contact, opened: bool) -> Result<()> 
     let requests = requests(shared, &c.device_id)?;
     let calls = calls(shared, &c.device_id)?;
     // When the contact's computer last said that a thing is not there (any more).
-    let gone = calls.iter().filter_map(|k| match &k.outcome {
+    let all = calls_by(shared, &c.device_id, None)?;
+    let gone = all.iter().filter_map(|k| match &k.outcome {
         Some(CallOutcome::Answered(a)) if matches!(a.error.as_deref(), Some("unknown_op" | "changed" | "ended")) => {
             k.answered_at.clone()
         }
@@ -387,6 +394,15 @@ pub fn ask_what_i_may(shared: &Shared, c: &Contact, opened: bool) -> Result<()> 
         tracing::debug!("asking what the person may look at: {e}");
     }
     Ok(())
+}
+
+/// Whether a question to the contact's computer what the person may do there is under way.
+pub fn asking(shared: &Shared, contact: &str) -> Result<bool> {
+    let toolbox =
+        requests(shared, contact)?.iter().rev().find(|r| r.asked == Asked::Toolbox).map(|r| r.outcome.is_none());
+    let help = |k: &&Call| k.agent == DIAGNOSE_AGENT && k.op == crate::tasks::toolbox::HELP;
+    let looks = calls(shared, contact)?.iter().rev().find(help).map(|k| k.outcome.is_none());
+    Ok(toolbox == Some(true) || looks == Some(true))
 }
 
 /// After the contact answered the request `id` of the person's: what it shows may be new, and

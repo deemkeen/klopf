@@ -426,17 +426,8 @@ async fn cards_in_the_chat() {
             ask_in_return: false,
         };
         grants::create(ben.shared(), req).unwrap().unwrap();
-        let body = json!({ "folder": "ben/books/receipts", "on": true });
-        let mut ticked = false;
-        for _ in 0..100 {
-            let (status, _) = api(&anna, Method::PUT, "/apps/claude-app/folders", Some(body.clone())).await;
-            ticked = status.is_success();
-            if ticked {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        assert!(ticked, "the share arrived");
+        let here = || !anna.shared().store.app_folders("claude-app").unwrap().is_empty();
+        assert!(eventually(10, here).await, "the share arrived");
 
         let write = async |text: &str, reply_to: Option<String>| {
             let m = json!({ "from": "books", "to": "anna/claude-app", "text": text, "reply_to": reply_to });
@@ -461,10 +452,6 @@ async fn cards_in_the_chat() {
                     let (status, m) = api(&ben, Method::POST, "/messages", Some(m)).await;
                     json!(status.is_success() || panic!("{m}"))
                 }
-                "tick" | "untick" => {
-                    let body = json!({ "folder": "ben/books/receipts", "on": what == "tick" });
-                    json!(api(&anna, Method::PUT, "/apps/claude-app/folders", Some(body)).await.0.is_success())
-                }
                 "read" => {
                     let store = &anna.shared().store;
                     let last = store.inbox("claude-app", 0, 100).unwrap().pop().and_then(|m| m.inbox_pos);
@@ -477,6 +464,27 @@ async fn cards_in_the_chat() {
                 what => panic!("the flow asks for {what}"),
             },
         )
+        .await;
+    }
+}
+
+/// SPEC-APPS, "Tools of a contact": the person runs Ben's tools on the card.
+#[tokio::test]
+#[ignore = "needs Chrome and Node"]
+async fn tools_in_the_chat() {
+    for look in LOOKS {
+        let lookup = MemoryLookup::new();
+        let (anna, ben) = (person(&lookup, "Anna", "Office Mac").await, person(&lookup, "Ben", "Laptop").await);
+        link_by_invite(&anna, &ben).await;
+        let task = allow_tools(&anna, &ben).await;
+        let port = open_for_apps(&anna).await;
+        let new = json!({ "name": "claude-app", "provider": "claude", "contacts": ["Ben"] });
+        let key = api(&anna, Method::POST, "/apps", Some(new)).await.1["key"].as_str().unwrap().to_owned();
+        let chat = chat_app(port, key).await;
+        play("cards", look, &anna, json!({ "chat": chat, "task": format!("ben/{task}") }), async |how| {
+            decide(&ben, how, json!({})).await;
+            json!(true)
+        })
         .await;
     }
 }

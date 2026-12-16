@@ -394,6 +394,53 @@ const flows = {
       if (process.env.KLOPF_PICTURES) await tab.picture(`${process.env.KLOPF_PICTURES}/card-${what.replaceAll(' ', '-')}-${look.name}.png`);
     };
 
+    // Tools on Ben's computer.
+    if (more.task) {
+      await open('klopf_tools', { contact: 'ben' });
+      await reads("What you may do on Ben's computer");
+      await reads('Renew the certificate of ‹shop› for ‹days› days');
+      await fits('the tools');
+      const at = (name) => `#tools li:nth-child(${['domain', 'words', 'shop', 'logs'].indexOf(name) + 1})`;
+      const result = (name, words) => until(`"${words}" at ${name}`, ($, css, w) => $(css)?.innerText.includes(w), at(name), words);
+      await press(`${at('domain')} button`, 'Look');
+      await result('domain', 'Give a value for domain.');
+      await tab.type('shop.example');
+      await press(`${at('domain')} button`, 'Look');
+      await result('domain', 'shop.example 2027-03-01');
+      await press(`${at('words')} textarea`);
+      await tab.type('<img src=x onerror=alert(1)>');
+      await press(`${at('words')} button`, 'Look');
+      await result('words', 'Done.');
+      check(await inside(($) => !$('#tools img') && $('#tools li:nth-child(2) pre').innerText === '<img src=x onerror=alert(1)>'), 'an output became HTML');
+      // A change waits for Ben, and its result comes without a click.
+      await press(`${at('shop')} button`, 'Run');
+      await result('shop', 'Ben has to allow it');
+      await fits('a tool that waits');
+      await hand('allow');
+      await result('shop', 'renewed bakery 30');
+      await fits('a result');
+      // What deletes asks once more.
+      await press(`${at('logs')} button`, 'Run');
+      await result('logs', 'This deletes something. Run it?');
+      check((await tab.run(() => window.calls.filter((c) => c.name === 'klopf_run').length)) === 1, 'it ran without the second click');
+      await press(`${at('logs')} button`, 'Yes, run it');
+      await hand('decline');
+      await result('logs', 'Ben said no.');
+      // A tool Claude ran itself, and from there all of them.
+      await open('klopf_look', { on: 'ben/diagnose', tool: 'cert_expiry', values: { domain: 'shop.example' } });
+      await reads('domain: shop.example');
+      await reads('shop.example 2027-03-01');
+      await fits('a look of Claude');
+      await press('#refresh', 'All tools there');
+      await reads('Delete the old logs');
+      await open('klopf_tools', { contact: 'ben' }, { bare: true });
+      await reads('Delete the old logs');
+      check(await inside(($) => !$('#tools button')), 'a button that does nothing');
+      await open('klopf_tools', { contact: 'dora' });
+      await reads('There is no contact with that name');
+      return;
+    }
+
     // Contacts, and from there a conversation.
     await open('klopf_contacts');
     await reads('Agents: books');
@@ -452,12 +499,8 @@ const flows = {
     await reads('Handed to your app');
     const [photo] = await tab.run(() => window.saved);
     check(photo.uri === 'file:///photo.png' && photo.mimeType === 'image/png', 'another file was saved', photo);
-    await hand('untick');
-    await reads('tick the folder receipts for this app');
-    await hand('tick');
-    await until('the button again', ($) => $('#talk button')?.innerText === 'Download');
     // While nothing happens the answers are short.
-    check((await tab.run(() => window.calls.at(-1).arguments.unless_rev)) !== undefined, 'it asks for everything each time');
+    await tab.until('a short question', () => window.calls.at(-1).arguments.unless_rev !== undefined);
     await press('#back');
     await reads('Your contacts');
 

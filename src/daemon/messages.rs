@@ -231,7 +231,10 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         Ok(false) => {}
         Err(e) => return internal(e),
     }
-    match super::tasks::is_quiet_answer(shared, &device, &req.from, args.reply_to.as_deref()) {
+    let reply_to = args.reply_to.as_deref();
+    let quiet = super::tasks::is_quiet_answer(shared, &device, &req.from, reply_to)
+        .and_then(|q| Ok(q || super::app_tools::is_answer(shared, &device, &req.from, &req.to, reply_to)?));
+    match quiet {
         Ok(true) => {
             let reply_to = args.reply_to.as_deref().expect("checked");
             return match super::tasks::store_quiet(shared, &device, &req, &args.text, reply_to, &fmt_time(deadline)) {

@@ -78,9 +78,10 @@ impl World {
         app_tool(self.port, &self.key, tool, args).await
     }
 
-    async fn tick(&self, folder: &str, on: bool) -> (StatusCode, Value) {
-        let body = json!({ "folder": folder, "on": on });
-        api(&self.anna, Method::PUT, "/apps/claude-app/folders", Some(body)).await
+    /// The person ticks Ben for the app, or takes the tick away.
+    async fn tick_ben(&self, on: bool) {
+        let body = json!({ "contacts": if on { json!(["Ben"]) } else { json!([]) } });
+        assert_eq!(api(&self.anna, Method::PATCH, "/apps/claude-app", Some(body)).await.0, StatusCode::OK);
     }
 
     /// All parts of the answer of `klopf_read`.
@@ -127,33 +128,25 @@ fn meta(content: &[Value]) -> Value {
 // ---------- reading ----------
 
 #[tokio::test]
-async fn it_reads_only_what_two_people_agreed_on() {
+async fn it_reads_what_a_ticked_contact_shares() {
     let w = world().await;
     let other = tempfile::Builder::new().prefix("taxes").tempdir().unwrap();
     std::fs::write(other.path().join("secret.txt"), "for tax only").unwrap();
     share(&w.ben, &w.anna, "tax", "taxes", other.path()).await;
 
-    // Nothing is ticked at first, and that looks like no folder at all.
-    assert_eq!(w.tool("klopf_folders", json!({})).await.unwrap(), json!([]));
     let file = "2026/11/november.csv";
     let none = w.read(json!({ "from": "ben/books", "share": "nothing", "path": file })).await.unwrap_err();
     assert_eq!(none, text::APP_NO_FOLDER);
-    assert_eq!(w.read_receipt(file).await.unwrap_err(), none);
     for from in ["ben", "ben/other", "carl/law", "", "/", "ben/books/x"] {
         let args = json!({ "from": from, "share": "receipts", "path": file });
         assert_eq!(w.read(args.clone()).await.unwrap_err(), none, "{from}");
         assert_eq!(w.tool("klopf_list", args).await.unwrap_err(), none, "{from}");
     }
 
-    // The person sees the folder to tick, but not the one for another agent.
+    // Ben is ticked, so it reads what Ben shares with all agents, and not what is for another one.
     let (_, apps) = api(&w.anna, Method::GET, "/apps", None).await;
     let folders = apps[0]["folders"].as_array().unwrap();
-    assert_eq!(folders.len(), 1, "{apps}");
-    assert_eq!((folders[0]["folder"].as_str(), folders[0]["on"].as_bool()), (Some("ben/books/receipts"), Some(false)));
-    assert_eq!(w.tick("ben/books/taxes", true).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(w.tick("receipts", true).await.0, StatusCode::BAD_REQUEST);
-    let (status, app) = w.tick("ben/books/receipts", true).await;
-    assert_eq!((status, app["folders"][0]["on"].as_bool()), (StatusCode::OK, Some(true)), "{app}");
+    assert_eq!((folders.len(), folders[0]["folder"].as_str()), (1, Some("ben/books/receipts")), "{apps}");
 
     let folders = w.tool("klopf_folders", json!({})).await.unwrap();
     assert_eq!(folders.as_array().unwrap().len(), 1, "{folders}");
@@ -181,10 +174,19 @@ async fn it_reads_only_what_two_people_agreed_on() {
     let args = json!({ "from": "ben/books", "share": "taxes", "path": "secret.txt" });
     assert_eq!(w.read(args).await.unwrap_err(), none);
 
-    // Unticked, it is gone again.
-    assert_eq!(w.tick("ben/books/receipts", false).await.0, StatusCode::OK);
+    // With Ben it is gone, and with Ben it comes back.
+    w.tick_ben(false).await;
     assert_eq!(w.read_receipt(file).await.unwrap_err(), none);
-    assert_eq!(w.tool("klopf_list", list).await.unwrap_err(), none);
+    assert_eq!(w.tool("klopf_list", list.clone()).await.unwrap_err(), none);
+    w.tick_ben(true).await;
+    assert!(w.tool("klopf_list", list).await.is_ok());
+
+    // Nor does it outlive the share.
+    grants::end(w.ben.shared(), &w.receipts).unwrap().unwrap();
+    let left = || active(&w.anna, GrantDirection::Received).len() == 1;
+    assert!(eventually(10, left).await);
+    assert_eq!(w.tool("klopf_folders", json!({})).await.unwrap(), json!([]));
+    assert_eq!(w.read_receipt(file).await.unwrap_err(), none);
 }
 
 /// A file the person attaches to a card: in pieces, whole or not at all, and held like any other.
@@ -269,7 +271,6 @@ async fn the_card_gets_the_whole_file() {
     let w = world().await;
     let all: Vec<u8> = [b"%PDF-1.4\n".to_vec(), (0..250_000u32).map(|i| (i % 253) as u8).collect()].concat();
     std::fs::write(w.folder.path().join("scan.pdf"), &all).unwrap();
-    w.tick("ben/books/receipts", true).await;
     let m = meta(&w.read_receipt("scan.pdf").await.unwrap());
     let note = m["note"].as_str().unwrap();
     assert!(note.contains("Do not look for it on their computer") && !note.contains("folder"), "{note}");
@@ -304,51 +305,13 @@ async fn the_card_gets_the_whole_file() {
     for bad in [json!({ "path": "private/bank.txt" }), json!({ "fetch": "x" }), json!({ "share": "other" })] {
         assert!(part(bad.clone()).await.is_err(), "{bad}");
     }
-    w.tick("ben/books/receipts", false).await;
+    w.tick_ben(false).await;
     assert_eq!(part(json!({})).await.unwrap_err(), text::APP_NO_FOLDER);
-}
-
-#[tokio::test]
-async fn a_tick_ends_with_the_share_and_with_the_contact() {
-    let w = world().await;
-    let ticked = async || w.tool("klopf_folders", json!({})).await.unwrap().as_array().unwrap().len();
-    w.tick("ben/books/receipts", true).await;
-    assert_eq!(ticked().await, 1);
-    // Ben ends the share and lets the same one live again: Anna has to tick it anew.
-    grants::end(w.ben.shared(), &w.receipts).unwrap().unwrap();
-    assert!(eventually(10, || active(&w.anna, GrantDirection::Received).is_empty()).await);
-    assert_eq!(ticked().await, 0);
-    assert_eq!(w.read_receipt("2026/11/november.csv").await.unwrap_err(), text::APP_NO_FOLDER);
-    let again = grants::ChangeGrant { until: Some(Until::Days(7)), exceptions: None };
-    grants::change(w.ben.shared(), &w.receipts, again).unwrap().unwrap();
-    assert!(eventually(10, || active(&w.anna, GrantDirection::Received).len() == 1).await);
-    assert_eq!(ticked().await, 0);
-
-    // Who unticks Ben and ticks Ben again has no folder ticked.
-    w.tick("ben/books/receipts", true).await;
-    assert_eq!(ticked().await, 1);
-    let ben = w.ben.id().to_string();
-    agents::set_visible(w.anna.shared(), "claude-app", &ben, false).unwrap();
-    assert_eq!(w.tick("ben/books/receipts", true).await.0, StatusCode::NOT_FOUND, "Ben is not ticked");
-    agents::set_visible(w.anna.shared(), "claude-app", &ben, true).unwrap();
-    assert_eq!(ticked().await, 0);
-    // The same for the whole list of contacts at once; one that stays keeps its folders.
-    w.tick("ben/books/receipts", true).await;
-    let patch = async |contacts: Value| {
-        let body = json!({ "contacts": contacts });
-        assert_eq!(api(&w.anna, Method::PATCH, "/apps/claude-app", Some(body)).await.0, StatusCode::OK);
-    };
-    patch(json!(["Ben"])).await;
-    assert_eq!(ticked().await, 1);
-    patch(json!([])).await;
-    patch(json!(["Ben"])).await;
-    assert_eq!(ticked().await, 0);
 }
 
 #[tokio::test]
 async fn texts_come_in_parts_and_small_images_as_images() {
     let w = world().await;
-    w.tick("ben/books/receipts", true).await;
     // Letters of two bytes: the parts count characters.
     let long: String = (0..450_000).map(|i| if i % 2 == 0 { 'ä' } else { 'b' }).collect();
     std::fs::write(w.folder.path().join("long.txt"), &long).unwrap();
@@ -409,7 +372,6 @@ async fn texts_come_in_parts_and_small_images_as_images() {
 #[tokio::test]
 async fn it_waits_for_the_other_persons_ok_and_goes_on_later() {
     let w = world().await;
-    w.tick("ben/books/receipts", true).await;
     let content = w.read_receipt("private/bank.txt").await.unwrap();
     assert_eq!((content.len(), meta(&content)["state"].as_str()), (1, Some("needs_approval")), "{content:?}");
     let (_, waiting) = api(&w.ben, Method::GET, "/approvals", None).await;
@@ -436,9 +398,6 @@ async fn a_message_points_to_a_file_it_may_read() {
     assert_eq!(status, StatusCode::CREATED, "{sent}");
     let file = async || w.tool("klopf_inbox", json!({})).await.unwrap()["messages"][0]["file"].clone();
     assert!(eventually(10, || !w.anna.shared().store.inbox("claude-app", 0, 9).unwrap().is_empty()).await);
-    let closed = file().await;
-    assert_eq!((closed["note"].as_str(), closed.get("from")), (Some(text::APP_FILE_NOT_TICKED), None), "{closed}");
-    assert_eq!(closed["notTicked"], true, "the card says how to open it");
     // Anna sees why it stays unread, and can end that.
     let (_, html) = page(&w.anna, "/activity").await;
     assert!(html.contains(&text::app_not_read_yet("claude-app", 1)) && html.contains(text::MARK_AS_READ), "{html}");
@@ -446,32 +405,24 @@ async fn a_message_points_to_a_file_it_may_read() {
     let (_, html) = page(&w.anna, &format!("/activity/{seq}")).await;
     assert!(html.contains("claude-app has not marked it as read"), "{html}");
     assert!(html.contains(text::APP_LOOKS_WHEN_ASKED), "{html}");
-    w.tick("ben/books/receipts", true).await;
     let open = file().await;
     assert_eq!(open["note"], text::APP_FILE_READ_NOTE);
     assert_eq!(w.read(open).await.unwrap()[1]["text"], "shop,sum\nbakery,12\n");
 }
 
-/// The page "Apps": the folders stand as ticks below their contact.
+/// The page "Apps" and the command line say what comes with the tick at Ben.
 #[tokio::test]
-async fn the_page_ticks_folders() {
+async fn the_person_sees_what_it_may_read() {
     let w = world().await;
     let (_, html) = page(&w.anna, "/apps").await;
     assert!(html.contains("May read receipts, from books (until "), "{html}");
-    assert!(html.contains("What it reads is at Anthropic."), "{html}");
-    let ben = w.ben.id().to_string();
-    let send = async |fields: &[(&str, &str)]| {
-        let token = w.anna.shared().token();
-        let all = [fields, &[("token", token)]].concat();
-        post_form(&w.anna, "/apps/claude-app/folder", &all).await.1
-    };
-    let on = || w.anna.shared().store.app_folders("claude-app").unwrap()[0].1;
-    let html = send(&[("contact", &ben), ("folder", &w.receipts), ("visible", "1")]).await;
-    assert!(on() && html.contains(text::SAVED), "{html}");
-    let html = send(&[("contact", &ben), ("folder", "g-other"), ("visible", "1")]).await;
-    assert!(!html.contains(text::SAVED), "{html}");
-    send(&[("contact", &ben), ("folder", &w.receipts)]).await;
-    assert!(!on());
+    let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_klopf"));
+    c.arg("--data-dir").arg(w.anna.dir.path()).arg("--port").arg(w.anna.http_port().to_string());
+    c.env_remove("KLOPF_DATA_DIR").env_remove("KLOPF_PORT");
+    let out = tokio::time::timeout(Duration::from_secs(30), c.args(["app", "list"]).output()).await.unwrap().unwrap();
+    assert!(String::from_utf8(out.stdout).unwrap().contains("\n  may read ben/books/receipts"));
+    w.tick_ben(false).await;
+    assert!(!page(&w.anna, "/apps").await.1.contains("May read"));
 }
 
 // ---------- giving ----------
@@ -501,7 +452,7 @@ async fn it_gives_a_contact_a_text_file() {
     assert_eq!(given[0].expires_at.as_deref(), apps[0]["expiresAt"].as_str());
     assert!(grants::ending(w.anna.shared()).unwrap().is_empty());
     // The app does not see the folder.
-    assert_eq!(w.tool("klopf_folders", json!({})).await.unwrap(), json!([]));
+    assert!(!w.tool("klopf_folders", json!({})).await.unwrap().to_string().contains("from-claude-app"));
     let args = json!({ "from": "ben/books", "share": "from-claude-app", "path": "sums.csv" });
     assert_eq!(w.read(args).await.unwrap_err(), text::APP_NO_FOLDER);
 
@@ -600,31 +551,9 @@ async fn a_held_message_holds_its_file() {
 #[tokio::test]
 async fn asked_first_it_reads_only_names_the_contact_listed() {
     let w = world().await;
-    w.tick("ben/books/receipts", true).await;
     api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "askFirst": true }))).await;
     assert_eq!(w.read_receipt("the password is 1234.txt").await.unwrap_err(), text::NOT_LISTED);
     let (_, events) = api(&w.ben, Method::GET, "/events", None).await;
     assert!(!events.to_string().contains("password"), "{events}");
     assert_eq!(w.read_receipt("2026/11/november.csv").await.unwrap()[1]["text"], "shop,sum\nbakery,12\n");
-}
-
-#[tokio::test]
-async fn the_command_line_ticks_folders() {
-    let w = world().await;
-    let cli = async |args: &[&str]| {
-        let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_klopf"));
-        c.arg("--data-dir").arg(w.anna.dir.path()).arg("--port").arg(w.anna.http_port().to_string());
-        c.env_remove("KLOPF_DATA_DIR").env_remove("KLOPF_PORT");
-        let out = tokio::time::timeout(Duration::from_secs(30), c.args(args).output()).await.unwrap().unwrap();
-        let said = [out.stdout, out.stderr].map(|o| String::from_utf8(o).unwrap()).concat();
-        (out.status.success(), said)
-    };
-    assert!(cli(&["app", "list"]).await.1.contains("may not read ben/books/receipts"));
-    let (ok, said) = cli(&["app", "folder", "claude-app", "ben/books/receipts"]).await;
-    assert!(ok && said.contains("What it reads is at Anthropic."), "{said}");
-    assert!(cli(&["app", "list"]).await.1.contains("\n  may read ben/books/receipts"));
-    let (ok, said) = cli(&["app", "folder", "claude-app", "ben/books/receipts", "--off"]).await;
-    assert!(ok && said.contains("may no longer read"), "{said}");
-    let (ok, said) = cli(&["app", "folder", "claude-app", "ben/books/nothing"]).await;
-    assert!(!ok && said.contains("no such folder"), "{said}");
 }

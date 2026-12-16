@@ -145,7 +145,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://klopf.example.org/mcp
    - **Sign-in** offers **API key**: choose it, paste the key, and under **Send as** choose **Authorization: Bearer**.
    - It shows **Request headers**: choose `authorization`, and paste the key with `Bearer ` before it. The page Apps has both
      ready to copy.
-5. Click **Add**. Under **Tool permissions**, let Claude ask you before `klopf_request`. That tool sends messages.
+5. Click **Add**. Under **Tool permissions**, let Claude ask you before `klopf_request`, which sends messages, and `klopf_run`,
+   which changes something on a contact's computer.
 
 The page changes from "Waiting for the first call" to "Claude called just now". The connector also works in the phone
 app after that. Try it: "Use Klopf to show me my contacts."
@@ -155,13 +156,13 @@ the organization. Don't enter your personal Klopf there.
 
 ## What you decide
 
-- **Who it is for.** The app knows the contacts you tick and nobody else, and they can write to it. Tick only people you
-  trust: a message could try to steer the app, which may also be connected to your mail or files.
+- **Who it is for.** The app knows the contacts you tick and nobody else. With them it may do what you may do: write, read
+  the folders they share with this app or with all your agents, and use the [tools](#tools-on-bens-computer) they allowed you.
+  They can write to it. Tick only people you trust: a message could try to steer the app, which may also be connected to your
+  mail or files. Below a contact, its card lists what it may read and use there.
 - **"Ask me before it sends"** is off at first: the app's messages go at once, also from your phone. Turn it on, and each one
   waits until you click Send in Klopf on your computer. Claude can ask you by itself before it sends, see "Tool
   permissions" above.
-- **What it may read.** Below a contact, its card lists the folders that contact shares with this app or with all your
-  agents. None is ticked at first. See [Files](#files).
 - **The end of its key.** 90 days, unless you choose another number or no end.
 - **New key** ends the old one at once. **Disconnect** ends the app and the sharing of the files it gave; its messages
   stay with you. Remove the connector in Claude too.
@@ -171,19 +172,13 @@ the app's tools.
 
 ## Files
 
-**Read a folder Ben shares.** It takes both of you: Ben shares the folder with `claude-app` or with all your agents,
-and you tick it in the app's card, or:
-
-```sh
-klopf app folder claude-app ben/books/receipts
-```
-
-Then ask: "What did the bakery cost in November? Look in Ben's receipts." Claude can read every file in a folder you
-tick, and what it reads is at Anthropic. Ben sees in the receipts that `claude-app` read a file. If Ben
+**Read a folder Ben shares.** Ben shares it with `claude-app` or with all your agents, and Ben is ticked for the app. A folder
+Ben shares with another of your agents only stays that agent's. Ask: "What did the bakery cost in November? Look in Ben's receipts." Claude can read every file in such a folder,
+and what it reads is at Anthropic. Ben sees in the receipts that `claude-app` read a file. If Ben
 wants to be asked first, Claude says so, and you ask again later.
 
 Claude gets texts, 200,000 characters at a time, and images up to 3 MiB. Of other types, such as PDF, it gets name and size;
-you save the file with **Download** on its card. A folder Ben shares anew is not ticked, and unticking Ben unticks the folders too.
+you save the file with **Download** on its card.
 
 **Give Ben a text file.** "Write this table into sums.csv and send it to Ben's books." The file goes with a message, as text
 of at most 100,000 bytes: `txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `toml` or `log`. With "Ask me before it
@@ -192,6 +187,18 @@ app's key ends or you disconnect it. Ben keeps what Ben has fetched.
 
 An attachment from your chat does not reach Klopf this way, only text that Claude writes. For a photo or a PDF use
 **Attach a file** on the card of your conversation, see [Cards in the chat](#cards-in-the-chat).
+
+## Tools on Ben's computer
+
+What Ben allowed you under "What you may do on Ben's computer" works in the app too, once you two have checked each other with a
+PIN. Ask: "What can I do on Ben's computer?" A card shows each tool with a field for its values. **Look** runs one that only
+reads, **Run** one that changes something, and the result stands below. If Ben wants to be asked each time, the card says that
+it waits, and shows the result once Ben has allowed it.
+
+Claude can run them without the card too. Klopf cannot tell whether you clicked or Claude decided. So let Claude ask you before
+`klopf_run`, the one for changes, under "Tool permissions".
+
+New tools come as before: you propose one in Klopf, and Ben approves it.
 
 ## Cards in the chat
 
@@ -204,8 +211,8 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
 - **Attach a file,** below the field: a photo, a PDF, an Office file or a text of up to 10 MiB from your phone or computer. It
   goes out when you click **Send**, shared with Ben like the text files above. Code and archives cannot go this way. Ben's
   Klopf takes the file only if Ben accepts its type from you. The file passes through Anthropic and, with NetBird Cloud, NetBird.
-- **A file Ben points to** has **Download** below his message, once its folder is ticked for the app; else the card says which
-  folder to tick.
+- **A file Ben points to** has **Download** below the message, if the app may read its folder.
+- **Tools:** what you may do on Ben's computer, see above.
 - **A file:** what it is, the start of a text or the image, and **Download**. That fetches the whole file from your computer,
   also a PDF, and Claude asks before it saves it. 9 MB took about half a minute on a phone.
 
@@ -224,7 +231,8 @@ Anthropic, as everything the app reads.
 | "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |
 | "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
 | Claude says it cannot write to a person, only to an agent | Check that contact with a PIN first. Until then the app can write to the agents the contact shows you |
-| Claude says it may read no folder like that | The folder is not ticked for the app, or Ben no longer shares it, or shares it with another agent only |
+| Claude says it may read no folder like that | Ben is not ticked for the app, no longer shares the folder, or shares it with another agent only |
+| Claude says Ben has not allowed you any tool | Propose one in Klopf under "Work on Ben's computer", and Ben approves it |
 | "claude-app has not marked it as read" in Activity | An answer came after Claude had finished. Ask "Anything new from Ben?", or click "Mark as read" in Activity |
 | Claude says a message is held | It waits for you in the conversation with that contact |
 

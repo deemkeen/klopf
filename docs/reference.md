@@ -675,22 +675,25 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** twelve tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+- **What the app can do:** fifteen tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
   `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
   `klopf_status` for messages, `klopf_folders`, `klopf_list` and
-  `klopf_read` for files, and `klopf_file_part`, `klopf_upload` and
-  `klopf_request_attached`, which only a card uses. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
+  `klopf_read` for files, `klopf_tools`, `klopf_look` and `klopf_run` for the tools on a contact's computer, and `klopf_file_part`, `klopf_upload` and
+  `klopf_request_attached`, which only a card uses. It cannot approve or release anything, share a folder of yours, propose tools or tasks, or
   change a setting.
-- **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages and files as
-  small pages in the chat. On them you can write, mark messages as read, save a file of up to 10 MiB through the app, and
+- **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages, tools and files as
+  small pages in the chat. On them you can write, mark messages as read, run a tool, save a file of up to 10 MiB through the app, and
   attach one to a message: PDF, Office and OpenDocument files, images and text. An attached file waits in memory until its
   message goes, for at most 10 minutes. They
   load nothing from elsewhere and approve nothing. What a card shows passes through the app's provider too.
-- **What it reads:** the folders you tick for it, in its card or with `klopf app folder claude-app ben/books/receipts`
-  (`--off` takes the tick away; `ben/receipts` is one Ben shares in person). A contact has to share the folder with the app's agent or with all
-  your agents. None is ticked at first, and a tick ends with the share and with the contact. Each read is a fetch: the
+- **What it reads:** the folders its contacts share with the app's agent or with all your agents. One shared with another
+  agent only stays closed. `klopf app list` shows them. Each read is a fetch: the
   file lands in the folder `Klopf`, with the same checks, receipts and "Ask me first". The app gets text, 200,000
   characters at a time, PNG, JPEG, GIF and WebP up to 3 MiB, and of anything else name and size.
+- **Which tools it uses:** those on "What you may do on Ben's computer", for contacts it knows and that you checked with a PIN.
+  `klopf_look` runs one that only reads, `klopf_run` any. The call goes out as the app's agent and counts in its limit. The
+  contact's Klopf checks the values and can ask its person first. After 10 seconds without a result the app gets the state,
+  and `klopf_status` has the result later. It is no message and is in no inbox.
 - **What it gives:** `klopf_request` takes a text file of at most 100,000 bytes with the message (txt, md, csv, tsv, json, yaml, yml,
   toml, log). Klopf writes it into `apps/<agent>/<the contact's device ID>/` in the data directory and shares that with all of the
   contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. A taken

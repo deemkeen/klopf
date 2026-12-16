@@ -17,13 +17,17 @@ The database moves to version 20; an older Klopf does not open it.
   your own with your values filled in, what to enter in Claude, and a card per app with its contacts, "Ask me before it
   sends", the end of its key, its last call and "Disconnect". The same steps are in `docs/apps.md`.
 - **The Claude app reads folders and gives text files.** It reads a folder that a contact shares with it or with all your
-  agents once you tick that folder in its card, or with `klopf app folder claude-app ben/books/receipts`: texts, images
+  agents: texts, images
   up to 3 MiB, and of other files name and size. What it reads is at Anthropic. With a message it can give the contact a text file; with
   "Ask me before it sends" you see its text first.
 - **Cards in Claude's chat,** also on the phone: your contacts, the conversation with one, new messages, and a file with a
   preview and **Download**. You can write, attach a photo, a PDF or another file of up to 10 MiB, and mark as read on them;
   approving stays in Klopf. The new tool
   `klopf_conversation` gives the app its last 50 messages with a contact.
+- **One tick per contact:** whom you tick for an app, it may do with them what you may do: write, read the folders they share with
+  it or all your agents, and use the tools they allowed you. What that is stands below the contact on the page Apps.
+- **The Claude app uses a contact's tools,** also on a card: a field for each value, "Look" or "Run", and the result below. Ben
+  allowed each tool, and a change waits for Ben if Ben wants to be asked. New for the app: `klopf_tools`, `klopf_look`, `klopf_run`.
 - **A folder for one agent:** the window "Share a folder" asks who can read it, the person with all agents or one agent alone.
   "More choices" keeps the folder you chose.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has

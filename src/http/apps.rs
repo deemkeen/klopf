@@ -32,7 +32,7 @@ pub struct AppView {
     pub app: App,
     /// The device IDs of the contacts it knows.
     pub contacts: Vec<String>,
-    /// The folders those contacts share with it or with all agents.
+    /// The folders it may read: those contacts share them with it or with all agents.
     #[serde(default)]
     pub folders: Vec<FolderView>,
     /// Whether its key has ended.
@@ -41,25 +41,23 @@ pub struct AppView {
     pub key: Option<String>,
 }
 
-/// A folder a contact shares with an app's agent or with all agents.
+/// A folder an app may read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderView {
-    /// `contact/agent/share`, as `PUT /apps/{name}/folders` takes it.
+    /// `contact/agent/share`, or `contact/share` for one the contact's person shares.
     pub folder: String,
     pub expires: Option<String>,
-    /// Whether the person ticked it: the app may read every file in it.
-    pub on: bool,
 }
 
 fn view(shared: &Shared, app: App, key: Option<String>) -> anyhow::Result<AppView> {
     let contacts = apps::contacts_of(shared, &app.name)?.into_iter().map(|c| c.device_id).collect();
     let all = shared.store.contacts()?;
-    let folders = app_files::offered(shared, &app.name)?
+    let folders = app_files::folders(shared, &app.name)?
         .into_iter()
-        .map(|f| {
-            let from = messages::address(&messages::contact_handle(&all, &f.grant.contact), &f.grant.peer_agent);
-            FolderView { folder: format!("{from}/{}", f.grant.label), expires: f.grant.expires_at, on: f.on }
+        .map(|g| {
+            let from = messages::address(&messages::contact_handle(&all, &g.contact), &g.peer_agent);
+            FolderView { folder: format!("{from}/{}", g.label), expires: g.expires_at }
         })
         .collect();
     Ok(AppView { contacts, folders, ended: app.ended(&crate::proto::msg::now()), app, key })
@@ -67,7 +65,7 @@ fn view(shared: &Shared, app: App, key: Option<String>) -> anyhow::Result<AppVie
 
 fn refusal(e: &AppError) -> Response {
     let status = match e {
-        AppError::NoSuchContact | AppError::NoSuchApp | AppError::NoSuchFolder => StatusCode::NOT_FOUND,
+        AppError::NoSuchContact | AppError::NoSuchApp => StatusCode::NOT_FOUND,
         AppError::Taken | AppError::Ambiguous | AppError::NotLinked | AppError::Everyone => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
@@ -139,29 +137,6 @@ pub async fn change(State(shared): State<Arc<Shared>>, Path(name): Path<String>,
     match apps::change(&shared, &name, &change) {
         Ok(Ok(app)) => answer(StatusCode::OK, view(&shared, app, None)),
         Ok(Err(e)) => refusal(&e),
-        Err(e) => internal(e),
-    }
-}
-
-/// Ticks one folder for an app, or takes the tick away.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FolderTick {
-    /// `contact/agent/share`, or `contact/share` for one the contact's person shares.
-    pub folder: String,
-    pub on: bool,
-}
-
-pub async fn put_folder(
-    State(shared): State<Arc<Shared>>,
-    Path(name): Path<String>,
-    Json(t): Json<FolderTick>,
-) -> Response {
-    let done = app_files::tick_named(&shared, &name, &t.folder, t.on).and_then(|r| Ok((r, shared.store.app(&name)?)));
-    match done {
-        Ok((Ok(()), Some(app))) => answer(StatusCode::OK, view(&shared, app, None)),
-        Ok((Ok(()), None)) => refusal(&AppError::NoSuchApp),
-        Ok((Err(e), _)) => refusal(&e),
         Err(e) => internal(e),
     }
 }

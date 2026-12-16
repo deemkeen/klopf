@@ -323,7 +323,7 @@ async fn only_the_key_opens_and_it_is_written_nowhere() {
 // ---------- the tools ----------
 
 #[tokio::test]
-async fn it_speaks_both_revisions_and_offers_twelve_tools() {
+async fn it_speaks_both_revisions_and_offers_fifteen_tools() {
     let w = world().await;
     let hello =
         json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
@@ -367,11 +367,14 @@ async fn it_speaks_both_revisions_and_offers_twelve_tools() {
         "folders",
         "inbox",
         "list",
+        "look",
         "read",
         "request",
         "request_attached",
+        "run",
         "seen",
         "status",
+        "tools",
         "upload",
     ];
     assert_eq!(names, all.map(|n| format!("klopf_{n}")));
@@ -599,9 +602,21 @@ async fn its_cards_are_whole_pages() {
         }
     }
     with.sort();
-    assert_eq!(with, ["klopf_contacts", "klopf_conversation", "klopf_inbox", "klopf_read", "klopf_request"]);
+    assert_eq!(
+        with,
+        [
+            "klopf_contacts",
+            "klopf_conversation",
+            "klopf_inbox",
+            "klopf_look",
+            "klopf_read",
+            "klopf_request",
+            "klopf_run",
+            "klopf_tools"
+        ]
+    );
     let v = ask("resources/list", json!({})).await;
-    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 3, "{v}");
     for bad in ["ui://klopf/other", "ui://klopf", "file:///etc/hosts", ""] {
         assert!(ask("resources/read", json!({ "uri": bad })).await["error"].is_object(), "{bad}");
     }

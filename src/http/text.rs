@@ -624,17 +624,9 @@ pub fn app_line(
     };
     let mut line = format!("{} ({provider}) knows {knows}. {sends} {key}{used}", a.app.name);
     for f in &a.folders {
-        line.push_str(&format!("\n  {} {}", if f.on { "may read" } else { "may not read" }, f.folder));
+        line.push_str(&format!("\n  may read {}", f.folder));
     }
     line
-}
-pub fn app_folder_set(a: &crate::store::App, folder: &str, on: bool) -> String {
-    if on {
-        let who = maker_name(&a.provider);
-        format!("{} may read every file in {folder}. What it reads is at {who}.", a.name)
-    } else {
-        format!("{} may no longer read {folder}.", a.name)
-    }
 }
 /// Over the text of the file that waits with an app's message.
 pub fn held_file(name: &str) -> String {
@@ -669,13 +661,6 @@ pub const APP_NOT_REACHABLE_YET: &str =
 pub fn provider_name(provider: &str) -> &'static str {
     if provider == "chatgpt" { "ChatGPT" } else { "Claude" }
 }
-fn maker_name(provider: &str) -> &'static str {
-    if provider == "chatgpt" { "OpenAI" } else { "Anthropic" }
-}
-pub const APP_BAD_FOLDER: &str =
-    "Write the folder as contact/agent/folder, for example ben/books/receipts, or ben/receipts for one Ben shares.";
-pub const APP_NO_SUCH_FOLDER: &str = "There is no such folder for this app. The contact has to be ticked for it, and has to \
-     share the folder with it or with all your agents.";
 pub const APP_BAD_WAY: &str = "Choose tailscale, netbird or own.";
 // The page "Apps" under Advanced.
 pub const APPS_OPEN_CARD: &str = "Its contacts and its key are under Apps";
@@ -691,7 +676,7 @@ pub fn apps_not_yet(reason: Option<&str>) -> String {
     format!("Not open yet. {} Klopf keeps trying.", reason.unwrap_or("It is opening the port."))
 }
 pub const APPS_SWITCH: &str = "Apps can reach this Klopf";
-pub const APPS_SWITCH_HINT: &str = "They can write and read messages, and read folders of others that you tick. Nothing else: \
+pub const APPS_SWITCH_HINT: &str = "With the contacts you tick they can do what you can do there. Nothing else: \
      not this page, not your files, no settings. Every call needs the app's key.";
 pub fn apps_wrong_keys(n: u32) -> String {
     if n == 1 {
@@ -772,21 +757,19 @@ pub const APPS_ADD_CHATGPT: &str = "ChatGPT (needs a sign-in that Klopf does not
 pub const APPS_ADD_NAME: &str = "Name";
 pub const APPS_ADD_NAME_HINT: &str = "Your contacts see this name, and that Anthropic can read along.";
 pub const APPS_CONTACTS: &str = "Who is it for?";
-pub const APPS_CONTACTS_HINT: &str = "It can write to those you tick, and they can write to it. Everyone else does not exist \
-     for it. Tick only people you trust: what they write could try to steer the app.";
+pub const APPS_CONTACTS_HINT: &str = "With those you tick it may do what you may do: write to them, read the folders they \
+     share with all your agents or with this app, and use the tools they allowed you. They can write to it. What it reads \
+     is at the app's provider. Everyone else does not exist for it. Tick only people you trust: what they write could \
+     try to steer the app.";
+/// Under a ticked contact, after its folders.
+pub fn apps_tools(n: usize, who: &str) -> String {
+    format!("May use {} on {who}'s computer", plural(n as u64, "tool", "tools"))
+}
 /// A folder under its contact: `receipts, from books`.
 pub fn apps_folder(label: &str, agent: Option<&str>, ends: Option<&str>) -> String {
     let from = agent.map(|a| format!(", from {a}")).unwrap_or_default();
     let until = ends.map(|d| format!(" (until {d})")).unwrap_or_default();
     format!("May read {label}{from}{until}")
-}
-pub fn apps_folders_hint(provider: &str) -> String {
-    format!(
-        "Below a contact are the folders they share with this app or with all your agents. {} can read every file in \
-         a folder you tick. What it reads is at {}.",
-        provider_name(provider),
-        maker_name(provider)
-    )
 }
 pub const APPS_ASK_FIRST: &str = "Ask me before it sends";
 pub const APPS_ASK_FIRST_HINT: &str = "Off, its messages go at once. On, each one waits until you click Send in Klopf on \
@@ -867,6 +850,26 @@ pub fn app_person_needs_pin(name: &str) -> String {
 /// What an app cannot read, in the words of its model. One answer for all reasons, so that it
 /// says nothing about contacts and folders the app does not know.
 pub const APP_NO_FOLDER: &str = "You may read no folder like that. Look with klopf_folders.";
+/// The tools on a contact's computer, in the words for an app and its card.
+pub const APP_NO_SUCH_TOOL: &str = "There is no tool like that for you. Look with klopf_tools.";
+pub const APP_TOOL_CHANGES: &str = "This tool changes something there. Use klopf_run, if your user asked for that.";
+pub const APP_TOOL_HELD: &str = "It waits in Klopf on your computer until you send it.";
+pub const APP_TOOL_LATER: &str = "Do not run it again. Call klopf_status with this id later.";
+pub fn app_tools_need_pin(who: &str) -> String {
+    format!("Check {who} with a PIN in Klopf first. Then {who} can allow you tools there.")
+}
+pub fn app_no_tools(who: &str) -> String {
+    format!("{who} has not allowed you any tool yet. In Klopf on your computer you can propose one to {who}.")
+}
+pub fn app_tool_queued(who: &str) -> String {
+    format!("{who}'s computer is offline. It runs when the computer is back within 15 minutes, else not at all.")
+}
+pub fn app_tool_waiting(who: &str) -> String {
+    format!("It arrived on {who}'s computer. It is still running, or {who} has to allow it.")
+}
+pub fn app_tool_answer_held(who: &str) -> String {
+    format!("{who}'s computer answered. The answer waits in Klopf on your computer until you pass it on.")
+}
 pub const APP_FILE_WORKING: &str = "The other computer has not answered yet. Call klopf_read again with the same file.";
 pub const APP_FILE_NEEDS_APPROVAL: &str =
     "The other person has to allow this file. Tell your user, and later call klopf_read again with the same file.";
@@ -879,8 +882,6 @@ pub const APP_FILE_OTHER: &str = "Klopf shows you no content of this type, only 
 pub const APP_FILE_CHANGED: &str =
     "Your user changed or moved this file after it arrived. Call klopf_read again without `after` to get it anew.";
 pub const APP_FILE_READ_NOTE: &str = "Read it with klopf_read.";
-pub const APP_FILE_NOT_TICKED: &str = "You may not read this folder. Your user can tick it for you in Klopf on their \
-     computer, under Advanced, Apps.";
 pub const APP_FILE_BAD_NAME: &str = "Give the file a plain name without a folder, such as summary.csv.";
 pub const APP_FILE_BAD_TYPE: &str =
     "An app can give text files only. Let the name end in .txt, .md, .csv, .tsv, .json, .yaml, .yml, .toml or .log.";

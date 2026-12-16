@@ -648,17 +648,6 @@ enum AppCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Let an app read every file in a folder that a contact shares with it or with all your
-    /// agents. What it reads is then at the app's provider.
-    Folder {
-        name: String,
-        /// The folder as contact/agent/folder, such as ben/books/receipts, or ben/receipts for
-        /// one Ben shares in person. `klopf app list` shows them.
-        folder: String,
-        /// It may no longer read the folder.
-        #[arg(long)]
-        off: bool,
-    },
     /// Make a new key for an app and print it, once. The old one ends now.
     Key { name: String },
     /// Disconnect an app: its key ends now and no contact sees its agent. Its messages stay.
@@ -1816,10 +1805,6 @@ async fn app(client: &Client, command: AppCommand) -> Result<()> {
             for a in &apps {
                 println!("{}", text::app_line(a, &|id| name_of(&contacts, id), &day));
             }
-        }
-        AppCommand::Folder { name, folder, off } => {
-            let a = client.set_app_folder(&name, &folder, !off).await?;
-            println!("{}", text::app_folder_set(&a.app, &folder, !off));
         }
         AppCommand::Key { name } => {
             let a = client.new_app_key(&name).await?;

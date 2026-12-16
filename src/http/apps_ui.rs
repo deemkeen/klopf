@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     daemon::{
-        Shared, app_files,
+        Shared, app_files, app_tools,
         apps::{self, Add, Change, DEFAULT_DAYS, DEFAULT_LISTEN, Days, Reach, ReachUpdate, Way},
         linking,
     },
@@ -53,7 +53,7 @@ struct View {
     /// An app and its new key.
     key: Option<(String, String)>,
     ask: Option<(String, Ask)>,
-    /// The switch that was just saved: the app, and a contact, a folder or `ask-first`.
+    /// The switch that was just saved: the app, and a contact or `ask-first`.
     saved: Option<(String, String)>,
     /// The answer to the end date of an app.
     end: Option<(String, (String, bool))>,
@@ -387,29 +387,26 @@ fn app_card(
         Some((name, key)) if *name == a.name => enter(reach, key),
         _ => String::new(),
     };
-    let folders = app_files::offered(shared, &a.name)?;
-    let folders_hint = if folders.is_empty() {
-        String::new()
-    } else {
-        format!(r#"<p class="hint">{}</p>"#, esc(&text::apps_folders_hint(&a.provider)))
-    };
+    let folders = app_files::folders(shared, &a.name)?;
     let mut ticks = String::new();
     if linked.is_empty() {
         ticks.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW)));
     } else {
         for c in linked {
             let on = known.iter().any(|k| k.device_id == c.device_id);
-            let shown: String = folders
+            let mut shown: String = folders
                 .iter()
-                .filter(|f| f.grant.contact == c.device_id)
-                .map(|f| {
-                    let g = &f.grant;
+                .filter(|g| g.contact == c.device_id)
+                .map(|g| {
                     let agent = Some(g.peer_agent.as_str()).filter(|a| *a != PERSON);
                     let label = text::apps_folder(&g.label, agent, g.expires_at.as_deref().map(date).as_deref());
-                    let hidden = [("contact", c.device_id.as_str()), ("folder", g.id.as_str())];
-                    format!("<li>{}</li>", switch(&post("folder"), token, &hidden, &label, f.on, false, saved(&g.id)))
+                    format!("<li>{}</li>", esc(&label))
                 })
                 .collect();
+            let tools = if on { app_tools::offered(shared, c)?.len() } else { 0 };
+            if tools > 0 {
+                shown.push_str(&format!("<li>{}</li>", esc(&text::apps_tools(tools, &c.display_name()))));
+            }
             ticks.push_str(&format!(
                 "<li>{}{}</li>",
                 switch(
@@ -453,7 +450,6 @@ fn app_card(
 <h3>{contacts_title}</h3>
 {ticks}
 <p class="hint">{contacts_hint}</p>
-{folders_hint}
 {ask_first}
 <p class="hint">{ask_first_hint}</p>
 <p class="{end_class}">{end_line}</p>
@@ -508,12 +504,6 @@ pub(super) async fn change(
                 let contact = f.get("contact").cloned().unwrap_or_default();
                 let known = save_switch(&shared, &name, &contact, f.contains_key("visible"))?;
                 View { saved: known.then_some((name, contact)), ..Default::default() }
-            }
-            "folder" => {
-                let field = |k: &str| f.get(k).map(String::as_str).unwrap_or_default();
-                let (contact, folder) = (field("contact"), field("folder"));
-                let done = app_files::tick(&shared, &name, contact, folder, f.contains_key("visible"))?.is_ok();
-                View { saved: done.then_some((name, folder.to_owned())), ..Default::default() }
             }
             "ask-first" => {
                 let change = Change { ask_first: Some(f.contains_key("visible")), ..Default::default() };

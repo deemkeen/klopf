@@ -661,14 +661,6 @@ CREATE TABLE apps (
     last_used_at TEXT
 );
 
--- The folders of contacts an app may read: shared with it, and ticked for it here.
-CREATE TABLE app_folders (
-    agent    TEXT NOT NULL REFERENCES apps (agent) ON DELETE CASCADE,
-    contact  TEXT NOT NULL,
-    grant_id TEXT NOT NULL,
-    PRIMARY KEY (agent, contact, grant_id)
-);
-
 -- Files an app asked for and has not been given yet: the same call later gets this one.
 CREATE TABLE app_reads (
     agent TEXT NOT NULL REFERENCES apps (agent) ON DELETE CASCADE,

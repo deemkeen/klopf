@@ -931,13 +931,17 @@ impl Store {
         Ok(())
     }
 
-    /// The calls `from_agent` sent to `contact`, oldest first, with their values (JSON) and
-    /// when they were sent.
-    pub fn operator_calls_of(&self, contact: &str, from_agent: &str) -> Result<Vec<(OperatorCall, String, String)>> {
+    /// The calls `from_agent` sent to `contact`, or everyone here, oldest first, with their values
+    /// (JSON) and when they were sent.
+    pub fn operator_calls_of(
+        &self,
+        contact: &str,
+        from_agent: Option<&str>,
+    ) -> Result<Vec<(OperatorCall, String, String)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, contact, agent, from_agent, op, params, sent_at FROM operator_calls
-             WHERE contact = ?1 AND from_agent = ?2 ORDER BY sent_at, rowid",
+             WHERE contact = ?1 AND (?2 IS NULL OR from_agent = ?2) ORDER BY sent_at, rowid",
         )?;
         Ok(stmt
             .query_map(params![contact, from_agent], |r| {

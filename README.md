@@ -164,7 +164,7 @@ On Ben’s computer use `reports` instead of `assistant` to connect that inbox.
 **The Claude app, also on your phone,** can be one of your agents too. It calls Klopf over the internet, so your
 computer needs an HTTPS address, for example from Tailscale, NetBird or your own server. The page
 **Advanced → Apps** leads through it, and so does [Connect the Claude app](docs/apps.md). It is closed until you
-open it, knows only the contacts you tick and reads only the shared folders you tick. If you like, each of its messages waits for your OK.
+open it, and knows only the contacts you tick. With them it may do what you may do: write, read the folders they share, and use the tools they allowed you. If you like, each of its messages waits for your OK.
 
 The [agent skill](skills/klopf/SKILL.md) covers messaging, shared folders and tasks via MCP or
 the CLI. For Claude Code, copy `skills/klopf` to `~/.claude/skills/klopf`. An agent with shell

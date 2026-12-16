@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools in Klopf</title>
+<style>
+/*base.css*/
+ul { list-style: none; margin: 0; padding: 0; }
+.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.head h1 { flex: 1; }
+.link { min-height: 44px; margin: -8px 0; padding: 0; background: transparent; border: 0; color: var(--quiet); font-size: 14px;
+  font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+#tools { margin-top: 8px; }
+#tools li { padding: 14px 0; }
+#tools li + li { border-top: 1px solid var(--line); }
+#tools b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.field { margin-top: 10px; }
+label { display: block; color: var(--ink); font-size: 14px; }
+input, select, textarea { width: 100%; min-height: 44px; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+textarea { display: block; min-height: 68px; resize: vertical; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
+.act p { margin: 0; flex: 1 1 160px; color: var(--ink); }
+.act p.bad { color: var(--bad); }
+pre { margin: 10px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto; border-radius: 10px; background: var(--sunk);
+  font: 13px/1.5 var(--font-mono, ui-monospace, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+pre:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="head">
+    <h1 id="title" tabindex="-1">Klopf</h1>
+    <button type="button" class="link" id="refresh" hidden>Refresh</button>
+  </div>
+  <ul id="tools" hidden></ul>
+  <div class="foot"><p id="say" role="status">Asking in Klopf…</p></div>
+</main>
+<script>
+/*base.js*/
+const KINDS = { read: "Only looks", change: "Changes something", delete: "Deletes something" };
+const WAITS = ["held", "queued", "waiting", "answer_held"];
+// A call that waits is looked after this often, and for as long as it can still run.
+const EVERY = 5000, LONGEST = 16 * 60000;
+let who = "", args = null, fields = 0;
+
+function day(t) {
+  return new Date(t).toLocaleDateString(context.locale, { day: "numeric", month: "long", timeZone: context.timeZone });
+}
+
+/// One value to give, as a label and its control.
+function field(name, p) {
+  const box = el("div", "field"), l = el("label", "", name), id = `f${++fields}`;
+  let c;
+  if (p.type === "enum" && p.values) {
+    c = el("select");
+    c.append(...p.values.map(v => new Option(v, v)));
+  } else if (p.type === "text") {
+    c = el("textarea");
+  } else {
+    c = el("input");
+    c.type = { int: "number", date: "date" }[p.type] ?? "text";
+    if (p.min !== undefined) c.min = p.min;
+    if (p.max !== undefined) c.max = p.max;
+    c.autocomplete = "off";
+    c.autocapitalize = "none";
+    c.spellcheck = false;
+  }
+  if (p.default !== undefined) c.value = p.default;
+  c.id = l.htmlFor = id;
+  box.append(l, c);
+  if (!["SELECT"].includes(c.tagName) && p.expected) {
+    const hint = el("p", "", p.expected);
+    hint.id = `${id}h`;
+    c.setAttribute("aria-describedby", hint.id);
+    box.append(hint);
+  }
+  const value = () => {
+    const v = p.type === "text" ? c.value : c.value.trim();
+    if (!v && p.default === undefined && p.type !== "text") {
+      c.focus();
+      throw new Error(`Give a value for ${name}.`);
+    }
+    if (!v && p.default !== undefined) return undefined;
+    return p.type === "int" && /^-?\d+$/.test(v) ? Number(v) : v;
+  };
+  return { box, value };
+}
+
+/// Where the result of a tool stands: a sentence, and what the program printed.
+function results() {
+  const line = el("p"), out = el("pre");
+  line.setAttribute("role", "status");
+  out.tabIndex = 0;
+  out.setAttribute("aria-label", "What it printed");
+  show(out, false);
+  let timer, shown = 0;
+  const tell = (text, bad) => { line.textContent = text; line.classList.toggle("bad", !!bad); };
+  const put = r => {
+    tell(r.note, r.state === "failed");
+    const text = (r.output ?? "").trimEnd();
+    out.textContent = text;
+    show(out, !!text);
+  };
+  const follow = r => {
+    clearTimeout(timer);
+    const mine = ++shown, began = Date.now();
+    put(r);
+    const later = id => {
+      timer = setTimeout(async () => {
+        if (mine !== shown || Date.now() - began > LONGEST) return;
+        if (document.hidden) return later(id);
+        try {
+          const n = await tool("klopf_status", { id });
+          if (mine !== shown) return;
+          put(n);
+          if (WAITS.includes(n.state)) later(id);
+        } catch { later(id); }
+      }, EVERY);
+    };
+    if (WAITS.includes(r.state) && host.serverTools) later(r.id);
+  };
+  const begin = text => { clearTimeout(timer); shown++; show(out, false); tell(text); };
+  return { line, out, tell, follow, begin };
+}
+
+function row(t) {
+  const li = el("li"), act = el("div", "act");
+  li.append(el("b", "", t.does));
+  const more = [KINDS[t.kind] ?? KINDS.change];
+  if (t.task) more.push(t.until ? `in the task ${t.task} until ${day(t.until)}` : `in the task ${t.task}`);
+  li.append(el("p", "", more.join(", ")));
+  if (t.locked) li.append(el("p", "bad", `${who} locked it for now.`));
+  if (!host.serverTools) return li;
+  const given = Object.entries(t.params).map(([name, p]) => [name, field(name, p)]);
+  li.append(...given.map(([, f]) => f.box));
+  const r = results(), run = el("button", "", t.kind === "read" ? "Look" : "Run");
+  run.type = "button";
+  run.setAttribute("aria-label", `${run.textContent}: ${t.does}`);
+  let sure = false;
+  const name = text => { run.textContent = text; run.setAttribute("aria-label", `${text}: ${t.does}`); };
+  run.onclick = () => work(run, async () => {
+    let values;
+    try {
+      values = Object.fromEntries(given.map(([k, f]) => [k, f.value()]).filter(([, v]) => v !== undefined));
+    } catch (e) { return r.tell(e.message, true); }
+    if (t.kind === "delete" && !sure) {
+      sure = true;
+      name("Yes, run it");
+      return r.begin("This deletes something. Run it?");
+    }
+    if (sure) { sure = false; name("Run"); }
+    r.begin(`Asking ${who}'s computer…`);
+    try {
+      r.follow(await tool(t.kind === "read" ? "klopf_look" : "klopf_run", { on: t.on, tool: t.tool, values }));
+    } catch (e) {
+      r.tell(e.refused ? e.message : "No answer from Klopf. It may have run: look before you run it again.", true);
+    }
+  });
+  act.append(run, r.line);
+  li.append(act, r.out);
+  return li;
+}
+
+function list(v) {
+  who = v.name;
+  $("title").textContent = `What you may do on ${who}'s computer`;
+  show($("tools"), v.tools.length > 0);
+  $("tools").replaceChildren(...v.tools.map(row));
+  $("refresh").textContent = "Refresh";
+  show($("refresh"), !!host.serverTools);
+  $("refresh").onclick = () => load(v.contact);
+  say(v.note ?? "");
+}
+const load = contact => work($("refresh"), async () => {
+  say("Asking in Klopf…");
+  list(await tool("klopf_tools", { contact }));
+  $("title").focus();
+});
+
+/// One call that Claude made itself.
+function one(v) {
+  const contact = v.on.split("/")[0], li = el("li"), r = results();
+  $("title").textContent = `On ${contact}'s computer`;
+  li.append(el("b", "", v.tool));
+  const given = Object.entries(args?.values ?? {}).map(([k, x]) => `${k}: ${x}`).join(", ");
+  if (given) li.append(el("p", "", given));
+  const act = el("div", "act");
+  act.append(r.line);
+  li.append(act, r.out);
+  $("tools").replaceChildren(li);
+  show($("tools"), true);
+  r.follow(v);
+  $("refresh").textContent = "All tools there";
+  show($("refresh"), !!host.serverTools);
+  $("refresh").onclick = () => load(contact);
+  say("");
+}
+
+begin("klopf-tools", { input: a => { args = a; }, result: r => { const v = said(r); v.tools ? list(v) : one(v); } });
+</script>
+</body>
+</html>

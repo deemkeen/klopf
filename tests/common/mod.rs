@@ -457,3 +457,61 @@ pub async fn app_tool(port: u16, key: &str, tool: &str, args: serde_json::Value)
     let said = v["result"]["content"][0]["text"].as_str().unwrap_or_else(|| panic!("{tool}: {v}")).to_owned();
     if v["result"]["isError"] == true { Err(said) } else { Ok(serde_json::from_str(&said).unwrap()) }
 }
+
+/// Anna and Ben are checked with a PIN, and Ben allows Anna on Ben's computer: two looks at any
+/// time, and the task `certs` with a change and a deletion, asked each time. Returns the agent
+/// that takes the calls of the task.
+pub async fn allow_tools(anna: &TestDaemon, ben: &TestDaemon) -> String {
+    use klopf::daemon::work::{self, Draft, TaskState};
+    use reqwest::Method;
+    use serde_json::json;
+    let (anna_id, ben_id) = (anna.id().to_string(), ben.id().to_string());
+    let now = klopf::proto::msg::now();
+    anna.shared().store.set_verified(&ben_id, &now).unwrap();
+    ben.shared().store.set_verified(&anna_id, &now).unwrap();
+    let at_ben = format!("/contacts/{anna_id}");
+    let patch = async |body: serde_json::Value| {
+        let (status, v) = api(ben, Method::PATCH, &at_ben, Some(body)).await;
+        assert!(status.is_success(), "{v}");
+    };
+    patch(json!({ "mayPropose": true })).await;
+    let draft: Draft = serde_json::from_value(json!({
+        "tools": [
+            { "name": "cert_expiry", "kind": "read", "label": "Read when the certificate of {domain} expires",
+              "run": ["/bin/echo", "{domain}", "2027-03-01"], "params": { "domain": { "type": "word" } } },
+            { "name": "say_back", "kind": "read", "label": "Say {words} back", "run": ["/bin/cat"], "stdin": "words",
+              "params": { "words": { "type": "text", "max_len": 500 } } },
+            { "name": "cert_renew", "kind": "change", "label": "Renew the certificate of {shop} for {days} days",
+              "run": ["/bin/echo", "renewed", "{shop}", "{days}"],
+              "params": { "shop": { "type": "enum", "values": ["bakery", "florist"] },
+                          "days": { "type": "int", "min": 1, "max": 90, "default": 30 } } },
+            { "name": "logs_delete", "kind": "delete", "label": "Delete the old logs", "run": ["/bin/echo", "deleted"] },
+        ],
+        "task": { "name": "certs", "purpose": "Certificates", "days": 3,
+                  "ops": [{ "tool": "cert_renew" }, { "tool": "logs_delete" }] },
+    }))
+    .unwrap();
+    work::save_draft(anna.shared(), &ben_id, &draft).unwrap();
+    let contact = anna.shared().store.contact(&ben_id).unwrap().unwrap();
+    work::send_draft(anna.shared(), &contact).unwrap().unwrap();
+    decide(ben, "allow", json!({ "changes": "ask" })).await;
+    let task = || work::tasks(anna.shared(), &ben_id).unwrap().into_iter().find(|t| t.state == TaskState::Running);
+    assert!(eventually(15, || task().is_some()).await, "the task runs");
+    patch(json!({ "diagnose": ["cert_expiry", "say_back"] })).await;
+    task().unwrap().agent.unwrap()
+}
+
+/// Decides the first thing that waits for the person, as soon as it does: `allow` or `decline`.
+pub async fn decide(d: &TestDaemon, how: &str, body: serde_json::Value) {
+    for _ in 0..75 {
+        let (_, all) = api(d, reqwest::Method::GET, "/approvals", None).await;
+        if let Some(a) = all.as_array().unwrap().first() {
+            let path = format!("/approvals/{}/{how}", a["seq"]);
+            let (status, v) = api(d, reqwest::Method::POST, &path, Some(body)).await;
+            assert!(status.is_success(), "{v}");
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    panic!("nothing waits");
+}
