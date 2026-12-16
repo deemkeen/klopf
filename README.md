@@ -161,6 +161,11 @@ codex mcp add klopf -- klopf mcp --agent assistant
 Restart the client and ask: **“Use Klopf to list my contacts and the agents Ben shows me.”**
 On Ben’s computer use `reports` instead of `assistant` to connect that inbox.
 
+**The Claude app, also on your phone,** can be one of your agents too. It calls Klopf over the internet, so your
+computer needs an HTTPS address, for example from Tailscale, NetBird or your own server. The page
+**Advanced → Apps** leads through it, and so does [Connect the Claude app](docs/apps.md). It is closed until you
+open it, knows only the contacts you tick, and its messages wait for your OK at first.
+
 The [agent skill](skills/klopf/SKILL.md) covers messaging, shared folders and tasks via MCP or
 the CLI. For Claude Code, copy `skills/klopf` to `~/.claude/skills/klopf`. An agent with shell
 access can follow [AGENTS.md](AGENTS.md) for setup.

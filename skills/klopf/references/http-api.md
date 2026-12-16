@@ -219,8 +219,8 @@ a key, at a listener of its own that serves only its five MCP tools. This API is
 | `PATCH /apps/{name}` | Changes `askFirst`, `contacts` (the whole new list) or `days`, counted from today |
 | `POST /apps/{name}/key` | A new key, in `key`; the old one ends at once. The end date stays; if it has passed, the new one is in 90 days |
 | `DELETE /apps/{name}` | Disconnects it: the key ends and its agent is hidden. The agent and its messages stay |
-| `GET /apps/reach` | `on`, `address`, `connector` (what to enter in the app), `listen`, `state` (`off`, `listening`, `waiting`), `reason`, `wrongKeys` (calls with a wrong key in the last hour) |
-| `PUT /apps/reach` with `{"on": true, "address": "https://klopf.example.org", "listen": "127.0.0.1:7560"}` | Opens or closes the way in. What is left out stays. 400 for an address to listen on that is neither loopback nor private |
+| `GET /apps/reach` | `on`, `address`, `connector` (what to enter in the app), `listen`, `state` (`off`, `listening`, `waiting`), `reason`, `way` (`tailscale`, `netbird`, `own` or `null`: how the internet reaches this computer), `wrongKeys` (calls with a wrong key in the last hour) |
+| `PUT /apps/reach` with `{"on": true, "address": "https://klopf.example.org", "listen": "127.0.0.1:7560"}` | Opens or closes the way in. Also `way`, which only chooses the guide on the page Apps. What is left out stays. 400 for an address to listen on that is neither loopback nor private |
 
 ## Settings and status
 

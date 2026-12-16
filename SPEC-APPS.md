@@ -1,7 +1,7 @@
 # Claude and ChatGPT as agents of yours: build spec
 
-Dec 16, 2026 · draft, nothing built in Klopf. The way in was tried with a test server, see
-"Verify first"
+Dec 16, 2026 · milestones 1 and 2 are built, not yet tried with the real Claude app. The way in was
+tried with a test server, see "Verify first"
 
 An AI program on the same computer can already use Klopf: `klopf mcp --agent <name>` speaks
 MCP over standard input and output. The Claude app and the ChatGPT app cannot. Their
@@ -417,13 +417,12 @@ ssh -N -R 127.0.0.1:7560:127.0.0.1:7560 <account>@<server>
 Custom connectors exist on every plan, one on Free. They are added on the web and then work
 in the phone apps too.
 
-1. In Claude: the connectors page, add a custom connector, the address ending in `/mcp`.
-2. Sign-in: **API key** if the dialog offers it, else **No sign-in**. Under **Request headers**,
-   in some dialogs under **Advanced**, choose `authorization` and enter
-   `Bearer klopf_app_…`. Claude sends the value as entered, so `Bearer ` belongs to it. Klopf's
-   page has it ready to copy as a whole.
-3. Under the tool permissions Claude offers "Always allow", "Needs approval" and "Blocked".
-   The guide recommends "Needs approval" for `klopf_request`.
+1. In Claude: **Customize → Connectors → Add → Add custom connector**, the address ending in `/mcp`.
+2. Claude's documentation shows two dialogs. With a menu for the sign-in: **API key**, the key alone, and under
+   **Send as** "Authorization: Bearer". With a section **Request headers**: pick `authorization` and enter
+   `Bearer klopf_app_…`; Claude sends that value as entered, so `Bearer ` belongs to it. Klopf's
+   page has both ready to copy.
+3. Under **Tool permissions** the guide recommends that Claude asks before `klopf_request`.
 
 While the connector is added, Claude calls once without the key and then asks for three
 sign-in addresses under `/.well-known/`. Klopf answers 401 and 404, and Claude goes on with
@@ -548,7 +547,8 @@ CREATE TABLE app_folders (
 A share that ends takes its tick along. The same folder shared again is a new share and
 starts without one.
 
-`settings` gets `apps_on`, `apps_address`, `apps_listen` and `apps_way`. Contacts stay in
+`settings` gets `apps_on`, `apps_address`, `apps_listen` and `apps_way` (`tailscale`, `netbird` or `own`; without it the
+address may name the way). Contacts stay in
 `visibility`. Milestone 6 adds a table for codes and tokens. An older Klopf refuses the newer
 database, as today.
 

@@ -332,6 +332,29 @@ const flows = {
     await answerOrPageFits();
   },
 
+  async app() {
+    await tab.go(url + '/apps');
+    await tab.click('#add-app .switches label.check', 'Ben');
+    await tab.click('#add-app button', more.connect);
+    const key = () => tab.run(() => document.querySelector('#key-claude-app [data-copy^="klopf_app_"]')?.dataset.copy);
+    await tab.until('the key', () => document.querySelector('#key-claude-app [data-copy^="klopf_app_"]'));
+    const first = await key();
+    const top = await tab.run(() => document.getElementById('app-claude-app').getBoundingClientRect().top);
+    check(top > -20 && top < look.height / 2, 'the key is not in sight', top);
+    check(!(await tab.text()).includes(first), 'the whole key is on the screen');
+    // It stays while one changes something else, and when the first call comes in.
+    await tab.click('#app-claude-app .switches label.check', 'Ben');
+    await has(more.nobody);
+    check((await key()) === first, 'the switch took the key away');
+    await hand('call ' + first);
+    await has(more.called);
+    check((await key()) === first, 'the first call took the key away');
+    await answerOrPageFits();
+    await tab.reload();
+    await has(more.called);
+    check(!(await key()), 'a reload shows the key again');
+  },
+
   async times() {
     const measured = {};
     const p = (all, part) => all.sort((a, b) => a - b)[Math.min(all.length - 1, Math.ceil(all.length * part) - 1)];

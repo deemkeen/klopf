@@ -433,7 +433,7 @@ async fn pages_need_no_inline_script_or_style() {
     let contact = format!("/contacts/{}", anna.id());
     let share = format!("/contacts/{}/share", anna.id());
     let sheet = format!("/contacts/{}/sheet", anna.id());
-    for path in ["/", "/contacts", "/agents", "/activity", "/i", "/c", &contact, &sheet, &share] {
+    for path in ["/", "/contacts", "/agents", "/apps?way=own", "/activity", "/i", "/c", &contact, &sheet, &share] {
         let (_, html) = page(&ben, path).await;
         assert!(!html.contains("<script>"), "{path}: inline script");
         assert!(!html.contains("<style"), "{path}: style element");

@@ -332,6 +332,27 @@ async fn flow_8_a_card_from_before() {
     }
 }
 
+/// SPEC-APPS: connecting the Claude app. Its key shows once and stays until one leaves the page.
+#[tokio::test]
+#[ignore = "needs Chrome and Node"]
+async fn an_app_and_its_key() {
+    for look in LOOKS {
+        let lookup = MemoryLookup::new();
+        let (anna, ben) = (person(&lookup, "Anna", "Office Mac").await, person(&lookup, "Ben", "Laptop").await);
+        link_by_invite(&anna, &ben).await;
+        let port = open_for_apps(&anna).await;
+        let words = json!({
+            "connect": text::APPS_ADD_BUTTON, "nobody": text::apps_summary("claude", &[]),
+            "called": text::apps_called("claude", Some("just now")),
+        });
+        play("app", look, &anna, words, async |what| {
+            let key = what.strip_prefix("call ").expect("a call");
+            json!(app_tool(port, key, "klopf_contacts", json!({})).await.is_ok())
+        })
+        .await;
+    }
+}
+
 /// CHAT-IMPROVE-SPEC, I3: how long the page takes, over 30 runs each, as the person sees it.
 #[tokio::test]
 #[ignore = "needs Chrome and Node"]

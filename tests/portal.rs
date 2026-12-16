@@ -19,6 +19,7 @@ fn pages(contact: &str) -> Vec<String> {
         "/advanced",
         "/contacts",
         "/agents",
+        "/apps",
         "/tasks",
         "/activity",
         &format!("/contacts/{contact}"),
@@ -70,7 +71,7 @@ async fn every_page_shows_the_side_list_and_nothing_inline() {
         // The old layout is gone: no top bar, and "Advanced" at the foot of the side list.
         assert!(!html.contains(r#"id="topbar""#), "{path}: the top bar of before");
         assert!(html.contains(r#"<a class="side-advanced" href="/advanced""#), "{path}: no Advanced");
-        let advanced = ["/advanced", "/contacts", "/agents", "/tasks", "/activity"].contains(&path.as_str())
+        let advanced = ["/advanced", "/contacts", "/agents", "/apps", "/tasks", "/activity"].contains(&path.as_str())
             || path.ends_with("/advanced");
         assert_eq!(html.contains(r#"<nav class="tabs""#), advanced, "{path}: the tabs of Advanced");
         // Nothing is loaded from elsewhere.

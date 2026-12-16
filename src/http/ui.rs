@@ -98,6 +98,11 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/agents/{name}/script", get(super::script_ui::script_get))
         .route("/agents/{name}/script/{action}", post(super::script_ui::script_post))
         .route("/agents/{name}/delete", post(delete_agent))
+        .route("/apps", get(super::apps_ui::apps_get))
+        .route("/apps/reach", post(super::apps_ui::reach))
+        .route("/apps/on", post(super::apps_ui::on))
+        .route("/apps/add", post(super::apps_ui::add))
+        .route("/apps/{name}/{action}", post(super::apps_ui::change))
         .route("/tasks", get(super::tasks_ui::tasks))
         .route("/toolbox/remove", post(super::tasks_ui::remove_tool))
         .route("/tasks/{agent}", get(super::tasks_ui::record))
@@ -1472,13 +1477,20 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
         let action = format!("/agents/{}/visibility", a.name);
         let saved = |contact: &str| view.saved.as_ref().is_some_and(|(n, c)| *n == a.name && c == contact);
         let everyone = a.visible_to_all();
-        // An app knows the ticked contacts only: no switch for everyone.
-        let mut switches = if shared.store.is_app(&a.name)? {
+        let is_app = shared.store.is_app(&a.name)?;
+        let mut switches = if is_app {
             String::new()
         } else {
             switch(&action, token, &[("contact", ALL)], text::ALL_CONTACTS, everyone, false, saved(ALL))
         };
-        if linked.is_empty() {
+        if is_app {
+            // Whom an app knows, its key and the rest are in its card under Apps.
+            switches.push_str(&format!(
+                r#"<p><a class="pill small" href="/apps#app-{}">{}</a></p>"#,
+                esc(&a.name),
+                esc(text::APPS_OPEN_CARD)
+            ));
+        } else if linked.is_empty() {
             switches.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW)));
         } else {
             switches.push_str(r#"<ul class="switches">"#);
@@ -1549,15 +1561,22 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
 {shares}
 {switches}
 {on_message}
-<details class="connect"><summary>{connect_title}</summary>{connect}</details>
+{connect}
 <div class="actions">{delete}</div>
 {ask}
 </details>"#,
             open = if open { " open" } else { "" },
             name = esc(&a.name),
             sentence = esc(&visibility_sentence(a, &linked)),
-            connect_title = esc(text::CONNECT_TITLE),
-            connect = connect.render(&a.name),
+            connect = if is_app {
+                String::new()
+            } else {
+                format!(
+                    r#"<details class="connect"><summary>{}</summary>{}</details>"#,
+                    esc(text::CONNECT_TITLE),
+                    connect.render(&a.name)
+                )
+            },
             delete = button_form(
                 &format!("/agents/{}/delete", a.name),
                 token,

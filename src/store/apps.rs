@@ -150,13 +150,14 @@ impl Store {
     }
 
     /// Notes a call, to the minute: a waiting app calls often, and nobody needs the second.
-    pub fn note_app_used(&self, name: &str) -> Result<()> {
+    /// Returns whether it noted one.
+    pub fn note_app_used(&self, name: &str) -> Result<bool> {
         let minute_ago = crate::daemon::linking::before(std::time::Duration::from_secs(60));
-        self.conn().execute(
+        let n = self.conn().execute(
             "UPDATE apps SET last_used_at = ?2 WHERE agent = ?1 AND (last_used_at IS NULL OR last_used_at <= ?3)",
             params![name, now(), minute_ago],
         )?;
-        Ok(())
+        Ok(n == 1)
     }
 
     /// Ends an app: its key is gone and its agent hidden. The agent and its messages stay.

@@ -169,6 +169,7 @@ pub enum Nav {
     Computer,
     Contacts,
     Agents,
+    Apps,
     Tasks,
     Activity,
 }
@@ -278,11 +279,12 @@ fn advanced_tabs(status: &Status, nav: Nav) -> String {
         format!(r#"<a href="{href}"{current}>{}{badge}</a>"#, esc(label))
     };
     format!(
-        r#"<div class="advanced-head"><p class="advanced-title">{title}</p><nav class="tabs" aria-label="{title}">{computer}{contacts}{agents}{tasks}{activity}</nav></div>"#,
+        r#"<div class="advanced-head"><p class="advanced-title">{title}</p><nav class="tabs" aria-label="{title}">{computer}{contacts}{agents}{apps}{tasks}{activity}</nav></div>"#,
         title = esc(text::ADVANCED),
         computer = tab(Nav::Computer, "/advanced", text::NAV_COMPUTER, None),
         contacts = tab(Nav::Contacts, "/contacts", text::NAV_CONTACTS, None),
         agents = tab(Nav::Agents, "/agents", text::NAV_AGENTS, None),
+        apps = tab(Nav::Apps, "/apps", text::NAV_APPS, None),
         tasks = tab(Nav::Tasks, "/tasks", text::NAV_TASKS, None),
         activity = tab(Nav::Activity, "/activity", text::NAV_ACTIVITY, Some((status.unread, text::UNREAD_MESSAGES))),
     )

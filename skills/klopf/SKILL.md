@@ -493,6 +493,7 @@ klopf app remove claude-app                           # disconnect it
 klopf app off                                         # close the way in; apps and keys stay
 ```
 
+The page Apps, under Advanced, does the same and has the steps for Tailscale, NetBird and a domain of one's own.
 The command prints the key for your user: never repeat it, store it or put it into a message. Let your
 user run `klopf app add` and `klopf app key` themselves if they can. An app knows only the contacts
 named with `--to`; `klopf agent show` and `hide` change them, and `--to-all` is refused. It shares no

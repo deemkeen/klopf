@@ -163,9 +163,9 @@
     const from = location.pathname;
     const app = doc.querySelector('.app');
     const oldApp = document.querySelector('.app');
-    // A PIN that shows once stays while one asks Klopf something below it.
+    // A PIN or a key that shows once stays while one does something else on the page.
     const old = document.getElementById('main');
-    if (old?.dataset.page === 'home' && main.dataset.page === 'home') keepAnswers(old, main);
+    if (old?.dataset.page === main.dataset.page && ['home', 'apps'].includes(main.dataset.page)) keepAnswers(old, main);
     // The frame changes (the first start has no side list): take the whole of it.
     if (app && oldApp && !side !== !oldSide) oldApp.replaceWith(app);
     else document.getElementById('main').replaceWith(main);

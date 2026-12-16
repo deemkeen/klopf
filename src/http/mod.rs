@@ -11,6 +11,7 @@
 
 pub mod api;
 pub mod apps;
+mod apps_ui;
 pub mod asks;
 mod chat_about;
 mod chat_agent;

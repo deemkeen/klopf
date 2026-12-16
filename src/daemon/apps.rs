@@ -67,6 +67,8 @@ pub enum AppError {
     BadListen,
     #[error("{}", text::APP_NEEDS_ADDRESS)]
     NeedsAddress,
+    #[error("{}", text::APP_BAD_WAY)]
+    BadWay,
 }
 
 // ---------- apps ----------
@@ -305,14 +307,21 @@ const HOUR_MINUTES: i64 = 60;
 
 pub fn note_wrong_key(shared: &Shared) {
     let minute = chrono::Utc::now().timestamp() / 60;
-    let mut wrong = shared.apps.wrong_keys.lock().unwrap_or_else(|e| e.into_inner());
-    match wrong.back_mut() {
-        Some((m, n)) if *m == minute => *n = n.saturating_add(1),
-        _ => wrong.push_back((minute, 1)),
+    {
+        let mut wrong = shared.apps.wrong_keys.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((m, n)) = wrong.back_mut()
+            && *m == minute
+        {
+            *n = n.saturating_add(1);
+            return;
+        }
+        wrong.push_back((minute, 1));
+        while wrong.front().is_some_and(|(m, _)| *m <= minute - HOUR_MINUTES) {
+            wrong.pop_front();
+        }
     }
-    while wrong.front().is_some_and(|(m, _)| *m <= minute - HOUR_MINUTES) {
-        wrong.pop_front();
-    }
+    // At most once a minute: strangers must not keep every open page busy.
+    shared.bump();
 }
 
 /// Calls with a wrong key in the last hour. Those without any key are not among them: Claude
@@ -332,6 +341,55 @@ pub fn may_listen_on(ip: IpAddr) -> bool {
             v4.is_loopback() || v4.is_private() || (a == 100 && (64..128).contains(&b))
         }
         IpAddr::V6(v6) => v6.is_loopback() || v6.segments()[0] & 0xfe00 == 0xfc00,
+    }
+}
+
+/// The addresses of this computer Klopf may listen on for apps, loopback first. A proxy or a
+/// VPN reaches it at one of them.
+pub fn own_addresses(shared: &Shared) -> Vec<IpAddr> {
+    let mut found: Vec<IpAddr> = shared.endpoint.addr().ip_addrs().map(|a| a.ip()).collect();
+    found.sort();
+    found.dedup();
+    // Among them may be an address of the provider's router: what is not of this computer
+    // cannot be bound.
+    found.retain(|ip| !ip.is_loopback() && may_listen_on(*ip) && std::net::UdpSocket::bind((*ip, 0)).is_ok());
+    found.insert(0, IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    found
+}
+
+/// How the internet reaches this computer. Klopf cannot see it, so the person says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Tailscale,
+    NetBird,
+    /// A domain of one's own behind a reverse proxy.
+    Own,
+}
+
+impl Way {
+    pub const ALL: [Way; 3] = [Way::Tailscale, Way::NetBird, Way::Own];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Way::Tailscale => "tailscale",
+            Way::NetBird => "netbird",
+            Way::Own => "own",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Way> {
+        Way::ALL.into_iter().find(|w| w.as_str() == s)
+    }
+
+    /// The way an address gives away.
+    fn of_address(address: &str) -> Option<Way> {
+        if address.ends_with(".ts.net") {
+            Some(Way::Tailscale)
+        } else if address.ends_with(".netbird.services") {
+            Some(Way::NetBird)
+        } else {
+            None
+        }
     }
 }
 
@@ -371,6 +429,9 @@ pub struct Reach {
     /// What to enter in the app.
     pub connector: Option<String>,
     pub listen: String,
+    /// `tailscale`, `netbird` or `own`: as the person said, or as the address shows.
+    #[serde(default)]
+    pub way: Option<String>,
     /// `off`, `listening` or `waiting`.
     pub state: String,
     /// Why it waits.
@@ -386,7 +447,10 @@ pub fn reach(shared: &Shared) -> Result<Reach> {
         Listening::On(_) => ("listening", None),
         Listening::Waiting(why) => ("waiting", Some(why.clone())),
     };
+    let way = shared.store.setting(keys::APPS_WAY)?.as_deref().and_then(Way::parse);
+    let way = way.or_else(|| address.as_deref().and_then(Way::of_address));
     Ok(Reach {
+        way: way.map(|w| w.as_str().to_owned()),
         on: shared.store.flag(keys::APPS_ON)?,
         connector: address.as_ref().map(|a| format!("{a}/mcp")),
         address,
@@ -407,6 +471,8 @@ pub struct ReachUpdate {
     pub address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
 }
 
 /// Changes whether and where apps can reach this Klopf, and waits a moment for the port.
@@ -419,6 +485,11 @@ pub async fn set_reach(shared: &Shared, update: &ReachUpdate) -> Result<Result<R
         Some(None) => return Ok(Err(AppError::BadListen)),
         other => other.flatten(),
     };
+    let way = match update.way.as_deref().map(Way::parse) {
+        Some(None) => return Ok(Err(AppError::BadWay)),
+        // A new address may belong to another way than the one before.
+        other => other.flatten().or_else(|| address.as_deref().and_then(Way::of_address)),
+    };
     if update.on == Some(true) && address.is_none() && shared.store.setting(keys::APPS_ADDRESS)?.is_none() {
         return Ok(Err(AppError::NeedsAddress));
     }
@@ -427,6 +498,9 @@ pub async fn set_reach(shared: &Shared, update: &ReachUpdate) -> Result<Result<R
     }
     if let Some(l) = listen {
         shared.store.set_setting(keys::APPS_LISTEN, &l.to_string())?;
+    }
+    if let Some(w) = way {
+        shared.store.set_setting(keys::APPS_WAY, w.as_str())?;
     }
     if let Some(on) = update.on {
         shared.store.set_flag(keys::APPS_ON, on)?;

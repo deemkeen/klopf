@@ -711,10 +711,11 @@ pub mod keys {
     /// The limit: starts or calls an hour, and messages per conversation.
     pub const LIMIT: &str = "limit";
     /// SPEC-APPS: whether apps can reach this Klopf, the address they use on the internet, and
-    /// the address and port here.
+    /// the address and port here, and which way the person takes.
     pub const APPS_ON: &str = "apps_on";
     pub const APPS_ADDRESS: &str = "apps_address";
     pub const APPS_LISTEN: &str = "apps_listen";
+    pub const APPS_WAY: &str = "apps_way";
 }
 
 /// The limit unless the person set another (SPEC-TASKS, "The limit").

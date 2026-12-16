@@ -658,11 +658,15 @@ choose and reads their answers. It calls Klopf over the internet, so it needs an
 leads to this computer, from a tunnel or proxy that you run, such as Tailscale Funnel, NetBird's reverse
 proxy or your own.
 
+[Connect the Claude app](apps.md) goes through it step by step. The page Apps, under Advanced, has the same steps
+for Tailscale, NetBird and a domain of your own, with your values filled in, and one card per app. In a terminal:
+
     klopf app reach --address https://klopf.example.org
     klopf app add claude-app --for claude --to ben
 
 The second command prints what to enter in Claude, under "Add custom connector": the address, which ends
-in `/mcp`, and the request header `authorization` with the key. Klopf shows the key once and stores only
+in `/mcp`, and the request header `authorization` with the key. Where Claude offers "API key" and "Send as
+Authorization: Bearer", enter the key without `Bearer `. Klopf shows the key once and stores only
 its hash.
 
 - **What is there:** one path, `/mcp`, on a port of its own. The web UI and the API are never at that
@@ -678,9 +682,11 @@ its hash.
   not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
   old messages too. "All contacts" is refused.
 - **Its messages wait for you**, in the conversation and in `klopf held`, unless you added it with
-  `--send-at-once`.
+  `--send-at-once`. "Ask me before it sends" in its card changes that, and the card also moves the end of its key.
 - **Limits:** the limit of `klopf settings` counts its messages in an hour, 60 unless changed. 4 calls at
   the same time, 256 KiB each. `klopf_inbox` waits at most 25 seconds.
+- **Calls with a wrong key** in the last hour are counted on the page Apps and in `klopf app list`. They lock
+  nobody out.
 - **Who reads along:** Anthropic reads what Claude reads, and so may whoever runs the proxy that
   decrypts. Klopf writes the first into the description of the app's agent, which your contacts see.
 

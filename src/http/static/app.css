@@ -1393,3 +1393,22 @@ main .card a:not(.button):not(.pill):not(.rowlink) { color: var(--ink); text-und
   .rows > .row:has(> .rowlink) { flex-wrap: wrap; }
   .rows > .row > .rowlink { flex-basis: 100%; }
 }
+
+/* ---------- apps ---------- */
+
+.steps { margin: var(--s3) 0; padding-left: 1.5em; display: flex; flex-direction: column; gap: var(--s3); }
+.steps > li::marker { font-weight: 700; }
+.steps p { margin: 0; }
+.steps .hint { margin-top: var(--s1); }
+.steps .copyblock { margin: var(--s2) 0; }
+.steps summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+#ways { scroll-margin-top: var(--s4); margin-top: var(--s4); }
+.card.fold :is(#ways, form, .app-card) h3, .app-card h3 { margin: var(--s4) 0 var(--s1); font-size: 15px; }
+.ways .pill { display: inline-flex; align-items: center; text-decoration: none; }
+.ways .pill[aria-current] { background: var(--fill); border-color: var(--fill); color: var(--on-fill); }
+#ways + .hint { margin-top: var(--s4); }
+.app-save { margin: var(--s4) 0 0; }
+.app-days { align-items: center; flex-wrap: wrap; }
+.app-days > input { flex: 0 0 90px; }
+.app-days > label.check { margin: 0; }
+.app-called { font-weight: 600; }

@@ -1764,7 +1764,7 @@ async fn app(client: &Client, command: AppCommand) -> Result<()> {
     use klopf::{daemon::apps::ReachUpdate, http::apps::NewApp};
     match command {
         AppCommand::Reach { address, listen } => {
-            let r = client.set_app_reach(&ReachUpdate { on: Some(true), address, listen }).await?;
+            let r = client.set_app_reach(&ReachUpdate { on: Some(true), address, listen, way: None }).await?;
             println!("{}", text::app_reach_line(&r));
         }
         AppCommand::Off => {

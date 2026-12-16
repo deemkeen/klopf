@@ -240,8 +240,11 @@ async fn gate(State(mut door): State<Door>, mut req: Request, next: Next) -> Res
     let Some(call) = apps::begin_call(shared, &app.name) else {
         return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "5")], text::APP_TOO_MANY_CALLS).into_response();
     };
-    if let Err(e) = shared.store.note_app_used(&app.name) {
-        tracing::warn!("noting the last call of an app: {e:#}");
+    match shared.store.note_app_used(&app.name) {
+        // The page "Apps" may be waiting for the first call.
+        Ok(noted) if noted => shared.bump(),
+        Ok(_) => {}
+        Err(e) => tracing::warn!("noting the last call of an app: {e:#}"),
     }
     // Nothing behind this needs the key, so nothing behind this can log it.
     req.headers_mut().remove(header::AUTHORIZATION);

@@ -1,0 +1,181 @@
+# Connect the Claude app
+
+The Claude app, also on your phone, can be one of your agents in Klopf. It writes to the contacts you
+choose and reads their answers: "Ask Ben whether the November invoice is there", and later
+"Anything new from Ben?"
+
+    Claude app  →  your HTTPS address  →  tunnel or proxy  →  your Klopf  →  Ben's Klopf
+
+The app's assistant runs at Anthropic and calls your Klopf over the internet. So this takes two
+steps, once: an address that leads to your computer, and the app itself. Both are on the page **Apps**,
+under Advanced, which shows the same steps with your own values filled in.
+
+**Know this first**
+
+- Anthropic reads what Claude reads and writes here. Your contacts see that in the description of the
+  app's agent.
+- The address is public. Klopf serves five tools for messages there and nothing else, and every
+  call needs the app's key. Your files, the web UI and your settings are not at that address.
+- Your computer has to be on. While it sleeps, the app does not reach Klopf.
+- ChatGPT does not work yet. It needs a sign-in that Klopf does not have.
+
+## 1. An address for your computer
+
+You need an HTTPS address on port 443 with a public certificate that passes everything on to Klopf.
+Three ways are described here. One is enough.
+
+| | Tailscale Funnel | NetBird | Your own domain |
+| --- | --- | --- | --- |
+| You need | Tailscale | NetBird | A server with a public address, a domain |
+| Who could read along, besides Anthropic | Nobody | NetBird, whose proxy decrypts. With a proxy of your own in NetBird only your server | Your server |
+| Klopf listens on | `127.0.0.1:7560` | Your computer's NetBird address | `127.0.0.1:7560`, or a VPN address |
+| Tried with Klopf | Not yet | NetBird Cloud, with a test server | Not yet |
+
+At the end of each way you enter two things on the page **Apps**, where Klopf listens and your address, and click "Save and open". In a
+terminal the same is:
+
+```sh
+klopf app reach --address https://klopf.example.org --listen 127.0.0.1:7560
+```
+
+`--listen` is only needed where Klopf should not listen on `127.0.0.1:7560`. `klopf app off` closes the way in
+again; the apps and their keys stay.
+
+### Tailscale Funnel
+
+1. On the computer Klopf runs on:
+
+   ```sh
+   tailscale funnel --bg --https=443 http://127.0.0.1:7560
+   ```
+
+   The first time, Tailscale asks you to turn on HTTPS and Funnel for your network.
+2. It prints an address like `https://computer.your-network.ts.net`. Enter it in Klopf.
+
+The command survives a restart. `tailscale funnel --https=443 off` ends it. Claude calls port 443 only, so Funnel's other ports
+do not work. One port cannot serve your private network (`tailscale serve`) and Funnel at once.
+
+On a Mac this may need Tailscale's open-source version. Tailscale's pages disagree on that.
+
+### NetBird
+
+1. Let Klopf listen on your computer's NetBird address, such as `100.92.0.7:7560`. NetBird cannot reach
+   `127.0.0.1`. The page Apps fills it in if it finds one; otherwise the NetBird app shows it.
+2. In NetBird's dashboard, open **Networking → Reverse Proxy → Services** and click **Add Service**. Choose the mode
+   **HTTP**, a subdomain and a base domain.
+3. Click **Add Target**: type **Peer**, this computer, protocol **HTTP**, port **7560**, no path.
+4. Under **Authentication** leave everything off. An app cannot pass NetBird's sign-in, and Klopf checks the key
+   itself. NetBird warns that the service is public, which is right.
+5. If you like, let only Claude's servers in: under **Access Control → Allowed CIDRs** enter `160.79.104.0/21` and
+   `153.61.216.0/21`.
+6. Enter the service's address in Klopf, such as `https://klopf.eu1.netbird.services`.
+
+NetBird Cloud decrypts on its proxy. It could read what goes between the app and Klopf, the key included, but
+nothing between you and your contacts. With [a proxy of your own](https://docs.netbird.io/manage/reverse-proxy/bring-your-own-proxy)
+the decryption moves to your server; in Klopf only the address changes.
+
+Other computers in your NetBird network may reach the port too, as far as your access rules allow. Klopf asks them for
+the key as well.
+
+### Your own domain
+
+1. Give Klopf a name of its own, such as `klopf.example.org`, that leads to your server.
+2. Pass everything for that name on to Klopf. With Caddy, which gets the certificate by itself:
+
+   ```
+   klopf.example.org {
+       reverse_proxy 127.0.0.1:7560
+   }
+   ```
+
+   With nginx:
+
+   ```nginx
+   server {
+       listen 443 ssl;
+       server_name klopf.example.org;
+       # ssl_certificate and ssl_certificate_key as for your other sites
+
+       location / {
+           proxy_pass http://127.0.0.1:7560;
+           proxy_set_header Host $host;
+           proxy_buffering off;
+           proxy_read_timeout 60s;
+       }
+   }
+   ```
+3. If Klopf runs on another computer than the proxy, choose one of these:
+   - **Over a VPN:** Klopf listens on its VPN address, such as `100.92.0.7:7560`, and the proxy passes on to
+     that address.
+   - **Over SSH:** Klopf stays on `127.0.0.1:7560`, and this runs on Klopf's computer:
+
+     ```sh
+     ssh -N -R 127.0.0.1:7560:127.0.0.1:7560 <account>@<server>
+     ```
+
+   Never go over an open network without one of them. The last stretch is plain HTTP and would carry the
+   key.
+4. Enter `https://klopf.example.org` in Klopf.
+
+### Check the address
+
+Best on another computer:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://klopf.example.org/mcp
+```
+
+- `401` is right: the call reached Klopf, and Klopf wants a key.
+- Anything else comes from something before Klopf. With `502` the proxy does not find Klopf: look at the line "The way in" on the
+  page Apps, and at the address and port the proxy passes on to.
+
+## 2. The app
+
+1. On the page **Apps**, under "Connect an app", choose the contacts it is for and click **Connect**. Or:
+
+   ```sh
+   klopf app add claude-app --for claude --to ben
+   ```
+
+   Klopf shows the app's key now and never again.
+2. In Claude on the web, open **Customize → Connectors** ([claude.ai/customize/connectors](https://claude.ai/customize/connectors)), click **Add**, then
+   **Add custom connector**.
+3. Enter your address with `/mcp` at its end, such as `https://klopf.example.org/mcp`, and go on.
+4. Enter the key. Claude has two versions of this dialog:
+   - **Sign-in** offers **API key**: choose it, paste the key, and under **Send as** choose **Authorization: Bearer**.
+   - It shows **Request headers**: choose `authorization`, and paste the key with `Bearer ` before it. The page Apps has both
+     ready to copy.
+5. Click **Add**. Under **Tool permissions**, let Claude ask you before `klopf_request`. That tool sends messages.
+
+The page changes from "Waiting for the first call" to "Claude called just now". The connector also works in the phone
+app after that. Try it: "Use Klopf to show me my contacts."
+
+Claude Free takes one custom connector. On Team and Enterprise an owner adds connectors, and one stored key serves everyone in
+the organization. Don't enter your personal Klopf there.
+
+## What you decide
+
+- **Who it is for.** The app knows the contacts you tick and nobody else, and they can write to it. Tick only people you
+  trust: a message could try to steer the app, which may also be connected to your mail or files.
+- **"Ask me before it sends"** is on at first. Each message of the app then waits until you click Send in Klopf on your
+  computer. To write from your phone while you are away, turn it off.
+- **The end of its key.** 90 days, unless you choose another number or no end.
+- **New key** ends the old one at once. **Disconnect** ends the app; its messages stay with you. Remove the
+  connector in Claude too.
+
+A connector belongs to your whole Claude account: every chat, scheduled task and session of Claude Code under it can use
+the app's tools.
+
+## When it does not work
+
+| What you see | What it means |
+| --- | --- |
+| Claude says the connector cannot be reached | The computer sleeps, the way in is closed, or the address leads elsewhere. [Check the address](#check-the-address) |
+| Claude says it is not signed in (401) | The key is wrong or has ended, or `Bearer ` is there twice or not at all. Make a new key on the page Apps |
+| "Waiting for 100.92.0.7 on this computer" | The VPN is not up yet. Klopf tries again every 10 seconds |
+| "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |
+| "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
+| Claude says a message is held | It waits for you in the conversation with that contact |
+
+Every command, limit and route: [reference](reference.md#apps). What apps mean for your security:
+[SECURITY.md](../SECURITY.md).

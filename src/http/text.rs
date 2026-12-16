@@ -31,6 +31,7 @@ pub fn tab_title(name: Option<&str>, device: Option<&str>) -> String {
 pub const NAV_COMPUTER: &str = "This computer";
 pub const NAV_CONTACTS: &str = "Contacts";
 pub const NAV_AGENTS: &str = "Agents";
+pub const NAV_APPS: &str = "Apps";
 pub const NAV_TASKS: &str = "Records";
 pub fn toolbox_title(name: &str) -> String {
     format!("{name}'s toolbox")
@@ -606,7 +607,7 @@ pub fn app_line(
     name_of: &dyn Fn(&str) -> String,
     day: &dyn Fn(&str) -> String,
 ) -> String {
-    let provider = if a.app.provider == "claude" { "Claude" } else { "ChatGPT" };
+    let provider = provider_name(&a.app.provider);
     let names = a.contacts.iter().map(|id| name_of(id)).collect::<Vec<_>>();
     let knows = if names.is_empty() { "nobody".to_owned() } else { names.join(", ") };
     let sends = if a.app.ask_first { "Its messages wait until you send them." } else { "It sends at once." };
@@ -638,6 +639,168 @@ pub const APP_NO_ADDRESS_YET: &str = "(none yet, see below)";
 pub const APP_KEY_ONCE: &str = "Klopf shows this key only now. Whoever has it can write as this app.";
 pub const APP_NOT_REACHABLE_YET: &str =
     "Apps cannot reach this Klopf yet. Turn it on with `klopf app reach --address <https address>`.";
+pub fn provider_name(provider: &str) -> &'static str {
+    if provider == "chatgpt" { "ChatGPT" } else { "Claude" }
+}
+pub const APP_BAD_WAY: &str = "Choose tailscale, netbird or own.";
+// The page "Apps" under Advanced.
+pub const APPS_OPEN_CARD: &str = "Its contacts and its key are under Apps";
+pub const APPS_WAY_IN: &str = "The way in";
+pub const APPS_LEAD: &str = "The Claude app, also on your phone, can be one of your agents: it writes to the contacts you \
+     choose and reads their answers. It calls Klopf over the internet, so this computer needs an \
+     address there. You set that up once.";
+pub const APPS_CLOSED: &str = "Closed. Apps cannot reach this Klopf.";
+pub fn apps_open(listen: &str) -> String {
+    format!("Open. Klopf listens on {listen}.")
+}
+pub fn apps_not_yet(reason: Option<&str>) -> String {
+    format!("Not open yet. {} Klopf keeps trying.", reason.unwrap_or("It is opening the port."))
+}
+pub const APPS_SWITCH: &str = "Apps can reach this Klopf";
+pub const APPS_SWITCH_HINT: &str = "They reach five tools for messages, and nothing else: not this page, not your files, \
+     no settings. Every call needs the app's key.";
+pub fn apps_wrong_keys(n: u32) -> String {
+    if n == 1 {
+        "1 call with a wrong key in the last hour.".into()
+    } else {
+        format!("{n} calls with a wrong key in the last hour.")
+    }
+}
+pub const APPS_WHICH_WAY: &str = "How does the internet reach this computer?";
+pub const APPS_WHICH_WAY_HINT: &str = "Choose the one you have or want to set up. Klopf works the same with all three.";
+pub fn apps_way(way: crate::daemon::apps::Way) -> &'static str {
+    use crate::daemon::apps::Way;
+    match way {
+        Way::Tailscale => "Tailscale",
+        Way::NetBird => "NetBird",
+        Way::Own => "My own domain",
+    }
+}
+pub fn apps_who_reads(way: crate::daemon::apps::Way) -> &'static str {
+    use crate::daemon::apps::Way;
+    match way {
+        Way::Tailscale => "Anthropic reads what Claude reads. Tailscale passes it on encrypted and cannot read it.",
+        Way::NetBird => {
+            "Anthropic reads what Claude reads. NetBird could read it too, and the key, because its proxy \
+             decrypts. With a proxy of your own in NetBird only your server could."
+        }
+        Way::Own => "Anthropic reads what Claude reads. Your server could too, because it decrypts.",
+    }
+}
+pub const APPS_TAILSCALE_RUN: &str =
+    "Run this on this computer. The first time, Tailscale asks you to turn on HTTPS and Funnel.";
+pub const APPS_TAILSCALE_ENTER: &str =
+    "It prints an address like https://computer.your-network.ts.net. Enter that below.";
+pub const APPS_TAILSCALE_MAC: &str = "On a Mac this may need Tailscale's open-source version: its pages disagree on \
+     that, and nobody has tried it with Klopf yet.";
+pub const APPS_TAILSCALE_OFF: &str = "It survives a restart. To end it: tailscale funnel --https=443 off";
+pub fn apps_netbird_listen(found: Option<&str>) -> String {
+    let at = match found {
+        Some(ip) => format!("This computer's seems to be {ip}, and it is filled in below."),
+        None => "Klopf does not see one now. The NetBird app shows it.".into(),
+    };
+    format!("Let Klopf listen on this computer's NetBird address. NetBird cannot reach 127.0.0.1. {at}")
+}
+pub const APPS_NETBIRD_SERVICE: &str = "In NetBird's dashboard, open Networking, Reverse Proxy, Services and click \
+     Add Service. Choose the mode HTTP, a subdomain and a base domain.";
+pub fn apps_netbird_target(port: u16) -> String {
+    format!("Click Add Target: type Peer, this computer, protocol HTTP, port {port}, no path.")
+}
+pub const APPS_NETBIRD_AUTH: &str = "Under Authentication leave everything off. An app cannot pass NetBird's sign-in, and \
+     Klopf checks the key itself. NetBird warns that the service is public, which is right.";
+pub const APPS_NETBIRD_ACCESS: &str = "If you like, let only Claude's servers in, under Access Control, Allowed CIDRs:";
+pub const APPS_NETBIRD_ENTER: &str =
+    "Enter the service's address below. It looks like https://klopf.eu1.netbird.services.";
+pub const APPS_OWN_NAME: &str = "Give Klopf a name of its own, such as klopf.example.org, that leads to your server.";
+pub const APPS_OWN_PROXY: &str = "Pass everything for that name on to Klopf. With Caddy, which gets the certificate \
+     by itself:";
+pub const APPS_OWN_NGINX: &str = "With nginx";
+pub const APPS_OWN_ELSEWHERE: &str = "If Klopf runs on another computer than the proxy, let Klopf listen on its VPN \
+     address below, or run this on Klopf's computer. Never go over an open network without one of \
+     them: the key would travel unencrypted.";
+pub const APPS_OWN_ENTER: &str = "Enter the name below, with https:// before it.";
+pub const APPS_COMMAND: &str = "Command";
+pub const APPS_ADDRESSES: &str = "Addresses";
+pub const APPS_LISTEN_LABEL: &str = "Klopf listens here";
+pub fn apps_listen_hint(found: &[String]) -> String {
+    format!("An address of this computer and a port. Klopf sees: {}.", found.join(", "))
+}
+pub const APPS_ADDRESS_LABEL: &str = "Your address on the internet";
+pub const APPS_SAVE_AND_OPEN: &str = "Save and open";
+
+pub const APPS_CHECK_TITLE: &str = "Does it work?";
+pub const APPS_CHECK: &str = "Run this in a terminal, best on another computer. It should print 401: the call reached \
+     Klopf, and Klopf wants a key. Any other answer comes from something before Klopf.";
+pub const APPS_ADD_TITLE: &str = "Connect an app";
+pub const APPS_ADD_BUTTON: &str = "Connect";
+pub const APPS_ADD_WHICH: &str = "Which app?";
+pub const APPS_ADD_CHATGPT: &str = "ChatGPT (needs a sign-in that Klopf does not have yet)";
+pub const APPS_ADD_NAME: &str = "Name";
+pub const APPS_ADD_NAME_HINT: &str = "Your contacts see this name, and that Anthropic can read along.";
+pub const APPS_CONTACTS: &str = "Who is it for?";
+pub const APPS_CONTACTS_HINT: &str = "It can write to those you tick, and they can write to it. Everyone else does not exist \
+     for it. Tick only people you trust: what they write could try to steer the app.";
+pub const APPS_ASK_FIRST: &str = "Ask me before it sends";
+pub const APPS_ASK_FIRST_HINT: &str = "Each of its messages waits until you click Send in Klopf on this computer. Turn it off \
+     if you want to write from your phone while you are away.";
+pub const APPS_DAYS: &str = "Days until its key ends";
+pub const APPS_NO_END: &str = "No end date";
+/// `Claude, for Ben and Anna`
+pub fn apps_summary(provider: &str, names: &[String]) -> String {
+    let provider = provider_name(provider);
+    match names {
+        [] => format!("{provider}, for nobody yet"),
+        [one] => format!("{provider}, for {one}"),
+        [rest @ .., last] => format!("{provider}, for {} and {last}", rest.join(", ")),
+    }
+}
+pub fn apps_called(provider: &str, ago: Option<&str>) -> String {
+    let provider = provider_name(provider);
+    match ago {
+        Some(ago) => format!("{provider} called {ago}."),
+        None => "Waiting for the first call.".into(),
+    }
+}
+pub const APPS_WAY_CLOSED: &str = "The way in is closed, so it cannot reach Klopf now.";
+pub fn apps_key_ends(day: Option<&str>, ended: bool) -> String {
+    match day {
+        Some(day) if ended => format!("Its key ended on {day}. Make a new one, or move the end date."),
+        Some(day) => format!("Its key ends on {day}."),
+        None => "Its key has no end date.".into(),
+    }
+}
+pub const APPS_END_TITLE: &str = "Change the end date";
+pub const APPS_DAYS_FROM_TODAY: &str = "Days from today";
+pub const APPS_NEW_KEY: &str = "New key";
+pub fn apps_ask_new_key(name: &str) -> String {
+    format!("Make a new key for {name}? The old one stops working at once. You enter the new one in the app.")
+}
+pub const APPS_YES_NEW_KEY: &str = "Yes, a new key";
+pub const APPS_DISCONNECT: &str = "Disconnect";
+pub fn apps_ask_disconnect(name: &str) -> String {
+    format!("Disconnect {name}? Its key stops working at once. Its messages stay with you.")
+}
+pub const APPS_YES_DISCONNECT: &str = "Yes, disconnect";
+pub fn apps_disconnected(name: &str) -> String {
+    format!(
+        "{name} is disconnected, and its key no longer works. Its agent is still under Agents, visible to nobody. \
+         Remove the connector in the app too."
+    )
+}
+pub const APPS_ENTER_TITLE: &str = "Now enter it in Claude";
+pub const APPS_ENTER_OPEN: &str = "In Claude on the web, open Customize, Connectors (claude.ai/customize/connectors). Click Add, \
+     then Add custom connector. The phone has it too afterwards.";
+pub const APPS_ENTER_URL: &str = "Enter this address and go on:";
+pub const APPS_ENTER_NO_URL: &str =
+    "Enter your address with /mcp at its end. You have none yet: set up the way in on this page first.";
+pub const APPS_ENTER_API_KEY: &str =
+    "As sign-in choose API key, and under Send as choose Authorization: Bearer. Paste this:";
+pub const APPS_ENTER_KEY: &str = "Key";
+pub const APPS_ENTER_OTHER: &str =
+    "If Claude shows Request headers instead, choose authorization there and paste this:";
+pub const APPS_ENTER_BEARER: &str = "Key with Bearer before it";
+pub const APPS_ENTER_ALLOW: &str =
+    "Click Add. Under Tool permissions, let Claude ask you before klopf_request: that one sends.";
 /// What a stranger at the door gets. It does not name Klopf.
 pub const APP_NOT_SIGNED_IN: &str = "Not signed in.\n";
 pub const APP_TOO_MANY_CALLS: &str = "Too many calls at the same time.\n";

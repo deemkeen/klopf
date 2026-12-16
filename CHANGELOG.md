@@ -11,8 +11,11 @@ The database moves to version 20; an older Klopf does not open it.
   and reads their answers. `klopf app reach` opens a way in of its own that serves nothing else, and
   `klopf app add claude-app --for claude --to ben` prints the key to enter in Claude. You need an HTTPS
   address that leads to your computer, for example from Tailscale Funnel, NetBird or your own proxy.
-  Each message of the app waits until you send it, unless you add it with `--send-at-once`. It is closed until you
-  open it, and so far there is only the command line for it.
+  Each message of the app waits until you send it, unless you turn that off. It is closed until you
+  open it.
+- **The page "Apps", under Advanced,** does all of it in the browser: the steps for Tailscale, NetBird and a domain of
+  your own with your values filled in, what to enter in Claude, and a card per app with its contacts, "Ask me before it
+  sends", the end of its key, its last call and "Disconnect". The same steps are in `docs/apps.md`.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
   decided. It stayed there after his answer and contradicted it.
 
