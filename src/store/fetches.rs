@@ -89,10 +89,10 @@ impl Fetch {
     }
 }
 
-const COLUMNS: &str = "seq, id, contact, own_agent, grant_id, path, state, error, local_path, size, sha256, \
+pub(super) const COLUMNS: &str = "seq, id, contact, own_agent, grant_id, path, state, error, local_path, size, sha256, \
                        deadline, next_try_at, tries, created_at, done_at";
 
-fn row(r: &Row) -> rusqlite::Result<Fetch> {
+pub(super) fn row(r: &Row) -> rusqlite::Result<Fetch> {
     let state: String = r.get(6)?;
     let size: Option<i64> = r.get(9)?;
     Ok(Fetch {

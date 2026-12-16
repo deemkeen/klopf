@@ -40,8 +40,8 @@ write programs into the folder `tools` that your user already shares with that c
 
 - create an invite, link, accept, decline or block a knock, create or type a PIN;
 - show or hide an agent;
-- connect an app from outside, such as the Claude app, or disconnect it; the contacts it knows, its
-  key, whether its messages wait, and whether apps can reach this computer (`klopf app`);
+- connect an app from outside, such as the Claude app, or disconnect it; the contacts it knows, the
+  folders it may read, its key, whether its messages wait, and whether apps can reach this computer (`klopf app`);
 - share a folder or end a share, allow or decline a read; sharing also makes the sharing
   agent visible to that contact;
 - release or discard a held item, pass on or discard a held incoming message;
@@ -487,6 +487,7 @@ is your user's, and no MCP tool does it:
 ```bash
 klopf app reach --address https://klopf.example.org   # open the apps' way in; --listen <ip:port>
 klopf app add claude-app --for claude --to ben        # a new agent, and its key, shown once
+klopf app folder claude-app ben/books/receipts        # it may read this shared folder; --off ends that
 klopf app list --json                                 # the apps, and whether they can reach Klopf
 klopf app key claude-app                              # a new key; the old one ends now
 klopf app remove claude-app                           # disconnect it
@@ -496,8 +497,9 @@ klopf app off                                         # close the way in; apps a
 The page Apps, under Advanced, does the same and has the steps for Tailscale, NetBird and a domain of one's own.
 The command prints the key for your user: never repeat it, store it or put it into a message. Let your
 user run `klopf app add` and `klopf app key` themselves if they can. An app knows only the contacts
-named with `--to`; `klopf agent show` and `hide` change them, and `--to-all` is refused. It shares no
-folders. Its messages go at once, unless your user chose `--ask-first`: then each is held until they send it.
+named with `--to`; `klopf agent show` and `hide` change them, and `--to-all` is refused. It reads
+only the folders ticked for it, and what it reads is at its provider, so tick one only when your user says which. It shares none
+of your user's folders; a text file it sends goes out with its message. Its messages go at once, unless your user chose `--ask-first`: then each is held until they send it.
 
 **When a message arrives** for an agent is also set per agent, and only on your user's
 word: nothing happens (the default), a notice, or a command that Klopf runs.

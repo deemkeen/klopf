@@ -385,7 +385,7 @@ pub fn send_with_ref(
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, reply_to, file_ref, deadline, true, None, false)
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, Hold::AsSet, None, false)
 }
 
 /// As [`send`], for a call with the ID it was recorded under, so that it goes out marked
@@ -399,13 +399,13 @@ pub fn send_call(
     id: &str,
     deadline: Duration,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, Some(deadline), true, Some(id), false)
+    send_message(shared, from, to, text, None, None, Some(deadline), Hold::AsSet, Some(id), false)
 }
 
 /// As [`send`], for a request that carries nothing of the person's, such as reading a
 /// contact's toolbox: like a folder list, it goes out with the hold switch on.
 pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, None, false, None, false)
+    send_message(shared, from, to, text, None, None, None, Hold::Never, None, false)
 }
 
 /// A note the person writes in a conversation (SPEC-UI, U6) to the contact's person, with a
@@ -417,7 +417,7 @@ pub fn send_as_person(
     file_ref: Option<(&str, &str)>,
 ) -> Result<Result<Message, SendError>> {
     // The device ID finds exactly this contact, whatever it is called.
-    send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, true, None, true)
+    send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, Hold::Never, None, true)
 }
 
 /// "Ask for a folder": a note to the contact's person that also says it asks for a folder.
@@ -425,7 +425,7 @@ pub fn ask_folder_as_person(shared: &Shared, contact: &Contact, text: &str) -> R
     // Known before the note can leave: the outbox reads it while it sends.
     let id = new_id();
     shared.store.note_asks_folder(&id, &contact.device_id)?;
-    let sent = send_message(shared, PERSON, &contact.device_id, text, None, None, None, true, Some(&id), true)?;
+    let sent = send_message(shared, PERSON, &contact.device_id, text, None, None, None, Hold::Never, Some(&id), true)?;
     if sent.is_err() {
         shared.store.forget_folder_note(&id)?;
     }
@@ -447,7 +447,7 @@ pub fn send_as_person_to_agent(
         return Ok(Err(SendError::BadTarget));
     }
     let to = format!("{}/{agent}", contact.device_id);
-    send_message(shared, PERSON, &to, text, reply_to, file_ref, None, true, None, true)
+    send_message(shared, PERSON, &to, text, reply_to, file_ref, None, Hold::Never, None, true)
 }
 
 /// Who sends a request of the operator's side (SPEC-TASKS; SPEC-UI, U7): an own agent, or
@@ -481,7 +481,33 @@ pub(crate) fn send_by(
     may_hold: bool,
 ) -> Result<Result<Message, SendError>> {
     let person = by == By::Person;
-    send_message(shared, by.mailbox(), to, text, None, None, deadline, may_hold && !person, call_id, person)
+    let hold = if may_hold && !person { Hold::AsSet } else { Hold::Never };
+    send_message(shared, by.mailbox(), to, text, None, None, deadline, hold, call_id, person)
+}
+
+/// Whether a message of an agent waits for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    /// If the contact's hold switch or the app's "Ask me before it sends" is on.
+    AsSet,
+    Never,
+    Always,
+}
+
+/// A message of an app with a text file. `file_ref` points to the file if it is in its folder
+/// by now; without it the message waits for the person, and the file with it. The caller asked
+/// [`super::asks::held_for`] which of the two it is.
+pub(super) fn send_with_app_file(
+    shared: &Shared,
+    from: &str,
+    to: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    file_ref: Option<(&str, &str)>,
+    deadline: Option<Duration>,
+) -> Result<Result<Message, SendError>> {
+    let hold = if file_ref.is_some() { Hold::Never } else { Hold::Always };
+    send_message(shared, from, to, text, reply_to, file_ref, deadline, hold, None, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,7 +519,7 @@ fn send_message(
     reply_to: Option<&str>,
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
-    may_hold: bool,
+    hold: Hold,
     id: Option<&str>,
     as_person: bool,
 ) -> Result<Result<Message, SendError>> {
@@ -568,7 +594,7 @@ fn send_message(
         false
     } else {
         match super::asks::held_for(shared, &contact, from)? {
-            Ok(h) => h && may_hold,
+            Ok(h) => hold == Hold::Always || h && hold == Hold::AsSet,
             Err(_) => return Ok(Err(SendError::AgentHidden)),
         }
     };
@@ -617,8 +643,18 @@ pub fn discard_held_incoming(shared: &Shared, seq: i64) -> Result<bool> {
 }
 
 /// Send or Discard for a held message. Send starts its deadline: as long as the sender chose,
-/// counted from now. Returns false if it is not held.
-pub fn decide_held(shared: &Shared, seq: i64, send: bool) -> Result<bool> {
+/// counted from now. A text file of an app goes with it. Returns false if it is not held, and
+/// a sentence for the person if it cannot go and stays held.
+pub async fn decide_held(shared: &Arc<Shared>, seq: i64, send: bool) -> Result<Result<bool, String>> {
+    if send && let Err(why) = super::app_files::release(shared, seq).await? {
+        return Ok(Err(why));
+    }
+    let done = decide(shared, seq, send)?;
+    super::app_files::clear(shared, seq)?;
+    Ok(Ok(done))
+}
+
+fn decide(shared: &Shared, seq: i64, send: bool) -> Result<bool> {
     let length = shared
         .store
         .message(seq)?

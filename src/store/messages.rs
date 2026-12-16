@@ -309,22 +309,65 @@ impl Store {
                 params![seq, deadline, now],
             )?
         } else {
-            self.conn().execute(
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            let n = tx.execute(
                 "UPDATE messages SET state = 'rejected', error = 'discarded', done_at = ?2
                  WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
                 params![seq, now],
-            )?
+            )?;
+            if n == 1 {
+                tx.execute("DELETE FROM held_files WHERE message = ?1", [seq])?;
+            }
+            tx.commit()?;
+            n
         };
+        Ok(n == 1)
+    }
+
+    /// Keeps the text file of a held message until the person decides.
+    pub fn hold_file(&self, seq: i64, name: &str, text: &str) -> Result<()> {
+        self.conn()
+            .execute("INSERT INTO held_files (message, name, text) VALUES (?1, ?2, ?3)", params![seq, name, text])?;
+        Ok(())
+    }
+
+    /// The name and the text of the file that waits with a held message.
+    pub fn held_file(&self, seq: i64) -> Result<Option<(String, String)>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT name, text FROM held_files WHERE message = ?1", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// The file of a held message is in its folder now: the message points to it, and nothing
+    /// waits any more. Returns false if the message is not held.
+    pub fn held_file_placed(&self, seq: i64, label: &str, path: &str) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
+            "UPDATE messages SET ref_label = ?2, ref_path = ?3
+             WHERE seq = ?1 AND direction = 'out' AND state = 'held'",
+            params![seq, label, path],
+        )?;
+        tx.execute("DELETE FROM held_files WHERE message = ?1", [seq])?;
+        tx.commit()?;
         Ok(n == 1)
     }
 
     /// Ends held messages created before `before`.
     pub fn expire_held_messages(&self, before: &str) -> Result<usize> {
-        Ok(self.conn().execute(
+        let conn = self.conn();
+        let n = conn.execute(
             "UPDATE messages SET state = 'expired', done_at = ?2
              WHERE direction = 'out' AND state = 'held' AND created_at <= ?1",
             params![before, now()],
-        )?)
+        )?;
+        conn.execute(
+            "DELETE FROM held_files WHERE message NOT IN (SELECT seq FROM messages WHERE state = 'held')",
+            [],
+        )?;
+        Ok(n)
     }
 
     /// Moves a queued message to `done`, `rejected` or `expired`.

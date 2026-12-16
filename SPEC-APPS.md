@@ -1,6 +1,6 @@
 # Claude and ChatGPT as agents of yours: build spec
 
-Dec 16, 2026 · milestones 1 and 2 are built. Milestone 3 passed for NetBird Cloud with the real Claude
+Dec 16, 2026 · milestones 1, 2 and 4 are built. Milestone 4 was not yet tried with the real app. Milestone 3 passed for NetBird Cloud with the real Claude
 app, see `CHECKS.md`; Tailscale Funnel and an own domain are open
 
 An AI program on the same computer can already use Klopf: `klopf mcp --agent <name>` speaks
@@ -110,7 +110,7 @@ An app is an agent plus a key plus two settings.
 
 ## The tools
 
-Five tools at first, not the thirteen of `klopf mcp`. Each has a title and the hints both providers
+Five tools at first, eight with those under "Files", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
 ask for; a tool without `readOnlyHint` counts as writing in ChatGPT and asks every time.
 
 | Tool | Does | Hint |
@@ -132,7 +132,8 @@ Where they differ from the tools of the same name in `klopf mcp`:
 - **An answer has at most 100,000 characters**, and says `more: true` when there is more.
   Claude takes about 150,000; 100 messages of 16 KiB would be ten times that.
 - **`klopf_request` has no `ref_share` and `ref_path`.** An inbox item that points to a file
-  says so, with the note that the person can fetch it in Klopf. Milestone 4 changes both.
+  says so, with the note that the person can fetch it in Klopf. With milestone 4 the app reads it if the folder is
+  ticked, and `klopf_request` takes a `file`.
 - **`klopf_request` refuses a text that is a JSON object with a `kind` or an `op`**, whoever the
   receiver is. Klopf sends proposals and task calls as ordinary messages with such a text
   (SPEC-TASKS, "How requests travel"): a proposal has a `kind`, a call only an `op`. Without this
@@ -182,6 +183,11 @@ Three more tools, all read only:
 - **Everything else**, a PDF or a spreadsheet, comes as name, type and size, with the note that the
   person can open it in Klopf or, with cards, download it. Klopf does not turn a PDF into text.
 - An inbox item that points to a file in a ticked folder carries what `klopf_read` needs.
+- **The later parts of a text come from the file that was fetched for the first part**, so they fit together
+  also when the contact changes it meanwhile. If the person changed the copy in the Klopf folder, the app
+  gets none of it.
+- **With "Ask me before it sends"** the app can open only files whose names the contact's Klopf has listed, as with the hold
+  switch: otherwise a made-up path would carry text to the contact without a click.
 
 ### Giving a contact a text file
 
@@ -196,8 +202,10 @@ Three more tools, all read only:
 - The app never sees this folder, cannot list it and cannot change a file in it. A name that
   exists gets `-2`, `-3` and so on.
 - The message points to the file, as `ref_share` and `ref_path` do today.
-- **With "Ask me before it sends"** the file waits with the message, outside the shared folder.
-  The person sees its text. Send writes it into the folder, Discard deletes it.
+- **With "Ask me before it sends"** the file waits with the message, in the database and so outside every
+  folder. The person sees its text. Send writes it into the folder, Discard deletes it.
+- The end of the share moves with the end of the app's key. There is no reminder for it, and the person can stop it like any share.
+- Unticking a contact leaves the share: what was given was meant for them. Removing or blocking one deletes the folder.
 - The share and the message travel apart. Klopf tells the contact's computer of a new share
   first, as it does for a written program (SPEC-WRITE).
 - "Disconnect" ends the share and deletes the folder. The contact keeps what it fetched.
@@ -295,7 +303,7 @@ this code never holds the API token.
 
 | What | Value |
 | --- | --- |
-| Size of a request | 256 KiB, 1 MiB from milestone 4, for a file's text in JSON |
+| Size of a request | 1 MiB, for a file's text in JSON |
 | Calls of one app at the same time | 4 |
 | Open connections on the listener | 64 |
 | Messages one app sends in an hour | The limit under Settings, 60 by default |
@@ -508,7 +516,7 @@ app like the ticks.
 
 ### API and MCP
 
-`GET` and `POST /api/apps`, `PUT /api/apps/{name}/folders`, `PATCH` and `DELETE /api/apps/{name}`, `POST /api/apps/{name}/key`, `GET` and `PUT
+`GET` and `POST /api/apps`, `PUT /api/apps/{name}/folders` (one folder and `on`), `PATCH` and `DELETE /api/apps/{name}`, `POST /api/apps/{name}/key`, `GET` and `PUT
 /api/apps/reach`. No MCP tool creates, changes or lists apps.
 
 ### Docs, in the same commits
@@ -547,7 +555,10 @@ CREATE TABLE app_folders (
 );
 ```
 
-A share that ends takes its tick along. The same folder shared again is a new share and
+`app_reads` notes which fetches an app is still owed, so that the same call goes on with the one before
+it, for a day. `held_files` holds the text file of a held message.
+
+A share that ends takes its tick along, and so does a contact that is unticked. The same folder shared again is a new share and
 starts without one.
 
 `settings` gets `apps_on`, `apps_address`, `apps_listen` and `apps_way` (`tailscale`, `netbird` or `own`; without it the
@@ -670,8 +681,8 @@ Before milestone 3:
 6. **macOS:** whether the firewall asks when Klopf listens on an address other than loopback. It
    was turned off in the test.
 
-Before milestone 4: how large an answer with text and one with an image may be in Claude, on the web and
-on a phone.
+Still open after milestone 4, which was built with the values above: how large an answer with text and one with an image
+may be in Claude, on the web and on a phone.
 
 Before milestone 5:
 

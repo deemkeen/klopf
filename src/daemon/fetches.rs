@@ -217,15 +217,19 @@ pub fn local_agent(shared: &Shared, grant: &Grant) -> Result<String> {
 
 /// "Get" in the folder window (SPEC-UI, U8): fetches `file` from a folder the contact shares.
 pub fn start_for_person(shared: &Shared, grant: &Grant, file: &str) -> Result<Result<Fetch, StartError>> {
+    start_as(shared, &local_agent(shared, grant)?, grant, file)
+}
+
+/// Fetches `file` from a share the caller has found, as the own agent `agent`.
+pub fn start_as(shared: &Shared, agent: &str, grant: &Grant, file: &str) -> Result<Result<Fetch, StartError>> {
     if grant.state != GrantState::Active || grant.direction != GrantDirection::Received {
         return Ok(Err(StartError::NoShare));
     }
     if file.is_empty() || !path::valid_path(file) {
         return Ok(Err(StartError::BadPath));
     }
-    let agent = local_agent(shared, grant)?;
-    let f = shared.store.insert_fetch(&new_id(), &grant.contact, &agent, &grant.id, file, &after(FETCH_DEADLINE))?;
-    tracing::info!(agent, seq = f.seq, "fetch from the folder window started");
+    let f = shared.store.insert_fetch(&new_id(), &grant.contact, agent, &grant.id, file, &after(FETCH_DEADLINE))?;
+    tracing::info!(agent, seq = f.seq, "fetch started");
     changed(shared);
     shared.fetch_wakeup.notify_one();
     Ok(Ok(f))

@@ -660,6 +660,28 @@ CREATE TABLE apps (
     expires_at   TEXT,
     last_used_at TEXT
 );
+
+-- The folders of contacts an app may read: shared with it, and ticked for it here.
+CREATE TABLE app_folders (
+    agent    TEXT NOT NULL REFERENCES apps (agent) ON DELETE CASCADE,
+    contact  TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    PRIMARY KEY (agent, contact, grant_id)
+);
+
+-- Files an app asked for and has not been given yet: the same call later gets this one.
+CREATE TABLE app_reads (
+    agent TEXT NOT NULL REFERENCES apps (agent) ON DELETE CASCADE,
+    fetch INTEGER NOT NULL REFERENCES fetches (seq) ON DELETE CASCADE,
+    PRIMARY KEY (agent, fetch)
+);
+
+-- The text file of an app's message that is held: in no folder before the person sends it.
+CREATE TABLE held_files (
+    message INTEGER PRIMARY KEY REFERENCES messages (seq) ON DELETE CASCADE,
+    name    TEXT NOT NULL,
+    text    TEXT NOT NULL
+);
 "#;
 
 const MIGRATIONS: &[&str] = &[

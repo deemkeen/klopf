@@ -130,7 +130,7 @@ All of these are **your user's**.
 | `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
 | `GET /asks?direction=in` | Asks. `direction` is `in` or `out`. With `ownAgent` and `peerAgent` `_person`, one person asked the other in a note: your user answers it in the portal, and `note` is empty |
 | `POST /asks/{seq}/dismiss` | Dismisses an incoming ask. **Your user's** |
-| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent) |
+| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent). `file` with `name` and `text` is a text file an app sends with its message |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
 | `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
 
@@ -210,15 +210,16 @@ has nothing for it. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 ## Apps
 
 All of it is **your user's**. An app is an agent of its own that reaches Klopf from outside with
-a key, at a listener of its own that serves only its five MCP tools. This API is never there.
+a key, at a listener of its own that serves only its eight MCP tools. This API is never there.
 
 | Call | Does |
 | --- | --- |
-| `GET /apps` | The apps: `name`, `provider`, `contacts` (device IDs), `askFirst`, `createdAt`, `expiresAt` (`null`: no end), `ended`, `lastUsedAt`. Never a key |
+| `GET /apps` | The apps: `name`, `provider`, `contacts` (device IDs), `folders` (those its contacts share with it or with all agents: `folder` as `ben/books/receipts`, `expires`, and `on` if the app may read it), `askFirst`, `createdAt`, `expiresAt` (`null`: no end), `ended`, `lastUsedAt`. Never a key |
 | `POST /apps` with `{"name": "claude-app", "provider": "claude", "contacts": ["ben"]}` | Adds one with a new agent. Also `askFirst` (default `false`; `true` holds its messages) and `days` until its key ends (default 90, at most 3,650, `null` for no end). The answer has `key`, which cannot be read again. 409 for an agent that exists and for `*` |
 | `PATCH /apps/{name}` | Changes `askFirst`, `contacts` (the whole new list) or `days`, counted from today |
+| `PUT /apps/{name}/folders` with `{"folder": "ben/books/receipts", "on": true}` | Lets the app read every file in that shared folder, or no longer. Answers with the app. 404 for a folder that is not among its `folders` |
 | `POST /apps/{name}/key` | A new key, in `key`; the old one ends at once. The end date stays; if it has passed, the new one is in 90 days |
-| `DELETE /apps/{name}` | Disconnects it: the key ends and its agent is hidden. The agent and its messages stay |
+| `DELETE /apps/{name}` | Disconnects it: the key ends, its agent is hidden, and the files it gave contacts are no longer shared. The agent and its messages stay |
 | `GET /apps/reach` | `on`, `address`, `connector` (what to enter in the app), `listen`, `state` (`off`, `listening`, `waiting`), `reason`, `way` (`tailscale`, `netbird`, `own` or `null`: how the internet reaches this computer), `wrongKeys` (calls with a wrong key in the last hour) |
 | `PUT /apps/reach` with `{"on": true, "address": "https://klopf.example.org", "listen": "127.0.0.1:7560"}` | Opens or closes the way in. Also `way`, which only chooses the guide on the page Apps. What is left out stays. 400 for an address to listen on that is neither loopback nor private |
 

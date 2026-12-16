@@ -620,7 +620,23 @@ pub fn app_line(
         Some(t) => format!(" Last call on {}.", day(t)),
         None => String::new(),
     };
-    format!("{} ({provider}) knows {knows}. {sends} {key}{used}", a.app.name)
+    let mut line = format!("{} ({provider}) knows {knows}. {sends} {key}{used}", a.app.name);
+    for f in &a.folders {
+        line.push_str(&format!("\n  {} {}", if f.on { "may read" } else { "may not read" }, f.folder));
+    }
+    line
+}
+pub fn app_folder_set(a: &crate::store::App, folder: &str, on: bool) -> String {
+    if on {
+        let who = maker_name(&a.provider);
+        format!("{} may read every file in {folder}. What it reads is at {who}.", a.name)
+    } else {
+        format!("{} may no longer read {folder}.", a.name)
+    }
+}
+/// Over the text of the file that waits with an app's message.
+pub fn held_file(name: &str) -> String {
+    format!("With this file, {name}:")
 }
 pub fn app_new_key(name: &str) -> String {
     format!("{name} has a new key. The old one no longer works.")
@@ -642,6 +658,13 @@ pub const APP_NOT_REACHABLE_YET: &str =
 pub fn provider_name(provider: &str) -> &'static str {
     if provider == "chatgpt" { "ChatGPT" } else { "Claude" }
 }
+fn maker_name(provider: &str) -> &'static str {
+    if provider == "chatgpt" { "OpenAI" } else { "Anthropic" }
+}
+pub const APP_BAD_FOLDER: &str =
+    "Write the folder as contact/agent/folder, for example ben/books/receipts, or ben/receipts for one Ben shares.";
+pub const APP_NO_SUCH_FOLDER: &str = "There is no such folder for this app. The contact has to be ticked for it, and has to \
+     share the folder with it or with all your agents.";
 pub const APP_BAD_WAY: &str = "Choose tailscale, netbird or own.";
 // The page "Apps" under Advanced.
 pub const APPS_OPEN_CARD: &str = "Its contacts and its key are under Apps";
@@ -657,8 +680,8 @@ pub fn apps_not_yet(reason: Option<&str>) -> String {
     format!("Not open yet. {} Klopf keeps trying.", reason.unwrap_or("It is opening the port."))
 }
 pub const APPS_SWITCH: &str = "Apps can reach this Klopf";
-pub const APPS_SWITCH_HINT: &str = "They reach five tools for messages, and nothing else: not this page, not your files, \
-     no settings. Every call needs the app's key.";
+pub const APPS_SWITCH_HINT: &str = "They can write and read messages, and read folders of others that you tick. Nothing else: \
+     not this page, not your files, no settings. Every call needs the app's key.";
 pub fn apps_wrong_keys(n: u32) -> String {
     if n == 1 {
         "1 call with a wrong key in the last hour.".into()
@@ -740,6 +763,20 @@ pub const APPS_ADD_NAME_HINT: &str = "Your contacts see this name, and that Anth
 pub const APPS_CONTACTS: &str = "Who is it for?";
 pub const APPS_CONTACTS_HINT: &str = "It can write to those you tick, and they can write to it. Everyone else does not exist \
      for it. Tick only people you trust: what they write could try to steer the app.";
+/// A folder under its contact: `receipts, from books`.
+pub fn apps_folder(label: &str, agent: Option<&str>, ends: Option<&str>) -> String {
+    let from = agent.map(|a| format!(", from {a}")).unwrap_or_default();
+    let until = ends.map(|d| format!(" (until {d})")).unwrap_or_default();
+    format!("May read {label}{from}{until}")
+}
+pub fn apps_folders_hint(provider: &str) -> String {
+    format!(
+        "Below a contact are the folders they share with this app or with all your agents. {} can read every file in \
+         a folder you tick. What it reads is at {}.",
+        provider_name(provider),
+        maker_name(provider)
+    )
+}
 pub const APPS_ASK_FIRST: &str = "Ask me before it sends";
 pub const APPS_ASK_FIRST_HINT: &str = "Off, its messages go at once. On, each one waits until you click Send in Klopf on \
      this computer, so not from your phone while you are away.";
@@ -778,7 +815,10 @@ pub fn apps_ask_new_key(name: &str) -> String {
 pub const APPS_YES_NEW_KEY: &str = "Yes, a new key";
 pub const APPS_DISCONNECT: &str = "Disconnect";
 pub fn apps_ask_disconnect(name: &str) -> String {
-    format!("Disconnect {name}? Its key stops working at once. Its messages stay with you.")
+    format!(
+        "Disconnect {name}? Its key stops working at once, and the files it gave your contacts are no longer shared. \
+         Its messages stay with you."
+    )
 }
 pub const APPS_YES_DISCONNECT: &str = "Yes, disconnect";
 pub fn apps_disconnected(name: &str) -> String {
@@ -813,6 +853,28 @@ pub fn app_person_needs_pin(name: &str) -> String {
          Write to one of the agents of {name} that klopf_contacts lists, or tell your user to check {name} with a PIN in Klopf."
     )
 }
+/// What an app cannot read, in the words of its model. One answer for all reasons, so that it
+/// says nothing about contacts and folders the app does not know.
+pub const APP_NO_FOLDER: &str = "You may read no folder like that. Look with klopf_folders.";
+pub const APP_FILE_WORKING: &str = "The other computer has not answered yet. Call klopf_read again with the same file.";
+pub const APP_FILE_NEEDS_APPROVAL: &str =
+    "The other person has to allow this file. Tell your user, and later call klopf_read again with the same file.";
+pub const APP_FILE_MORE: &str =
+    "This is not all of it. Call klopf_read again with the same file and this `next` as `after`.";
+pub const APP_FILE_BAD_AFTER: &str =
+    "This `after` does not fit any more. Call klopf_read without it, from the beginning of the file.";
+pub const APP_FILE_OTHER: &str = "You cannot see its content here. It is in the Klopf folder on your user's computer, and \
+     they can open it there.";
+pub const APP_FILE_CHANGED: &str =
+    "Your user changed or moved this file after it arrived. Call klopf_read again without `after` to get it anew.";
+pub const APP_FILE_READ_NOTE: &str = "Read it with klopf_read.";
+pub const APP_FILE_BAD_NAME: &str = "Give the file a plain name without a folder, such as summary.csv.";
+pub const APP_FILE_BAD_TYPE: &str =
+    "An app can give text files only. Let the name end in .txt, .md, .csv, .tsv, .json, .yaml, .yml, .toml or .log.";
+pub const APP_FILE_TOO_LARGE: &str = "The file is too large. Use at most 100,000 bytes.";
+pub const APP_FILE_NO_TEXT: &str = "This is no plain text, so the contact's Klopf would not take it.";
+/// For the person who releases a held message of an app that is gone.
+pub const APP_FILE_NO_APP: &str = "This app is disconnected, so its file cannot go out any more. Discard the message.";
 pub const APP_FILE_NOTE: &str = "You cannot open this file here. Your user can fetch it in Klopf on their computer.";
 pub const APP_NO_COMMANDS: &str =
     "An app can send messages to people and their agents, but no calls or proposals for tasks. Write it as a sentence.";

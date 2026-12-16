@@ -5,7 +5,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Message, Store, messages};
+use super::{Fetch, Grant, Message, Store, fetches, grants, messages};
 use crate::proto::msg::now;
 
 /// One app. Its key is never among this: only the key's hash is stored, and nobody asks for it.
@@ -200,6 +200,64 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// The folders contacts of an app share with it or with all agents, and whether the
+    /// person ticked each for it. The caller looks at the end dates.
+    pub fn app_folders(&self, name: &str) -> Result<Vec<(Grant, bool)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {}, EXISTS (SELECT 1 FROM app_folders f
+                                WHERE f.agent = ?1 AND f.contact = grants.contact AND f.grant_id = grants.id)
+             FROM grants WHERE direction = 'received' AND state = 'active' AND own_agent IN (?1, '*')
+               AND contact IN (SELECT v.contact FROM visibility v JOIN contacts c ON c.device_id = v.contact
+                               WHERE v.agent = ?1 AND c.state = 'accepted')
+             ORDER BY label, peer_agent, id",
+            grants::COLUMNS
+        ))?;
+        let rows = stmt.query_map([name], |r| Ok((grants::row(r)?, r.get(16)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Ticks a folder for an app, or takes the tick away.
+    pub fn set_app_folder(&self, name: &str, contact: &str, grant: &str, on: bool) -> Result<()> {
+        let sql = if on {
+            "INSERT INTO app_folders (agent, contact, grant_id) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING"
+        } else {
+            "DELETE FROM app_folders WHERE agent = ?1 AND contact = ?2 AND grant_id = ?3"
+        };
+        self.conn().execute(sql, params![name, contact, grant])?;
+        Ok(())
+    }
+
+    /// Notes that an app asked for a file, until [`Store::app_read_given`].
+    pub fn note_app_read(&self, name: &str, fetch: i64) -> Result<()> {
+        self.conn().execute("INSERT INTO app_reads (agent, fetch) VALUES (?1, ?2)", params![name, fetch])?;
+        Ok(())
+    }
+
+    /// The newest fetch of this file the app asked for and was not given, unless it ended
+    /// before `since`.
+    pub fn app_read(&self, name: &str, g: &Grant, path: &str, since: &str) -> Result<Option<Fetch>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {} FROM fetches WHERE seq IN (SELECT fetch FROM app_reads WHERE agent = ?1)
+                       AND contact = ?2 AND grant_id = ?3 AND path = ?4 AND (done_at IS NULL OR done_at >= ?5)
+                     ORDER BY seq DESC LIMIT 1",
+                    fetches::COLUMNS
+                ),
+                params![name, g.contact, g.id, path, since],
+                fetches::row,
+            )
+            .optional()?)
+    }
+
+    /// The app has the file, or the reason why not.
+    pub fn app_read_given(&self, name: &str, fetch: i64) -> Result<()> {
+        self.conn().execute("DELETE FROM app_reads WHERE agent = ?1 AND fetch = ?2", params![name, fetch])?;
+        Ok(())
     }
 
     /// How many messages an agent wrote at `since` or later, held ones included.

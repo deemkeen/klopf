@@ -675,18 +675,29 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** five tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
-  `klopf_seen` (which does), `klopf_request` and `klopf_status`. It cannot approve or release anything,
-  share or open a folder, call or propose tasks, or change a setting.
+- **What the app can do:** eight tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+  `klopf_seen` (which does), `klopf_request` and `klopf_status` for messages, `klopf_folders`, `klopf_list` and
+  `klopf_read` for files. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
+  change a setting.
+- **What it reads:** the folders you tick for it, in its card or with `klopf app folder claude-app ben/books/receipts`
+  (`--off` takes the tick away; `ben/receipts` is one Ben shares in person). A contact has to share the folder with the app's agent or with all
+  your agents. None is ticked at first, and a tick ends with the share and with the contact. Each read is a fetch: the
+  file lands in the folder `Klopf`, with the same checks, receipts and "Ask me first". The app gets text, 100,000
+  characters at a time, PNG, JPEG, GIF and WebP up to 100 KB, and of anything else name and size.
+- **What it gives:** `klopf_request` takes a text file of at most 100,000 bytes with the message (txt, md, csv, tsv, json, yaml, yml,
+  toml, log). Klopf writes it into `apps/<agent>/<the contact's device ID>/` in the data directory and shares that with all of the
+  contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. A taken
+  name gets `-2`, `-3` and so on. The file of a held message is in no folder until you send it; `klopf held` shows its text.
 - **Whom it knows:** the contacts named with `--to`. Anyone else gets the answer of someone who does
   not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
   old messages too. "All contacts" is refused.
 - **Its messages go at once.** With `--ask-first`, or "Ask me before it sends" in its card on the page Apps, each one waits for
-  you in the conversation and in `klopf held`. The card also moves the end of its key.
+  you in the conversation and in `klopf held`. It can then open only files whose names the contact's Klopf has listed, as with the
+  contact's hold switch: a made-up name would be a message too. The card also moves the end of its key.
 - **In person:** a contact takes messages to itself, without an agent, only after you checked each other with a PIN. Before
   that the app can write to the contact's agents.
 - **Limits:** the limit of `klopf settings` counts its messages in an hour, 60 unless changed. 4 calls at
-  the same time, 256 KiB each. `klopf_inbox` waits at most 25 seconds.
+  the same time, 1 MiB each. `klopf_inbox` and `klopf_read` wait at most 25 seconds.
 - **Calls with a wrong key** in the last hour are counted on the page Apps and in `klopf app list`. They lock
   nobody out.
 - **Who reads along:** Anthropic reads what Claude reads, and so may whoever runs the proxy that
@@ -722,7 +733,7 @@ machine, give it its own data directory and port:
 The programs you write in the portal for a contact's computer lie in `written/<the
 contact's device ID>/` in the data directory, one file per thing, named by its short name.
 Klopf shares that folder with the contact's computer for tasks as `written-here`, without
-an end; it is the one folder of Klopf's own that is shared. Removing or blocking the
+an end. Besides the files an [app](#apps) gives, it is the one folder of Klopf's own that is shared. Removing or blocking the
 contact deletes it.
 
 "Programs that can write for you", under Advanced in "This computer", lists the three AI

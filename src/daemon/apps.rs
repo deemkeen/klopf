@@ -69,6 +69,10 @@ pub enum AppError {
     NeedsAddress,
     #[error("{}", text::APP_BAD_WAY)]
     BadWay,
+    #[error("{}", text::APP_BAD_FOLDER)]
+    BadFolder,
+    #[error("{}", text::APP_NO_SUCH_FOLDER)]
+    NoSuchFolder,
 }
 
 // ---------- apps ----------
@@ -199,7 +203,16 @@ pub fn change(shared: &Shared, name: &str, change: &Change) -> Result<Result<App
         shared.store.set_app_end(name, end.as_deref())?;
     }
     shared.bump();
-    Ok(shared.store.app(name)?.ok_or(AppError::NoSuchApp))
+    let app = shared.store.app(name)?;
+    files_end_with(shared, app.as_ref())?;
+    Ok(app.ok_or(AppError::NoSuchApp))
+}
+
+fn files_end_with(shared: &Shared, app: Option<&App>) -> Result<()> {
+    match (shared.me.upgrade(), app) {
+        (Some(me), Some(app)) => super::grants::end_with_app(&me, app),
+        _ => Ok(()),
+    }
 }
 
 /// A new key; the old one ends at once. The end date stays, unless it has passed: then the new
@@ -213,16 +226,24 @@ pub fn renew_key(shared: &Shared, name: &str) -> Result<Result<WithKey, AppError
     }
     tracing::info!(app = name, "app has a new key");
     shared.bump();
-    Ok(match shared.store.app(name)? {
+    let app = shared.store.app(name)?;
+    files_end_with(shared, app.as_ref())?;
+    Ok(match app {
         Some(app) => Ok(WithKey { app, key }),
         None => Err(AppError::NoSuchApp),
     })
 }
 
-/// "Disconnect": the key is gone and the agent hidden. The agent and its messages stay.
+/// "Disconnect": the key is gone, the agent hidden, and the files it gave contacts are no longer
+/// shared. The agent and its messages stay.
 pub fn remove(shared: &Shared, name: &str) -> Result<bool> {
+    let _one = shared.apps.sending();
     let gone = shared.store.remove_app(name)?;
     if gone {
+        if let Some(me) = shared.me.upgrade() {
+            super::grants::end_for_agent(&me, name)?;
+        }
+        super::app_files::forget_app(shared, name);
         tracing::info!(app = name, "app disconnected");
         shared.bump();
     }
@@ -270,8 +291,14 @@ pub struct Apps {
     /// Calls with a wrong key, by minute.
     wrong_keys: Mutex<VecDeque<(i64, u32)>>,
     /// Held while an app's message is counted and queued, so that calls at the same time
-    /// cannot pass the limit together.
-    pub(crate) sending: Mutex<()>,
+    /// cannot pass the limit together, and while a file of one is placed or an app ends.
+    sending: Mutex<()>,
+}
+
+impl Apps {
+    pub(super) fn sending(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.sending.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// A running call of an app, until it is dropped.

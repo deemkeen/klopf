@@ -14,8 +14,8 @@ under Advanced, which shows the same steps with your own values filled in.
 
 - Anthropic reads what Claude reads and writes here. Your contacts see that in the description of the
   app's agent.
-- The address is public. Klopf serves five tools for messages there and nothing else, and every
-  call needs the app's key. Your files, the web UI and your settings are not at that address.
+- The address is public. Klopf serves eight tools there, for messages and for folders of others that you
+  tick, and every call needs the app's key. Your files, the web UI and your settings are not at that address.
 - Your computer has to be on. While it sleeps, the app does not reach Klopf.
 - ChatGPT does not work yet. It needs a sign-in that Klopf does not have.
 
@@ -160,12 +160,37 @@ the organization. Don't enter your personal Klopf there.
 - **"Ask me before it sends"** is off at first: the app's messages go at once, also from your phone. Turn it on, and each one
   waits until you click Send in Klopf on your computer. Claude can ask you by itself before it sends, see "Tool
   permissions" above.
+- **What it may read.** Below a contact, its card lists the folders that contact shares with this app or with all your
+  agents. None is ticked at first. See [Files](#files).
 - **The end of its key.** 90 days, unless you choose another number or no end.
-- **New key** ends the old one at once. **Disconnect** ends the app; its messages stay with you. Remove the
-  connector in Claude too.
+- **New key** ends the old one at once. **Disconnect** ends the app and the sharing of the files it gave; its messages
+  stay with you. Remove the connector in Claude too.
 
 A connector belongs to your whole Claude account: every chat, scheduled task and session of Claude Code under it can use
 the app's tools.
+
+## Files
+
+**Read a folder Ben shares.** It takes both of you: Ben shares the folder with `claude-app` or with all your agents,
+and you tick it in the app's card, or:
+
+```sh
+klopf app folder claude-app ben/books/receipts
+```
+
+Then ask: "What did the bakery cost in November? Look in Ben's receipts." Claude can read every file in a folder you
+tick, and what it reads is at Anthropic. Ben sees in the receipts that `claude-app` read a file. If Ben
+wants to be asked first, Claude says so, and you ask again later.
+
+Claude gets texts, 100,000 characters at a time, and images up to 100 KB. Of other types, such as PDF, it gets name and size;
+the file is in your Klopf folder. A folder Ben shares anew is not ticked, and unticking Ben unticks the folders too.
+
+**Give Ben a text file.** "Write this table into sums.csv and send it to Ben's books." The file goes with a message, as text
+of at most 100,000 bytes: `txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `toml` or `log`. With "Ask me before it
+sends" you see the text first, and Send lets both go. Klopf shares the app's files with Ben as `from-claude-app`, until the
+app's key ends or you disconnect it. Ben keeps what Ben has fetched.
+
+An attachment from your chat does not reach Klopf this way, only text that Claude writes.
 
 ## When it does not work
 
@@ -178,6 +203,7 @@ the app's tools.
 | "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |
 | "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
 | Claude says it cannot write to a person, only to an agent | Check that contact with a PIN first. Until then the app can write to the agents the contact shows you |
+| Claude says it may read no folder like that | The folder is not ticked for the app, or Ben no longer shares it, or shares it with another agent only |
 | Claude says a message is held | It waits for you in the conversation with that contact |
 
 Every command, limit and route: [reference](reference.md#apps). What apps mean for your security:

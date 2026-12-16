@@ -323,7 +323,7 @@ async fn only_the_key_opens_and_it_is_written_nowhere() {
 // ---------- the tools ----------
 
 #[tokio::test]
-async fn it_speaks_both_revisions_and_offers_five_tools() {
+async fn it_speaks_both_revisions_and_offers_eight_tools() {
     let w = world().await;
     let hello =
         json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
@@ -360,12 +360,13 @@ async fn it_speaks_both_revisions_and_offers_five_tools() {
     let v = newest("tools/list", json!({ "_meta": meta })).await;
     let names: Vec<&str> =
         v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["klopf_contacts", "klopf_inbox", "klopf_request", "klopf_seen", "klopf_status"]);
+    let eight = ["contacts", "folders", "inbox", "list", "read", "request", "seen", "status"];
+    assert_eq!(names, eight.map(|n| format!("klopf_{n}")));
     let v = newest("tools/call", json!({ "name": "klopf_contacts", "arguments": {}, "_meta": meta })).await;
     assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("ben/books"), "{v}");
 
     // Too large.
-    let r = app_post(w.port, &w.key, "tools/call", json!({ "x": "y".repeat(300_000) })).await;
+    let r = app_post(w.port, &w.key, "tools/call", json!({ "x": "y".repeat(1_100_000) })).await;
     assert_eq!(r.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 

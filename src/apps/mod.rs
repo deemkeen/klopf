@@ -33,8 +33,9 @@ pub use tools::AppTools;
 
 /// The one path that answers.
 pub const PATH: &str = "/mcp";
-/// The largest request. A message has at most 16 KiB.
-pub const MAX_BODY: usize = 256 * 1024;
+/// The largest request: a message of 16 KiB with a file of 100,000 bytes, each written as JSON,
+/// where a byte may take six.
+pub const MAX_BODY: usize = 1024 * 1024;
 /// Klopf tries again this often while it cannot open the port: the address of a VPN may not
 /// be there yet.
 const RETRY: Duration = Duration::from_secs(10);

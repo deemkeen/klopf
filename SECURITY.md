@@ -25,11 +25,13 @@ Only the newest release gets security fixes.
   The API also needs the token in `api-token` in the data directory, and both check the
   `Host` header.
 - Apps from outside, such as the Claude app, have a listener of their own, closed until you open it with
-  `klopf app reach`. It serves five MCP tools at `/mcp` and nothing else, never the web UI or the
+  `klopf app reach`. It serves eight MCP tools at `/mcp` and nothing else, never the web UI or the
   API. It asks for the app's key with every call and does not check the account, because the
   other end is your tunnel or proxy. Klopf stores the SHA-256 of a key only, never logs it, and refuses a
-  call that has a key in its address. An app sees only the contacts you chose for it. Its messages go at
-  once, unless you turn on "Ask me before it sends" for it.
+  call that has a key in its address. An app sees only the contacts you chose for it, and reads only
+  folders that a contact shares with it or all your agents and that you ticked for it. It never reads a folder of yours. Its
+  messages go at once, unless you turn on "Ask me before it sends" for it. Then it can also open only files whose
+  names the contact's Klopf has listed, because a made-up file name would reach the contact as text.
 
 ## Known limits
 
@@ -56,7 +58,7 @@ Only the newest release gets security fixes.
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but
   it cannot judge its content. Give an agent that answers messages only the tools and
   folders it needs.
-- **Whoever has an app's key is the app:** they read the messages to it and write as it to the contacts
+- **Whoever has an app's key is the app:** they read the messages to it and the folders you ticked, and write as it to the contacts
   you chose, until `klopf app remove`, `klopf app key` or the end date. The key sits with the app's
   provider and passes through your tunnel or proxy, and whoever decrypts there could read it and the
   messages. Between Klopf and the proxy it travels unencrypted: use this computer, a VPN or SSH.
@@ -65,6 +67,9 @@ Only the newest release gets security fixes.
   mails". Klopf marks messages as data but cannot prevent that. What helps: choose
   only contacts you trust, let Claude ask you before `klopf_request`, or turn on "Ask me before it sends": then
   you see the text in Klopf before it leaves.
+- **An app can carry from one contact to another.** With Ben's folder and Carl both ticked, it can send Carl what it
+  read at Ben's, by mistake or because a file told it to. "Ask me before it sends" shows it to you first. The surest way
+  is an app of its own for each contact.
 - **An agent's script runs as you, started by others.** "Let your AI write what it does" lets
   your AI program write a script that answers the messages for one of your agents. It runs only
   after you read it and clicked "Use this script"; Klopf checks that the text is the one the page

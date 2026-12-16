@@ -169,6 +169,7 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/apps/reach", get(apps::get_reach).put(apps::put_reach))
         .route("/apps/{name}", axum::routing::patch(apps::change).delete(apps::remove))
         .route("/apps/{name}/key", post(apps::new_key))
+        .route("/apps/{name}/folders", axum::routing::put(apps::put_folder))
         .route("/conversations/{id}/continue", post(api::continue_conversation))
         .route("/runs", get(api::list_runs))
         .route("/messages", post(api::post_message))

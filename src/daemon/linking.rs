@@ -457,6 +457,7 @@ pub fn remove_contact(shared: &Shared, device_id: &str) -> Result<bool> {
     let gone = shared.store.delete_contact(device_id)?;
     // The programs written for it in Klopf go with it.
     super::written::forget(shared, device_id);
+    super::app_files::forget_contact(shared, device_id);
     // A program of the diagnosis that runs now ends too.
     shared.lock_seq.send_modify(|n| *n += 1);
     shared.bump();
@@ -468,6 +469,7 @@ pub fn refuse_contact(shared: &Shared, device_id: &str, state: ContactState) -> 
     super::task_agents::end_of_contact(shared, device_id)?;
     let found = shared.store.refuse_contact(device_id, state)?;
     super::written::forget(shared, device_id);
+    super::app_files::forget_contact(shared, device_id);
     shared.lock_seq.send_modify(|n| *n += 1);
     shared.bump();
     Ok(found)

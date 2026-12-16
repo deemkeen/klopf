@@ -151,9 +151,18 @@ pub struct HeldItem {
     pub created_at: String,
     /// The sentence the web UI shows.
     pub sentence: String,
+    /// The text file an app's message brings. It goes to the contact with the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<HeldFile>,
     /// The contact's device ID: in whose conversation it waits.
     #[serde(skip, default)]
     pub contact: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeldFile {
+    pub name: String,
+    pub text: String,
 }
 
 pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
@@ -165,7 +174,9 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         .into_iter()
         .map(|m: Message| {
             let to = to(&m.contact, &m.to_agent);
-            HeldItem {
+            let file = shared.store.held_file(m.seq)?.map(|(name, text)| HeldFile { name, text });
+            Ok(HeldItem {
+                file,
                 kind: "message".into(),
                 sentence: text::held_message(&m.from_agent, &to),
                 contact: m.contact.clone(),
@@ -175,13 +186,14 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
                 to,
                 text: m.text,
                 created_at: m.created_at,
-            }
+            })
         })
-        .collect();
+        .collect::<anyhow::Result<_>>()?;
     items.extend(shared.store.held_asks()?.into_iter().map(|a| {
         let to = to(&a.contact, &a.peer_agent);
         HeldItem {
             kind: "ask".into(),
+            file: None,
             sentence: text::held_ask(&a.own_agent, &to),
             contact: a.contact.clone(),
             seq: a.seq,
@@ -196,6 +208,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         let from = crate::daemon::messages::address(&contact_handle(&contacts, &m.contact), &m.from_agent);
         HeldItem {
             kind: "message_in".into(),
+            file: None,
             sentence: text::sent_sentence(&from, &m.to_agent),
             contact: m.contact.clone(),
             seq: m.seq,
@@ -259,7 +272,11 @@ pub async fn decide_message(State(shared): State<Arc<Shared>>, Path((seq, decisi
         "discard" => false,
         _ => return error(StatusCode::NOT_FOUND, text::NO_SUCH_HELD),
     };
-    held_answer(messages::decide_held(&shared, seq, send), seq, send)
+    match messages::decide_held(&shared, seq, send).await {
+        Ok(Err(why)) => error(StatusCode::CONFLICT, &why),
+        Ok(Ok(done)) => held_answer(Ok(done), seq, send),
+        Err(e) => held_answer(Err(e), seq, send),
+    }
 }
 
 /// `POST /asks/{seq}/send` and `/discard`.

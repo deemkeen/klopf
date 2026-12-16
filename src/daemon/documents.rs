@@ -567,7 +567,9 @@ fn hold_check(shared: &Shared, t: &Target<'_>) -> Result<bool, DocError> {
     if t.from == crate::store::PERSON {
         return Ok(false);
     }
-    let Some(c) = contact.filter(|c| c.hold_outgoing) else { return Ok(false) };
+    // A path is text that reaches the contact: "Ask me before it sends" of an app counts too.
+    let app_asks = shared.store.app(t.from).ok().flatten().is_some_and(|a| a.ask_first);
+    let Some(c) = contact.filter(|c| c.hold_outgoing || app_asks) else { return Ok(false) };
     let visible = shared.store.agent(t.from).ok().flatten().is_some_and(|a| a.visible_to_contact(&c.device_id));
     if visible { Ok(true) } else { Err(DocError::AgentHidden) }
 }

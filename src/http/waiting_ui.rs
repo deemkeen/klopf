@@ -57,7 +57,7 @@ pub(super) async fn waiting_action(
     if !token_ok(&shared, &f) {
         return stale();
     }
-    let answer = decide(&shared, &kind, &key, &decision);
+    let answer = decide(&shared, &kind, &key, &decision).await;
     if let Some(contact) = f.get("back").and_then(|b| b.strip_prefix("/contacts/")) {
         let label = f.get("label").cloned().unwrap_or_default();
         let page = answer.and_then(|(sentence, _)| {
@@ -73,7 +73,7 @@ pub(super) async fn waiting_action(
     render(&shared, page)
 }
 
-fn decide(shared: &Arc<Shared>, kind: &str, key: &str, decision: &str) -> anyhow::Result<(String, bool)> {
+async fn decide(shared: &Arc<Shared>, kind: &str, key: &str, decision: &str) -> anyhow::Result<(String, bool)> {
     let seq = key.parse::<i64>().ok();
     let held = |done: bool, send: bool| match (done, send) {
         (true, true) => (text::RELEASED.to_owned(), true),
@@ -83,7 +83,10 @@ fn decide(shared: &Arc<Shared>, kind: &str, key: &str, decision: &str) -> anyhow
     Ok(match (kind, decision, seq) {
         ("message", "send" | "discard", Some(seq)) => {
             let send = decision == "send";
-            held(messages::decide_held(shared, seq, send)?, send)
+            match messages::decide_held(shared, seq, send).await? {
+                Ok(done) => held(done, send),
+                Err(why) => (why, false),
+            }
         }
         ("message_in", "pass", Some(seq)) => {
             if messages::pass_held_incoming(shared, seq)? {

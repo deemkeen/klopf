@@ -28,7 +28,7 @@ use crate::{
         signed::{Context, Signed},
     },
     store::{
-        Contact, ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, Lookup, MAX_ACTIVE,
+        App, Contact, ContactState, Exception, ExceptionMode, Grant, GrantDirection, GrantState, Lookup, MAX_ACTIVE,
         MAX_EXCEPTIONS, NewGrant, PERSON, Received, ReceivedGrant, keys, valid_agent_name,
     },
     tasks::TASKS_AGENT,
@@ -380,13 +380,14 @@ struct New<'a> {
     expires_at: Option<&'a str>,
 }
 
-/// Signs and stores a share. The own agent becomes visible to the contact if it was hidden.
-/// Does not tell the contact.
+/// Signs and stores a share. The own agent becomes visible to the contact if it was hidden,
+/// except an app's: whom it knows is the person's to tick. Does not tell the contact.
 fn store_new(shared: &Shared, n: &New<'_>) -> Result<Result<Created, GrantError>> {
     let store = &shared.store;
     if store.count_active_given(n.contact)? >= MAX_ACTIVE {
         return Ok(Err(GrantError::TooMany));
     }
+    let app = store.is_app(n.own_agent)?;
     let id = format!("g-{}", new_id());
     let fields = GrantFields {
         id: &id,
@@ -414,7 +415,7 @@ fn store_new(shared: &Shared, n: &New<'_>) -> Result<Result<Created, GrantError>
     }
     // The person needs no visibility: the mailbox is there for every linked contact.
     let made_visible = match store.agent(n.own_agent)? {
-        Some(agent) if !agent.visible_to_contact(n.contact) => {
+        Some(agent) if !app && !agent.visible_to_contact(n.contact) => {
             store.set_visible(n.own_agent, n.contact, true)?;
             true
         }
@@ -471,6 +472,71 @@ pub fn share_written(
         expires_at: None,
     };
     Ok(store_new(shared, &new)?.map(|c| Some(c.grant)))
+}
+
+/// Shares Klopf's folder of the files an app gives a contact (SPEC-APPS, "Giving a contact a
+/// text file") from the app's agent with all of the contact's agents, until the app's end.
+/// Like [`share_written`], it is made by Klopf in the data directory. Returns the share if it
+/// is new; the caller tells the contact with [`offer`].
+pub fn share_from_app(
+    shared: &Arc<Shared>,
+    contact: &Contact,
+    app: &App,
+    folder: &Path,
+) -> Result<Result<Option<Grant>, GrantError>> {
+    let store = &shared.store;
+    let label = super::app_files::label(&app.name);
+    let canonical = fs::canonicalize(folder).with_context(|| format!("resolving {}", folder.display()))?;
+    let Some(folder) = canonical.to_str() else { return Ok(Err(GrantError::Forbidden(Forbidden::NotAFolder))) };
+    let ends = app.expires_at.as_deref();
+    if let Some(g) = store.active_given_grants(&contact.device_id)?.into_iter().find(|g| g.own_agent == app.name) {
+        if g.path.as_deref() == Some(folder) && g.label == label {
+            if g.expires_at.as_deref() != ends {
+                set_end(shared, &g, ends)?;
+            }
+            return Ok(Ok(None));
+        }
+        if let Err(e) = end(shared, &g.id)? {
+            return Ok(Err(e));
+        }
+    }
+    if contact.state != ContactState::Accepted {
+        return Ok(Err(GrantError::NotLinked));
+    }
+    if store.flag(crate::store::keys::VERIFIED_ONLY)? && !contact.verified {
+        return Ok(Err(GrantError::NotVerified(contact.display_name())));
+    }
+    let new = New {
+        contact: &contact.device_id,
+        own_agent: &app.name,
+        peer_agent: ALL_AGENTS,
+        label: &label,
+        folder,
+        exceptions: &[],
+        expires_at: ends,
+    };
+    Ok(store_new(shared, &new)?.map(|c| Some(c.grant)))
+}
+
+/// Gives an active share another end and tells the contact.
+fn set_end(shared: &Arc<Shared>, g: &Grant, expires_at: Option<&str>) -> Result<()> {
+    let exceptions = g.exceptions.clone().unwrap_or_default();
+    let version = g.version + 1;
+    let signed = sign_grant(shared, &GrantFields::of(g, &exceptions, expires_at), version)?;
+    shared.store.update_given_grant(&g.id, version, &exceptions, expires_at, GrantState::Active, &signed)?;
+    shared.bump();
+    push(shared, &shared.store.given_grant(&g.id)?.expect("just stored"));
+    Ok(())
+}
+
+/// The files an app gave end when the app does: moves the end of their shares along.
+pub fn end_with_app(shared: &Arc<Shared>, app: &App) -> Result<()> {
+    for g in shared.store.grants(GrantDirection::Given, None)? {
+        if g.own_agent == app.name && g.state == GrantState::Active && g.expires_at != app.expires_at {
+            set_end(shared, &g, app.expires_at.as_deref())?;
+        }
+    }
+    Ok(())
 }
 
 /// Shares a folder. The own agent becomes visible to the contact if it was hidden, because
@@ -614,10 +680,13 @@ pub fn ending(shared: &Shared) -> Result<Vec<Ending>> {
     let by = super::linking::after(REMIND_BEFORE);
     let contacts = shared.store.contacts()?;
     let today = Local::now().date_naive();
+    // The share of an app's files ends with the app's key.
+    let apps = shared.store.apps()?;
     Ok(shared
         .store
         .ending_given_grants(&by)?
         .into_iter()
+        .filter(|g| apps.iter().all(|a| a.name != g.own_agent))
         .filter_map(|g| {
             let end = DateTime::parse_from_rfc3339(g.expires_at.as_deref()?).ok()?.with_timezone(&Local).date_naive();
             let name = contacts.iter().find(|c| c.device_id == g.contact)?.display_name();

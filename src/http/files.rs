@@ -19,7 +19,7 @@ use crate::{
     daemon::{
         Shared,
         documents::{self, DocError},
-        fetches::{self, StartError},
+        fetches::{self, Source, StartError},
         grants,
         messages::contact_handle,
         peer::PeerError,
@@ -94,10 +94,9 @@ pub struct Shares {
     pub given: Vec<GivenShare>,
 }
 
-/// What an own agent can use. Asks each contact that shares something for the current set
-/// first, if the last time was over a minute ago.
-pub async fn read_shares(shared: &Arc<Shared>, agent: &str) -> anyhow::Result<Shares> {
-    let contacts = shared.store.contacts()?;
+/// Asks the linked ones of these contacts for what they share now, if the last time was over a
+/// minute ago.
+pub(crate) async fn pull_shares(shared: &Arc<Shared>, contacts: &[Contact]) {
     let mut pulls = tokio::task::JoinSet::new();
     for c in contacts.iter().filter(|c| c.state == ContactState::Accepted) {
         if let Some(device) = parse_device_id(&c.device_id) {
@@ -110,6 +109,13 @@ pub async fn read_shares(shared: &Arc<Shared>, agent: &str) -> anyhow::Result<Sh
             tracing::warn!("pulling shares: {e:#}");
         }
     }
+}
+
+/// What an own agent can use. Asks each contact that shares something for the current set
+/// first, if the last time was over a minute ago.
+pub async fn read_shares(shared: &Arc<Shared>, agent: &str) -> anyhow::Result<Shares> {
+    let contacts = shared.store.contacts()?;
+    pull_shares(shared, &contacts).await;
     let for_agent = |own: &str| own == agent || own == ALL;
     let received = shared
         .store
@@ -195,10 +201,24 @@ pub async fn list(shared: &Shared, body: &ListBody) -> anyhow::Result<Result<Lis
             return fail(status, e.to_string(), e.code());
         }
     };
+    list_in(shared, &body.agent, &source, &body.path, body.after.as_deref(), LIST_WAIT).await
+}
+
+/// As [`list`], for a share the caller has found.
+pub(crate) async fn list_in(
+    shared: &Shared,
+    agent: &str,
+    source: &Source,
+    path: &str,
+    after: Option<&str>,
+    wait: Duration,
+) -> anyhow::Result<Result<ListAnswer, ListFailure>> {
+    let fail = |status, message: String, code: Option<&str>| {
+        Ok(Err(ListFailure { status, message, code: code.map(str::to_owned) }))
+    };
     let name = source.contact.display_name();
-    let path = body.path.as_str();
-    let t = source.target(&body.agent);
-    let page = tokio::time::timeout(LIST_WAIT, documents::list(shared, &t, path, body.after.as_deref())).await;
+    let t = source.target(agent);
+    let page = tokio::time::timeout(wait, documents::list(shared, &t, path, after)).await;
     match page {
         Ok(Ok(page)) => Ok(Ok(ListAnswer { entries: page.entries, next: page.next })),
         Ok(Err(DocError::BadPath)) => {

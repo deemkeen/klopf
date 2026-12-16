@@ -87,6 +87,33 @@ pub enum Refusal {
     Content,
 }
 
+/// Whether a name is one of the group Text of SPEC-STAGE2.
+pub fn is_text_name(name: &str) -> bool {
+    extension(name).is_some_and(|e| TEXT.contains(&e.as_str()))
+}
+
+/// What an accepted file with this name holds: text to read, an image with its media type, or
+/// something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    Text,
+    Image(&'static str),
+    Other,
+}
+
+pub fn holds(name: &str) -> Holds {
+    match extension(name).as_deref().and_then(rule) {
+        Some((_, Must::Text)) => Holds::Text,
+        Some((Group::Images, Must::Infer(ext))) => Holds::Image(match ext {
+            "png" => "image/png",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => "image/jpeg",
+        }),
+        _ => Holds::Other,
+    }
+}
+
 /// Whether files with this name are never kept, whatever the person accepts.
 pub fn never_accepted(name: &str) -> bool {
     extension(name).as_deref().and_then(rule).is_none()

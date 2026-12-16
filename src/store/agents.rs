@@ -291,6 +291,12 @@ impl Store {
                 params![agent, c],
             )?;
         }
+        // An app may read no folder of someone it does not know.
+        tx.execute(
+            "DELETE FROM app_folders WHERE agent = ?1
+               AND contact NOT IN (SELECT contact FROM visibility WHERE agent = ?1)",
+            [agent],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -303,7 +309,11 @@ impl Store {
                 params![agent, contact],
             )?;
         } else {
-            self.conn().execute("DELETE FROM visibility WHERE agent = ?1 AND contact = ?2", params![agent, contact])?;
+            let mut conn = self.conn();
+            let tx = conn.transaction()?;
+            tx.execute("DELETE FROM visibility WHERE agent = ?1 AND contact = ?2", params![agent, contact])?;
+            tx.execute("DELETE FROM app_folders WHERE agent = ?1 AND contact = ?2", params![agent, contact])?;
+            tx.commit()?;
         }
         Ok(())
     }

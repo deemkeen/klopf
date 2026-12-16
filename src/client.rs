@@ -448,6 +448,17 @@ impl Client {
         self.post(&format!("/apps/{}/key", percent_encode(name)), &serde_json::json!({})).await
     }
 
+    /// Ticks a folder, `contact/agent/share`, for an app, or takes the tick away.
+    pub async fn set_app_folder(
+        &self,
+        name: &str,
+        folder: &str,
+        on: bool,
+    ) -> Result<crate::http::apps::AppView, ClientError> {
+        let tick = crate::http::apps::FolderTick { folder: folder.to_owned(), on };
+        self.put(&format!("/apps/{}/folders", percent_encode(name)), &tick).await
+    }
+
     pub async fn remove_app(&self, name: &str) -> Result<(), ClientError> {
         self.delete(&format!("/apps/{}", percent_encode(name))).await
     }

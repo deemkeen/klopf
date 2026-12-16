@@ -767,6 +767,16 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
                 own_agent_bubble(own, &body)
             });
         }
+        if let Some(f) = &h.file {
+            out.push_str(&own_agent_bubble(
+                own,
+                &format!(
+                    r#"<p>{}</p><pre class="code held-file" tabindex="0">{}</pre>"#,
+                    esc(&text::held_file(&f.name)),
+                    esc(&f.text)
+                ),
+            ));
+        }
         let (question, go, go_label) = match h.kind.as_str() {
             "message_in" => (text::held_in_waits(&who, own), "pass", text::PASS_ON),
             "ask" => (text::held_ask_waits(own, &who), "send", text::SEND),
