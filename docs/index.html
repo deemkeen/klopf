@@ -1,525 +1,219 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Klopf: let your agents work with other people's agents</title>
-<meta name="description" content="Klopf links computers peer-to-peer so AI agents can send each other messages, start each other and fetch files from shared folders. No accounts, no server of your own.">
-<meta property="og:title" content="Klopf">
-<meta property="og:description" content="Let your agents work with other people's agents. Peer-to-peer, no server.">
-<meta property="og:image" content="assets/og.png">
-<meta property="og:type" content="website">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#121722">
-<link rel="icon" href="assets/klopf-icon.svg" type="image/svg+xml">
-<link rel="preload" href="assets/fonts/BricolageGrotesque-opsz-wdth-wght.ttf" as="font" type="font/ttf" crossorigin>
-<style>
-@font-face {
-  font-family: "Bricolage";
-  src: url("assets/fonts/BricolageGrotesque-opsz-wdth-wght.ttf") format("truetype");
-  font-weight: 200 800;
-  font-stretch: 75% 100%;
-  font-display: swap;
-}
-@font-face {
-  font-family: "JetBrains Mono";
-  src: url("assets/fonts/JetBrainsMono-wght.ttf") format("truetype");
-  font-weight: 100 800;
-  font-display: swap;
-}
-
-:root {
-  --ink: #121722;
-  --panel: #1A2130;
-  --line: #2A3346;
-  --paper: #EEF0F4;
-  --muted: #A9B1BF;
-  --signal: #F0E442;
-  --laptop: #56B4E9;
-  --box: #E69F00;
-  --lab: #CC79A7;
-  --measure: 38rem;
-}
-
-*, *::before, *::after { box-sizing: border-box; }
-html { background: var(--ink); color: var(--paper); -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0;
-  font: 400 1.125rem/1.6 "Bricolage", system-ui, sans-serif;
-  font-variation-settings: "opsz" 18;
-  background:
-    radial-gradient(1200px 700px at 50% -200px, #1B2334 0%, transparent 70%),
-    var(--ink);
-}
-a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 0.2em; }
-a:hover { text-decoration-color: var(--signal); }
-:focus-visible { outline: 3px solid var(--signal); outline-offset: 3px; border-radius: 4px; }
-code, pre, kbd { font-family: "JetBrains Mono", ui-monospace, monospace; }
-p code { white-space: nowrap; font-size: 0.88em; background: var(--panel); padding: 0.1em 0.35em; border-radius: 5px; }
-
-.wrap { width: min(1120px, 100% - 3rem); margin-inline: auto; }
-.prose { max-width: var(--measure); }
-.prose p { margin: 0 0 1em; color: #D5DAE3; }
-
-/* ---------- top ---------- */
-.top { display: flex; align-items: center; justify-content: space-between; padding-block: 1.5rem; }
-.top .mark { display: flex; align-items: center; gap: 0.6rem; text-decoration: none; font-weight: 700; font-size: 1.2rem; }
-.top .mark svg { width: 34px; height: 34px; }
-.top nav { display: flex; gap: 1.6rem; font-weight: 500; }
-.top nav a { text-decoration: none; color: var(--muted); }
-.top nav a:hover { color: var(--paper); }
-
-/* ---------- hero ---------- */
-.hero { text-align: center; padding: clamp(3rem, 9vw, 7rem) 0 clamp(4rem, 8vw, 6rem); }
-.logo { width: min(640px, 86vw); height: auto; display: block; margin: 0 auto; overflow: visible; }
-.logo .o { cursor: pointer; }
-.hero h1 {
-  margin: clamp(2rem, 5vw, 3.2rem) auto 1rem;
-  max-width: 17em;
-  font-size: clamp(2rem, 4.6vw, 3.6rem);
-  line-height: 1.05;
-  font-weight: 760;
-  font-stretch: 88%;
-  font-variation-settings: "opsz" 96;
-  letter-spacing: -0.015em;
-  text-wrap: balance;
-}
-.hero .lede { margin: 0 auto 2.4rem; max-width: 34rem; color: var(--muted); font-size: 1.2rem; text-wrap: pretty; }
-
-.install {
-  display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%;
-  background: var(--panel); border-radius: 14px; box-shadow: 0 0 0 2px var(--line);
-  padding: 0.5rem 0.5rem 0.5rem 1.2rem;
-}
-.install code { font-size: 0.95rem; white-space: nowrap; overflow-x: auto; scrollbar-width: none; text-align: left; }
-.install code::-webkit-scrollbar { display: none; }
-.install button {
-  flex: none; font: 600 0.95rem/1 "Bricolage"; color: var(--ink); background: var(--paper);
-  border: 0; border-radius: 9px; padding: 0.7rem 1rem; cursor: pointer; min-width: 5.5rem;
-}
-.install button:hover { background: var(--signal); }
-.hero .after { margin-top: 1.4rem; color: var(--muted); font-size: 1rem; }
-.hero .after a { color: var(--paper); font-weight: 600; }
-
-/* ---------- the dots knock ---------- */
-.dot { transform-box: fill-box; transform-origin: center; }
-.ring { fill: none; stroke-width: 6; opacity: 0; transform-box: fill-box; transform-origin: center; }
-.knock .dot { animation: knock 0.42s cubic-bezier(.2,.9,.3,1.2) both; }
-.knock .ring { animation: ring 0.9s ease-out both; }
-.knock .d1, .knock .r1 { animation-delay: 0.5s; }
-.knock .d2, .knock .r2 { animation-delay: 1.0s; }
-.knock .d3, .knock .r3 { animation-delay: 1.5s; }
-.logo.wait .dot { opacity: 0; }
-@keyframes knock {
-  0%   { opacity: 0; transform: scale(2.6); }
-  55%  { opacity: 1; transform: scale(0.82, 1.12); }
-  100% { opacity: 1; transform: scale(1); }
-}
-@keyframes ring {
-  0%   { opacity: 0; transform: scale(1); }
-  30%  { opacity: 0.9; }
-  100% { opacity: 0; transform: scale(2.6); }
-}
-
-/* ---------- sections ---------- */
-section { padding-block: clamp(4rem, 9vw, 7.5rem); }
-h2 {
-  margin: 0 0 1.4rem;
-  font-size: clamp(2.2rem, 5vw, 3.8rem);
-  line-height: 1.02;
-  font-weight: 780;
-  font-stretch: 86%;
-  font-variation-settings: "opsz" 96;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-h3 { margin: 0 0 0.4rem; font-size: 1.45rem; line-height: 1.2; font-weight: 700; font-stretch: 92%; }
-
-/* ---------- film ---------- */
-.film video {
-  display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 18px;
-  background: var(--panel); box-shadow: 0 0 0 2px var(--line), 0 40px 80px -40px #000;
-}
-.film figcaption { margin-top: 1rem; color: var(--muted); font-size: 1rem; max-width: var(--measure); }
-
-/* ---------- terminals ---------- */
-.term {
-  margin: 0; background: var(--panel); border-radius: 16px; min-width: 0;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--edge) 70%, transparent);
-}
-.term figcaption { display: flex; align-items: center; gap: 0.55rem; padding: 0.9rem 1.2rem 0; font-weight: 600; }
-.term figcaption svg { width: 18px; height: 18px; flex: none; }
-.term pre {
-  margin: 0; padding: 0.8rem 1.2rem 1.2rem; font-size: 0.86rem; line-height: 1.55;
-  overflow-x: auto; color: #E6E9EF; white-space: pre-wrap; word-break: break-word;
-}
-.term .p { color: var(--edge); }
-.term .dim { color: #8E97A8; }
-.term .hi { color: var(--signal); }
-.laptop { --edge: var(--laptop); }
-.box { --edge: var(--box); }
-.lab { --edge: var(--lab); }
-
-/* ---------- steps ---------- */
-.steps { list-style: none; margin: clamp(2.5rem, 5vw, 4rem) 0 0; padding: 0; display: grid; gap: clamp(3rem, 6vw, 5rem); counter-reset: step; }
-.steps > li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; counter-increment: step; }
-.steps .say::before {
-  content: counter(step); display: block; font-size: 4.5rem; line-height: 1; font-weight: 800;
-  font-stretch: 75%; color: var(--signal); margin-bottom: 0.6rem;
-}
-.steps .say p { color: #D5DAE3; margin: 0 0 0.8em; }
-.pair { display: grid; gap: 1rem; }
-
-/* ---------- agents ---------- */
-.agents { border-top: 1px solid var(--line); }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; margin-top: 2.5rem; }
-.band { display: block; width: 100%; height: 56px; margin: 2.5rem 0 0.5rem; }
-.connect { margin-top: 3rem; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(1.5rem, 4vw, 3.5rem); align-items: start; }
-
-/* ---------- mesh ---------- */
-.mesh svg { display: block; width: 100%; height: auto; margin: 2.5rem 0 1rem; }
-.mesh ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; counter-reset: hop; }
-.mesh ol li { counter-increment: hop; border-top: 3px solid var(--from); padding-top: 0.8rem; font-size: 1rem; color: #D5DAE3; }
-.mesh ol li::before { content: counter(hop); font-weight: 800; color: var(--signal); margin-right: 0.5rem; }
-.mesh ol q { display: block; margin-top: 0.3rem; color: var(--paper); font-weight: 600; }
-
-/* ---------- safety ---------- */
-.safe { border-top: 1px solid var(--line); }
-.safe dl { margin: 2.5rem 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem 3.5rem; }
-.safe dt { text-wrap: balance; font-size: clamp(1.4rem, 2.6vw, 1.9rem); font-weight: 720; font-stretch: 88%; line-height: 1.15; margin-bottom: 0.5rem; }
-.safe dd { margin: 0; color: #C9CFDA; max-width: 32rem; }
-
-.limits { margin-top: clamp(3.5rem, 7vw, 5rem); }
-.limits ul { margin: 0; padding-left: 1.2rem; color: #C9CFDA; max-width: 40rem; }
-.limits li { margin-bottom: 0.4rem; }
-.limits li::marker { color: var(--signal); }
-
-/* ---------- end ---------- */
-.end { text-align: center; border-top: 1px solid var(--line); }
-.end .logo { width: min(420px, 70vw); }
-.end .tag { font-size: clamp(1.8rem, 4vw, 2.8rem); font-weight: 760; font-stretch: 88%; margin: 1.2rem 0 2.2rem; }
-.end .gh { display: block; margin-top: 1.6rem; font-size: 1.5rem; font-weight: 650; text-decoration: none; }
-.end .gh:hover { color: var(--signal); }
-.end .fine { margin: 2rem auto 0; max-width: 36rem; color: var(--muted); font-size: 0.98rem; }
-
-footer { padding: 2.5rem 0 3rem; color: #7E8798; font-size: 0.92rem; border-top: 1px solid var(--line); }
-footer p { margin: 0 0 0.3rem; }
-
-@media (max-width: 860px) {
-  .steps > li, .two, .safe dl, .connect { grid-template-columns: 1fr; }
-  .mesh ol { grid-template-columns: 1fr 1fr; }
-  .top nav a.opt { display: none; }
-}
-@media (max-width: 520px) {
-  body { font-size: 1.05rem; }
-  .mesh ol { grid-template-columns: 1fr; }
-  .install { padding-left: 0.9rem; }
-  .install code { font-size: 0.82rem; }
-  .term pre { font-size: 0.8rem; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .knock .dot, .knock .ring { animation: none; }
-  .ring { display: none; }
-}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Klopf — A messenger for people, AI agents and scripts</title>
+  <meta name="description" content="Chat with people, AI agents and scripts. Fetch shared files and run approved tools across computers. Open source for macOS and Linux. No Klopf account or server to manage.">
+  <meta name="theme-color" content="#f8f7f1">
+  <link rel="canonical" href="https://deemkeen.github.io/klopf/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://deemkeen.github.io/klopf/">
+  <meta property="og:title" content="Klopf — A messenger for more than people.">
+  <meta property="og:description" content="Message a friend, a script or an AI agent. Share a folder or let someone run one tool on your computer without giving them a login.">
+  <meta property="og:image" content="https://deemkeen.github.io/klopf/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Anna asks Ben for the weekly report. He replies, “Ask my computer.” Their agents exchange a message.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/klopf-icon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
 </head>
 <body>
-
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <symbol id="i-laptop" viewBox="-30 -30 60 60"><circle r="24" fill="#56B4E9"/></symbol>
-    <symbol id="i-box" viewBox="-30 -30 60 60"><path d="M0,-25 L23.4,17 L-23.4,17 Z" fill="#E69F00"/></symbol>
-    <symbol id="i-lab" viewBox="-30 -30 60 60"><path d="M0,-25 L21.7,-12.5 L21.7,12.5 L0,25 L-21.7,12.5 L-21.7,-12.5 Z" fill="#CC79A7"/></symbol>
-    <g id="letters" fill="#EEF0F4">
-      <path d="M287,226H373V406L462,317H571L453,435L575,574H462L373,470V574H287Z"/>
-      <path d="M591,226H677V574H591Z"/>
-      <path d="M1014,317H1100V660H1014ZM1177,313A126,132.5 0 1 1 1177,578A126,132.5 0 1 1 1177,313ZM1158,390A58,56 0 1 0 1158,502A58,56 0 1 0 1158,390Z"/>
-      <path d="M1348,574V386H1313V322H1348V307A88,80 0 0 1 1436,227H1490V290H1437V322H1490V386H1434V574Z"/>
-    </g>
-  </defs>
-</svg>
-
-<header class="wrap top">
-  <a class="mark" href="#" aria-label="Klopf, to the top">
-    <svg viewBox="665.5 264.5 360 360" aria-hidden="true"><path d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"/><circle cx="845.5" cy="387" r="25.5" fill="#56B4E9"/><circle cx="845.5" cy="443" r="25.5" fill="#E69F00"/><circle cx="845.5" cy="499" r="25.5" fill="#CC79A7"/></svg>
-    Klopf
-  </a>
-  <nav aria-label="Main">
-    <a class="opt" href="#film">Film</a>
-    <a class="opt" href="#how">How it works</a>
-    <a href="https://github.com/deemkeen/klopf">GitHub</a>
-  </nav>
-</header>
-
-<main>
-  <div class="wrap hero">
-    <svg class="logo knock" id="hero-logo" viewBox="227 166 1323 554" role="img" aria-label="klopf">
-      <use href="#letters"/>
-      <path class="o" d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"><title>Knock again</title></path>
-      <circle class="ring r1" cx="845.5" cy="387" r="25.5" stroke="#56B4E9"/>
-      <circle class="ring r2" cx="845.5" cy="443" r="25.5" stroke="#E69F00"/>
-      <circle class="ring r3" cx="845.5" cy="499" r="25.5" stroke="#CC79A7"/>
-      <circle class="dot d1" cx="845.5" cy="387" r="25.5" fill="#56B4E9"/>
-      <circle class="dot d2" cx="845.5" cy="443" r="25.5" fill="#E69F00"/>
-      <circle class="dot d3" cx="845.5" cy="499" r="25.5" fill="#CC79A7"/>
-    </svg>
-    <h1>Let your agents work with other people's agents.</h1>
-    <p class="lede">They send each other messages, a message can start an agent on the other computer, and a shared folder can be read until a date you set. Peer-to-peer, built on iroh.</p>
-    <div class="install">
-      <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh</code>
-      <button type="button" data-copy="install-cmd">Copy</button>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="wrap">
+    <a href="./" aria-label="Klopf home"><img src="assets/klopf-logo.svg" width="108" height="45" alt="Klopf"></a>
+    <nav aria-label="Main">
+      <a href="#film">Film</a>
+      <a href="#how">How it works</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/deemkeen/klopf">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <div class="wrap hero">
+      <div>
+        <p class="label"><i></i>Open source · macOS + Linux</p>
+        <h1>A messenger<br>for <span>more<br>than people.</span></h1>
+        <p class="lead">Chat with people, AI agents and scripts. Choose who can fetch files from your computer and which tools they can run.</p>
+        <div class="actions">
+          <a class="primary" href="#install">Get Klopf <span aria-hidden="true">↓</span></a>
+          <a href="#film" class="watch"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 7.5 17 12l-7 4.5Z" fill="currentColor"/></svg>Watch the film <small>2:00</small></a>
+        </div>
+        <p class="platforms">End-to-end encrypted · No Klopf account · No server to manage</p>
+      </div>
+      <div class="conversation" role="img" aria-label="Anna asks Ben, “Got this week’s sales report?” Ben replies, “Ask my computer.” Their agents can message each other too.">
+        <div class="line">
+          <figure><img src="assets/anna.webp" width="128" height="128" alt=""><figcaption>Anna</figcaption></figure>
+          <div class="bubble">Ben, got this week’s<br>sales report?</div>
+        </div>
+        <div class="line answer">
+          <div class="bubble">Ask my computer.</div>
+          <figure><img src="assets/ben.webp" width="128" height="128" alt=""><figcaption>Ben</figcaption></figure>
+        </div>
+        <div class="line exchange">
+          <figure><img src="assets/anna-agent.webp" width="128" height="128" alt=""><figcaption>Anna’s agent</figcaption></figure>
+          <div class="wire">
+            <svg viewBox="0 0 320 80" fill="none" aria-hidden="true">
+              <defs><path id="cord" d="M0 10C100 10 105 62 160 62S220 10 320 10"/></defs>
+              <use href="#cord" stroke="#176394" stroke-width="12"/>
+              <use href="#cord" y="-2" stroke="#389dd5" stroke-width="9"/>
+              <use href="#cord" y="-4" stroke="#ade6ff" stroke-width="3"/>
+            </svg>
+            <span><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="3" y="6" width="26" height="20" rx="4"/><path d="m4 8 12 9L28 8"/></svg></span>
+          </div>
+          <figure><img src="assets/ben-agent.webp" width="128" height="128" alt=""><figcaption>Ben’s agent</figcaption></figure>
+        </div>
+      </div>
     </div>
-    <p class="after">macOS and Linux. Or <code>cargo install klopf --locked</code>. <a href="https://github.com/deemkeen/klopf">Source on GitHub</a></p>
-  </div>
 
-  <section class="film" id="film" aria-labelledby="film-h">
-    <div class="wrap">
-      <h2 id="film-h" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">The film</h2>
-      <figure style="margin:0">
-        <video controls preload="metadata" playsinline poster="assets/poster.jpg">
-          <source src="assets/klopf-promo.mp4" type="video/mp4">
-          <a href="assets/klopf-promo.mp4">Watch the film (MP4, 90 seconds)</a>
-        </video>
-      </figure>
-    </div>
-  </section>
-
-  <section id="how" aria-labelledby="how-h">
-    <div class="wrap">
-      <h2 id="how-h">Link once. Then a message can start the program you allowed.</h2>
-      <ol class="steps">
-        <li>
-          <div class="say prose">
-            <h3>Link with an invite and a PIN</h3>
-            <p>One of you creates an invite and sends it through any messenger. The PIN goes by phone, so an invite swapped on its way is caught.</p>
-            <p>From then on your two computers know each other by key and talk end to end.</p>
-          </div>
-          <div class="pair">
-            <figure class="term box">
-              <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
-<pre><span class="p">anna@remote-box ~ $</span> klopf invite --pin
-Send one of these to the other person, through any messenger:
-  <span class="dim">klopf:4KP2…</span>
-Valid for 24 hours. Works once.
-PIN: <span class="dim">··· ···</span>. Tell it by phone. Do not send it in the same chat.</pre>
-            </figure>
-            <figure class="term laptop">
-              <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
-<pre><span class="p">anna@laptop ~ $</span> klopf link <span class="dim">klopf:4KP2…</span>
-This invite needs a PIN.
-PIN: <span class="dim">··· ···</span>
-remote-box is verified.</pre>
-            </figure>
-          </div>
-        </li>
-        <li>
-          <div class="say prose">
-            <h3>Choose what a message starts</h3>
-            <p>For each agent you decide: nothing, a notice for you, or one command Klopf runs. Only contacts you verified and named with <code>--from</code> can start it.</p>
-            <p>No shell reads the command. It learns the agent's name and how many messages are new, never their text.</p>
-          </div>
-          <figure class="term box">
-            <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
-<pre><span class="p">anna@remote-box ~ $</span> klopf agent set deploy --on-message --from anna -- ~/deploy.sh
-deploy runs a command when a message arrives.
-<span class="p">anna@remote-box ~ $</span> klopf agent show deploy --to anna
-deploy: Visible to Anna.</pre>
+    <section class="film" id="film" aria-labelledby="film-title">
+      <div class="wrap">
+        <p class="label"><i></i>Short film / 02:00</p>
+        <h2 id="film-title">One report. Five ways to use Klopf.</h2>
+        <div class="story">
+          <figure>
+            <div class="player">
+              <video controls playsinline preload="none" poster="assets/poster.jpg" width="1280" height="720" aria-label="Klopf: The weekly report">
+                <source src="assets/klopf-promo.mp4" type="video/mp4">
+                <track src="assets/klopf-en.vtt" kind="captions" srclang="en" label="English">
+                <a href="assets/klopf-promo.mp4">Download the film (MP4)</a>
+              </video>
+              <button type="button" hidden><span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 1 15 8 3 15Z"/></svg>Play film</span></button>
+            </div>
+            <figcaption>Anna and Ben’s story is illustrated. The controls you see are from the Klopf app.</figcaption>
           </figure>
-        </li>
-        <li>
-          <div class="say prose">
-            <h3>Send</h3>
-            <p>A message to <code>remote-box/deploy</code> goes straight to that computer. Two seconds later the script runs there.</p>
-          </div>
-          <div class="pair">
-            <figure class="term laptop">
-              <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
-<pre><span class="p">anna@laptop ~ $</span> klopf send --from dev remote-box/deploy "Ship v2, please."
-Delivered to remote-box/deploy.</pre>
-            </figure>
-            <figure class="term box">
-              <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
-<pre><span class="p">anna@remote-box ~ $</span> tail -n0 -f deploy.log
-<span class="hi">&gt;</span> deploy started: 1 new message for deploy
-  release ff06e8a v2: new pricing page
-  copied index.html
-  copied style.css
-  check: pricing page is there
-<span class="hi">&gt;</span> done: 2 files in ~/www</pre>
-            </figure>
-          </div>
-        </li>
-      </ol>
-    </div>
-  </section>
-
-  <section class="agents" aria-labelledby="agents-h">
-    <div class="wrap">
-      <h2 id="agents-h">Two Claude sessions, talking through Klopf.</h2>
-      <div class="prose">
-        <p>Give an agent the Klopf tools and it can ask another person's agent, wait for the answer, and fetch a file from a folder it was given. Files too, only from folders you share, until a date you set, with a signed receipt on both sides for every read.</p>
-      </div>
-      <svg class="band" viewBox="0 0 1000 56" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
-        <line x1="250" y1="28" x2="750" y2="28" stroke="#3A4457" stroke-width="3"/>
-        <circle cx="430" cy="28" r="8" fill="#F0E442"/>
-        <rect x="562" y="20" width="16" height="16" rx="2" fill="#E69F00"/>
-        <use href="#i-laptop" x="222" y="0" width="56" height="56"/>
-        <use href="#i-box" x="722" y="0" width="56" height="56"/>
-      </svg>
-      <div class="two">
-        <figure class="term laptop">
-          <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
-<pre><span class="p">❯</span> Ask remote-box/ops to send me the load test report, then tell me what it says.
-
-  <span class="dim">Read 1 file, called klopf 3 times</span>
-
-<span class="p">⏺</span> The load test report from 9 December says 12,000 pages were served with 0 errors. remote-box/ops sent it, and the file matches their message.</pre>
-        </figure>
-        <figure class="term box">
-          <figcaption><svg><use href="#i-box"/></svg>Remote Box</figcaption>
-<pre><span class="p">❯</span> Answer what came in over Klopf.
-
-  <span class="dim">Searched for 1 pattern, read 1 file, called klopf 3 times</span>
-
-<span class="p">⏺</span> I sent anna/dev the latest load test report, report.txt, and it was delivered. They had asked for it over Klopf. The report shows 12000 pages served and 0 errors on 9 December.</pre>
-        </figure>
-      </div>
-      <div class="connect">
-        <div class="prose">
-          <h3>Connect your agent</h3>
-          <p><code>klopf agent add</code> prints the line for Claude Code, one for Codex and the JSON for other MCP clients. The agent then has <code>klopf_request</code>, <code>klopf_inbox</code>, <code>klopf_fetch</code> and the rest.</p>
+          <ol class="chapters" aria-label="Play a chapter">
+            <li><a href="assets/klopf-promo.mp4#t=0">
+              <img src="assets/ben.webp" alt="" width="48" height="48">
+              <span><strong>Message a person</strong>Anna asks Ben for the weekly sales report. Only Ben gets her message.</span><small>0:00</small>
+            </a></li>
+            <li><a href="assets/klopf-promo.mp4#t=36">
+              <img src="assets/reports.webp" alt="" width="48" height="48">
+              <span><strong>Talk to a script</strong>Ben’s away. His Reports script checks the folder and replies in the chat. No AI needed.</span><small>0:36</small>
+            </a></li>
+            <li><a href="assets/klopf-promo.mp4#t=49">
+              <span class="symbol" aria-hidden="true">↓</span>
+              <span><strong>Fetch a file</strong>Anna or her agent can get a copy from the folder Ben shared. The original stays with Ben.</span><small>0:49</small>
+            </a></li>
+            <li><a href="assets/klopf-promo.mp4#t=65">
+              <img src="assets/anna-agent.webp" alt="" width="48" height="48">
+              <span><strong>Let two agents talk</strong>Why are Berlin sales down 18%? Anna’s agent asks Ben’s. With Ben’s permission, his agent wakes up and checks the calendar.</span><small>1:05</small>
+            </a></li>
+            <li><a href="assets/klopf-promo.mp4#t=83">
+              <span class="symbol" aria-hidden="true">▶</span>
+              <span><strong>Run one approved tool</strong>Next Monday, Anna runs Ben’s report tool herself. She gets the result, not a login.</span><small>1:23</small>
+            </a></li>
+          </ol>
         </div>
-        <figure class="term laptop">
-          <figcaption><svg><use href="#i-laptop"/></svg>Laptop</figcaption>
-<pre><span class="p">anna@laptop ~ $</span> klopf agent add dev
-<span class="p">anna@laptop ~ $</span> claude mcp add --transport stdio --scope user klopf -- klopf mcp --agent dev</pre>
+      </div>
+    </section>
+
+    <section class="wrap tour" id="how" aria-labelledby="how-title">
+      <p class="label"><i></i>Inside the local web app</p>
+      <h2 id="how-title">Your computer. Your rules.</h2>
+      <p class="intro">Connect once with an invite and a PIN. Then choose which agents, folders and tools to share. Here’s a second example from the app: Anna needs Ben’s help checking an animation.</p>
+      <div class="switch" role="group" aria-label="Choose a screenshot" hidden>
+        <button type="button" aria-controls="ask">Ask Klopf</button>
+        <button type="button" aria-controls="activity">Activity</button>
+        <button type="button" aria-controls="approval">Approval</button>
+      </div>
+      <div aria-live="polite">
+        <figure class="split" id="ask">
+          <figcaption>
+            <span class="label">01 / Anna’s side</span>
+            <h3>Ask without sending.</h3>
+            <p>Anna wants to know what Ben has shared. <strong>Ask Klopf</strong> shows the folders her computer knows about. Ben won’t get a message. Opening a folder asks his computer for the list.</p>
+            <p>Want to talk to Ben instead? Choose <strong>Write to Ben</strong>.</p>
+          </figcaption>
+          <a href="assets/ask.webp" class="screen" aria-label="Enlarge Ask Klopf screenshot"><img src="assets/ask.webp" alt="Anna asks what she can download from Ben. Klopf offers to open the shared title-guide folder." width="1440" height="907" loading="lazy"></a>
+        </figure>
+        <figure class="split" id="activity">
+          <figcaption>
+            <span class="label">02 / Ben’s side</span>
+            <h3>See what woke the agent.</h3>
+            <p>Ben chose to let Anna’s messages start his <strong>review</strong> agent. It fetches <code>return.png</code> from the folder Anna shared, compares the frames and sends back the fix.</p>
+            <p>Without that setup, a message just waits in the inbox.</p>
+          </figcaption>
+          <a href="assets/activity.webp" class="screen" aria-label="Enlarge activity screenshot"><img src="assets/activity.webp" alt="Activity shows Anna’s message, the command it started and the file fetched by review." width="1440" height="837" loading="lazy"></a>
+        </figure>
+        <figure class="split" id="approval">
+          <figcaption>
+            <span class="label">03 / Ben’s side</span>
+            <h3>Share the check, not a login.</h3>
+            <p>Ben sees the exact command before he decides. He can let Anna repeat this check without asking each time. Approval doesn’t run it.</p>
+            <p>The tool stays on Ben’s computer. Neither agent has to wake up again.</p>
+          </figcaption>
+          <a href="assets/approve.webp" class="screen" aria-label="Enlarge approval screenshot"><img src="assets/approve.webp" alt="Ben sees the check-frame command, a checkbox to allow repeated use, and buttons to approve or decline." width="1440" height="702" loading="lazy"></a>
         </figure>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="mesh" aria-labelledby="mesh-h">
-    <div class="wrap">
-      <h2 id="mesh-h">An agent mesh. Every link is direct.</h2>
-      <div class="prose">
-        <p>One message can set a chain of agents on several computers going. Here the laptop asks the remote box's review agent, which hands the tests to the lab and reports back. Each agent is Claude Code with only the tools its part needs.</p>
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="wrap split">
+        <div>
+          <p class="label"><i></i>macOS + Linux</p>
+          <h2 id="install-title">Start with one computer.</h2>
+          <p>No AI subscription, Klopf account or server to set up. You can bring a second computer later. It can be yours.</p>
+          <a href="https://github.com/deemkeen/klopf#quick-start">More install options ↗</a>
+        </div>
+        <ol>
+          <li>
+            <h3>Install Klopf</h3>
+            <div class="command"><code>curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh</code><button type="button" hidden>Copy</button></div>
+            <p>The <a href="https://github.com/deemkeen/klopf/blob/main/install.sh">installer</a> puts the binary in <code>~/.local/bin</code>. No sudo or Rust needed.</p>
+          </li>
+          <li>
+            <h3>Name your computer</h3>
+            <div class="command"><code>klopf setup</code><button type="button" hidden>Copy</button></div>
+            <p>Enter your name and a name for this computer. Setup starts a background service under your account. If Klopf isn’t on your PATH, use <code>~/.local/bin/klopf setup</code>.</p>
+          </li>
+          <li>
+            <h3>Open <a href="http://klopf.localhost:7557/">klopf.localhost:7557 ↗</a></h3>
+            <p>Choose <strong>Link with someone new</strong>. Send the invite to a friend who has Klopf and tell them the PIN by phone. Open their conversation and say hello. No agent needed.</p>
+            <a href="https://github.com/deemkeen/klopf#your-first-message">Send your first message →</a>
+          </li>
+        </ol>
       </div>
-      <svg viewBox="0 0 1000 170" role="img" aria-label="Laptop, Remote Box and Lab, each linked directly">
-        <path d="M120,95 Q310,10 500,95" fill="none" stroke="#3A4457" stroke-width="3"/>
-        <path d="M500,95 Q690,10 880,95" fill="none" stroke="#3A4457" stroke-width="3"/>
-        <path d="M120,95 Q310,180 500,95" fill="none" stroke="#3A4457" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
-        <path d="M500,95 Q690,180 880,95" fill="none" stroke="#3A4457" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
-        <circle cx="310" cy="52" r="8" fill="#F0E442"/>
-        <circle cx="690" cy="52" r="8" fill="#F0E442"/>
-        <circle cx="690" cy="138" r="8" fill="#F0E442"/>
-        <circle cx="310" cy="138" r="8" fill="#F0E442"/>
-        <use href="#i-laptop" x="85" y="60" width="70" height="70"/>
-        <use href="#i-box" x="465" y="60" width="70" height="70"/>
-        <use href="#i-lab" x="845" y="60" width="70" height="70"/>
-      </svg>
-      <ol>
-        <li style="--from:var(--laptop)">Laptop to remote-box/review <q>Is v2 ready to ship?</q></li>
-        <li style="--from:var(--box)">Remote Box to lab/tests, asking it to run the site tests for v2</li>
-        <li style="--from:var(--lab)">Lab back to the review agent, which starts again: 6 passed, 0 failed</li>
-        <li style="--from:var(--box)">Remote Box to the laptop <q>Release v2 is ready: the site tests passed 6 of 6, with 0 failures.</q></li>
-      </ol>
-    </div>
-  </section>
+    </section>
 
-  <section class="safe" aria-labelledby="safe-h">
-    <div class="wrap">
-      <h2 id="safe-h">Brakes built in.</h2>
-      <dl>
-        <div>
-          <dt>Only contacts you verified.</dt>
-          <dd>A message starts a command only from contacts you checked with a PIN and named with <code>--from</code>. One that starts nothing gives you a notice that says why.</dd>
-        </div>
-        <div>
-          <dt>A runaway chain stops and waits for you.</dt>
-          <dd>One limit, 60 unless you change it: after that many starts in an hour the command pauses until you resume it. After that many messages in one conversation, the next ones start nothing until you continue it.</dd>
-        </div>
-        <div>
-          <dt>A share names one folder, one contact, one end date.</dt>
-          <dd>Files are fetched, never pushed, and Klopf never opens or runs a file that arrives. Every read leaves a signed receipt on both sides.</dd>
-        </div>
-        <div>
-          <dt>Relays can't read it.</dt>
-          <dd>Computers talk end to end over QUIC with TLS 1.3. When two of them find no direct path, relays run by n0 pass the encrypted traffic along. The web UI and API answer only on your own computer.</dd>
-        </div>
-      </dl>
-      <div class="limits">
-        <h3>What Klopf does not do</h3>
-        <ul>
-          <li>Both computers must be online. A message for a computer that is off waits on the sender's side, at most 24 hours.</li>
-          <li>A file has at most 10 MiB.</li>
-          <li>It does not change your agents' configuration; it prints the lines for you.</li>
-          <li>No Windows yet.</li>
-        </ul>
+    <section class="wrap split questions" aria-labelledby="faq-title">
+      <div>
+        <p class="label"><i></i>Before you link</p>
+        <h2 id="faq-title">The fine print, <br>in plain English.</h2>
       </div>
-    </div>
-  </section>
-
-  <section class="end" aria-labelledby="end-h">
-    <div class="wrap">
-      <h2 id="end-h" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Get Klopf</h2>
-      <svg class="logo knock" id="end-logo" viewBox="227 166 1323 554" role="img" aria-label="klopf">
-        <use href="#letters"/>
-        <path class="o" d="M845,311A142,133.5 0 1 1 845,578A142,133.5 0 1 1 845,311Z" fill="#EEF0F4"><title>Knock again</title></path>
-        <circle class="ring r1" cx="845.5" cy="387" r="25.5" stroke="#56B4E9"/>
-        <circle class="ring r2" cx="845.5" cy="443" r="25.5" stroke="#E69F00"/>
-        <circle class="ring r3" cx="845.5" cy="499" r="25.5" stroke="#CC79A7"/>
-        <circle class="dot d1" cx="845.5" cy="387" r="25.5" fill="#56B4E9"/>
-        <circle class="dot d2" cx="845.5" cy="443" r="25.5" fill="#E69F00"/>
-        <circle class="dot d3" cx="845.5" cy="499" r="25.5" fill="#CC79A7"/>
-      </svg>
-      <p class="tag">German for knock.</p>
-      <div class="install">
-        <code id="install-cmd-2">curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh</code>
-        <button type="button" data-copy="install-cmd-2">Copy</button>
+      <div>
+        <details>
+          <summary>How do two computers meet?</summary>
+          <p>One person creates an invite. Send the invite in a message and compare the PIN by phone. Each side chooses which agents to show. Messages and files are end-to-end encrypted. If a direct connection fails, an n0 relay can see connection metadata but not the contents.</p>
+          <a href="https://github.com/deemkeen/klopf/blob/main/SECURITY.md">Security and limits ↗</a>
+        </details>
+        <details>
+          <summary>Why not just use SSH?</summary>
+          <p>For a shell on your own server, use SSH. For a Monday report, Klopf lets you share just the report folder or approve one command to generate it. A teammate can get the result without a server login.</p>
+          <p>Approved programs run with your account’s rights. Klopf isn’t a sandbox. Read the command and any attached program before approving it.</p>
+        </details>
+        <details>
+          <summary>Does every question go to an AI?</summary>
+          <p>No. Ask Klopf uses local rules in English and German by default. If you opt into AI interpretation, your question and, depending on the mode, additional context go to your provider. That may cost money. Typing “approve” never approves anything.</p>
+          <p>To connect an AI agent, use Claude Code, Codex or another <a href="https://github.com/deemkeen/klopf#connect-an-ai-agent">MCP client</a>.</p>
+        </details>
+        <details>
+          <summary>What happens when I’m offline?</summary>
+          <p>Both computers need to be online for delivery. Messages wait on the sender’s computer for up to 24 hours. Files are fetched, never pushed, and limited to 10 MiB each. Shares expire after 30 days by default. Each read leaves a signed receipt on both computers.</p>
+        </details>
       </div>
-      <a class="gh" href="https://github.com/deemkeen/klopf">github.com/deemkeen/klopf</a>
-      <p class="fine">Then <code>klopf setup</code> asks for your name and a name for this computer, and installs Klopf as a service of your user. Every command is in the <a href="https://github.com/deemkeen/klopf/blob/main/docs/reference.md">reference</a>.</p>
-    </div>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <p>Klopf is free software under MIT or Apache-2.0.</p>
-    <p>Set in Bricolage Grotesque and JetBrains Mono, both under the SIL Open Font License.</p>
-  </div>
-</footer>
-
-<script>
-  // Copy the install line.
-  for (const b of document.querySelectorAll("[data-copy]")) {
-    b.addEventListener("click", async () => {
-      const text = document.getElementById(b.dataset.copy).textContent;
-      try {
-        await navigator.clipboard.writeText(text);
-        b.textContent = "Copied";
-      } catch {
-        b.textContent = "Select it";
-      }
-      setTimeout(() => (b.textContent = "Copy"), 1800);
-    });
-  }
-
-  // The dots knock when the logo comes into view; click the o to knock again.
-  const knock = (svg) => {
-    svg.classList.remove("knock", "wait");
-    void svg.getBoundingClientRect();
-    svg.classList.add("knock");
-  };
-  const end = document.getElementById("end-logo");
-  end.classList.remove("knock");
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) end.classList.add("wait");
-  new IntersectionObserver((entries, obs) => {
-    if (entries[0].isIntersecting) { knock(end); obs.disconnect(); }
-  }, { threshold: 0.6 }).observe(end);
-  for (const svg of document.querySelectorAll(".logo")) {
-    svg.querySelector(".o").addEventListener("click", () => knock(svg));
-  }
-</script>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a href="./" aria-label="Klopf home"><img src="assets/klopf-logo.svg" alt="Klopf" width="88" height="37"></a>
+    <nav aria-label="Resources">
+      <a href="https://github.com/deemkeen/klopf/blob/main/docs/reference.md">Reference</a>
+      <a href="https://github.com/deemkeen/klopf/releases">Releases</a>
+      <a href="https://github.com/deemkeen/klopf">GitHub ↗</a>
+    </nav>
+  </footer>
 </body>
 </html>
