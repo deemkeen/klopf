@@ -3,46 +3,51 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.9.0 - 2026-12-17
 
-The database moves to version 20; an older Klopf does not open it.
+The Claude app, also on your phone, can be one of your agents: it writes to your contacts, reads
+what they share with you and uses the tools they allowed you.
 
-- **The Claude app can be one of your agents**, also on your phone: it writes to the contacts you choose
-  and reads their answers. `klopf app reach` opens a way in of its own that serves nothing else, and
-  `klopf app add claude-app --for claude --to ben` prints the key to enter in Claude. You need an HTTPS
-  address that leads to your computer, for example from Tailscale Funnel, NetBird or your own proxy.
-  It is closed until you open it. With "Ask me before it sends" each message of the app waits until you send
-  it; that is off at first.
-- **The page "Apps", under Advanced,** does all of it in the browser: the steps for Tailscale, NetBird and a domain of
-  your own with your values filled in, what to enter in Claude, and a card per app with its contacts, "Ask me before it
-  sends", the end of its key, its last call and "Disconnect". "Check the address" calls your address
-  once and says what answered. The same steps are in `docs/apps.md`.
-- **Ask Klopf knows apps:** "Connect the Claude app" leads through the two steps, and "Which apps are connected?" shows each
-  app with a switch per contact.
-- **Two MCP servers, kept apart:** `klopf mcp` is for agents on this computer, the apps have their own, and the reference
-  compares them. `klopf mcp` refuses the name of an app, whose messages it would have taken away.
-- **The Claude app reads folders and gives text files.** It reads a folder that a contact shares with it or with all your
-  agents: texts, images
-  up to 3 MiB, and of other files name and size. What it reads is at Anthropic. With a message it can give the contact a text file; with
-  "Ask me before it sends" you see its text first.
-- **Cards in Claude's chat,** also on the phone: your contacts, the conversation with one, new messages, and a file with a
-  preview and **Download**. You can write, attach a photo, a PDF or another file of up to 10 MiB, and mark as read on them;
-  approving stays in Klopf. The new tool
-  `klopf_conversation` gives the app its last 50 messages with a contact.
-- **One tick per contact:** whom you tick for an app, it may do with them what you may do: write, read the folders they share with
-  it or all your agents, and use the tools they allowed you. What that is stands below the contact on the page Apps.
-- **The Claude app uses a contact's tools,** also on a card: a field for each value, "Look" or "Run", and the result below. Ben
-  allowed each tool, and a change waits for Ben if Ben wants to be asked. New for the app: `klopf_tools`, `klopf_look`, `klopf_run`.
-- **The folder of a task:** its record shows where its programs run and where files they make are, with "Open the folder".
+After the update, run `klopf service restart` once. The database moves to version 20, and an older
+Klopf does not open it afterwards: to be able to go back, copy the data directory first. Contacts
+can stay on 0.6.0 or later.
+
+**The Claude app**
+
+- `klopf app` in a terminal, or the page **Apps** under Advanced, connects it: first an HTTPS address that
+  leads to your computer, from Tailscale Funnel, NetBird or a proxy of your own, then the app, with a
+  key that Klopf shows once. "Check the address" says what answers there. [docs/apps.md](https://github.com/deemkeen/klopf/blob/main/docs/apps.md) goes
+  through it step by step. So far only the way over NetBird Cloud was tried with the real app.
+- **Nothing is open until you turn it on.** At that address is only the server for apps, never the web UI
+  or the API, and every call needs the app's key. The key ends after 90 days unless you choose otherwise.
+- **One tick per contact.** With a contact you tick, the app may do what you may do: write, read the folders
+  they share with it or with all your agents, and use the tools they allowed you. Any other contact does not exist for it.
+- **Cards in the chat,** also on the phone: your contacts, a conversation, new messages, a file with a preview
+  and "Download", and a contact's tools with "Look" and "Run". You can attach a photo, a PDF or another
+  file of up to 10 MiB. Approving stays in Klopf.
+- **Anthropic reads what the app reads,** and your contacts see that in the description of its agent. With "Ask me
+  before it sends", which is off at first, each of its messages waits for you.
+- "Disconnect" ends the key at once, and what still waits for a contact's computer does not go out.
+- Ask Klopf leads through it: "Connect the Claude app", "Which apps are connected?".
+- ChatGPT does not work yet. It needs a sign-in that Klopf does not have.
+- For Claude Code, Codex and other programs on your computer nothing changes: they use `klopf mcp`. The
+  reference compares the two servers.
+
+**Tasks and folders**
+
+- The record of a task shows the folder its programs run in, where files they make are, with "Open the folder".
   `klopf task show` names it too, and the API has it as `folder`.
-- Removing an ended task deletes its folder too, with all files in it. "Delete the record" says so before. The folder stayed
-  behind until now, and a later task of the same name found the old files.
-- **A folder for one agent:** the window "Share a folder" asks who can read it, the person with all agents or one agent alone.
-  "More choices" keeps the folder you chose.
-- `klopf stop`, `klopf service restart` and `klopf update` no longer wait for an agent that is waiting for messages. With `klopf
-  inbox --wait` running, stopping could take over 20 seconds, and `klopf stop` gave up.
+- **Removing an ended task deletes its folder, with all files in it.** "Delete the record" says so before. Until now the
+  folder stayed behind, and a later task of the same name found the old files.
+- "Share a folder" asks who can read it: the person with all agents, or one agent alone. "More
+  choices" keeps the folder you chose.
+
+**Fixed**
+
+- `klopf stop`, `klopf service restart` and `klopf update` no longer wait for an agent that is waiting for messages. With
+  `klopf inbox --wait` running, stopping could take over 20 seconds, and `klopf stop` gave up.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
-  decided. It stayed there after his answer and contradicted it.
+  decided. It stayed there after the answer and contradicted it.
 
 ## 0.8.0 - 2026-12-15
 

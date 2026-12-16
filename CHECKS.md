@@ -4504,5 +4504,20 @@ On 16 December 2026, on a Mac, with the state after "One tick per contact" and t
   found that a message waiting for a contact's computer still went out after "Disconnect", that old files came back with
   the next one after the person had stopped the share, and that nothing limited the disk space of an app's files.
 
-Not tried: the changed page and the new limits with the Claude app itself, Tailscale, an own domain, an iPhone, and any of this
-on Linux.
+- **The author with the Claude app,** an hour later and on the same build: a message and a photo to Ben in person, the list
+  of tools, and two looks, the running time and the calendar. All arrived or answered at once, and the logs have no error.
+
+Not tried: the new limits and a card older than an hour with the Claude app itself (the automated tests cover both), Tailscale,
+an own domain, an iPhone, and any of this on Linux.
+
+## 0.9.0 prepared
+
+On 17 December 2026, at the author's word. The commits of `chatdev` that change Klopf were carried over to `main` one by
+one; the material of the promo film stays on `chatdev`. The version is 0.9.0 in `Cargo.toml` and `Cargo.lock`, and the changelog's section
+is written. `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, all tests (828 in 56 programs, four
+times in a row) and the 12 flows in a real browser pass on macOS. `cargo publish --dry-run --locked`: 151 files, 1.2MiB
+compressed. New crates: `sse-stream` and `async-trait`, both MIT or Apache-2.0.
+
+A test failed once more because another had its port. A test program now reserves its port with a locked file.
+
+Not checked: Linux, the build with Rust 1.91 and `cargo deny`. The CI does all three.
