@@ -293,6 +293,8 @@ pub struct Apps {
     /// Held while an app's message is counted and queued, so that calls at the same time
     /// cannot pass the limit together, and while a file of one is placed or an app ends.
     sending: Mutex<()>,
+    /// Files a person attaches to a card, while their pieces arrive.
+    pub(super) uploads: Mutex<Vec<super::app_files::Upload>>,
 }
 
 impl Apps {

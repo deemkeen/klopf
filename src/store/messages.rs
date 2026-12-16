@@ -325,18 +325,18 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Keeps the text file of a held message until the person decides.
-    pub fn hold_file(&self, seq: i64, name: &str, text: &str) -> Result<()> {
+    /// Keeps the file of a held message until the person decides.
+    pub fn hold_file(&self, seq: i64, name: &str, bytes: &[u8]) -> Result<()> {
         self.conn()
-            .execute("INSERT INTO held_files (message, name, text) VALUES (?1, ?2, ?3)", params![seq, name, text])?;
+            .execute("INSERT INTO held_files (message, name, bytes) VALUES (?1, ?2, ?3)", params![seq, name, bytes])?;
         Ok(())
     }
 
-    /// The name and the text of the file that waits with a held message.
-    pub fn held_file(&self, seq: i64) -> Result<Option<(String, String)>> {
+    /// The name and the content of the file that waits with a held message.
+    pub fn held_file(&self, seq: i64) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self
             .conn()
-            .query_row("SELECT name, text FROM held_files WHERE message = ?1", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row("SELECT name, bytes FROM held_files WHERE message = ?1", [seq], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
     }
 

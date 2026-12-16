@@ -40,14 +40,14 @@ use crate::{
         grants::{self, CreateGrant, Until},
         messages,
         peer::PeerError,
-        serve, settings,
+        serve, settings, work,
     },
     proto::{
         grant::ALL_AGENTS,
         link::parse_device_id,
         msg::{Entry, EntryKind},
     },
-    store::{Contact, ContactState, Fetch, FetchState, Grant, GrantDirection, GrantState, PERSON},
+    store::{Contact, ContactState, Fetch, FetchState, Grant, GrantDirection, GrantState, PERSON, valid_agent_name},
 };
 
 const LIST_WAIT: Duration = Duration::from_secs(20);
@@ -230,7 +230,8 @@ async fn act(shared: &Arc<Shared>, id: &str, action: &str, f: &HashMap<String, S
                 // Shared as the person, as the guided share does when no agent is picked.
                 agent: Some(PERSON.to_owned()),
                 contact: c.device_id.clone(),
-                to_agent: ALL_AGENTS.into(),
+                // Left out where the contact shows no agent. What names none is refused by `create`.
+                to_agent: Some(get("to")).filter(|t| !t.is_empty()).unwrap_or_else(|| ALL_AGENTS.into()),
                 label: super::share::fitting_label(get("label")),
                 folder: get("pick"),
                 exceptions: vec![],
@@ -435,7 +436,7 @@ pub(super) async fn page(shared: &Arc<Shared>, id: &str, q: &FoldersQuery, shown
 
     // The right side.
     let main = match (mode, chosen) {
-        (Some("share"), _) => share_pane(shared, &c, q, &shown),
+        (Some("share"), _) => share_pane(shared, &c, q, &shown)?,
         (Some("ask"), _) => ask_pane(shared, &c, &shown),
         (Some(_), None) => format!(
             r#"<div class="fm__empty"><div><p>{}</p><p><a class="pill pill--primary" href="{}?mode=share{back}">{}</a></p></div></div>"#,
@@ -479,7 +480,7 @@ fn back_part(q: &FoldersQuery) -> &'static str {
 }
 
 /// Share mode: a folder of this computer, chosen as in a file manager, then how long.
-fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> String {
+fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> anyhow::Result<String> {
     let token = shared.token();
     let who = c.display_name();
     let typed = |k: &str| shown.typed.get(k).cloned();
@@ -501,6 +502,25 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
         let sum = grants::summarize(FsPath::new(&folder), &[]);
         let label = typed("label").unwrap_or_else(|| super::share::label_from(&name));
         let until = typed("until").unwrap_or_else(|| "30".into());
+        // All of the contact's agents, or one it shows this computer.
+        let mut agents = work::agents_to_write_to(shared, c)?;
+        let to = typed("to").filter(|t| t != ALL_AGENTS && valid_agent_name(t));
+        agents.extend(to.clone().filter(|t| !agents.contains(t)));
+        let for_whom = if agents.is_empty() {
+            String::new()
+        } else {
+            let option = |value: &str, label: &str, chosen: bool| {
+                let chosen = if chosen { " selected" } else { "" };
+                format!(r#"<option value="{}"{chosen}>{}</option>"#, esc(value), esc(label))
+            };
+            let all = option(ALL_AGENTS, &text::share_for_all(&who), to.is_none());
+            let each = agents.iter().map(|a| option(a, &text::share_for_one(a), to.as_ref() == Some(a)));
+            format!(
+                r#"<label for="fm-to">{}</label><select id="fm-to" name="to">{all}{}</select>"#,
+                esc(text::SHARE_FOR_WHOM),
+                each.collect::<String>()
+            )
+        };
         let radio = |value: &str, text: &str| {
             format!(
                 r#"<label class="radio"><input type="radio" name="until" value="{value}"{}> {}</label>"#,
@@ -513,9 +533,10 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
 <div class="fm__chosen"><span class="fm__icon fm__icon--folder" aria-hidden="true"></span><span class="fm__name">{name}<small>{facts}</small></span><a class="pill small" href="{back}">{other}</a></div>
 <label for="fm-label">{name_label}</label><input id="fm-label" name="label" value="{label}" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false">
 <p class="hint">{name_hint}</p>
+{for_whom}
 <fieldset><legend>{how_long}</legend><div class="radios">{d7}{d30}{d90}{none}</div></fieldset>
 <p class="hint">{can_read}</p>
-<div class="replies replies--left"><button class="pill pill--primary">{share}</button><a class="pill" href="/contacts/{id}/share?advanced=1">{more}</a></div>"#,
+<div class="replies replies--left"><button class="pill pill--primary">{share}</button><a class="pill" href="/contacts/{id}/share?advanced=1&amp;folder={folder_url}">{more}</a></div>"#,
             pick = esc(&folder),
             name = esc(&name),
             facts = esc(&text::folder_holds(sum.files, sum.more)),
@@ -533,13 +554,14 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
             can_read = esc(&text::they_can_read(&who)),
             share = esc(text::SHARE),
             id = esc(&c.device_id),
+            folder_url = esc(&notes::urlencode(&folder)),
             more = esc(text::MORE_CHOICES_SHORT),
         );
-        return format!(r#"{title}{}"#, form(&format!("{}/share", base(c)), token, &body));
+        return Ok(format!(r#"{title}{}"#, form(&format!("{}/share", base(c)), token, &body)));
     }
 
     let Some(listing) = grants::list_folder(refused.as_deref().or(q.browse.as_deref()), false) else {
-        return format!(r#"{title}<p class="feedback bad">{}</p>"#, esc(text::FOLDER_NOT_OPENED));
+        return Ok(format!(r#"{title}<p class="feedback bad">{}</p>"#, esc(text::FOLDER_NOT_OPENED)));
     };
     let mut rows = String::new();
     if let Some(parent) = &listing.parent {
@@ -584,10 +606,10 @@ fn share_pane(shared: &Shared, c: &Contact, q: &FoldersQuery, shown: &Shown) -> 
     };
     let here =
         format!(r#"<div class="fm__here"><span class="fm__where">{}</span>{button}</div>{why}"#, esc(&listing.path));
-    format!(
+    Ok(format!(
         r#"{title}<p class="fm__intro">{}</p>{here}<ul class="fm__entries">{rows}</ul>"#,
         esc(text::CHOOSE_FOLDER_HINT)
-    )
+    ))
 }
 
 /// Ask mode: a note to the contact, as the person. Another person is asked with words;

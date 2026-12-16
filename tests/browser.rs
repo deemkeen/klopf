@@ -409,9 +409,12 @@ async fn cards_in_the_chat() {
         std::fs::write(root.join("november.csv"), "shop,sum\nbakery,12.40\n").unwrap();
         let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         std::fs::write(root.join("photo.png"), data_encoding::BASE64.decode(dot.as_bytes()).unwrap()).unwrap();
+        std::fs::create_dir(root.join("sums")).unwrap();
+        std::fs::copy(root.join("photo.png"), root.join("sums/photo.png")).unwrap();
         // More than four pieces.
         let scan = [b"%PDF-1.4\n".to_vec(), (0..400_001u32).map(|i| (i % 251) as u8).collect()].concat();
         std::fs::write(root.join("scan.pdf"), &scan).unwrap();
+        std::fs::write(root.join("notes.sh"), "#!/bin/sh\n").unwrap();
         let req = CreateGrant {
             agent: Some("books".into()),
             contact: anna.id().to_string(),
@@ -443,13 +446,37 @@ async fn cards_in_the_chat() {
         };
         let last = || ben.shared().store.inbox("books", 0, 100).unwrap().pop();
         let chat = chat_app(port, key).await;
-        play("cards", look, &anna, json!({ "chat": chat, "scan": scan.len() }), async |what| match what {
-            "answer" => write("Yes. <img src=x onerror=alert(1)>", last().map(|m| m.id)).await,
-            "news" => write("The sums are ready.", None).await,
-            "unread" => json!(anna.shared().store.unread().unwrap()),
-            "last" => json!({ "replyTo": last().unwrap().reply_to.is_some() }),
-            what => panic!("the flow asks for {what}"),
-        })
+        play(
+            "cards",
+            look,
+            &anna,
+            json!({ "chat": chat, "scan": scan.len(), "attach": [root.join("scan.pdf"), root.join("notes.sh")] }),
+            async |what| match what {
+                "answer" => write("Yes. <img src=x onerror=alert(1)>", last().map(|m| m.id)).await,
+                "file for her" => {
+                    let m = json!({
+                        "from": "books", "to": "anna/claude-app", "text": "Here it is",
+                        "ref": { "share": "receipts", "path": "sums/photo.png" },
+                    });
+                    let (status, m) = api(&ben, Method::POST, "/messages", Some(m)).await;
+                    json!(status.is_success() || panic!("{m}"))
+                }
+                "tick" | "untick" => {
+                    let body = json!({ "folder": "ben/books/receipts", "on": what == "tick" });
+                    json!(api(&anna, Method::PUT, "/apps/claude-app/folders", Some(body)).await.0.is_success())
+                }
+                "read" => {
+                    let store = &anna.shared().store;
+                    let last = store.inbox("claude-app", 0, 100).unwrap().pop().and_then(|m| m.inbox_pos);
+                    json!(store.advance_inbox_cursor("claude-app", last.unwrap()).unwrap())
+                }
+                "news" => write("The sums are ready.", None).await,
+                "file" => json!(last().unwrap().ref_path),
+                "unread" => json!(anna.shared().store.unread().unwrap()),
+                "last" => json!({ "replyTo": last().unwrap().reply_to.is_some() }),
+                what => panic!("the flow asks for {what}"),
+            },
+        )
         .await;
     }
 }

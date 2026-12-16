@@ -410,6 +410,27 @@ const flows = {
     check(await inside(($) => !$('#talk img') && !$('#talk b')), 'a message became HTML');
     await reads('New');
     await fits('a conversation');
+    // A file, as one picks it in the dialog.
+    await tab.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    const pick = async (path) => {
+      const chooser = tab.once('Page.fileChooserOpened');
+      await press('#attach', 'Attach a file');
+      const { backendNodeId } = await chooser;
+      await tab.send('DOM.setFileInputFiles', { files: [path], backendNodeId });
+    };
+    await pick(more.attach[1]);
+    await reads('notes.sh, 10 bytes');
+    await press('#send');
+    await reads('This file has another ending.');
+    await press('#attach', 'Remove');
+    await pick(more.attach[0]);
+    await reads('scan.pdf, 390.6 KB');
+    await fits('a file to send');
+    await press('#send');
+    await reads('With the file scan.pdf');
+    check((await hand('file')) === 'scan.pdf', 'Ben got no file');
+    await hand('answer');
+    await reads('New');
     // What one is writing stays when the card looks again.
     await press('#words');
     await tab.type('Thanks');
@@ -423,10 +444,25 @@ const flows = {
     await reads('To ben/books');
     await until('the field to be empty', ($) => $('#words').value === '');
     check((await hand('last')).replyTo === true, 'the message answers none');
+    // Ben sends a file later on: it comes without a click, and one can save it.
+    await hand('file for her');
+    await reads('With the file sums/photo.png');
+    await fits('a file that came');
+    await press('#talk button', 'Download');
+    await reads('Handed to your app');
+    const [photo] = await tab.run(() => window.saved);
+    check(photo.uri === 'file:///photo.png' && photo.mimeType === 'image/png', 'another file was saved', photo);
+    await hand('untick');
+    await reads('tick the folder receipts for this app');
+    await hand('tick');
+    await until('the button again', ($) => $('#talk button')?.innerText === 'Download');
+    // While nothing happens the answers are short.
+    check((await tab.run(() => window.calls.at(-1).arguments.unless_rev)) !== undefined, 'it asks for everything each time');
     await press('#back');
     await reads('Your contacts');
 
     // New messages.
+    await hand('read');
     await open('klopf_inbox');
     await reads('No new messages.');
     await fits('no news');

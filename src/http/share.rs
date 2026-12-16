@@ -412,6 +412,8 @@ pub(super) struct ShareQuery {
     /// From an incoming ask: the own agent asked, and the contact's agent that asked.
     agent: Option<String>,
     to: Option<String>,
+    /// The folder already chosen in the folders window.
+    folder: Option<String>,
     /// `folders`: back to the folders window after "Share".
     back: Option<String>,
 }
@@ -451,6 +453,10 @@ pub(super) async fn share_get(
                 Some(None) => {}
                 None => form.pick_first = true,
             }
+        }
+        if let (None, Some(folder)) = (&form.grant, q.folder.filter(|f| FsPath::new(f).is_dir())) {
+            form.label = label_from(FsPath::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or_default());
+            form.folder = folder;
         }
         // "Share a folder" on an incoming ask: through the agent asked, for the one that asked.
         if form.grant.is_none() {

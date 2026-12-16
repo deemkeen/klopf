@@ -676,11 +676,11 @@ CREATE TABLE app_reads (
     PRIMARY KEY (agent, fetch)
 );
 
--- The text file of an app's message that is held: in no folder before the person sends it.
+-- The file of an app's message that is held: in no folder before the person sends it.
 CREATE TABLE held_files (
     message INTEGER PRIMARY KEY REFERENCES messages (seq) ON DELETE CASCADE,
     name    TEXT NOT NULL,
-    text    TEXT NOT NULL
+    bytes   BLOB NOT NULL
 );
 "#;
 

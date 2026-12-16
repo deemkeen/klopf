@@ -439,7 +439,7 @@ without a PIN is under Advanced and in `klopf invite`.
 share with Ben, each with ✕ to stop sharing it (asked once more), and "＋ Share a folder"
 below them: on the right you open folders of this computer as in a file manager, choose one (a folder
 that cannot be shared, such as your home folder, says why instead),
-see what it holds, keep or change the name Ben sees, pick 7, 30 or 90 days or no end date,
+see what it holds, keep or change the name Ben sees, choose whether Ben and all of his agents can read it or one agent alone, pick 7, 30 or 90 days or no end date,
 and "Share" (hiding files or asking first is under "More choices"). Then come the folders
 Ben shares with you, and "＋ Ask for a folder", a note to Ben written there, since another
 person is asked with words. In Ben's conversation with you it also waits as a question, with
@@ -675,13 +675,16 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** ten tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+- **What the app can do:** twelve tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
   `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
   `klopf_status` for messages, `klopf_folders`, `klopf_list` and
-  `klopf_read` for files, and `klopf_file_part`, which only a card uses. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
+  `klopf_read` for files, and `klopf_file_part`, `klopf_upload` and
+  `klopf_request_attached`, which only a card uses. It cannot approve or release anything, share a folder of yours, call or propose tasks, or
   change a setting.
 - **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages and files as
-  small pages in the chat. On them you can write, mark messages as read, and save a file of up to 10 MiB through the app. They
+  small pages in the chat. On them you can write, mark messages as read, save a file of up to 10 MiB through the app, and
+  attach one to a message: PDF, Office and OpenDocument files, images and text. An attached file waits in memory until its
+  message goes, for at most 10 minutes. They
   load nothing from elsewhere and approve nothing. What a card shows passes through the app's provider too.
 - **What it reads:** the folders you tick for it, in its card or with `klopf app folder claude-app ben/books/receipts`
   (`--off` takes the tick away; `ben/receipts` is one Ben shares in person). A contact has to share the folder with the app's agent or with all
@@ -691,7 +694,8 @@ its hash.
 - **What it gives:** `klopf_request` takes a text file of at most 100,000 bytes with the message (txt, md, csv, tsv, json, yaml, yml,
   toml, log). Klopf writes it into `apps/<agent>/<the contact's device ID>/` in the data directory and shares that with all of the
   contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. A taken
-  name gets `-2`, `-3` and so on. The file of a held message is in no folder until you send it; `klopf held` shows its text.
+  name gets `-2`, `-3` and so on. The file of a held message is in no folder until you send it; `klopf held` shows its text, or
+  name and size of a file that is no text.
 - **Whom it knows:** the contacts named with `--to`. Anyone else gets the answer of someone who does
   not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
   old messages too. "All contacts" is refused.

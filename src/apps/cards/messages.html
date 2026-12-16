@@ -37,6 +37,10 @@ select, textarea { width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px
   background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
 select { min-height: 44px; margin-bottom: 8px; }
 textarea { display: block; min-height: 68px; resize: vertical; }
+.attach { display: flex; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.attach button, #talk .link { padding: 0; border: 0; color: var(--quiet); font-size: 14px; font-weight: 500; text-decoration: underline;
+  text-underline-offset: 3px; white-space: nowrap; }
+.attach p { margin: 0; color: var(--ink); }
 select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
 </style>
 </head>
@@ -56,6 +60,11 @@ select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ri
     <label id="toline" for="words"></label>
     <select id="to" aria-label="To" hidden></select>
     <textarea id="words" maxlength="16000"></textarea>
+    <div class="attach">
+      <p id="file" hidden></p>
+      <button type="button" class="plain" id="attach">Attach a file</button>
+    </div>
+    <input type="file" id="pick" aria-hidden="true" tabindex="-1" hidden>
   </div>
   <div class="foot">
     <button type="button" id="send" hidden>Send</button>
@@ -66,9 +75,12 @@ select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ri
 <script>
 /*base.js*/
 const FEW = 6;
-// After one's own message the card looks for an answer, for a minute.
-const LOOKS = 12, EVERY = 5000;
-let people = null, talk = null, shown = FEW, looks = 0, view = 0;
+// While one can see the card, it looks for news: often while something happens, then less, and after
+// an hour of quiet not at all.
+const OFTEN = 5000, CALM = 15000, LIVELY = 2 * 60000, QUIET = 60 * 60000;
+// What Klopf takes: a file of 10 MiB, in pieces of 96 KiB.
+const MOST = 10 * 1024 * 1024, PIECE = 96 * 1024;
+let people = null, talk = null, file = null, shown = FEW, view = 0;
 
 const contact = address => address.split("/")[0];
 function when(t) {
@@ -128,7 +140,8 @@ async function load(who, to) {
   if (mine !== view) return;
   t.writeTo = [...new Set([...t.writeTo, ...(to ?? [])])];
   const other = talk?.contact !== t.contact;
-  if (other) { shown = FEW; looks = 0; $("words").value = ""; }
+  if (other) { shown = FEW; $("words").value = ""; attach(null); }
+  life = Date.now();
   conversation(t);
   if (other && people) $("title").focus();
 }
@@ -146,7 +159,7 @@ function conversation(t) {
   $("talk").replaceChildren(...part.map(m => {
     const li = el("li", m.to ? "mine" : "");
     li.append(el("div", "body", m.text));
-    if (m.file) li.append(el("p", "", `With the file ${m.file.path}`));
+    if (m.file) li.append(...attached(m.file));
     const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state];
     const meta = el("p", "", `${m.to ? `To ${m.to}` : m.from}, ${when(m.at)}`);
     if (m.unread) meta.append(" ", el("span", "new", "New"));
@@ -169,36 +182,114 @@ function conversation(t) {
   wait();
 }
 
-let timer;
+/// The file of a message: its name, and Download where this app may read it.
+function attached(f) {
+  const line = el("p", "", `With the file ${f.path}`);
+  if (f.notTicked) return [line, el("p", "", `To open it here, tick the folder ${f.share} for this app in Klopf on your computer, under Advanced, Apps.`)];
+  if (!f.from || !host.serverTools || !host.downloadFile) return [line];
+  const b = el("button", "plain link", "Download");
+  b.type = "button";
+  b.setAttribute("aria-label", `Download ${named(f.path)}`);
+  b.onclick = () => work(b, async () => {
+    say(`Getting ${named(f.path)}…`);
+    await save(named(f.path), await bring(f, coming));
+  });
+  return [line, b];
+}
+
+let timer, life = Date.now(), failed = 0, inView = true;
 function wait() {
   clearTimeout(timer);
-  const m = talk?.messages.at(-1);
-  if (!host.serverTools || !m?.to || m.state === "rejected" || m.state === "expired" || Date.now() - Date.parse(m.at) > 120000 || looks >= LOOKS) return;
-  const mine = view;
-  timer = setTimeout(async () => {
-    if (mine !== view) return;
-    if (busy || document.hidden) return wait();
-    looks++;
-    try { await load(talk.contact); } catch { wait(); }
-  }, EVERY);
+  const quiet = Date.now() - life;
+  if (!talk || !host.serverTools || quiet > QUIET) return;
+  timer = setTimeout(news, (quiet < LIVELY ? OFTEN : CALM) * 2 ** Math.min(failed, 4));
 }
+async function news() {
+  if (!talk || busy || document.hidden || !inView) return wait();
+  const mine = view, before = talk;
+  try {
+    const t = await tool("klopf_conversation", { contact: before.contact, unless_rev: before.rev });
+    failed = 0;
+    if (mine !== view || busy) return wait();
+    if (!t.unchanged) {
+      t.writeTo = [...new Set([...t.writeTo, ...before.writeTo])];
+      life = Date.now();
+      return conversation(t);
+    }
+  } catch { failed++; }
+  wait();
+}
+// Seen again after a while: look at once.
+const back = () => { if (talk && !document.hidden && inView) { life = Date.now(); clearTimeout(timer); news(); } };
+document.addEventListener("visibilitychange", back);
+new IntersectionObserver(all => {
+  const was = inView;
+  inView = all.at(-1).isIntersecting;
+  if (inView && !was) back();
+}).observe(document.querySelector("main"));
 
 $("back").onclick = () => { view++; clearTimeout(timer); talk = null; people(); $("title").focus(); };
 $("refresh").onclick = () => work($("refresh"), () => load(talk.contact));
 $("earlier").onclick = () => { shown = Infinity; conversation(talk); };
+
+function attach(f) {
+  file = f;
+  $("pick").value = "";
+  show($("file"), !!f);
+  $("file").textContent = f ? `${f.name}, ${size(f.size)}` : "";
+  $("attach").textContent = f ? "Remove" : "Attach a file";
+}
+$("attach").onclick = () => {
+  if (busy) return;
+  say("");
+  file ? attach(null) : $("pick").click();
+};
+$("pick").onchange = () => {
+  const f = $("pick").files[0];
+  if (!f) return;
+  if (f.size > MOST) { attach(null); return say("The file is too large. Klopf sends files of up to 10 MiB.", true); }
+  attach(f);
+};
+
+const base64 = blob => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1));
+  r.onerror = () => no(new Error("Your app cannot read this file. Choose it again."));
+  r.readAsDataURL(blob);
+});
+/// Brings the file to Klopf and returns what Klopf calls it.
+async function upload(f) {
+  const name = f.name.normalize("NFC");
+  let there = 0;
+  const put = async (offset, id) => {
+    const blob = f.slice(offset, offset + PIECE);
+    const v = await tool("klopf_upload", { name, size: f.size, offset, data: await base64(blob), ...(id ? { upload: id } : {}) });
+    there += blob.size;
+    say(`Bringing ${f.name} to your Klopf: ${Math.round(100 * there / f.size)} %`);
+    return v.upload;
+  };
+  say(`Bringing ${f.name} to your Klopf…`);
+  const id = await put(0), left = [];
+  for (let o = PIECE; o < f.size; o += PIECE) left.push(o);
+  await each(left, o => put(o, id));
+  return id;
+}
+
 $("send").onclick = () => work($("send"), async () => {
-  const text = $("words").value.trim(), to = talk.writeTo.length > 1 ? $("to").value : talk.writeTo[0];
+  const f = file, text = $("words").value.trim() || (f?.name ?? ""), to = talk.writeTo.length > 1 ? $("to").value : talk.writeTo[0];
   if (!text) { $("words").focus(); return; }
+  const id = f && await upload(f);
   say("Sending…");
   // It answers the newest message from there, unless one has written since.
   const newest = talk.messages.findLast(m => m.to === to || m.from === to);
   try {
-    await tool("klopf_request", { to, text, ...(newest?.from ? { reply_to: newest.id } : {}) });
+    const m = { to, text, ...(newest?.from ? { reply_to: newest.id } : {}) };
+    await (f ? tool("klopf_request_attached", { ...m, upload: id }) : tool("klopf_request", m));
   } catch (e) {
     throw e.refused ? e : new Error("No answer from Klopf. It may have been sent: click Refresh before you send it again.");
   }
   $("words").value = "";
-  looks = 0;
+  attach(null);
   await load(talk.contact);
 });
 

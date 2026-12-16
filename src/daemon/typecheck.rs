@@ -114,9 +114,14 @@ pub fn holds(name: &str) -> Holds {
     }
 }
 
+/// The group a file with this name belongs to, if any.
+pub fn group_of(name: &str) -> Option<Group> {
+    extension(name).as_deref().and_then(rule).map(|(group, _)| group)
+}
+
 /// Whether files with this name are never kept, whatever the person accepts.
 pub fn never_accepted(name: &str) -> bool {
-    extension(name).as_deref().and_then(rule).is_none()
+    group_of(name).is_none()
 }
 
 /// Whether a file named `name` with these bytes may be kept from a contact that accepts

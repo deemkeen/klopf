@@ -52,6 +52,46 @@ function look(c) {
   if (s) document.body.style.padding = ["top", "right", "bottom", "left"].map(k => `${Number(s[k]) || 0}px`).join(" ");
 }
 
+// Pieces of a file that travel at the same time. Klopf takes four calls of an app at once.
+const AT_ONCE = 3;
+/// Runs `one` for each of `list`, a few at a time.
+const each = (list, one) => Promise.all(Array.from({ length: AT_ONCE }, async () => {
+  for (let x; (x = list.shift()) !== undefined;) await one(x);
+}));
+
+function size(n) {
+  const f = (v, unit) => `${new Intl.NumberFormat(context.locale, { maximumFractionDigits: 1 }).format(v)} ${unit}`;
+  return n < 1024 ? f(n, "bytes") : n < 1048576 ? f(n / 1024, "KB") : f(n / 1048576, "MB");
+}
+
+const named = path => path.split("/").pop();
+const NOT_YET = { needs_approval: "The other person has to allow this file.", working: "It is on its way." };
+
+/// A whole file in Base64, in pieces. Without `fetch` Klopf gets it from the other person first.
+async function bring({ from, share, path, fetch }, tell) {
+  const at = (offset, id) => tool("klopf_file_part", { from, share, path, offset, ...(id ? { fetch: id } : {}) });
+  const one = await at(0, fetch);
+  if (one.state !== "done") throw new Error(`${NOT_YET[one.state] ?? "It is not here yet."} Try again later.`);
+  const parts = [one.data], left = [];
+  for (let o = one.bytes; one.bytes > 0 && o < one.size; o += one.bytes) left.push(o);
+  let here = one.bytes;
+  tell(here / (one.size || 1));
+  await each(left, async o => {
+    const v = await at(o, one.fetch);
+    parts[o / one.bytes] = v.data;
+    here += v.bytes;
+    tell(here / one.size);
+  });
+  return { mimeType: one.mimeType, data: parts.join("") };
+}
+const coming = part => say(`Getting it from your computer: ${Math.round(100 * part)} %`);
+/// Hands a file to the app, which asks the person where to save it.
+async function save(name, { mimeType, data }) {
+  say("Your app asks you now.");
+  const r = await ask("ui/download-file", { contents: [{ type: "resource", resource: { uri: `file:///${name}`, mimeType, blob: data } }] });
+  r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
+}
+
 /// Begins the card. `on.input` gets what the tool was called with, `on.result` its answer.
 function begin(name, on) {
   window.addEventListener("message", e => {

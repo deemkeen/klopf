@@ -499,7 +499,7 @@ The command prints the key for your user: never repeat it, store it or put it in
 user run `klopf app add` and `klopf app key` themselves if they can. An app knows only the contacts
 named with `--to`; `klopf agent show` and `hide` change them, and `--to-all` is refused. It reads
 only the folders ticked for it, and what it reads is at its provider, so tick one only when your user says which. It shares none
-of your user's folders; a text file it sends goes out with its message. Its messages go at once, unless your user chose `--ask-first`: then each is held until they send it.
+of your user's folders; a file it sends goes out with its message. Its messages go at once, unless your user chose `--ask-first`: then each is held until they send it.
 
 **When a message arrives** for an agent is also set per agent, and only on your user's
 word: nothing happens (the default), a notice, or a command that Klopf runs.

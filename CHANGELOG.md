@@ -21,8 +21,11 @@ The database moves to version 20; an older Klopf does not open it.
   up to 3 MiB, and of other files name and size. What it reads is at Anthropic. With a message it can give the contact a text file; with
   "Ask me before it sends" you see its text first.
 - **Cards in Claude's chat,** also on the phone: your contacts, the conversation with one, new messages, and a file with a
-  preview and **Download**. You can write and mark as read on them; approving stays in Klopf. The new tool
+  preview and **Download**. You can write, attach a photo, a PDF or another file of up to 10 MiB, and mark as read on them;
+  approving stays in Klopf. The new tool
   `klopf_conversation` gives the app its last 50 messages with a contact.
+- **A folder for one agent:** the window "Share a folder" asks who can read it, the person with all agents or one agent alone.
+  "More choices" keeps the folder you chose.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
   decided. It stayed there after his answer and contradicted it.
 

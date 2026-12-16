@@ -4468,3 +4468,8 @@ The card for contacts and messages was built afterwards. The author tried the ca
 good; single steps were not noted.
 
 Not tried: an iPhone. Whether the saved files open was not noted.
+
+The same evening, with a button only for the test: a file dialog opens from the card on Android, and a photo of 93 KB reached
+Klopf in 1.0 second. Sending it to a contact was built afterwards: photos went from the card to Ben's agent, and to Ben in
+person after a check with a PIN. The run showed that a file from Ben had no Download on the card and came only with Refresh.
+Both were added, and the author found them working.

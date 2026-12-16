@@ -110,7 +110,7 @@ An app is an agent plus a key plus two settings.
 
 ## The tools
 
-Five tools at first, eight with those under "Files", ten with those under "Cards in the chat", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
+Five tools at first, eight with those under "Files", twelve with those under "Cards in the chat", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
 ask for; a tool without `readOnlyHint` counts as writing in ChatGPT and asks every time.
 
 | Tool | Does | Hint |
@@ -223,7 +223,7 @@ ChatGPT says that it implements the same standard.
 | Card | Comes with | Shows | The person can |
 | --- | --- | --- | --- |
 | `ui://klopf/messages` | `klopf_contacts` | The ticked contacts, their agents, who cannot be reached now | Open the conversation |
-| the same | `klopf_conversation`, `klopf_request` | The messages between this app and one contact, and the state of each | Write, mark as read |
+| the same | `klopf_conversation`, `klopf_request` | The messages between this app and one contact, and the state of each | Write, attach a file, mark as read |
 | the same | `klopf_inbox` | The new messages | Open the conversation, mark as read |
 | `ui://klopf/file` | `klopf_read` | Name, size, who shares it, the start of a text or the image | Download |
 
@@ -235,14 +235,23 @@ so that an app does not show an old one from its store.
   one. `markUpTo` is the message to mark with `klopf_seen`, and only there where that marks nothing of another contact.
 - **`klopf_file_part`** is for the card only (`visibility: ["app"]`): one piece of a file the app read,
   96 KiB, in base64. The app must hide such a tool from the model, but Klopf does not rely on
-  it: the tool gives only files `klopf_read` brought. It carries files up to 10 MiB, the
+  it: the tool gives no file that `klopf_read` would not give. It carries files up to 10 MiB, the
   most Klopf fetches today.
+- **Attach a file:** the card reads what the person picks and hands it to `klopf_upload` in pieces of 96 KiB, up to 10 MiB.
+  `klopf_request_attached` sends it with a message, and then it takes the same way as a text file of the app. Both are
+  for the card only, and as above Klopf does not rely on that: a model that called them could give no more than a file
+  to a contact it may write to. Allowed is what a contact with the default settings takes, checked by name and content. Until
+  the message goes, the pieces are in memory only, two files per app and 10 minutes at most. With "Ask me before it sends" the
+  file waits in the database, and the person sees its text, or name and size of one that is no text.
 - **The image:** Claude on Android hands the card no image of the answer, on the desktop it does. Where it is missing, the
   card gets it in pieces itself.
 - **Where a file lies is not said to the model.** The note for a PDF once named the Klopf folder on the computer,
   and Claude asked for access to all of `~/Klopf`, with files of contacts not ticked for it.
 - **No form:** the frame of a card may not submit one, so Send is a plain button.
-- **An answer that comes soon:** for a minute after a message of one's own the card looks every 5 seconds.
+- **News without a click:** while one can see the card it asks every 5 seconds, after 2 quiet minutes every 15, after an hour
+  not at all. It sends the `rev` it shows, and while nothing has changed the answer is a few bytes.
+- **A file a message points to** has Download where its folder is ticked. `klopf_file_part` without a `fetch` brings the file
+  first, by the same rules as `klopf_read`. Where the folder is not ticked, the card and the note for the model say so.
 - **Download** goes through `ui/download-file`, which Claude documents and the standard does not
   have. The card asks the app whether it offers it. Without it there is no button but the
   advice to open Klopf. Claude asks the person before each download and refuses some
@@ -566,7 +575,7 @@ CREATE TABLE app_folders (
 ```
 
 `app_reads` notes which fetches an app is still owed, so that the same call goes on with the one before
-it, for a day. `held_files` holds the text file of a held message.
+it, for a day. `held_files` holds the file of a held message.
 
 A share that ends takes its tick along, and so does a contact that is unticked. The same folder shared again is a new share and
 starts without one.
@@ -700,7 +709,8 @@ Before milestone 5:
 2. **Cards without sessions: passed.** Claude had to load the tools again first.
 3. **`ui/download-file` with a custom connector: passed** on Android. 9 MB took 34 seconds there, 10 in a test page
    over the same address.
-4. What ChatGPT offers for a download from a card.
+4. **A file dialog on a card: passed** on Android. Claude's documentation does not mention one.
+5. What ChatGPT offers for a download from a card.
 
 Before milestone 6: a custom MCP server in the author's ChatGPT, and the exact client ID and
 return address it uses.
@@ -713,9 +723,9 @@ return address it uses.
   can start a scheduled task at Anthropic, which has an address for it (a preview today). It
   would be a recipe in the docs, not a call by Klopf. ChatGPT has "MCP Events" for this, a
   draft, for which Klopf would have to call OpenAI.
-- **An attachment from the chat for a contact.** ChatGPT gives a tool an address to load the file
-  from, so Klopf would have to call OpenAI, against invariant 8. For Claude a card with a file
-  field might do it; whether its frame allows one is not documented.
+- **An attachment from the chat for a contact**, without picking it again on a card. ChatGPT gives a tool an address to load
+  the file from, so Klopf would have to call OpenAI, against invariant 8.
+- **A look at a held photo or PDF** before the click on Send. Today Klopf shows name and size.
 - **Claude's file transfers**, if Klopf is ever listed in Claude's directory. Each person has an
   address of their own, which does not fit a listing today.
 - **Tasks on a contact's computer**, switched on for one app and one contact.

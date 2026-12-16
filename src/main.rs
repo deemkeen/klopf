@@ -926,9 +926,14 @@ async fn run(cli: Cli) -> Result<()> {
                     println!("      {}", terminal_safe(line));
                 }
                 if let Some(f) = &h.file {
-                    println!("      {}", terminal_safe(&text::held_file(&f.name)));
-                    for line in f.text.lines() {
-                        println!("      | {}", terminal_safe(line));
+                    match &f.text {
+                        Some(t) => {
+                            println!("      {}", terminal_safe(&text::held_file(&f.name)));
+                            for line in t.lines() {
+                                println!("      | {}", terminal_safe(line));
+                            }
+                        }
+                        None => println!("      {}", terminal_safe(&text::held_other_file(&f.name, f.size))),
                     }
                 }
             }

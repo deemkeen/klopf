@@ -323,7 +323,7 @@ async fn only_the_key_opens_and_it_is_written_nowhere() {
 // ---------- the tools ----------
 
 #[tokio::test]
-async fn it_speaks_both_revisions_and_offers_ten_tools() {
+async fn it_speaks_both_revisions_and_offers_twelve_tools() {
     let w = world().await;
     let hello =
         json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
@@ -360,9 +360,21 @@ async fn it_speaks_both_revisions_and_offers_ten_tools() {
     let v = newest("tools/list", json!({ "_meta": meta })).await;
     let names: Vec<&str> =
         v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    let ten =
-        ["contacts", "conversation", "file_part", "folders", "inbox", "list", "read", "request", "seen", "status"];
-    assert_eq!(names, ten.map(|n| format!("klopf_{n}")));
+    let all = [
+        "contacts",
+        "conversation",
+        "file_part",
+        "folders",
+        "inbox",
+        "list",
+        "read",
+        "request",
+        "request_attached",
+        "seen",
+        "status",
+        "upload",
+    ];
+    assert_eq!(names, all.map(|n| format!("klopf_{n}")));
     let v = newest("tools/call", json!({ "name": "klopf_contacts", "arguments": {}, "_meta": meta })).await;
     assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("ben/books"), "{v}");
 
@@ -515,11 +527,18 @@ async fn it_shows_a_conversation() {
     assert_eq!((&m[1]["from"], &m[1]["unread"], &m[1]["untrusted"]), (&json!("ben/books"), &json!(true), &json!(true)));
     assert_eq!(v["markUpTo"], m[1]["id"], "{v}");
     assert_eq!(w.unread().await, ["Answer"], "looking marks nothing");
+    // The card asks often: while nothing has changed the answer is short.
+    let again = async || {
+        let args = json!({ "contact": "ben", "unless_rev": v["rev"] });
+        w.tool("klopf_conversation", args).await.unwrap()
+    };
+    assert_eq!(again().await, json!({ "rev": v["rev"], "unchanged": true }));
 
     // With Carl's message in between, marking Ben's newest would mark Carl's as well.
     api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "contacts": ["Ben", "Carl"] }))).await;
     w.write_to_app(&w.carl, "law", "From Carl").await;
     w.write_to_app(&w.ben, "books", "Later").await;
+    assert_eq!(again().await["messages"].as_array().unwrap().len(), 3);
     let v = talk("ben").await.unwrap();
     assert_eq!(v["markUpTo"], v["messages"][1]["id"], "{v}");
     w.tool("klopf_seen", json!({ "id": v["markUpTo"] })).await.unwrap();
@@ -560,7 +579,7 @@ async fn its_cards_are_whole_pages() {
     let mut with = vec![];
     for t in v["result"]["tools"].as_array().unwrap() {
         let ui = &t["_meta"]["ui"];
-        if t["name"] == "klopf_file_part" {
+        if ["klopf_file_part", "klopf_upload", "klopf_request_attached"].contains(&t["name"].as_str().unwrap()) {
             assert_eq!(ui["visibility"], json!(["app"]), "{t}");
         }
         let Some(uri) = ui["resourceUri"].as_str() else { continue };

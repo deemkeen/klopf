@@ -770,11 +770,14 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         if let Some(f) = &h.file {
             out.push_str(&own_agent_bubble(
                 own,
-                &format!(
-                    r#"<p>{}</p><pre class="code held-file" tabindex="0">{}</pre>"#,
-                    esc(&text::held_file(&f.name)),
-                    esc(&f.text)
-                ),
+                &match &f.text {
+                    Some(t) => format!(
+                        r#"<p>{}</p><pre class="code held-file" tabindex="0">{}</pre>"#,
+                        esc(&text::held_file(&f.name)),
+                        esc(t)
+                    ),
+                    None => format!("<p>{}</p>", esc(&text::held_other_file(&f.name, f.size))),
+                },
             ));
         }
         let (question, go, go_label) = match h.kind.as_str() {

@@ -187,6 +187,82 @@ async fn it_reads_only_what_two_people_agreed_on() {
     assert_eq!(w.tool("klopf_list", list).await.unwrap_err(), none);
 }
 
+/// A file the person attaches to a card: in pieces, whole or not at all, and held like any other.
+#[tokio::test]
+async fn an_attached_file_reaches_the_contact() {
+    const PIECE: usize = 96 * 1024;
+    let w = world().await;
+    let scan: Vec<u8> = [b"%PDF-1.4\n".to_vec(), (0..250_000u32).map(|i| (i % 253) as u8).collect()].concat();
+    let put = async |upload: Option<&Value>, name: &str, size: usize, offset: usize, bytes: &[u8]| {
+        let data = data_encoding::BASE64.encode(bytes);
+        let args = json!({ "upload": upload, "name": name, "size": size, "offset": offset, "data": data });
+        w.tool("klopf_upload", args).await.map(|v| v["upload"].clone())
+    };
+    let upload = async |name: &str, bytes: &[u8]| {
+        let id = put(None, name, bytes.len(), 0, &bytes[..bytes.len().min(PIECE)]).await?;
+        // In any order.
+        for (i, piece) in bytes.chunks(PIECE).enumerate().skip(1).collect::<Vec<_>>().into_iter().rev() {
+            put(Some(&id), name, bytes.len(), i * PIECE, piece).await?;
+        }
+        Ok::<Value, String>(id)
+    };
+    let send = async |id: &Value| {
+        let args = json!({ "to": "ben/books", "text": "The scan", "upload": id });
+        w.tool("klopf_request_attached", args).await
+    };
+    let fetched = async || {
+        let m = w.ben.shared().store.inbox("books", 0, 100).unwrap().pop().expect("a message");
+        let body = json!({ "agent": "books", "from": "anna/claude-app", "share": m.ref_label, "path": m.ref_path });
+        let (_, f) = api(&w.ben, Method::POST, "/fetches", Some(body)).await;
+        assert_eq!(f["state"], "done", "{f}");
+        std::fs::read(f["path"].as_str().unwrap()).unwrap()
+    };
+
+    let id = upload("scan.pdf", &scan).await.unwrap();
+    assert!(w.names_given().is_empty(), "nothing is shared before it is sent");
+    let sent = send(&id).await.unwrap();
+    assert_eq!((sent["state"].as_str(), sent["file"].as_str()), (Some("done"), Some("scan.pdf")), "{sent}");
+    assert!(fetched().await == scan, "Ben has the same bytes");
+    assert_eq!(send(&id).await.unwrap_err(), text::CARD_FILE_LOST, "once only");
+
+    // What is not whole or not right goes nowhere.
+    let id = put(None, "scan.pdf", scan.len(), 0, &scan[..PIECE]).await.unwrap();
+    for (offset, bytes) in [(5, &scan[..PIECE]), (PIECE, &scan[..9]), (usize::MAX - 1, &scan[..1]), (10 * PIECE, &[])] {
+        assert_eq!(put(Some(&id), "x", 1, offset, bytes).await.unwrap_err(), text::CARD_FILE_LOST, "{offset}");
+    }
+    assert_eq!(send(&id).await.unwrap_err(), text::CARD_FILE_LOST);
+    assert_eq!(put(Some(&json!("x")), "a.txt", 1, 0, b"x").await.unwrap_err(), text::CARD_FILE_LOST);
+    assert_eq!(upload("run.sh", b"#!/bin/sh\n").await.unwrap_err(), text::CARD_FILE_BAD_TYPE);
+    assert_eq!(put(None, "a.pdf", 10_485_761, 0, &scan[..PIECE]).await.unwrap_err(), text::CARD_FILE_TOO_LARGE);
+    let id = upload("fake.pdf", b"no pdf at all").await.unwrap();
+    assert_eq!(send(&id).await.unwrap_err(), text::CARD_FILE_BAD_CONTENT);
+    assert_eq!(w.names_given(), ["scan.pdf"]);
+    // Two at a time: the oldest gives way.
+    let mut ids = vec![];
+    for name in ["1.txt", "2.txt", "3.txt"] {
+        ids.push(upload(name, b"text").await.unwrap());
+    }
+    assert_eq!(send(&ids[0]).await.unwrap_err(), text::CARD_FILE_LOST);
+    assert_eq!(send(&ids[2]).await.unwrap()["file"], "3.txt");
+
+    // Held: in no folder before the click, and the person sees what it is.
+    api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "askFirst": true }))).await;
+    let sent = send(&upload("second.pdf", &scan).await.unwrap()).await.unwrap();
+    assert_eq!((sent["state"].as_str(), sent["file"].as_str()), (Some("held"), Some("second.pdf")), "{sent}");
+    assert!(!w.names_given().contains(&"second.pdf".to_owned()));
+    let (_, held) = api(&w.anna, Method::GET, "/held", None).await;
+    assert_eq!(held[0]["file"], json!({ "name": "second.pdf", "size": scan.len() }), "{held}");
+    let (_, html) = page(&w.anna, &format!("/contacts/{}", w.ben.id())).await;
+    assert!(html.contains("With the file second.pdf, 244 KB. Klopf does not show what is in it."), "{html}");
+    let path = format!("/messages/{}/send", held[0]["seq"]);
+    assert!(api(&w.anna, Method::POST, &path, None).await.0.is_success());
+    let store = &w.ben.shared().store;
+    let there =
+        || store.inbox("books", 0, 100).unwrap().pop().and_then(|m| m.ref_path).as_deref() == Some("second.pdf");
+    assert!(eventually(10, there).await);
+    assert!(fetched().await == scan, "the same bytes after the wait");
+}
+
 /// The card gets a file in pieces, and only one the app has read.
 #[tokio::test]
 async fn the_card_gets_the_whole_file() {
@@ -219,6 +295,11 @@ async fn the_card_gets_the_whole_file() {
     }
     assert!(data_encoding::BASE64.decode(data.as_bytes()).unwrap() == all, "put together it is the file");
     assert_eq!(part(json!({ "offset": 99_999_999 })).await.unwrap()["bytes"], 0);
+    // From a message the card has no fetch yet: the first piece brings the file.
+    let first = part(json!({ "fetch": null })).await.unwrap();
+    assert_eq!((first["state"].as_str(), first["bytes"].as_u64()), (Some("done"), Some(98_304)), "{}", first["fetch"]);
+    assert_ne!(first["fetch"], m["fetch"]);
+    assert!(part(json!({ "fetch": null, "path": "missing.pdf" })).await.is_err());
 
     for bad in [json!({ "path": "private/bank.txt" }), json!({ "fetch": "x" }), json!({ "share": "other" })] {
         assert!(part(bad.clone()).await.is_err(), "{bad}");
@@ -356,7 +437,8 @@ async fn a_message_points_to_a_file_it_may_read() {
     let file = async || w.tool("klopf_inbox", json!({})).await.unwrap()["messages"][0]["file"].clone();
     assert!(eventually(10, || !w.anna.shared().store.inbox("claude-app", 0, 9).unwrap().is_empty()).await);
     let closed = file().await;
-    assert_eq!((closed["note"].as_str(), closed.get("from")), (Some(text::APP_FILE_NOTE), None), "{closed}");
+    assert_eq!((closed["note"].as_str(), closed.get("from")), (Some(text::APP_FILE_NOT_TICKED), None), "{closed}");
+    assert_eq!(closed["notTicked"], true, "the card says how to open it");
     // Anna sees why it stays unread, and can end that.
     let (_, html) = page(&w.anna, "/activity").await;
     assert!(html.contains(&text::app_not_read_yet("claude-app", 1)) && html.contains(text::MARK_AS_READ), "{html}");
@@ -479,7 +561,7 @@ async fn a_held_message_holds_its_file() {
         assert_eq!((sent["state"].as_str(), sent["file"].as_str()), (Some("held"), Some(name)), "{sent}");
         let (_, list) = api(&w.anna, Method::GET, "/held", None).await;
         let last = list.as_array().unwrap().last().unwrap().clone();
-        assert_eq!(last["file"], json!({ "name": name, "text": "line 1\nline 2\n" }), "the person sees it");
+        assert_eq!(last["file"], json!({ "name": name, "size": 14, "text": "line 1\nline 2\n" }), "the person sees it");
         (last["seq"].as_i64().unwrap(), sent["id"].as_str().unwrap().to_owned())
     };
     let decide =

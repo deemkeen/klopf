@@ -130,7 +130,7 @@ All of these are **your user's**.
 | `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
 | `GET /asks?direction=in` | Asks. `direction` is `in` or `out`. With `ownAgent` and `peerAgent` `_person`, one person asked the other in a note: your user answers it in the portal, and `note` is empty |
 | `POST /asks/{seq}/dismiss` | Dismisses an incoming ask. **Your user's** |
-| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent). `file` with `name` and `text` is a text file an app sends with its message |
+| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent). `file` with `name`, `size` in bytes and, for a text file, `text` is what an app sends with its message |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
 | `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
 

@@ -26,14 +26,7 @@ img { display: block; margin: 12px auto 0; max-width: 100%; max-height: 320px; b
 /*base.js*/
 const IMAGES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 const MOST_SHOWN = 3 * 1024 * 1024;
-const AT_ONCE = 3;
 let args = {}, file = null;
-
-const named = path => path.split("/").pop();
-function size(n) {
-  const f = (v, unit) => `${new Intl.NumberFormat(context.locale, { maximumFractionDigits: 1 }).format(v)} ${unit}`;
-  return n < 1024 ? f(n, "bytes") : n < 1048576 ? f(n / 1024, "KB") : f(n / 1048576, "MB");
-}
 
 function draw() {
   if (!args.path) return;
@@ -57,7 +50,7 @@ async function take(r) {
   draw();
   if (file.state !== "done") {
     if (host.serverTools) button("Check again", again);
-    return say(file.state === "needs_approval" ? "The other person has to allow this file." : "It is on its way.");
+    return say(NOT_YET[file.state]);
   }
   const body = r.content[1];
   const first = !file.characters || file.characters.from === 0;
@@ -87,39 +80,12 @@ async function again() {
   await take(await ask("tools/call", { name: "klopf_read", arguments: { from: args.from, share: args.share, path: args.path } }));
 }
 
-// The whole file in Base64, in pieces, once.
+// The whole file, once.
 let whole = null, tell = () => {};
-function all() {
-  return whole ??= get().catch(e => { whole = null; throw e; });
-}
-async function get() {
-  const at = offset => tool("klopf_file_part", { from: args.from, share: args.share, path: args.path, fetch: file.fetch, offset });
-  const one = await at(0);
-  const parts = [one.data], left = [];
-  for (let o = one.bytes; one.bytes > 0 && o < one.size; o += one.bytes) left.push(o);
-  let here = one.bytes;
-  tell(here / (one.size || 1));
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let o; (o = left.shift()) !== undefined;) {
-      const v = await at(o);
-      parts[o / one.bytes] = v.data;
-      here += v.bytes;
-      tell(here / one.size);
-    }
-  }));
-  return { mimeType: one.mimeType, data: parts.join("") };
-}
-
+const all = () => whole ??= bring({ ...args, fetch: file.fetch }, p => tell(p)).catch(e => { whole = null; throw e; });
 async function download() {
-  tell = part => say(`Getting it from your computer: ${Math.round(100 * part)} %`);
-  try {
-    const w = await all();
-    say("Your app asks you now.");
-    const r = await ask("ui/download-file", { contents: [{ type: "resource", resource: {
-      uri: `file:///${named(args.path)}`, mimeType: w.mimeType, blob: w.data,
-    } }] });
-    r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
-  } finally { tell = () => {}; }
+  tell = coming;
+  try { await save(named(args.path), await all()); } finally { tell = () => {}; }
 }
 
 begin("klopf-file", { input: a => { args = a; draw(); }, result: take });

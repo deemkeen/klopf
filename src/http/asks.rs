@@ -162,7 +162,11 @@ pub struct HeldItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeldFile {
     pub name: String,
-    pub text: String,
+    /// In bytes.
+    pub size: usize,
+    /// Of a text file only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
@@ -174,7 +178,11 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         .into_iter()
         .map(|m: Message| {
             let to = to(&m.contact, &m.to_agent);
-            let file = shared.store.held_file(m.seq)?.map(|(name, text)| HeldFile { name, text });
+            let file = shared.store.held_file(m.seq)?.map(|(name, bytes)| HeldFile {
+                size: bytes.len(),
+                text: crate::daemon::typecheck::is_text_name(&name).then(|| String::from_utf8(bytes).ok()).flatten(),
+                name,
+            });
             Ok(HeldItem {
                 file,
                 kind: "message".into(),

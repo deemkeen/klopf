@@ -190,7 +190,8 @@ of at most 100,000 bytes: `txt`, `md`, `csv`, `tsv`, `json`, `yaml`, `yml`, `tom
 sends" you see the text first, and Send lets both go. Klopf shares the app's files with Ben as `from-claude-app`, until the
 app's key ends or you disconnect it. Ben keeps what Ben has fetched.
 
-An attachment from your chat does not reach Klopf this way, only text that Claude writes.
+An attachment from your chat does not reach Klopf this way, only text that Claude writes. For a photo or a PDF use
+**Attach a file** on the card of your conversation, see [Cards in the chat](#cards-in-the-chat).
 
 ## Cards in the chat
 
@@ -198,7 +199,13 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
 
 - **Contacts:** "Show me my Klopf contacts." Tap one to see your conversation and to write.
 - **Messages:** "Anything new from Ben?" and "Show my conversation with Ben." **Send** sends as `claude-app`, with "Ask me
-  before it sends" only after your click in Klopf. After sending, the card looks for an answer for a minute; later, use **Refresh**.
+  before it sends" only after your click in Klopf. New messages appear by
+  themselves while you can see the card; after an hour of quiet use **Refresh**.
+- **Attach a file,** below the field: a photo, a PDF, an Office file or a text of up to 10 MiB from your phone or computer. It
+  goes out when you click **Send**, shared with Ben like the text files above. Code and archives cannot go this way. Ben's
+  Klopf takes the file only if Ben accepts its type from you. The file passes through Anthropic and, with NetBird Cloud, NetBird.
+- **A file Ben points to** has **Download** below his message, once its folder is ticked for the app; else the card says which
+  folder to tick.
 - **A file:** what it is, the start of a text or the image, and **Download**. That fetches the whole file from your computer,
   also a PDF, and Claude asks before it saves it. 9 MB took about half a minute on a phone.
 

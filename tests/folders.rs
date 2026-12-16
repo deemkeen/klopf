@@ -5,14 +5,20 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use common::*;
 use klopf::{
-    daemon::grants::{self, CreateGrant, Until},
+    daemon::{
+        agents,
+        grants::{self, CreateGrant, Until},
+    },
     http::{html::esc, text},
     proto::msg::now,
-    store::{FetchState, Grant, GrantDirection, GrantState},
+    store::{ALL, FetchState, Grant, GrantDirection, GrantState},
 };
 
 struct World {
@@ -287,6 +293,50 @@ async fn a_person_asks_for_a_folder_and_the_other_answers_with_a_button() {
 }
 
 /// A folder that cannot be shared has no button, and says why before anyone fills in a form.
+/// A folder for one agent of the contact, without the long form.
+#[tokio::test]
+async fn one_agent_can_be_chosen_in_the_window() {
+    let w = world().await;
+    let anna = w.anna.id().to_string();
+    let photos = folder(w._base.path(), "photos", &[("beach.txt", "sand")]);
+    let url = format!("/contacts/{anna}/folders?mode=share&pick={}", photos.display());
+    let (_, html) = page(&w.ben, &url).await;
+    assert!(!html.contains(r#"id="fm-to""#), "Anna shows no agent: {html}");
+    agents::add(w.anna.shared(), "tax", "").unwrap().unwrap();
+    agents::set_visibility(w.anna.shared(), "tax", &[ALL.into()]).unwrap();
+    let mut html = String::new();
+    for _ in 0..100 {
+        html = page(&w.ben, &url).await.1;
+        if html.contains(r#"id="fm-to""#) {
+            break;
+        }
+        agents::agents_within(w.ben.shared(), w.anna.id(), Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(html.contains(&format!(r#"<option value="*" selected>{}<"#, esc(&text::share_for_all("Anna")))), "{html}");
+    assert!(html.contains(&format!(r#"<option value="tax">{}<"#, text::share_for_one("tax"))), "{html}");
+    // "More choices" goes on with the same folder.
+    let more = html.split(r#"href=""#).find(|l| l.contains("advanced=1")).unwrap().split('"').next().unwrap();
+    let (_, long) = page(&w.ben, &more.replace("&amp;", "&")).await;
+    assert!(long.contains(&format!(r#"name="folder" value="{}""#, photos.display())), "{long}");
+    assert!(long.contains(r#"name="label" value="photos""#), "{long}");
+
+    let share = async |to: &str, label: &str| {
+        let pick = photos.to_str().unwrap();
+        let token = w.ben.shared().token();
+        let fields = [("token", token), ("pick", pick), ("label", label), ("until", "30"), ("to", to)];
+        post_form(&w.ben, &format!("/contacts/{anna}/folders/share"), &fields).await.1
+    };
+    share("tax", "for-tax").await;
+    share("*", "for-all").await;
+    share("no agent!", "odd").await;
+    let given = w.ben.shared().store.grants(GrantDirection::Given, None).unwrap();
+    let to = |label: &str| given.iter().find(|g| g.label == label).map(|g| g.peer_agent.clone());
+    assert_eq!((to("for-tax").as_deref(), to("for-all").as_deref()), (Some("tax"), Some("*")));
+    // What names no agent is refused, never widened to all of them.
+    assert_eq!(to("odd"), None);
+}
+
 #[tokio::test]
 async fn the_chooser_offers_only_folders_that_can_be_shared() {
     let w = world().await;

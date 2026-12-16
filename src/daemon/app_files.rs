@@ -1,15 +1,16 @@
-//! Files and apps (SPEC-APPS, "Files"): the folders an app may read, and the text files it
+//! Files and apps (SPEC-APPS, "Files"): the folders an app may read, and the files it
 //! gives a contact.
 //!
 //! Reading needs two people: the contact shared the folder with the app's agent or with all
 //! agents, and the person ticked it for the app. A file an app gives is written by Klopf into
 //! `apps/<agent>/<contact>` in the data directory and shared from there. While its message is
-//! held, the file is in the database only, where no share reaches it.
+//! held, the file is in the database only, where no share reaches it. The app itself writes text
+//! files; any other comes from the person, who attaches it to a card, and arrives in pieces.
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -22,7 +23,7 @@ use super::{
     fetches::{self, StartError},
     files, grants, messages,
     messages::{SendError, normalize_time, parse_target},
-    typecheck::{self, Group},
+    typecheck::{self, DEFAULT_GROUPS, Group},
     written::private_dir,
 };
 use crate::{
@@ -33,6 +34,14 @@ use crate::{
 
 /// The largest file an app can give a contact, in bytes.
 pub const MAX_GIVEN: usize = 100_000;
+/// The largest file a person can attach to a card: the most a contact's Klopf fetches.
+pub const MAX_ATTACHED: usize = super::serve::MAX_READ as usize;
+/// The size of a piece of one. Base64 makes 131,072 characters of it.
+pub const PIECE: usize = 96 * 1024;
+/// How many files of one app may be on their way at the same time. The oldest gives way.
+const MAX_UPLOADS: usize = 2;
+/// A file whose message never came is dropped after this time.
+const UPLOAD_KEPT: Duration = Duration::from_secs(600);
 /// The longest name of one, so that a number still fits.
 const MAX_NAME: usize = 200;
 /// A file that arrived after the app stopped waiting is kept for it this long.
@@ -160,6 +169,84 @@ pub fn check(name: &str, text: &str) -> Result<(), &'static str> {
     typecheck::check(name, text.as_bytes(), &[Group::Documents]).map_err(|_| text::APP_FILE_NO_TEXT)
 }
 
+/// Whether a file the person attached may go out: what a contact with the default settings takes.
+pub fn check_attached(name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    check_announced(name, bytes.len())?;
+    typecheck::check(name, bytes, &DEFAULT_GROUPS).map_err(|_| text::CARD_FILE_BAD_CONTENT)
+}
+
+/// The same before the content is there.
+fn check_announced(name: &str, size: usize) -> Result<(), &'static str> {
+    if !valid_segment(name) || name.len() > MAX_NAME {
+        return Err(text::CARD_FILE_BAD_NAME);
+    }
+    if typecheck::group_of(name).is_none_or(|g| !DEFAULT_GROUPS.contains(&g)) {
+        return Err(text::CARD_FILE_BAD_TYPE);
+    }
+    match size {
+        0 => Err(text::CARD_FILE_EMPTY),
+        n if n > MAX_ATTACHED => Err(text::CARD_FILE_TOO_LARGE),
+        _ => Ok(()),
+    }
+}
+
+/// A file on its way from a card, in memory only.
+pub(super) struct Upload {
+    id: String,
+    app: String,
+    name: String,
+    bytes: Vec<u8>,
+    /// Which pieces are there.
+    there: Vec<bool>,
+    touched: Instant,
+}
+
+/// Takes one piece of a file. Without `upload` it begins a new one. Returns its ID.
+pub fn take_piece(
+    shared: &Shared,
+    app: &str,
+    upload: Option<&str>,
+    (name, size): (&str, usize),
+    offset: usize,
+    piece: &[u8],
+) -> Result<String, &'static str> {
+    let mut all = shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|u| u.touched.elapsed() < UPLOAD_KEPT);
+    let at = match upload {
+        Some(id) => all.iter().position(|u| u.app == app && u.id == id).ok_or(text::CARD_FILE_LOST)?,
+        None => {
+            check_announced(name, size)?;
+            let of_app = all.iter().filter(|u| u.app == app).count();
+            if of_app >= MAX_UPLOADS
+                && let Some(oldest) = all.iter().position(|u| u.app == app)
+            {
+                all.remove(oldest);
+            }
+            let there = vec![false; size.div_ceil(PIECE)];
+            let (id, app, name) = (new_id(), app.to_owned(), name.to_owned());
+            all.push(Upload { id, app, name, bytes: vec![0; size], there, touched: Instant::now() });
+            all.len() - 1
+        }
+    };
+    let u = &mut all[at];
+    let end = u.bytes.len().min(offset.saturating_add(PIECE));
+    if !offset.is_multiple_of(PIECE) || offset >= end || piece.len() != end - offset {
+        return Err(text::CARD_FILE_LOST);
+    }
+    u.bytes[offset..end].copy_from_slice(piece);
+    u.there[offset / PIECE] = true;
+    u.touched = Instant::now();
+    Ok(u.id.clone())
+}
+
+/// The name and the content of a file that is all there. It is gone from here afterwards.
+pub fn take_upload(shared: &Shared, app: &str, id: &str) -> Option<(String, Vec<u8>)> {
+    let mut all = shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner());
+    let at = all.iter().position(|u| u.app == app && u.id == id)?;
+    let u = all.remove(at);
+    u.there.iter().all(|t| *t).then_some((u.name, u.bytes))
+}
+
 /// The folder of one app. The names of agents hold letters, digits and dashes.
 fn app_dir(shared: &Shared, app: &str) -> Option<PathBuf> {
     valid_agent_name(app).then(|| shared.data_dir.join(DIR).join(app))
@@ -181,13 +268,13 @@ fn numbered(name: &str, n: u32) -> String {
 
 /// Writes a file beside the contact's folder and moves it in, so that nobody reads half of it.
 /// A name that is taken gets a number. Returns the name it has.
-fn write(app_dir: &Path, dir: &Path, name: &str, text: &str) -> Result<String> {
+fn write(app_dir: &Path, dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
     let free = (1..=9999)
         .map(|n| if n == 1 { name.to_owned() } else { numbered(name, n) })
         .find(|n| dir.join(n).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
         .context("too many files with this name")?;
     let tmp = app_dir.join(format!(".{}", new_id()));
-    files::create_private(&tmp, text.as_bytes())?;
+    files::create_private(&tmp, bytes)?;
     if let Err(e) = std::fs::rename(&tmp, dir.join(&free)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e).with_context(|| format!("placing a file in {}", dir.display()));
@@ -204,7 +291,13 @@ struct Placed {
 
 /// Puts a file into the contact's folder and shares that. The caller holds `apps.sending`, so
 /// that "Disconnect" comes before or after it, and no name is given twice.
-fn place(shared: &Arc<Shared>, app: &str, contact: &Contact, name: &str, text: &str) -> Result<Result<Placed, String>> {
+fn place(
+    shared: &Arc<Shared>,
+    app: &str,
+    contact: &Contact,
+    name: &str,
+    bytes: &[u8],
+) -> Result<Result<Placed, String>> {
     let Some(app) = shared.store.app(app)? else { return Ok(Err(text::APP_FILE_NO_APP.into())) };
     let (Some(above), Some(dir)) = (app_dir(shared, &app.name), dir(shared, &app.name, &contact.device_id)) else {
         return Ok(Err(text::NO_SUCH_CONTACT.into()));
@@ -212,7 +305,7 @@ fn place(shared: &Arc<Shared>, app: &str, contact: &Contact, name: &str, text: &
     private_dir(&shared.data_dir.join(DIR))?;
     private_dir(&above)?;
     private_dir(&dir)?;
-    let name = write(&above, &dir, name, text)?;
+    let name = write(&above, &dir, name, bytes)?;
     let shared_now = grants::share_from_app(shared, contact, &app, &dir);
     if !matches!(shared_now, Ok(Ok(_))) {
         take_back(shared, &app.name, &contact.device_id, &name);
@@ -238,6 +331,7 @@ fn remove(done: std::io::Result<()>, what: &str) {
 
 /// "Disconnect": the folder of an app goes. Its shares have ended before.
 pub fn forget_app(shared: &Shared, app: &str) {
+    shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner()).retain(|u| u.app != app);
     if let Some(dir) = app_dir(shared, app) {
         remove(std::fs::remove_dir_all(dir), "the folder");
     }
@@ -262,8 +356,15 @@ pub struct Outgoing<'a> {
     pub text: &'a str,
     pub reply_to: Option<&'a str>,
     pub deadline: Option<Duration>,
-    /// Its name and its text.
-    pub file: Option<(&'a str, &'a str)>,
+    pub file: Option<Given<'a>>,
+}
+
+/// A file that goes with a message, by its name.
+pub enum Given<'a> {
+    /// Text the app wrote.
+    Text(&'a str, &'a str),
+    /// What the person attached to a card.
+    Attached(&'a str, &'a [u8]),
 }
 
 /// Why an app's message did not go out.
@@ -287,15 +388,19 @@ fn over_limit(shared: &Shared, app: &str) -> Result<Option<Refusal>> {
 /// Sends a message of an app, or holds it. A file goes into the contact's folder first and the
 /// contact hears of a new share before the message; with a held message it waits too.
 pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Message, Refusal>> {
-    let Some((name, file)) = m.file else {
-        let _one = shared.apps.sending();
-        if let Some(no) = over_limit(shared, m.app)? {
-            return Ok(Err(no));
+    let (name, file, checked) = match m.file {
+        Some(Given::Text(name, t)) => (name, t.as_bytes(), check(name, t)),
+        Some(Given::Attached(name, bytes)) => (name, bytes, check_attached(name, bytes)),
+        None => {
+            let _one = shared.apps.sending();
+            if let Some(no) = over_limit(shared, m.app)? {
+                return Ok(Err(no));
+            }
+            let sent = messages::send_with_ref(shared, m.app, m.to, m.text, m.reply_to, None, m.deadline)?;
+            return Ok(sent.map_err(Refusal::from));
         }
-        let sent = messages::send_with_ref(shared, m.app, m.to, m.text, m.reply_to, None, m.deadline)?;
-        return Ok(sent.map_err(Refusal::from));
     };
-    if let Err(why) = check(name, file) {
+    if let Err(why) = checked {
         return Ok(Err(Refusal::Said(why.into())));
     }
     // Before anything is written.
@@ -386,11 +491,15 @@ pub(super) fn clear(shared: &Shared, seq: i64) -> Result<()> {
     Ok(())
 }
 
-/// Whether the share an incoming message points into is one the app may read.
-pub fn folder_of_note<'a>(ticked: &'a [Grant], m: &Message) -> Option<&'a Grant> {
+/// The share an incoming message points into, if it is one the app may read or could be ticked for.
+/// One of the sender comes first, then one that is ticked.
+pub fn folder_of_note<'a>(folders: &'a [Folder], m: &Message) -> Option<&'a Folder> {
     let label = m.ref_label.as_deref()?;
-    let with_label = || ticked.iter().filter(|g| g.contact == m.contact && g.label == label);
-    with_label().find(|g| g.peer_agent == m.from_agent).or_else(|| with_label().next())
+    let with_label = || folders.iter().filter(|f| f.grant.contact == m.contact && f.grant.label == label);
+    with_label()
+        .find(|f| f.grant.peer_agent == m.from_agent)
+        .or_else(|| with_label().find(|f| f.on))
+        .or_else(|| with_label().next())
 }
 
 #[cfg(test)]
@@ -415,12 +524,30 @@ mod tests {
     }
 
     #[test]
+    fn an_attached_file_is_what_a_contact_takes() {
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0; 64]].concat();
+        for (name, bytes) in [("a.png", &png[..]), ("scan.PDF", b"%PDF-1.4\n"), ("a.txt", b"x")] {
+            assert_eq!(check_attached(name, bytes), Ok(()), "{name}");
+        }
+        for name in ["a.sh", "a.html", "a.svg", "a.zip", "a.exe", "README", "a.heic"] {
+            assert_eq!(check_attached(name, b"x"), Err(text::CARD_FILE_BAD_TYPE), "{name}");
+        }
+        for name in ["../a.png", ".a.png", "a/b.png", "a\u{202E}b.png"] {
+            assert_eq!(check_attached(name, &png), Err(text::CARD_FILE_BAD_NAME), "{name:?}");
+        }
+        assert_eq!(check_attached("a.pdf", &png), Err(text::CARD_FILE_BAD_CONTENT));
+        assert_eq!(check_attached("a.txt", b""), Err(text::CARD_FILE_EMPTY));
+        assert_eq!(check_announced("a.pdf", MAX_ATTACHED), Ok(()));
+        assert_eq!(check_announced("a.pdf", MAX_ATTACHED + 1), Err(text::CARD_FILE_TOO_LARGE));
+    }
+
+    #[test]
     fn a_taken_name_gets_a_number() {
         let above = tempfile::tempdir().unwrap();
         let dir = above.path().join("ben");
         std::fs::create_dir(&dir).unwrap();
         for (text, want) in [("1", "a.csv"), ("2", "a-2.csv"), ("3", "a-3.csv")] {
-            assert_eq!(write(above.path(), &dir, "a.csv", text).unwrap(), want);
+            assert_eq!(write(above.path(), &dir, "a.csv", text.as_bytes()).unwrap(), want);
             assert_eq!(std::fs::read_to_string(dir.join(want)).unwrap(), text);
         }
         assert_eq!(std::fs::read_dir(above.path()).unwrap().count(), 1, "nothing is left beside the folder");

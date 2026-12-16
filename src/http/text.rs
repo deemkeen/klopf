@@ -640,6 +640,15 @@ pub fn app_folder_set(a: &crate::store::App, folder: &str, on: bool) -> String {
 pub fn held_file(name: &str) -> String {
     format!("With this file, {name}:")
 }
+/// The same for a file that is no text, such as a photo attached to a card.
+pub fn held_other_file(name: &str, size: usize) -> String {
+    let size = match size {
+        n if n < 1024 => plural(n as u64, "byte", "bytes"),
+        n if n < 1024 * 1024 => format!("{} KB", n / 1024),
+        n => format!("{:.1} MB", n as f64 / 1_048_576.0),
+    };
+    format!("With the file {name}, {size}. Klopf does not show what is in it.")
+}
 pub fn app_new_key(name: &str) -> String {
     format!("{name} has a new key. The old one no longer works.")
 }
@@ -870,11 +879,22 @@ pub const APP_FILE_OTHER: &str = "Klopf shows you no content of this type, only 
 pub const APP_FILE_CHANGED: &str =
     "Your user changed or moved this file after it arrived. Call klopf_read again without `after` to get it anew.";
 pub const APP_FILE_READ_NOTE: &str = "Read it with klopf_read.";
+pub const APP_FILE_NOT_TICKED: &str = "You may not read this folder. Your user can tick it for you in Klopf on their \
+     computer, under Advanced, Apps.";
 pub const APP_FILE_BAD_NAME: &str = "Give the file a plain name without a folder, such as summary.csv.";
 pub const APP_FILE_BAD_TYPE: &str =
     "An app can give text files only. Let the name end in .txt, .md, .csv, .tsv, .json, .yaml, .yml, .toml or .log.";
 pub const APP_FILE_TOO_LARGE: &str = "The file is too large. Use at most 100,000 bytes.";
 pub const APP_FILE_NO_TEXT: &str = "This is no plain text, so the contact's Klopf would not take it.";
+/// On a card, for the person who attaches a file there.
+pub const CARD_FILE_BAD_TYPE: &str = "Klopf sends PDF, Office and OpenDocument files, images (PNG, JPEG, GIF, WebP) and \
+     plain text. This file has another ending.";
+pub const CARD_FILE_BAD_CONTENT: &str =
+    "What is in this file does not fit its ending, so the contact's Klopf would not take it.";
+pub const CARD_FILE_BAD_NAME: &str = "Klopf cannot send a file with this name. Give it a plain one, such as photo.jpg.";
+pub const CARD_FILE_TOO_LARGE: &str = "The file is too large. Klopf sends files of up to 10 MiB.";
+pub const CARD_FILE_EMPTY: &str = "This file is empty.";
+pub const CARD_FILE_LOST: &str = "Not all of the file reached Klopf. Send it again.";
 /// For the person who releases a held message of an app that is gone.
 pub const APP_FILE_NO_APP: &str = "This app is disconnected, so its file cannot go out any more. Discard the message.";
 pub const APP_FILE_NOTE: &str = "You cannot open this file here. Your user can fetch it in Klopf on their computer.";
@@ -4557,6 +4577,13 @@ pub fn folder_holds(files: u64, more: bool) -> String {
 }
 pub fn name_they_see(who: &str) -> String {
     format!("The name {who} sees")
+}
+pub const SHARE_FOR_WHOM: &str = "Who can read it?";
+pub fn share_for_all(who: &str) -> String {
+    format!("{who} and all of {who}'s agents")
+}
+pub fn share_for_one(agent: &str) -> String {
+    format!("{agent}, no other agent")
 }
 pub const LABEL_RULE: &str = "Lowercase letters, digits and dashes, no spaces, such as my-folder.";
 pub fn they_can_read(who: &str) -> String {

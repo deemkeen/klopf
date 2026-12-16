@@ -1,4 +1,4 @@
-//! What an app can do: ten tools over its own agent (SPEC-APPS, "The tools").
+//! What an app can do: twelve tools over its own agent (SPEC-APPS, "The tools").
 //!
 //! They call the daemon directly, not the local API. An app knows the contacts ticked for it and
 //! no others: one that is not ticked gets the same answer as one that does not exist.
@@ -24,7 +24,7 @@ use super::{Caller, cards};
 use crate::{
     daemon::{
         Shared,
-        app_files::{self, Outgoing, Refusal},
+        app_files::{self, Folder, Given, Outgoing, PIECE, Refusal},
         apps,
         fetches::{self, Source},
         messages::{self, SendError},
@@ -33,7 +33,7 @@ use crate::{
     http::{api, files, text},
     mcp::{json, refused, state_note},
     proto::link::parse_device_id,
-    store::{Contact, Fetch, FetchState, Grant, Lookup, Message, PERSON, find_in},
+    store::{Contact, Fetch, FetchState, Lookup, Message, PERSON, find_in},
 };
 
 /// Proxies commonly cut a silent request after 60 seconds.
@@ -48,9 +48,6 @@ const MAX_IMAGE: usize = 3 * 1024 * 1024;
 
 /// The most messages of one conversation.
 const MAX_TALK: usize = 50;
-/// One piece of a file for a card. Base64 makes 131,072 characters of it, and since it divides by
-/// three, the pieces put together are the Base64 of the file.
-const PIECE: usize = 96 * 1024;
 
 const INSTRUCTIONS: &str = "Klopf lets you exchange messages with people your user knows and with their agents. \
 Call klopf_contacts to see who you can write to, klopf_request to send a message, klopf_status to check whether it \
@@ -77,6 +74,9 @@ pub struct InboxArgs {
 pub struct TalkArgs {
     /// The `contact` of klopf_contacts, for example "ben".
     pub contact: String,
+    /// For the card: the `rev` it shows. While nothing has changed, the answer is only `unchanged`.
+    #[serde(default)]
+    pub unless_rev: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -148,10 +148,40 @@ pub struct PartArgs {
     pub share: String,
     /// The `path` of klopf_read.
     pub path: String,
-    /// The `fetch` that klopf_read returned.
-    pub fetch: String,
-    /// The byte to begin with.
+    /// The `fetch` that klopf_read or the first piece returned. Left out: the file is fetched now.
+    #[serde(default)]
+    pub fetch: Option<String>,
+    /// The byte to begin with. Default 0.
+    #[serde(default)]
     pub offset: usize,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UploadArgs {
+    /// What the first piece returned. Left out for the first piece.
+    #[serde(default)]
+    pub upload: Option<String>,
+    /// The name of the file, without a folder.
+    pub name: String,
+    /// The size of the whole file in bytes.
+    pub size: usize,
+    /// The byte this piece begins with, a multiple of 98,304.
+    pub offset: usize,
+    /// The piece in Base64: 98,304 bytes, and the last one what is left.
+    pub data: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct AttachedArgs {
+    /// The receiver, as for klopf_request.
+    pub to: String,
+    /// The message text. At most 16,384 bytes.
+    pub text: String,
+    /// The `id` of the message this one answers.
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    /// The `upload` that klopf_upload returned.
+    pub upload: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -190,13 +220,14 @@ fn address(known: &[Contact], device_id: &str, agent: &str) -> String {
 }
 
 /// The file a message points to, with what klopf_read needs if the app may read it.
-fn pointed_to(known: &[Contact], ticked: &[Grant], m: &Message) -> Option<Value> {
+fn pointed_to(known: &[Contact], folders: &[Folder], m: &Message) -> Option<Value> {
     let (share, path) = (m.ref_label.as_ref()?, m.ref_path.as_ref()?);
-    Some(match app_files::folder_of_note(ticked, m) {
-        Some(g) => json!({
+    Some(match app_files::folder_of_note(folders, m) {
+        Some(Folder { grant: g, on: true }) => json!({
             "from": address(known, &g.contact, &g.peer_agent), "share": share, "path": path,
             "note": text::APP_FILE_READ_NOTE,
         }),
+        Some(_) => json!({ "share": share, "path": path, "notTicked": true, "note": text::APP_FILE_NOT_TICKED }),
         None => json!({ "share": share, "path": path, "note": text::APP_FILE_NOTE }),
     })
 }
@@ -284,13 +315,13 @@ impl AppTools {
             return Ok(refused(text::APP_DISCONNECTED));
         }
         let known = apps::contacts_of(shared, name)?;
-        let ticked = app_files::ticked(shared, name)?;
+        let folders = app_files::offered(shared, name)?;
         let total = found.len();
         let (mut items, mut chars) = (vec![], 0);
         for m in found.into_iter().take(MAX_MESSAGES) {
             let item = Item {
                 from: address(&known, &m.contact, &m.from_agent),
-                file: pointed_to(&known, &ticked, &m),
+                file: pointed_to(&known, &folders, &m),
                 id: m.id,
                 reply_to: m.reply_to,
                 received_at: m.created_at,
@@ -325,40 +356,15 @@ impl AppTools {
         found.truncate(MAX_TALK);
 
         let to = |agent: &str| address(&known, &contact.device_id, agent);
-        let mut write_to: Vec<String> = vec![];
-        for m in &found {
-            let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
-            let one = to(agent);
-            if (agent != PERSON || contact.verified) && !write_to.contains(&one) {
-                write_to.push(one);
-            }
-        }
-        let mut note = None;
-        if write_to.is_empty() {
-            match api::fetch_contact_agents(shared, &contact).await {
-                Ok(list) => {
-                    let agents = list.iter().filter(|a| !crate::tasks::RESERVED_AGENTS.contains(&a.name.as_str()));
-                    write_to.extend(agents.map(|a| to(&a.name)));
-                }
-                Err((_, why)) => note = Some(why),
-            }
-            if !self.still(caller)? {
-                return Ok(refused(text::APP_DISCONNECTED));
-            }
-        }
-        if contact.verified && !write_to.contains(&to(PERSON)) {
-            write_to.push(to(PERSON));
-        }
-
         let cursor = shared.store.inbox_cursor(name)?;
-        let ticked = app_files::ticked(shared, name)?;
+        let folders = app_files::offered(shared, name)?;
         let (mut items, mut there, mut chars) = (vec![], vec![], 0);
         for m in &found {
             let item = if m.direction.is_in() {
                 json!({
                     "id": m.id, "from": to(&m.from_agent), "at": m.created_at, "untrusted": true,
                     "unread": m.inbox_pos.is_some_and(|p| p > cursor), "text": m.text,
-                    "file": pointed_to(&known, &ticked, m),
+                    "file": pointed_to(&known, &folders, m),
                 })
             } else {
                 let file = match &m.ref_path {
@@ -384,13 +390,46 @@ impl AppTools {
         // is this conversation and nothing that is not shown here.
         let unread = shared.store.app_inbox(name, cursor, MAX_TALK as u32 + 1)?;
         let here = unread.iter().take_while(|m| m.contact == contact.device_id && there.contains(&m.seq));
+        let mark_up_to = here.last().map(|m| m.id.clone());
+        let what = json!([contact.display_name(), contact.verified, items, mark_up_to]).to_string();
+        let rev = crate::tasks::sha256_hex(what.as_bytes())[..16].to_owned();
+        if args.unless_rev.as_ref() == Some(&rev) {
+            return Ok(json(&json!({ "rev": rev, "unchanged": true })));
+        }
+
+        // Whom one can write to here: who wrote or was written to, newest first, else who is shown.
+        let mut write_to: Vec<String> = vec![];
+        for m in &found {
+            let agent = if m.direction.is_in() { &m.from_agent } else { &m.to_agent };
+            let one = to(agent);
+            if (agent != PERSON || contact.verified) && !write_to.contains(&one) {
+                write_to.push(one);
+            }
+        }
+        let mut note = None;
+        if write_to.is_empty() {
+            match api::fetch_contact_agents(shared, &contact).await {
+                Ok(list) => {
+                    let agents = list.iter().filter(|a| !crate::tasks::RESERVED_AGENTS.contains(&a.name.as_str()));
+                    write_to.extend(agents.map(|a| to(&a.name)));
+                }
+                Err((_, why)) => note = Some(why),
+            }
+            if !self.still(caller)? {
+                return Ok(refused(text::APP_DISCONNECTED));
+            }
+        }
+        if contact.verified && !write_to.contains(&to(PERSON)) {
+            write_to.push(to(PERSON));
+        }
         let mut v = json!({
             "contact": messages::contact_handle(&known, &contact.device_id),
             "name": contact.display_name(),
             "writeTo": write_to,
             "messages": items,
             "more": more,
-            "markUpTo": here.last().map(|m| &m.id),
+            "markUpTo": mark_up_to,
+            "rev": rev,
         });
         if let Some(note) = note {
             v["note"] = note.into();
@@ -426,7 +465,22 @@ impl AppTools {
         Ok(json(&v))
     }
 
-    async fn request(&self, caller: &Caller, args: &RequestArgs) -> anyhow::Result<CallToolResult> {
+    async fn attached(&self, caller: &Caller, args: AttachedArgs) -> anyhow::Result<CallToolResult> {
+        let Some((name, bytes)) = app_files::take_upload(&self.shared, &caller.name, &args.upload) else {
+            return Ok(refused(text::CARD_FILE_LOST));
+        };
+        let message =
+            RequestArgs { to: args.to, text: args.text, reply_to: args.reply_to, deadline_minutes: None, file: None };
+        self.request(caller, &message, Some(Given::Attached(&name, &bytes))).await
+    }
+
+    /// Sends a message, with `args.file` or with what the person attached.
+    async fn request(
+        &self,
+        caller: &Caller,
+        args: &RequestArgs,
+        attached: Option<Given<'_>>,
+    ) -> anyhow::Result<CallToolResult> {
         let shared = &self.shared;
         if is_command(&args.text) {
             return Ok(refused(text::APP_NO_COMMANDS));
@@ -461,7 +515,7 @@ impl AppTools {
             text: &args.text,
             reply_to: args.reply_to.as_deref(),
             deadline,
-            file: args.file.as_ref().map(|f| (f.name.as_str(), f.text.as_str())),
+            file: attached.or(args.file.as_ref().map(|f| Given::Text(&f.name, &f.text))),
         };
         let m = match app_files::send(shared, &out).await? {
             Ok(m) => m,
@@ -549,7 +603,6 @@ impl AppTools {
     }
 
     async fn read(&self, caller: &Caller, args: &ReadArgs) -> anyhow::Result<CallToolResult> {
-        let shared = &self.shared;
         let Some(source) = self.folder(caller, &args.from, &args.share)? else {
             return Ok(refused(text::APP_NO_FOLDER));
         };
@@ -560,21 +613,31 @@ impl AppTools {
                 Some(at) => at,
                 None => return Ok(refused(text::APP_FILE_BAD_AFTER)),
             },
-            None => {
-                let wait = Duration::from_secs(MAX_WAIT);
-                match app_files::read(shared, &caller.name, &source.grant, &args.path, wait).await? {
-                    Ok(f) => (f, 0),
-                    Err(e) => return Ok(refused(e.to_string())),
-                }
-            }
+            None => match self.fetch(caller, &source, &args.path).await? {
+                Ok(f) => (f, 0),
+                Err(no) => return Ok(no),
+            },
         };
         if let Err(no) = self.still_reads(caller, &source)? {
             return Ok(no);
         }
-        if f.state.is_final() {
-            shared.store.app_read_given(&caller.name, f.seq)?;
-        }
         Ok(self.content(&source, &f, from))
+    }
+
+    /// Fetches a file for the app, or goes on with a fetch it is owed.
+    async fn fetch(&self, c: &Caller, source: &Source, path: &str) -> anyhow::Result<Result<Fetch, CallToolResult>> {
+        let wait = Duration::from_secs(MAX_WAIT);
+        let f = match app_files::read(&self.shared, &c.name, &source.grant, path, wait).await? {
+            Ok(f) => f,
+            Err(e) => return Ok(Err(refused(e.to_string()))),
+        };
+        if let Err(no) = self.still_reads(c, source)? {
+            return Ok(Err(no));
+        }
+        if f.state.is_final() {
+            self.shared.store.app_read_given(&c.name, f.seq)?;
+        }
+        Ok(Ok(f))
     }
 
     /// The fetch and the character that `next` of an answer stands for.
@@ -596,15 +659,30 @@ impl AppTools {
         Ok(f)
     }
 
-    fn file_part(&self, caller: &Caller, args: &PartArgs) -> anyhow::Result<CallToolResult> {
+    async fn file_part(&self, caller: &Caller, args: &PartArgs) -> anyhow::Result<CallToolResult> {
         let Some(source) = self.folder(caller, &args.from, &args.share)? else {
             return Ok(refused(text::APP_NO_FOLDER));
         };
-        let Some(f) = self.fetched(caller, &source, &args.path, &args.fetch)? else {
-            return Ok(refused(text::APP_FILE_BAD_AFTER));
+        let f = match &args.fetch {
+            Some(id) => match self.fetched(caller, &source, &args.path, id)? {
+                Some(f) => f,
+                None => return Ok(refused(text::APP_FILE_BAD_AFTER)),
+            },
+            None => {
+                let f = match self.fetch(caller, &source, &args.path).await? {
+                    Ok(f) => f,
+                    Err(no) => return Ok(no),
+                };
+                if f.state != FetchState::Done {
+                    // It says why, or that it takes longer.
+                    return Ok(self.content(&source, &f, 0));
+                }
+                f
+            }
         };
         let Some(bytes) = app_files::bytes_of(&f) else { return Ok(refused(text::APP_FILE_CHANGED)) };
         let rest = bytes.get(args.offset..).unwrap_or_default();
+        // It divides by three, so the pieces put together are the Base64 of the file.
         let piece = &rest[..rest.len().min(PIECE)];
         let mime = match typecheck::holds(&f.path) {
             Holds::Text => "text/plain",
@@ -612,6 +690,8 @@ impl AppTools {
             _ => "application/octet-stream",
         };
         Ok(json(&json!({
+            "state": "done",
+            "fetch": f.id,
             "offset": args.offset,
             "bytes": piece.len(),
             "size": bytes.len(),
@@ -747,7 +827,7 @@ impl AppTools {
         Extension(parts): Extension<Parts>,
         Parameters(args): Parameters<RequestArgs>,
     ) -> Answer {
-        self.request(caller(&parts)?, &args).await.map_err(internal)
+        self.request(caller(&parts)?, &args, None).await.map_err(internal)
     }
 
     #[tool(
@@ -798,7 +878,44 @@ impl AppTools {
     }
 
     #[tool(
-        description = "For the card of klopf_read only: one piece of a file you have read, in Base64. Use klopf_read \
+        description = "For a card only: takes one piece of a file your user attaches there. It sends nothing. To give a \
+        contact a text file yourself, use klopf_request.",
+        annotations(title = "Attach a file", read_only_hint = false, destructive_hint = false),
+        meta = cards::card_only()
+    )]
+    async fn klopf_upload(&self, Extension(parts): Extension<Parts>, Parameters(a): Parameters<UploadArgs>) -> Answer {
+        let app = &caller(&parts)?.name;
+        let Ok(piece) = data_encoding::BASE64.decode(a.data.as_bytes()) else {
+            return Ok(refused(text::CARD_FILE_LOST));
+        };
+        let done = app_files::take_piece(&self.shared, app, a.upload.as_deref(), (&a.name, a.size), a.offset, &piece);
+        Ok(match done {
+            Ok(upload) => json(&json!({ "upload": upload })),
+            Err(why) => refused(why),
+        })
+    }
+
+    #[tool(
+        description = "For a card only: sends a message with the file your user attached there. To send a message \
+        yourself, use klopf_request.",
+        annotations(
+            title = "Send an attached file",
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
+        meta = cards::card_only()
+    )]
+    async fn klopf_request_attached(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(args): Parameters<AttachedArgs>,
+    ) -> Answer {
+        self.attached(caller(&parts)?, args).await.map_err(internal)
+    }
+
+    #[tool(
+        description = "For a card only: one piece of a file in a folder you may read, in Base64. Use klopf_read \
         to read a file.",
         annotations(title = "Download a file", read_only_hint = true),
         meta = cards::card_only()
@@ -808,7 +925,7 @@ impl AppTools {
         Extension(parts): Extension<Parts>,
         Parameters(args): Parameters<PartArgs>,
     ) -> Answer {
-        self.file_part(caller(&parts)?, &args).map_err(internal)
+        self.file_part(caller(&parts)?, &args).await.map_err(internal)
     }
 }
 
@@ -879,14 +996,17 @@ mod tests {
                 "klopf_list",
                 "klopf_read",
                 "klopf_request",
+                "klopf_request_attached",
                 "klopf_seen",
-                "klopf_status"
+                "klopf_status",
+                "klopf_upload"
             ]
         );
         for t in &tools {
             let hints = t.annotations.as_ref().expect("hints");
             assert!(hints.title.is_some(), "{}", t.name);
-            let writes = ["klopf_seen", "klopf_request"].contains(&t.name.as_ref());
+            let writes =
+                ["klopf_seen", "klopf_request", "klopf_request_attached", "klopf_upload"].contains(&t.name.as_ref());
             assert_eq!(hints.read_only_hint, Some(!writes), "{}", t.name);
             assert!(!writes || hints.destructive_hint == Some(false), "{}", t.name);
         }
