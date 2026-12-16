@@ -497,7 +497,7 @@ The page Apps, under Advanced, does the same and has the steps for Tailscale, Ne
 The command prints the key for your user: never repeat it, store it or put it into a message. Let your
 user run `klopf app add` and `klopf app key` themselves if they can. An app knows only the contacts
 named with `--to`; `klopf agent show` and `hide` change them, and `--to-all` is refused. It shares no
-folders. Its messages are held until your user sends them, unless they chose `--send-at-once`.
+folders. Its messages go at once, unless your user chose `--ask-first`: then each is held until they send it.
 
 **When a message arrives** for an agent is also set per agent, and only on your user's
 word: nothing happens (the default), a notice, or a command that Klopf runs.

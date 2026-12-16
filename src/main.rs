@@ -631,9 +631,10 @@ enum AppCommand {
         /// A contact the app may write to and hear from. Any number of contacts.
         #[arg(long, value_name = "CONTACT", required = true, num_args = 1..)]
         to: Vec<String>,
-        /// Send its messages at once. Left out: each one waits until you send it in Klopf.
+        /// Ask me before it sends: each of its messages waits until you send it in Klopf. Left
+        /// out: they go at once.
         #[arg(long)]
-        send_at_once: bool,
+        ask_first: bool,
         /// The key ends after this many days. Left out: 90.
         #[arg(long, conflicts_with = "no_end")]
         days: Option<u32>,
@@ -1771,9 +1772,9 @@ async fn app(client: &Client, command: AppCommand) -> Result<()> {
             let r = client.set_app_reach(&ReachUpdate { on: Some(false), ..Default::default() }).await?;
             println!("{}", text::app_reach_line(&r));
         }
-        AppCommand::Add { name, provider, to, send_at_once, days, no_end } => {
+        AppCommand::Add { name, provider, to, ask_first, days, no_end } => {
             let days = if no_end { Some(None) } else { days.map(Some) };
-            let new = NewApp { name, provider, contacts: to, ask_first: !send_at_once, days };
+            let new = NewApp { name, provider, contacts: to, ask_first, days };
             let a = client.add_app(&new).await?;
             let contacts = client.contacts().await?;
             println!("{}", text::app_line(&a, &|id| name_of(&contacts, id), &day));

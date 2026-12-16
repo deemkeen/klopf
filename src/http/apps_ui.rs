@@ -542,7 +542,7 @@ fn add_card(shared: &Shared, view: &View, linked: &[Contact], first: bool) -> an
         Some(n) => n,
         None => free_name(shared)?,
     };
-    let ask_first = typed.is_none_or(|f| f.contains_key("ask_first"));
+    let ask_first = typed.is_some_and(|f| f.contains_key("ask_first"));
     let contacts = if linked.is_empty() {
         format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW))
     } else {

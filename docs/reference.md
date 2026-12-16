@@ -60,7 +60,7 @@ Apps from outside (see [Apps](#apps) below):
                                                 # without options: as it was before
     klopf app off                               # close it; the apps and their keys stay
     klopf app add <name> --for claude --to <contact>…   # a new agent for the app, and its key, shown once
-                                                # --send-at-once: its messages do not wait for you
+                                                # --ask-first: each of its messages waits for you
                                                 # --days <n>: the key ends then, 90 by default; --no-end
     klopf app list [--json]                     # the apps, and whether they can reach this Klopf
     klopf app key <name>                        # a new key, shown once; the old one ends now
@@ -681,8 +681,10 @@ its hash.
 - **Whom it knows:** the contacts named with `--to`. Anyone else gets the answer of someone who does
   not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
   old messages too. "All contacts" is refused.
-- **Its messages wait for you**, in the conversation and in `klopf held`, unless you added it with
-  `--send-at-once`. "Ask me before it sends" in its card changes that, and the card also moves the end of its key.
+- **Its messages go at once.** With `--ask-first`, or "Ask me before it sends" in its card on the page Apps, each one waits for
+  you in the conversation and in `klopf held`. The card also moves the end of its key.
+- **In person:** a contact takes messages to itself, without an agent, only after you checked each other with a PIN. Before
+  that the app can write to the contact's agents.
 - **Limits:** the limit of `klopf settings` counts its messages in an hour, 60 unless changed. 4 calls at
   the same time, 256 KiB each. `klopf_inbox` waits at most 25 seconds.
 - **Calls with a wrong key** in the last hour are counted on the page Apps and in `klopf app list`. They lock

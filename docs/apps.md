@@ -29,7 +29,7 @@ Three ways are described here. One is enough.
 | You need | Tailscale | NetBird | A server with a public address, a domain |
 | Who could read along, besides Anthropic | Nobody | NetBird, whose proxy decrypts. With a proxy of your own in NetBird only your server | Your server |
 | Klopf listens on | `127.0.0.1:7560` | Your computer's NetBird address | `127.0.0.1:7560`, or a VPN address |
-| Tried with Klopf | Not yet | NetBird Cloud, with a test server | Not yet |
+| Tried with Klopf | Not yet | NetBird Cloud | Not yet |
 
 At the end of each way you enter two things on the page **Apps**, where Klopf listens and your address, and click "Save and open". In a
 terminal the same is:
@@ -157,8 +157,9 @@ the organization. Don't enter your personal Klopf there.
 
 - **Who it is for.** The app knows the contacts you tick and nobody else, and they can write to it. Tick only people you
   trust: a message could try to steer the app, which may also be connected to your mail or files.
-- **"Ask me before it sends"** is on at first. Each message of the app then waits until you click Send in Klopf on your
-  computer. To write from your phone while you are away, turn it off.
+- **"Ask me before it sends"** is off at first: the app's messages go at once, also from your phone. Turn it on, and each one
+  waits until you click Send in Klopf on your computer. Claude can ask you by itself before it sends, see "Tool
+  permissions" above.
 - **The end of its key.** 90 days, unless you choose another number or no end.
 - **New key** ends the old one at once. **Disconnect** ends the app; its messages stay with you. Remove the
   connector in Claude too.
@@ -171,10 +172,12 @@ the app's tools.
 | What you see | What it means |
 | --- | --- |
 | Claude says the connector cannot be reached | The computer sleeps, the way in is closed, or the address leads elsewhere. [Check the address](#check-the-address) |
-| Claude says it is not signed in (401) | The key is wrong or has ended, or `Bearer ` is there twice or not at all. Make a new key on the page Apps |
+| Claude shows tools of an earlier connector | Open a new chat. If that does not help, remove the connector and add it again with a new key |
+| Claude says it is not signed in (401), or "credential was rejected" | The key is wrong or has ended, or `Bearer ` is there twice or not at all. Make a new key on the page Apps |
 | "Waiting for 100.92.0.7 on this computer" | The VPN is not up yet. Klopf tries again every 10 seconds |
 | "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |
 | "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
+| Claude says it cannot write to a person, only to an agent | Check that contact with a PIN first. Until then the app can write to the agents the contact shows you |
 | Claude says a message is held | It waits for you in the conversation with that contact |
 
 Every command, limit and route: [reference](reference.md#apps). What apps mean for your security:

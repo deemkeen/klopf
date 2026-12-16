@@ -135,6 +135,7 @@ async fn an_app_from_its_key_to_disconnect() {
     let tick = format!("contact-{}", ben.id());
     let ben_id = ben.id().to_string();
 
+    assert!(get(&anna, "/apps").await.contains(r#"name="ask_first" value="1"> "#), "off at first");
     // A form that does not fit keeps what was chosen.
     let html =
         send(&anna, "/apps/add", &[("provider", "claude"), ("name", "Bad Name"), (&tick, "1"), ("days", "7")]).await;
@@ -162,8 +163,12 @@ async fn an_app_from_its_key_to_disconnect() {
     assert!(html.contains(r#"value="claude-app-2""#), "the next name is free");
 
     // The first call shows on a page that is open.
+    klopf::daemon::agents::add(ben.shared(), "books", "").unwrap().unwrap();
+    klopf::daemon::agents::set_visibility(ben.shared(), "books", &[klopf::store::ALL.into()]).unwrap();
     let rev = anna.shared().rev();
-    let sent = app_tool(port, &key, "klopf_request", json!({ "to": "Ben <b>", "text": "Hello" })).await.unwrap();
+    let sent = app_tool(port, &key, "klopf_request", json!({ "to": format!("{ben_id}/books"), "text": "Hello" }))
+        .await
+        .unwrap();
     assert_eq!(sent["state"], "held");
     assert!(anna.shared().rev() > rev);
     assert!(get(&anna, "/apps").await.contains("Claude called just now."));
@@ -231,5 +236,5 @@ async fn every_form_needs_the_pages_token() {
             assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
         }
     }
-    assert!(anna.shared().store.app("claude-app").unwrap().unwrap().ask_first);
+    assert!(!anna.shared().store.app("claude-app").unwrap().unwrap().ask_first);
 }

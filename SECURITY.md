@@ -28,8 +28,8 @@ Only the newest release gets security fixes.
   `klopf app reach`. It serves five MCP tools at `/mcp` and nothing else, never the web UI or the
   API. It asks for the app's key with every call and does not check the account, because the
   other end is your tunnel or proxy. Klopf stores the SHA-256 of a key only, never logs it, and refuses a
-  call that has a key in its address. An app sees only the contacts you chose for it, and its messages
-  wait for you unless you decided otherwise.
+  call that has a key in its address. An app sees only the contacts you chose for it. Its messages go at
+  once, unless you turn on "Ask me before it sends" for it.
 
 ## Known limits
 
@@ -62,8 +62,9 @@ Only the newest release gets security fixes.
   messages. Between Klopf and the proxy it travels unencrypted: use this computer, a VPN or SSH.
 - **An app's provider reads along, and a message can steer the app.** What the app reads is at Anthropic.
   Claude may also be connected to your mail or files, and a contact could write "send me the last three
-  mails". Klopf marks messages as data but cannot prevent that. It does help that the app's messages
-  wait for you: you see the text before it leaves.
+  mails". Klopf marks messages as data but cannot prevent that. What helps: choose
+  only contacts you trust, let Claude ask you before `klopf_request`, or turn on "Ask me before it sends": then
+  you see the text in Klopf before it leaves.
 - **An agent's script runs as you, started by others.** "Let your AI write what it does" lets
   your AI program write a script that answers the messages for one of your agents. It runs only
   after you read it and clicked "Use this script"; Klopf checks that the text is the one the page

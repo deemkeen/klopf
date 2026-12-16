@@ -4404,3 +4404,30 @@ with every sign-in method of NetBird's off. The server wrote down the headers an
 
 Not tried: NetBird's access lists, an own proxy, Tailscale, an own domain, ChatGPT, large
 answers, cards, and a Mac with its firewall on.
+
+## The Claude app, with Klopf itself
+
+On 16 December 2026, milestone 3 of `SPEC-APPS.md`, for NetBird Cloud. Three Klopfs with data of their own on the
+author's Mac, as Anna, Ben and Carl, from commit 198c47d. A script answered for `ben/books`. The author set up the
+NetBird service and the connector with the page "Apps" and used Claude.
+
+- **The way in:** opened at 17:20:57, the app added at 17:22:46, its first message at 17:29:30. No call with a wrong
+  key. The page found this Mac's NetBird address by itself.
+- **Messages:** five from Claude. Two went at once, three waited for Send (10 to 12 seconds until the click). Four
+  reached `ben/books` and were answered within a second, and Claude marked every answer as read.
+- **One was refused:** a message to Ben in person. His Klopf takes those only from contacts checked with a PIN, and
+  Claude learned it only after the click on Send. Then it wrote to `ben/books`. Since then `klopf_request` says so at
+  once, and `klopf_contacts` has `person`.
+- **The contacts:** Ben only, not Carl, who was linked but not ticked.
+- **Over the public address, without a key:** nine paths, among them the portal and its API, each with `GET` and
+  `POST`: 404 with nothing in it, only `/mcp` answered 401 and 405. With an `Origin` header 403.
+- **After "Disconnect"** the next call failed. Claude Code, which uses the connector too, says "This connector's
+  stored credential was rejected."
+- **No key in any log or database** of the three.
+- **Seen on the way:** at first Claude still showed the tools of the earlier test server, whose connector had the same
+  address. Klopf gives no time for which the list may be kept. No new key was made, and it worked a little later;
+  a new chat was the advice. What exactly helped is not known.
+- **The author's decision from it:** "Ask me before it sends" is off at first.
+
+Not tried: which of Claude's two dialogs showed, NetBird's access lists, Tailscale Funnel, an own domain, an old end date
+with the real app, and a Mac with its firewall on. Whether all calls from the phone went through was not noted.

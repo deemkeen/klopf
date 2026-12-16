@@ -375,7 +375,7 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     let known = w.tool("klopf_contacts", json!({})).await.unwrap();
     assert_eq!(
         known,
-        json!([{ "contact": "ben", "name": "Ben", "agents": [{ "to": "ben/books", "description": "" }] }])
+        json!([{ "contact": "ben", "name": "Ben", "person": false, "agents": [{ "to": "ben/books", "description": "" }] }])
     );
 
     // Carl is there, and linked, and gets the answer of someone who does not exist.
@@ -524,11 +524,14 @@ async fn a_waiting_inbox_gets_a_message_but_not_after_disconnect() {
 // ---------- what it may not do ----------
 
 #[tokio::test]
-async fn its_messages_wait_for_the_person_unless_told_otherwise() {
+async fn its_messages_go_at_once_unless_the_person_wants_to_be_asked() {
     let w = world().await;
-    let new = json!({ "name": "careful", "provider": "claude", "contacts": ["Ben"] });
+    let new = json!({ "name": "quick", "provider": "claude", "contacts": ["Ben"] });
     let (_, app) = add_app(&w.anna, new).await;
-    assert_eq!(app["askFirst"], true, "on at first: {app}");
+    assert_eq!(app["askFirst"], false, "off at first: {app}");
+    let new = json!({ "name": "careful", "provider": "claude", "contacts": ["Ben"], "askFirst": true });
+    let (_, app) = add_app(&w.anna, new).await;
+    assert_eq!(app["askFirst"], true, "{app}");
     let key = app["key"].as_str().unwrap();
     let sent = app_tool(w.port, key, "klopf_request", json!({ "to": "ben/books", "text": "May I?" })).await.unwrap();
     assert_eq!(
@@ -547,6 +550,26 @@ async fn its_messages_wait_for_the_person_unless_told_otherwise() {
     // Off for this app; the other one was never asked about.
     api(&w.anna, Method::PATCH, "/apps/careful", Some(json!({ "askFirst": false }))).await;
     let sent = app_tool(w.port, key, "klopf_request", json!({ "to": "ben/books", "text": "At once" })).await.unwrap();
+    assert_eq!(sent["state"], "done", "{sent}");
+}
+
+/// Ben's Klopf takes notes to Ben in person only from a contact checked with a PIN. The app hears
+/// that before anything waits for Anna, and only where it is so.
+#[tokio::test]
+async fn it_writes_to_a_person_only_after_the_pin() {
+    let w = world().await;
+    let contacts = w.tool("klopf_contacts", json!({})).await.unwrap();
+    assert_eq!(contacts[0]["person"], false, "{contacts}");
+    let said = w.tool("klopf_request", json!({ "to": "ben", "text": "Hello Ben" })).await.unwrap_err();
+    assert!(said.contains("checked with a PIN"), "{said}");
+    assert_eq!(w.anna.shared().store.written_since("claude-app", "2020-01-01T00:00:00Z").unwrap(), 0);
+
+    for (d, other) in [(&w.anna, &w.ben), (&w.ben, &w.anna)] {
+        d.shared().store.set_verified(&other.id().to_string(), &klopf::proto::msg::now()).unwrap();
+    }
+    let contacts = w.tool("klopf_contacts", json!({})).await.unwrap();
+    assert_eq!(contacts[0]["person"], true, "{contacts}");
+    let sent = w.tool("klopf_request", json!({ "to": "ben", "text": "Hello Ben" })).await.unwrap();
     assert_eq!(sent["state"], "done", "{sent}");
 }
 
@@ -734,7 +757,8 @@ async fn the_command_line() {
         assert!(ok, "{args:?}: {err}");
         out
     };
-    let out = ok(&["app", "add", "phone", "--for", "claude", "--to", "ben", "carl", "--days", "7"]).await;
+    let out =
+        ok(&["app", "add", "phone", "--for", "claude", "--to", "ben", "carl", "--days", "7", "--ask-first"]).await;
     assert!(out.contains("phone (Claude) knows Ben, Carl. Its messages wait until you send them."), "{out}");
     assert!(out.contains("https://klopf.example.org/mcp"), "{out}");
     let value = |out: &str| {

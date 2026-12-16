@@ -75,16 +75,12 @@ pub struct NewApp {
     /// By nickname, name or device ID.
     #[serde(default)]
     pub contacts: Vec<String>,
-    /// "Ask me before it sends". Left out: on.
-    #[serde(default = "on")]
+    /// "Ask me before it sends". Left out: off.
+    #[serde(default)]
     pub ask_first: bool,
     /// The days until its key ends, or `null` for no end. Left out: 90.
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub days: Option<Option<u32>>,
-}
-
-fn on() -> bool {
-    true
 }
 
 pub async fn add(State(shared): State<Arc<Shared>>, Json(new): Json<NewApp>) -> Response {

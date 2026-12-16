@@ -655,7 +655,7 @@ CREATE TABLE apps (
     agent        TEXT PRIMARY KEY REFERENCES agents (name) ON DELETE CASCADE,
     provider     TEXT NOT NULL CHECK (provider IN ('claude', 'chatgpt')),
     key_hash     TEXT UNIQUE,
-    ask_first    INTEGER NOT NULL DEFAULT 1,
+    ask_first    INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT NOT NULL,
     expires_at   TEXT,
     last_used_at TEXT

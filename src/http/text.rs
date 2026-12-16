@@ -741,8 +741,8 @@ pub const APPS_CONTACTS: &str = "Who is it for?";
 pub const APPS_CONTACTS_HINT: &str = "It can write to those you tick, and they can write to it. Everyone else does not exist \
      for it. Tick only people you trust: what they write could try to steer the app.";
 pub const APPS_ASK_FIRST: &str = "Ask me before it sends";
-pub const APPS_ASK_FIRST_HINT: &str = "Each of its messages waits until you click Send in Klopf on this computer. Turn it off \
-     if you want to write from your phone while you are away.";
+pub const APPS_ASK_FIRST_HINT: &str = "Off, its messages go at once. On, each one waits until you click Send in Klopf on \
+     this computer, so not from your phone while you are away.";
 pub const APPS_DAYS: &str = "Days until its key ends";
 pub const APPS_NO_END: &str = "No end date";
 /// `Claude, for Ben and Anna`
@@ -807,6 +807,12 @@ pub const APP_TOO_MANY_CALLS: &str = "Too many calls at the same time.\n";
 /// What the app's model reads.
 pub const APP_DISCONNECTED: &str = "Your user disconnected this app from Klopf.";
 pub const APP_NO_SUCH_MESSAGE: &str = "There is no message with that ID.";
+pub fn app_person_needs_pin(name: &str) -> String {
+    format!(
+        "{name} takes messages in person only from contacts checked with a PIN, and that has not happened yet. \
+         Write to one of the agents of {name} that klopf_contacts lists, or tell your user to check {name} with a PIN in Klopf."
+    )
+}
 pub const APP_FILE_NOTE: &str = "You cannot open this file here. Your user can fetch it in Klopf on their computer.";
 pub const APP_NO_COMMANDS: &str =
     "An app can send messages to people and their agents, but no calls or proposals for tasks. Write it as a sentence.";

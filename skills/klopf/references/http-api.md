@@ -215,7 +215,7 @@ a key, at a listener of its own that serves only its five MCP tools. This API is
 | Call | Does |
 | --- | --- |
 | `GET /apps` | The apps: `name`, `provider`, `contacts` (device IDs), `askFirst`, `createdAt`, `expiresAt` (`null`: no end), `ended`, `lastUsedAt`. Never a key |
-| `POST /apps` with `{"name": "claude-app", "provider": "claude", "contacts": ["ben"]}` | Adds one with a new agent. Also `askFirst` (default `true`: its messages are held) and `days` until its key ends (default 90, at most 3,650, `null` for no end). The answer has `key`, which cannot be read again. 409 for an agent that exists and for `*` |
+| `POST /apps` with `{"name": "claude-app", "provider": "claude", "contacts": ["ben"]}` | Adds one with a new agent. Also `askFirst` (default `false`; `true` holds its messages) and `days` until its key ends (default 90, at most 3,650, `null` for no end). The answer has `key`, which cannot be read again. 409 for an agent that exists and for `*` |
 | `PATCH /apps/{name}` | Changes `askFirst`, `contacts` (the whole new list) or `days`, counted from today |
 | `POST /apps/{name}/key` | A new key, in `key`; the old one ends at once. The end date stays; if it has passed, the new one is in 90 days |
 | `DELETE /apps/{name}` | Disconnects it: the key ends and its agent is hidden. The agent and its messages stay |
