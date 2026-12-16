@@ -4383,3 +4383,24 @@ pass on macOS. `cargo publish --dry-run --locked --allow-dirty`: 135 files, 1.1M
 
 The flows in a real browser ran before the merge, on the same program. No real AI program read
 sentences for this release.
+
+## A way in for the Claude app, tried with a test server
+
+On 16 December 2026, for "Verify first" of `SPEC-APPS.md`. Not Klopf itself: a small server of its
+own with the tools `hello` and `wait`, with `rmcp` 3.12.1 and axum 0.8.9, without sessions and with
+plain JSON, on the author's Mac. In front of it the reverse proxy of NetBird Cloud, mode HTTP,
+with every sign-in method of NetBird's off. The server wrote down the headers and never the key.
+
+- **By hand, on this computer:** both revisions of MCP (2025-11-25 and 2026-07-28) answered. No
+  key, a wrong one, one without `Bearer ` and one with it twice: 401. A key in the address: 400.
+  `GET` and `DELETE`: 405. Other paths: 404. 300,000 bytes: 413. The key was in no log.
+- **By hand, over the public address:** 401 without the key, 200 with it, in 0.2 seconds. Requests
+  that stayed silent for 25, 50, 70, 110 and 200 seconds were all answered.
+- **Claude, by the author:** the connector added on the web with the key as a request header,
+  `hello` and `wait` with 90 seconds in a chat, `hello` from the phone. All answered.
+- **Seen on the way:** a Mac does not reach its own NetBird address, not even with `ping`. NetBird
+  puts the target's address into `Host`. The connector also appeared in a session of Claude Code
+  under the same account.
+
+Not tried: NetBird's access lists, an own proxy, Tailscale, an own domain, ChatGPT, large
+answers, cards, and a Mac with its firewall on.

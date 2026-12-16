@@ -1,6 +1,7 @@
 # Claude and ChatGPT as agents of yours: build spec
 
-Dec 16, 2026 · draft, nothing built
+Dec 16, 2026 · draft, nothing built in Klopf. The way in was tried with a test server, see
+"Verify first"
 
 An AI program on the same computer can already use Klopf: `klopf mcp --agent <name>` speaks
 MCP over standard input and output. The Claude app and the ChatGPT app cannot. Their
@@ -283,7 +284,8 @@ this code never holds the API token.
   more before it answers, so that "Disconnect" works at once.
 - A key cannot be guessed, so wrong ones are not counted against the app: a lock after
   wrong attempts would let a stranger lock the app out. The page shows "12 calls with a
-  wrong key in the last hour".
+  wrong key in the last hour". Calls without any key are not in that number: Claude makes one
+  when the connector is added.
 
 ### Limits
 
@@ -354,6 +356,8 @@ tailscale funnel --bg --https=443 http://127.0.0.1:7560
 - **An own proxy with NetBird Cloud** ("Bring your own proxy") moves the decryption to a server
   of the person's: a public address with port 443 open, Docker, a domain with two DNS
   entries. In Klopf only the address changes.
+- NetBird puts the address and port of the target into `Host`, not the public name.
+  Klopf must not check it.
 - **`netbird expose`** is for trying only: the address ends with the command.
 - **TLS mode** passes the encrypted connection through to the computer. Klopf would need a
   certificate of its own for it. Not built, see "Later".
@@ -413,11 +417,16 @@ Custom connectors exist on every plan, one on Free. They are added on the web an
 in the phone apps too.
 
 1. In Claude: the connectors page, add a custom connector, the address ending in `/mcp`.
-2. Sign-in: **No sign-in**. Under **Request headers** choose `authorization` and enter
+2. Sign-in: **API key** if the dialog offers it, else **No sign-in**. Under **Request headers**,
+   in some dialogs under **Advanced**, choose `authorization` and enter
    `Bearer klopf_app_…`. Claude sends the value as entered, so `Bearer ` belongs to it. Klopf's
    page has it ready to copy as a whole.
 3. Under the tool permissions Claude offers "Always allow", "Needs approval" and "Blocked".
    The guide recommends "Needs approval" for `klopf_request`.
+
+While the connector is added, Claude calls once without the key and then asks for three
+sign-in addresses under `/.well-known/`. Klopf answers 401 and 404, and Claude goes on with
+the key.
 
 On Team and Enterprise only owners add a connector, and one stored key serves everyone in the
 organization. The guide says: not for a personal Klopf.
@@ -470,7 +479,8 @@ hosted apps is not in its documentation.
   person uses, since it cannot see it.
 - **One entry per app:** name, provider, contacts as ticks, their folders as ticks below them,
   "Ask me before it sends", the end date, the last call, "New key" and "Disconnect".
-- **A check without the app:** a `curl` line for the address. Right is a 401. Klopf does not
+- **A check without the app:** a `curl` line for the address on the internet. Right is a 401. The
+  address here is no good for it: a Mac does not reach its own NetBird address. Klopf does not
   call its own address, because its HTTP client is built without TLS.
 
 Messages of an app appear in the conversation with the contact like those of any agent, with
@@ -616,6 +626,10 @@ Automated, with two daemons and a client for Streamable HTTP in the test:
   other file and no setting.
 - **The provider sees what a card shows.** The card runs inside its app and gets everything
   through it, downloads included.
+- **A connector belongs to the whole account at Claude.** It was there in a session of Claude Code
+  on the computer minutes after it was added on the web. Every chat, every session and
+  every scheduled task of that account can use the app's tools, as far as they are not
+  switched off there. All of them are the same app for Klopf.
 - **The app does not look by itself.** A message waits until the person asks the app, or a
   scheduled task of the provider's does.
 - **A computer that sleeps is not reachable**, and for the app the tools then fail.
@@ -626,22 +640,29 @@ Automated, with two daemons and a client for Streamable HTTP in the test:
 
 ## Verify first
 
-Nothing in this spec has been run. Before milestone 1:
+Nothing is built in Klopf. On Dec 16, 2026 a test server with two harmless tools ran on the
+author's Mac, with `rmcp` 3.12.1 set up as under "The protocol", behind NetBird Cloud. The
+author added it to Claude. The run is in `CHECKS.md`.
 
-1. Which MCP revision and headers the Claude app sends, whether it ever sends `Origin`, and
-   that it works without sessions and with plain JSON.
-2. That Claude accepts the key as a request header with "No sign-in", on the author's plan.
-3. That `rmcp`'s server runs inside axum 0.8 beside Klopf's own layers. The feature adds
-   `sse-stream` 0.2.6 and `async-trait` 0.1.92 to `Cargo.lock` and nothing else (checked on a copy on
-   Dec 16, 2026).
+Before milestone 1, all three passed:
+
+1. **What Claude sends.** One `initialize` with revision 2025-11-25 when the connector is added, then
+   everything with 2026-07-28: `server/discover`, `tools/list` and `tools/call`, with the headers
+   `Mcp-Method` and `Mcp-Name`. Never `Origin`, never a session. Plain JSON is enough.
+   So Klopf needs both revisions.
+2. **The key** arrives as a request header, as entered.
+3. **`rmcp`'s server runs inside axum 0.8** behind a layer of one's own that checks the key. The
+   feature adds `sse-stream` 0.2.6 and `async-trait` 0.1.92 to `Cargo.lock` and nothing else.
 
 Before milestone 3:
 
-4. **NetBird:** that the reverse proxy is in the author's plan, that the `Authorization` header
-   arrives unchanged with every method off, whether an access rule for port 7560 is needed,
-   and after how many seconds it ends a silent request.
+4. **NetBird: passed.** The reverse proxy is in the author's plan, the `Authorization` header arrives
+   unchanged, no access rule had to be made, and a request that stayed silent for 200
+   seconds was answered. Claude waited 90 seconds. All calls came from `160.79.104.0/21`; the
+   other range was not seen. **Access Control** with these ranges was not tried.
 5. **Tailscale:** Funnel on a Mac with the app, and the command above as written.
-6. **macOS:** whether the firewall asks when Klopf listens on an address other than loopback.
+6. **macOS:** whether the firewall asks when Klopf listens on an address other than loopback. It
+   was turned off in the test.
 
 Before milestone 4: how large an answer with text and one with an image may be in Claude, on the web and
 on a phone.
@@ -650,7 +671,9 @@ Before milestone 5:
 
 1. Whether cards appear in Claude's phone apps. Its documentation has guidelines for them
    but does not say so plainly.
-2. That the app and Klopf agree on the extension when Klopf runs without sessions.
+2. That a card appears when Klopf runs without sessions. Claude names the extension
+   `io.modelcontextprotocol/ui` in every call, so Klopf can see who shows cards. A call from the
+   phone named it too, which does not prove that the phone shows one.
 3. `ui/download-file` in Claude for a custom connector, and how long 10 MiB take in pieces.
 4. What ChatGPT offers for a download from a card.
 
