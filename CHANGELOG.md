@@ -3,6 +3,11 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
+  decided. It stayed there after his answer and contradicted it.
+
 ## 0.8.0 - 2026-12-15
 
 The web UI starts with a conversation: ask Klopf in your own words what you want to see or do,

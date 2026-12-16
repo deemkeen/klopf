@@ -1669,6 +1669,7 @@ async fn a_tool_is_made_in_the_conversation_and_goes_only_on_send() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     assert!(html.contains(&declined), "{html}");
+    assert!(!main_of(&html).contains(text::CHAT_SENT_NOT_APPROVED), "the card still says that she has not decided");
     assert_eq!(sent(), before + 1);
     assert!(draft().is_empty());
 }

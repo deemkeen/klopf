@@ -199,17 +199,19 @@ fn count(d: &Draft) -> usize {
     d.tools.len() + d.remove.len() + usize::from(d.task.is_some()) + usize::from(d.change.is_some())
 }
 
+/// The last tools or change of a task that went to this contact.
+fn last(shared: &Shared, c: &Contact) -> anyhow::Result<Option<work::Request>> {
+    let all = work::requests(shared, &c.device_id)?;
+    Ok(all.into_iter().rev().find(|r| matches!(r.asked, Asked::Propose(_) | Asked::Change(_))))
+}
+
 /// What the person sent last to this contact, and where it stands: not delivered yet,
 /// delivered and not decided, approved, declined, or no longer current. Read from the
 /// messages; nothing here comes from an AI program.
 fn status(shared: &Shared, c: &Contact) -> anyhow::Result<String> {
     let who = c.display_name();
     let known = work::known_tools(shared, &c.device_id)?;
-    let last = work::requests(shared, &c.device_id)?
-        .into_iter()
-        .rev()
-        .find(|r| matches!(r.asked, Asked::Propose(_) | Asked::Change(_)));
-    let Some(r) = last else { return Ok(String::new()) };
+    let Some(r) = last(shared, c)? else { return Ok(String::new()) };
     let plain = |t: &Tool| format!("{}{}", work_ui::sign(t.kind), t.sentence(&Default::default()));
     let lines: Vec<String> = match &r.asked {
         Asked::Propose(p) => {
@@ -527,7 +529,12 @@ pub(super) fn sent(shared: &Shared, c: &Contact, all: &[Contact], outcome: &Outc
         Outcome::Went => card(
             Kind::Shows,
             &format!("{} {}", esc(text::CHAT_SENT_TITLE), who_html(c, all)),
-            &[text::CHAT_SENT_NOT_APPROVED],
+            // Only while nothing came back: after an answer it would contradict what the card says.
+            if last(shared, c)?.is_some_and(|r| r.outcome.is_some()) {
+                &[][..]
+            } else {
+                &[text::CHAT_SENT_NOT_APPROVED][..]
+            },
             &format!(
                 r#"{}<div class="replies replies--left"><a class="pill" href="/contacts/{}/work">{}</a></div>"#,
                 status(shared, c)?,
