@@ -268,12 +268,12 @@ pub fn theme_button() -> String {
 
 /// The tabs at the top of every page under Advanced.
 fn advanced_tabs(status: &Status, nav: Nav) -> String {
-    let tab = |target: Nav, href: &str, label: &str, badge: Option<(u64, &str)>| {
+    let tab = |target: Nav, href: &str, label: &str, badge: Option<(u64, String)>| {
         let current = if nav == target { r#" aria-current="page""# } else { "" };
         let badge = badge
             .map(|(n, what)| {
                 let hidden = if n == 0 { " hidden" } else { "" };
-                format!(r#" <span class="badge" id="badge-activity" aria-label="{n} {}"{hidden}>{n}</span>"#, esc(what))
+                format!(r#" <span class="badge" id="badge-activity" aria-label="{}"{hidden}>{n}</span>"#, esc(&what))
             })
             .unwrap_or_default();
         format!(r#"<a href="{href}"{current}>{}{badge}</a>"#, esc(label))
@@ -286,7 +286,12 @@ fn advanced_tabs(status: &Status, nav: Nav) -> String {
         agents = tab(Nav::Agents, "/agents", text::NAV_AGENTS, None),
         apps = tab(Nav::Apps, "/apps", text::NAV_APPS, None),
         tasks = tab(Nav::Tasks, "/tasks", text::NAV_TASKS, None),
-        activity = tab(Nav::Activity, "/activity", text::NAV_ACTIVITY, Some((status.unread, text::UNREAD_MESSAGES))),
+        activity = tab(
+            Nav::Activity,
+            "/activity",
+            text::NAV_ACTIVITY,
+            Some((status.unread, text::unread_messages(status.unread)))
+        ),
     )
 }
 

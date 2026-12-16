@@ -682,8 +682,8 @@ its hash.
 - **What it reads:** the folders you tick for it, in its card or with `klopf app folder claude-app ben/books/receipts`
   (`--off` takes the tick away; `ben/receipts` is one Ben shares in person). A contact has to share the folder with the app's agent or with all
   your agents. None is ticked at first, and a tick ends with the share and with the contact. Each read is a fetch: the
-  file lands in the folder `Klopf`, with the same checks, receipts and "Ask me first". The app gets text, 100,000
-  characters at a time, PNG, JPEG, GIF and WebP up to 100 KB, and of anything else name and size.
+  file lands in the folder `Klopf`, with the same checks, receipts and "Ask me first". The app gets text, 200,000
+  characters at a time, PNG, JPEG, GIF and WebP up to 3 MiB, and of anything else name and size.
 - **What it gives:** `klopf_request` takes a text file of at most 100,000 bytes with the message (txt, md, csv, tsv, json, yaml, yml,
   toml, log). Klopf writes it into `apps/<agent>/<the contact's device ID>/` in the data directory and shares that with all of the
   contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. A taken
@@ -698,6 +698,8 @@ its hash.
   that the app can write to the contact's agents.
 - **Limits:** the limit of `klopf settings` counts its messages in an hour, 60 unless changed. 4 calls at
   the same time, 1 MiB each. `klopf_inbox` and `klopf_read` wait at most 25 seconds.
+- **Unread:** a message to an app counts as unread until the app marks it, and an app looks only when you ask it. "Mark as
+  read" in Activity does it for the app.
 - **Calls with a wrong key** in the last hour are counted on the page Apps and in `klopf app list`. They lock
   nobody out.
 - **Who reads along:** Anthropic reads what Claude reads, and so may whoever runs the proxy that

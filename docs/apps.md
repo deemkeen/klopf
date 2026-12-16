@@ -182,7 +182,7 @@ Then ask: "What did the bakery cost in November? Look in Ben's receipts." Claude
 tick, and what it reads is at Anthropic. Ben sees in the receipts that `claude-app` read a file. If Ben
 wants to be asked first, Claude says so, and you ask again later.
 
-Claude gets texts, 100,000 characters at a time, and images up to 100 KB. Of other types, such as PDF, it gets name and size;
+Claude gets texts, 200,000 characters at a time, and images up to 3 MiB. Of other types, such as PDF, it gets name and size;
 the file is in your Klopf folder. A folder Ben shares anew is not ticked, and unticking Ben unticks the folders too.
 
 **Give Ben a text file.** "Write this table into sums.csv and send it to Ben's books." The file goes with a message, as text
@@ -204,6 +204,7 @@ An attachment from your chat does not reach Klopf this way, only text that Claud
 | "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
 | Claude says it cannot write to a person, only to an agent | Check that contact with a PIN first. Until then the app can write to the agents the contact shows you |
 | Claude says it may read no folder like that | The folder is not ticked for the app, or Ben no longer shares it, or shares it with another agent only |
+| "claude-app has not marked it as read" in Activity | An answer came after Claude had finished. Ask "Anything new from Ben?", or click "Mark as read" in Activity |
 | Claude says a message is held | It waits for you in the conversation with that contact |
 
 Every command, limit and route: [reference](reference.md#apps). What apps mean for your security:

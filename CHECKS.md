@@ -4431,3 +4431,23 @@ NetBird service and the connector with the page "Apps" and used Claude.
 
 Not tried: which of Claude's two dialogs showed, NetBird's access lists, Tailscale Funnel, an own domain, an old end date
 with the real app, and a Mac with its firewall on. Whether all calls from the phone went through was not noted.
+
+## The Claude app reads and gives files
+
+On 16 December 2026, milestone 4 of `SPEC-APPS.md`, over NetBird Cloud, with test Klopfs as before and the program of
+commit 928ced4. Only for the test it gave images up to 8 MiB and files named `whole-…` in one piece. Ben
+shared a made-up folder with all of Anna's agents; the author ticked it for the app and used Claude.
+
+- **Texts in one answer:** 140,018 and 200,005 characters. Claude named the word at the start, in the middle and at the
+  end of each, and wrote the number of rows and the sum of 4,389 and 6,270 amounts into a table. All of it was right.
+- **Images:** 88 KB and 2.6 MB, each with a word to read. Claude read both. During the large one both logs
+  say that iroh's relay slowed the traffic down.
+- **A file for Ben:** that table went out as `sums.csv` with a message, and Ben's agent fetched it within a second.
+- **"Ask me first":** a file in `private` waited for Ben and arrived 15 seconds later, in the same fetch, after his click.
+- **Seen on the way:** Ben's answer came one second after Claude's message and stayed unread; Claude had finished. Activity
+  said "Waiting for claude-app to read it". It now says that an app looks only when asked, and `klopf_request` tells the
+  app to wait for an answer it expects.
+- **From it:** 200,000 characters and 3 MiB per answer instead of 100,000 and 100 KB.
+
+Not tried: 400,000 characters, images above 2.6 MB, a text in several parts with the real app. Whether the run included
+the phone was not noted, nor whether an answer was in fact read and only not marked.

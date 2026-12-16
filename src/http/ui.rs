@@ -1865,6 +1865,8 @@ impl MessageWords {
             return Ok(if m.inbox_pos.is_some_and(|pos| pos > cursor) {
                 if shared.store.agent(&m.to_agent)?.is_none() {
                     (text::deleted_before_reading(&m.to_agent), "done", None)
+                } else if shared.store.is_app(&m.to_agent)? {
+                    (text::not_marked_by_app(&m.to_agent), "waiting", Some(text::APP_LOOKS_WHEN_ASKED.into()))
                 } else {
                     (text::waiting_for_agent(&m.to_agent), "waiting", None)
                 }
@@ -2034,6 +2036,8 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
         };
         let m = &row.latest;
         let (label, class, reason) = words.label(shared, m)?;
+        // Why a message to an app waits stands once above the list.
+        let reason = reason.filter(|_| !m.direction.is_in());
         let reason = reason.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
         let (title, sentence) = if row.count > 1 {
             let own = if m.direction.is_in() { &m.to_agent } else { &m.from_agent };
@@ -2128,6 +2132,7 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
     }
     let paging = if paging.is_empty() { String::new() } else { format!(r#"<nav class="paging">{paging}</nav>"#) };
     let mut unread = note.map(|n| feedback(&n, true)).unwrap_or_default();
+    let apps = shared.store.apps()?;
     let waiting: String = shared
         .store
         .unread_by_agent()?
@@ -2136,7 +2141,10 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
         .map(|u| {
             format!(
                 r#"<li class="row row--unread"><span class="rowtext">{}</span>{}</li>"#,
-                esc(&text::not_read_yet(&u.agent, u.count)),
+                esc(&match apps.iter().any(|a| a.name == u.agent) {
+                    true => text::app_not_read_yet(&u.agent, u.count),
+                    false => text::not_read_yet(&u.agent, u.count),
+                }),
                 button_form(
                     "/activity/read",
                     shared.token(),
@@ -2215,7 +2223,8 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
     };
     let words = MessageWords::new(shared)?;
     let (label, class, reason) = words.label(shared, &m)?;
-    let reason = reason.map(|r| format!(r#"<p class="reason">{}</p>"#, esc(&r))).unwrap_or_default();
+    let kind = if m.direction.is_in() { "reason hint" } else { "reason" };
+    let reason = reason.map(|r| format!(r#"<p class="{kind}">{}</p>"#, esc(&r))).unwrap_or_default();
     let remote = words.remote(&m);
     let (from, to) = if m.direction.is_in() { (remote, m.to_agent.clone()) } else { (m.from_agent.clone(), remote) };
     let mut fields = vec![(text::FIELD_FROM, esc(&from)), (text::FIELD_TO, esc(&to))];

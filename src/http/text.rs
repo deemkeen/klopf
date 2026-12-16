@@ -399,7 +399,9 @@ pub const THEME_DARK: &str = "Colors: dark. Switch to follow this computer.";
 pub const ONLINE: &str = "Online. Others can reach this computer.";
 pub const OFFLINE: &str = "Offline. Messages wait in the outbox.";
 pub const PEOPLE_KNOCKING: &str = "people knocking";
-pub const UNREAD_MESSAGES: &str = "messages no agent has fetched";
+pub fn unread_messages(n: u64) -> String {
+    plural(n, "message no agent has fetched", "messages no agent has fetched")
+}
 /// The badge at "Advanced": what it counts, on hover too.
 pub fn unread_of_agents(n: u64) -> String {
     plural(n, "message to your agents not fetched yet", "messages to your agents not fetched yet")
@@ -1286,6 +1288,12 @@ pub fn waiting_offline(name: &str) -> String {
 pub fn waiting_for_agent(agent: &str) -> String {
     format!("Waiting for {agent} to read it")
 }
+/// An app fetches messages without marking them, and nothing tells it that there are any.
+pub fn not_marked_by_app(app: &str) -> String {
+    format!("{app} has not marked it as read")
+}
+pub const APP_LOOKS_WHEN_ASKED: &str =
+    "An app looks for messages only when you ask it. Ask it for news, or mark this as read in Activity.";
 /// Fetched by its agent, or marked as read by the person.
 pub const READ: &str = "Read";
 pub fn deleted_before_reading(agent: &str) -> String {
@@ -1295,6 +1303,9 @@ pub fn deleted_before_reading(agent: &str) -> String {
 pub fn not_read_yet(agent: &str, n: u64) -> String {
     let wait = if n == 1 { "waits" } else { "wait" };
     format!("{} {wait} for {agent} to read.", plural(n, "message", "messages"))
+}
+pub fn app_not_read_yet(app: &str, n: u64) -> String {
+    format!("{app} has not marked {} as read. It looks only when you ask it.", plural(n, "message", "messages"))
 }
 pub const MARK_AS_READ: &str = "Mark as read";
 pub fn marked_as_read(agent: &str) -> String {

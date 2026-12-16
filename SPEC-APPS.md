@@ -1,6 +1,6 @@
 # Claude and ChatGPT as agents of yours: build spec
 
-Dec 16, 2026 · milestones 1, 2 and 4 are built. Milestone 4 was not yet tried with the real app. Milestone 3 passed for NetBird Cloud with the real Claude
+Dec 16, 2026 · milestones 1, 2 and 4 are built, and 4 passed with the real Claude app. Milestone 3 passed for NetBird Cloud with the real Claude
 app, see `CHECKS.md`; Tailscale Funnel and an own domain are open
 
 An AI program on the same computer can already use Klopf: `klopf mcp --agent <name>` speaks
@@ -129,7 +129,7 @@ Where they differ from the tools of the same name in `klopf mcp`:
   message again, which does no harm.
 - **`klopf_inbox` waits at most 25 seconds**, not 60. Proxies commonly cut a silent request
   after 60.
-- **An answer has at most 100,000 characters**, and says `more: true` when there is more.
+- **An answer of `klopf_inbox` has at most 100,000 characters**, and says `more: true` when there is more.
   Claude takes about 150,000; 100 messages of 16 KiB would be ten times that.
 - **`klopf_request` has no `ref_share` and `ref_path`.** An inbox item that points to a file
   says so, with the note that the person can fetch it in Klopf. With milestone 4 the app reads it if the folder is
@@ -177,9 +177,8 @@ Three more tools, all read only:
   the Klopf folder, and both sides have the receipt, with the app's agent in it. "Ask me first"
   of the contact works. `klopf_read` waits at most 25 seconds and then says `working` or
   `needs_approval`; the same call later goes on where it was.
-- **Text** comes as text, 100,000 characters at a time, with `next` for the rest.
-- **PNG, JPEG, GIF and WebP** come as images, up to 100 KB. Whether Claude takes larger ones is to be
-  tried.
+- **Text** comes as text, 200,000 characters at a time, with `next` for the rest.
+- **PNG, JPEG, GIF and WebP** come as images, up to 3 MiB. Claude read one of 2.6 MB.
 - **Everything else**, a PDF or a spreadsheet, comes as name, type and size, with the note that the
   person can open it in Klopf or, with cards, download it. Klopf does not turn a PDF into text.
 - An inbox item that points to a file in a ticked folder carries what `klopf_read` needs.
@@ -681,8 +680,8 @@ Before milestone 3:
 6. **macOS:** whether the firewall asks when Klopf listens on an address other than loopback. It
    was turned off in the test.
 
-Still open after milestone 4, which was built with the values above: how large an answer with text and one with an image
-may be in Claude, on the web and on a phone.
+Passed with milestone 4: Claude read 200,000 characters and an image of 2.6 MB in one answer each, see `CHECKS.md`. How
+much more it takes, and whether a phone takes as much, is open.
 
 Before milestone 5:
 

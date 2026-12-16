@@ -877,9 +877,12 @@ details.connect summary { cursor: pointer; font-weight: 600; color: var(--door-t
   white-space: nowrap;
 }
 .state.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
-.state.waiting { color: var(--muted); background: var(--sunk); }
+/* `.waiting` alone is a column in the conversation. */
+.state.waiting { display: inline; color: var(--muted); background: var(--sunk); }
 .state.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .reason { flex-basis: 100%; margin: 0 0 0 42px; color: var(--bad); font-size: 14px; }
+.card > .reason { margin-left: 0; }
+.card > .reason.hint { color: var(--muted); }
 .paging { display: flex; gap: var(--s4); margin-top: var(--s3); }
 .paging a, .back a { color: var(--door-text); font-weight: 600; }
 

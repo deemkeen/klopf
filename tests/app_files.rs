@@ -229,7 +229,7 @@ async fn texts_come_in_parts_and_small_images_as_images() {
     let w = world().await;
     w.tick("ben/books/receipts", true).await;
     // Letters of two bytes: the parts count characters.
-    let long: String = (0..250_000).map(|i| if i % 2 == 0 { 'ä' } else { 'b' }).collect();
+    let long: String = (0..450_000).map(|i| if i % 2 == 0 { 'ä' } else { 'b' }).collect();
     std::fs::write(w.folder.path().join("long.txt"), &long).unwrap();
     let (mut whole, mut after, mut parts) = (String::new(), Value::Null, 0);
     loop {
@@ -246,7 +246,7 @@ async fn texts_come_in_parts_and_small_images_as_images() {
     }
     assert_eq!((parts, whole == long), (3, true));
     let fetch = w.anna.shared().store.fetches(None, 1).unwrap().remove(0);
-    for after in ["nonsense", "x.1", &format!("{}.250000", fetch.id), &format!("{}.x", fetch.id)] {
+    for after in ["nonsense", "x.1", &format!("{}.450000", fetch.id), &format!("{}.x", fetch.id)] {
         let args = json!({ "from": "ben/books", "share": "receipts", "path": "long.txt", "after": after });
         assert_eq!(w.read(args).await.unwrap_err(), text::APP_FILE_BAD_AFTER, "{after}");
     }
@@ -267,12 +267,18 @@ async fn texts_come_in_parts_and_small_images_as_images() {
         b.resize(size, 0);
         b
     };
-    for (name, bytes) in [("small.png", png(2_000)), ("large.png", png(200_000)), ("a.pdf", b"%PDF-1.4".to_vec())] {
+    for (name, bytes) in [
+        ("small.png", png(2_000)),
+        ("photo.png", png(3_000_000)),
+        ("large.png", png(3_200_000)),
+        ("a.pdf", b"%PDF-1.4".to_vec()),
+    ] {
         std::fs::write(w.folder.path().join(name), bytes).unwrap();
     }
     let small = w.read_receipt("small.png").await.unwrap();
     assert_eq!((small[1]["type"].as_str(), small[1]["mimeType"].as_str()), (Some("image"), Some("image/png")));
     assert_eq!(small[1]["data"], data_encoding::BASE64.encode(&png(2_000)));
+    assert_eq!(w.read_receipt("photo.png").await.unwrap()[1]["type"], "image");
     for name in ["large.png", "a.pdf"] {
         let content = w.read_receipt(name).await.unwrap();
         assert_eq!((content.len(), meta(&content)["note"].as_str()), (1, Some(text::APP_FILE_OTHER)), "{name}");
@@ -311,6 +317,13 @@ async fn a_message_points_to_a_file_it_may_read() {
     assert!(eventually(10, || !w.anna.shared().store.inbox("claude-app", 0, 9).unwrap().is_empty()).await);
     let closed = file().await;
     assert_eq!((closed["note"].as_str(), closed.get("from")), (Some(text::APP_FILE_NOTE), None), "{closed}");
+    // Anna sees why it stays unread, and can end that.
+    let (_, html) = page(&w.anna, "/activity").await;
+    assert!(html.contains(&text::app_not_read_yet("claude-app", 1)) && html.contains(text::MARK_AS_READ), "{html}");
+    let seq = w.anna.shared().store.inbox("claude-app", 0, 9).unwrap()[0].seq;
+    let (_, html) = page(&w.anna, &format!("/activity/{seq}")).await;
+    assert!(html.contains("claude-app has not marked it as read"), "{html}");
+    assert!(html.contains(text::APP_LOOKS_WHEN_ASKED), "{html}");
     w.tick("ben/books/receipts", true).await;
     let open = file().await;
     assert_eq!(open["note"], text::APP_FILE_READ_NOTE);
