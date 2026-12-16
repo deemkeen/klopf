@@ -61,6 +61,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// The local reason of what ended because the app was disconnected, or the contact unticked.
+pub const APP_STOPPED: &str = "app_stopped";
+
 impl Store {
     /// Adds an app with a new agent of its own. Returns false if there is an agent with
     /// that name. Messages an earlier agent of the same name left behind count as read.
@@ -170,6 +173,40 @@ impl Store {
         }
         tx.commit()?;
         Ok(n == 1)
+    }
+
+    /// Ends what is still on its way from an app to contacts that do not see it now: its queued
+    /// messages and calls, and its open fetches. Returns the messages.
+    pub fn stop_app(&self, name: &str) -> Result<Vec<i64>> {
+        let unseen = "contact NOT IN (SELECT contact FROM visibility WHERE agent = ?1)";
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let stopped = tx
+            .prepare(&format!(
+                "UPDATE messages SET state = 'rejected', error = '{APP_STOPPED}', done_at = ?2, next_try_at = NULL
+                 WHERE direction = 'out' AND state = 'queued' AND from_agent = ?1 AND {unseen} RETURNING seq"
+            ))?
+            .query_map(params![name, now()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        tx.execute(
+            &format!(
+                "UPDATE fetches SET state = 'rejected', error = '{APP_STOPPED}', done_at = ?2, next_try_at = NULL
+                 WHERE state IN ('working', 'needs_approval') AND own_agent = ?1 AND {unseen}"
+            ),
+            params![name, now()],
+        )?;
+        tx.commit()?;
+        Ok(stopped)
+    }
+
+    /// The bytes of the files that wait with an app's held messages.
+    pub fn held_bytes(&self, name: &str) -> Result<u64> {
+        Ok(self.conn().query_row(
+            "SELECT coalesce(sum(length(f.bytes)), 0) FROM held_files f JOIN messages m ON m.seq = f.message
+             WHERE m.from_agent = ?1",
+            [name],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
     }
 
     /// As [`Store::inbox`], with the messages of contacts only that are linked and see the

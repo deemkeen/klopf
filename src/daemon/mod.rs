@@ -500,11 +500,16 @@ impl Daemon {
     pub async fn shutdown(self) {
         running::withdraw(&self.shared);
         tokio::join!(self.http.shutdown(), self.apps.shutdown());
-        if let Err(e) = self.router.shutdown().await {
-            tracing::warn!("shutting down the endpoint: {e}");
+        match tokio::time::timeout(CLOSING, self.router.shutdown()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("shutting down the endpoint: {e}"),
+            Err(_) => tracing::warn!("the endpoint did not close in time"),
         }
     }
 }
+
+/// How long a stop waits for the connections to other devices to close.
+const CLOSING: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Keeps `Shared::online` in step with the connection to the home relay.
 fn spawn_online_watch(shared: Arc<Shared>) {

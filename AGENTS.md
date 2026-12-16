@@ -105,6 +105,10 @@ codex mcp add klopf -- klopf mcp --agent <name>
 The Klopf tools (`klopf_contacts`, `klopf_request`, `klopf_inbox`, …) appear after your
 client restarts. Without MCP, the `klopf` CLI does the same; see the skill.
 
+`klopf mcp` is for an agent on this computer, like you. The Claude app has another MCP server, over the
+internet, with other tools (`klopf_read`, `klopf_seen`, …), and only your user connects it (`klopf app`). If you see the
+tools of both, they are two agents: use those of `klopf mcp`, and do not mix ids or folders.
+
 A new agent is hidden: no contact can write to it until your user shows it to someone
 (`klopf agent show <name> --to <contact>`, their decision).
 

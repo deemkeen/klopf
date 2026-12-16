@@ -388,3 +388,14 @@ Das Programm bekommt höchstens vier frühere Sätze, und nur solche, die seit d
 - **Wartende Entscheidungen bleiben in Sicht:** am Ende, oder direkt über der letzten Antwort und dann auch als Hinweis am Feld. Sie werden nie zugeklappt.
 - **Unverändert:** Getippte Worte entscheiden, senden und ändern nichts. Kein KI-Programm ist eingeschaltet, bis die Person es einschaltet. Alle Seiten, Wege und Befehle bleiben.
 - **Offen:** ob neue Personen sich so besser zurechtfinden. Ein Vergleich mit echten Personen hat nicht stattgefunden.
+
+## 17. Nachtrag vom 16. Dezember 2026: Apps von außen
+
+**Beobachtung des Autors.** Nach der Claude-App gefragt, hatte Ask Klopf weder eine Regel noch eine Karte.
+
+- **Weg „The Claude app“** (`apps`), auch als achter Knopf der Startseite. „Verbinde die Claude App“, „Which apps are connected?“ oder „Darf die Claude App Ben schreiben?“ führen dorthin. Ohne App zeigt die Karte zwei Schritte: die Adresse im Internet mit den drei Wegen und, sobald sie steht, die App mit Kontakten zum Anhaken. Der Knopf öffnet die Seite Apps, und nur dort steht der Schlüssel, einmal. Mit App zeigt sie je App einen Schalter pro Kontakt.
+- **Wegweiser `page_apps`** für alles andere: neuer Schlüssel, Enddatum, „Ask me before it sends“, Trennen.
+- **Getippte Worte** verbinden, trennen und schalten nichts. Auch der Schalter nimmt nur Apps und nur verbundene Kontakte.
+- **Beim Bauen** eines Tools oder Agenten führt das Wort „App“ in der Beschreibung nicht weg.
+- **„Your agents“** nennt eine App als App und führt zu ihrer Karte auf der Seite Apps. Ein Skript bekommt sie hier nicht.
+- **Die Liste für die Programme** hat `apps` und `page_apps`. Diese Fassung der Regeln ist nicht gemessen.

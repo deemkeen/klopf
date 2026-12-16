@@ -206,7 +206,7 @@ async fn the_command_says_what_is_wrong() {
     assert!(!socket_dir(dir.path()).exists());
 
     // A port nobody listens on.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let free = port::free();
     let script = format!("ln -s '{}' \"$sock\"\nexec sleep 600", tunnel(dir.path(), free).display());
     let err = says(open(dir.path(), &script, &["dabox", "--remote-port", &free.to_string()])).await;
     assert!(err.contains(&format!("No Klopf answers on port {free} of dabox")), "{err}");

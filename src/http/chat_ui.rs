@@ -50,7 +50,7 @@ use axum::{
 use chrono::{DateTime, Local};
 
 use super::{
-    chat_agent, chat_agents, chat_guide, chat_tool, chat_use,
+    chat_agent, chat_agents, chat_apps, chat_guide, chat_tool, chat_use,
     conversation::{klopf_bubble, local, waiting_count, work_link_from, you_bubble},
     folders_ui::{active, clean_dir, day_of, list_theirs},
     html::{Page, esc, short},
@@ -174,6 +174,9 @@ pub(super) fn said(f: &HashMap<String, String>) -> Option<Said> {
     }
     if f.contains_key("read") {
         return chat_guide::said(f);
+    }
+    if f.contains_key("app") {
+        return chat_apps::said(f);
     }
     if let Some(make) = f.get("make") {
         return act(make, f).map(Said::Make);
@@ -473,6 +476,9 @@ pub(super) async fn take(shared: &Arc<Shared>, said: Said) -> anyhow::Result<()>
     if let Said::MarkRead(marks) = &said {
         return chat_guide::mark(shared, &shared.chat, marks);
     }
+    if let Said::AppFor { .. } = &said {
+        return chat_apps::save(shared, &shared.chat, &said);
+    }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
         Said::Open(_) => list(shared, &shared.chat, place).await?,
@@ -554,6 +560,7 @@ pub(super) fn label(intent: Intent) -> &'static str {
         Intent::Unread => text::CHAT_DO_UNREAD,
         Intent::TheirAgents => text::CHAT_DO_THEIR_AGENTS,
         Intent::MyAgents => text::CHAT_DO_MY_AGENTS,
+        Intent::Apps => text::CHAT_DO_APPS,
     }
 }
 
@@ -1280,7 +1287,7 @@ pub(super) fn about(shared: &Shared, at: &At, intent: Intent, c: &Contact, all: 
         Intent::Use => chat_use::uses(shared, at, c, all)?,
         Intent::Tasks => chat_use::tasks(shared, at, c, all)?,
         Intent::TheirAgents => chat_agents::theirs(shared, c, all)?,
-        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents => {
+        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents | Intent::Apps => {
             unreachable!("a card of its own")
         }
     })
@@ -1400,7 +1407,7 @@ fn whose(shared: &Shared, intent: Intent, all: &[Contact]) -> anyhow::Result<Str
             &[text::CHAT_TYPE_NAME],
             &pick(token, intent, &everyone, all),
         ),
-        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents => {
+        Intent::Tool | Intent::Agent | Intent::Pending | Intent::Unread | Intent::MyAgents | Intent::Apps => {
             unreachable!("a card of its own")
         }
     })
@@ -1757,6 +1764,7 @@ fn shows(shared: &Shared, step: &Step) -> anyhow::Result<String> {
         Step::Show(Intent::Pending, _) => pending(shared, &all)?,
         Step::Show(Intent::Unread, _) => chat_guide::unread(shared, at, &all)?,
         Step::Show(Intent::MyAgents, _) => chat_agents::mine(shared, at, &all)?,
+        Step::Show(Intent::Apps, _) => chat_apps::apps(shared, at, &all, None)?,
         Step::Guide(page, who) => chat_guide::way(at, *page, who.as_deref(), &all),
         Step::Left => card(Kind::Shows, &esc(text::CHAT_LEFT), &[text::CHAT_LEFT_WHAT], &shortcuts(token)),
         Step::Unsure(words, wishes_read, who) => {
@@ -1967,6 +1975,7 @@ fn said_as(shared: &Shared, said: &Said) -> String {
             let agents: Vec<&str> = marks.iter().map(|(agent, _)| agent.as_str()).collect();
             text::chat_did_for(text::MARK_AS_READ, &agents.join(", "))
         }
+        Said::AppFor { .. } => chat_apps::said_words(shared, said),
         Said::Make(act) => {
             let name = |id: &String| shared.store.contact(id).ok().flatten().map(|c| c.display_name());
             match act {

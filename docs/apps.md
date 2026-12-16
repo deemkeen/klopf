@@ -8,14 +8,18 @@ choose and reads their answers: "Ask Ben whether the November invoice is there",
 
 The app's assistant runs at Anthropic and calls your Klopf over the internet. So this takes two
 steps, once: an address that leads to your computer, and the app itself. Both are on the page **Apps**,
-under Advanced, which shows the same steps with your own values filled in.
+under Advanced, which shows the same steps with your own values filled in. "Connect the Claude app" in Ask Klopf leads
+there too.
+
+For Claude Code, Codex or another program on this computer you need none of this: connect it with `klopf mcp`, see
+[Connect an AI agent](../README.md#connect-an-ai-agent). These are [two servers](reference.md#two-mcp-servers) with different tools.
 
 **Know this first**
 
 - Anthropic reads what Claude reads and writes here. Your contacts see that in the description of the
   app's agent.
-- The address is public. Klopf serves eight tools there, for messages and for folders of others that you
-  tick, and every call needs the app's key. Your files, the web UI and your settings are not at that address.
+- The address is public. Klopf serves fifteen tools there, for messages, files and tools of the contacts
+  you tick, and every call needs the app's key. Your files, the web UI and your settings are not at that address.
 - Your computer has to be on. While it sleeps, the app does not reach Klopf.
 - ChatGPT does not work yet. It needs a sign-in that Klopf does not have.
 
@@ -31,7 +35,7 @@ Three ways are described here. One is enough.
 | Klopf listens on | `127.0.0.1:7560` | Your computer's NetBird address | `127.0.0.1:7560`, or a VPN address |
 | Tried with Klopf | Not yet | NetBird Cloud | Not yet |
 
-At the end of each way you enter two things on the page **Apps**, where Klopf listens and your address, and click "Save and open". In a
+At the end of each way you enter two things on the page **Apps**, where Klopf listens and your address, and click **Save and turn on**. In a
 terminal the same is:
 
 ```sh
@@ -119,19 +123,23 @@ the key as well.
 
 ### Check the address
 
-Best on another computer:
+On the page **Apps**, open "Address on the internet" and click **Check the address**. Klopf calls its own address once, as
+Claude would but without the key, and says what answered.
+
+Or run this, best on another computer:
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://klopf.example.org/mcp
 ```
 
 - `401` is right: the call reached Klopf, and Klopf wants a key.
-- Anything else comes from something before Klopf. With `502` the proxy does not find Klopf: look at the line "The way in" on the
-  page Apps, and at the address and port the proxy passes on to.
+- Anything else comes from something before Klopf. With `502` the proxy does not find Klopf: compare the
+  address and port it passes on to with "where Klopf listens" on the page Apps. With `403` something lets in only certain
+  callers; if those are Claude's servers, it is right.
 
 ## 2. The app
 
-1. On the page **Apps**, under "Connect an app", choose the contacts it is for and click **Connect**. Or:
+1. On the page **Apps**, under "2. The app" (later "Connect another app"), choose the contacts it is for and click **Connect**. Or:
 
    ```sh
    klopf app add claude-app --for claude --to ben
@@ -164,8 +172,8 @@ the organization. Don't enter your personal Klopf there.
   waits until you click Send in Klopf on your computer. Claude can ask you by itself before it sends, see "Tool
   permissions" above.
 - **The end of its key.** 90 days, unless you choose another number or no end.
-- **New key** ends the old one at once. **Disconnect** ends the app and the sharing of the files it gave; its messages
-  stay with you. Remove the connector in Claude too.
+- **New key** ends the old one at once. **Disconnect** ends the app and the sharing of the files it gave, and what still waits
+  for a contact's computer does not go out; its messages stay with you. Remove the connector in Claude too.
 
 A connector belongs to your whole Claude account: every chat, scheduled task and session of Claude Code under it can use
 the app's tools.
@@ -224,10 +232,12 @@ Anthropic, as everything the app reads.
 
 | What you see | What it means |
 | --- | --- |
-| Claude says the connector cannot be reached | The computer sleeps, the way in is closed, or the address leads elsewhere. [Check the address](#check-the-address) |
+| Claude says the connector cannot be reached | The computer sleeps, "Apps can reach this Klopf" is off, or the address leads elsewhere. [Check the address](#check-the-address) |
 | Claude shows tools of an earlier connector, or no cards after an update of Klopf | Let Claude load the tools again in the connector's settings, then open a new chat. If that does not help, remove the connector and add it again with a new key |
 | Claude says it is not signed in (401), or "credential was rejected" | The key is wrong or has ended, or `Bearer ` is there twice or not at all. Make a new key on the page Apps |
 | "Waiting for 100.92.0.7 on this computer" | The VPN is not up yet. Klopf tries again every 10 seconds |
+| Claude Code shows Klopf tools twice | It has `klopf mcp` and the connector of your Claude account: two agents of yours. Turn the connector off there if you do not need it |
+| "… is an app from outside" from `klopf mcp` | That name belongs to the app. Give the agent on this computer another one |
 | "Another program uses port 7560" | Choose another port in Klopf, and the same one in the tunnel or proxy |
 | "calls with a wrong key" on the page | An old key is still entered somewhere, or a stranger tries. A key cannot be guessed |
 | Claude says it cannot write to a person, only to an agent | Check that contact with a PIN first. Until then the app can write to the agents the contact shows you |

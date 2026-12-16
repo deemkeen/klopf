@@ -284,7 +284,7 @@ impl Client {
         self.delete(&format!("/toolbox?{query}")).await
     }
 
-    /// Removes an ended task here and its timeline.
+    /// Removes an ended task here, its timeline and its folder.
     pub async fn remove_task(&self, agent: &str) -> Result<(), ClientError> {
         self.delete(&format!("/tasks/{}", percent_encode(agent))).await
     }
@@ -439,6 +439,16 @@ impl Client {
         self.get("/apps").await
     }
 
+    /// Refuses the agent of an app from outside. On this computer it would take the app's
+    /// unread messages away, and write in its name.
+    pub async fn not_an_app(&self, name: &str) -> Result<(), ClientError> {
+        // A daemon from before apps has no such list, and goes on serving its agents.
+        if self.apps().await.is_ok_and(|all| all.iter().any(|a| a.app.name == name)) {
+            return Err(ClientError::Api(crate::http::text::app_has_its_own_way(name)));
+        }
+        Ok(())
+    }
+
     /// Adds an app. The answer holds its key, which cannot be shown again.
     pub async fn add_app(&self, new: &crate::http::apps::NewApp) -> Result<crate::http::apps::AppView, ClientError> {
         self.post("/apps", new).await
@@ -475,6 +485,7 @@ impl Client {
 
     /// Adds an agent if it does not exist yet. Returns true if it was added.
     pub async fn ensure_agent(&self, name: &str) -> Result<bool, ClientError> {
+        self.not_an_app(name).await?;
         if self.agents().await?.iter().any(|a| a.name == name) {
             return Ok(false);
         }

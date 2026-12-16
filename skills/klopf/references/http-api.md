@@ -150,7 +150,7 @@ All of these are **your user's**.
 | `GET /tasks/{agent}?contact=<id>` | A task (`task`, as above) and its timeline, or for `diagnose` the timeline of the diagnosis, oldest first: `timeline`, each with `at` (of a call: when it started, or when it was answered if it never ran), `contact`, `who`, `kind` (`call`, `diagnosis`, `locked`, `unlocked`, `proposed`, `approved`, `amended`, `amendment_declined`, `ended`, `tools_approved`, `things_approved`, `looks_approved`, `tool_removed`, `given_back`, `contact_locked`, `contact_unlocked`), `op`, `params`, `sha256`, `answer`, `state` (of a call: `waiting`, `running`, `done`), `request` (of a call) and `sentence`: one line in a fixed frame, such as "🔍 Ben is ready to: Read when the certificate of shop.example expires. Waits for your OK.", "✏️ Ben ran: Renew the certificate of shop.example. Done.", "You refused: Reload the web server." or "Klopf refused: Renew the certificate of shop.example, because a value did not fit what you approved." **Your user's** |
 | `POST /tasks/{agent}/lock`, `/unlock`, `/end` | Locks, unlocks or ends a task here; returns the task. 409 to lock or unlock an ended one. **Your user's** |
 | `GET /tasks/{agent}/export` | The evidence of a task: `task`, `contact`, `proposals`, `versions` (each `tool`, `sha256`, `program`, `deliveredBy`, `deliveredAt`, `approvedAt`), `timeline` and `exportedAt`. **Your user's** |
-| `DELETE /tasks/{agent}` | Removes an ended task and its timeline; 404 if there is no such task, 409 if it has not ended. **Your user's** |
+| `DELETE /tasks/{agent}` | Removes an ended task, its timeline and its folder with all files in it; 404 if there is no such task, 409 if it has not ended, 500 if the folder cannot be deleted: then the task stays too. **Your user's** |
 
 ## Receipts and events
 
@@ -210,7 +210,8 @@ has nothing for it. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 ## Apps
 
 All of it is **your user's**. An app is an agent of its own that reaches Klopf from outside with
-a key, at a listener of its own that serves only its eight MCP tools. This API is never there.
+a key, at a listener of its own that serves only the apps' fifteen MCP tools (not those of
+`klopf mcp`). This API is never there.
 
 | Call | Does |
 | --- | --- |
@@ -218,7 +219,7 @@ a key, at a listener of its own that serves only its eight MCP tools. This API i
 | `POST /apps` with `{"name": "claude-app", "provider": "claude", "contacts": ["ben"]}` | Adds one with a new agent. Also `askFirst` (default `false`; `true` holds its messages) and `days` until its key ends (default 90, at most 3,650, `null` for no end). The answer has `key`, which cannot be read again. 409 for an agent that exists and for `*` |
 | `PATCH /apps/{name}` | Changes `askFirst`, `contacts` (the whole new list) or `days`, counted from today |
 | `POST /apps/{name}/key` | A new key, in `key`; the old one ends at once. The end date stays; if it has passed, the new one is in 90 days |
-| `DELETE /apps/{name}` | Disconnects it: the key ends, its agent is hidden, and the files it gave contacts are no longer shared. The agent and its messages stay |
+| `DELETE /apps/{name}` | Disconnects it: the key ends, its agent is hidden, what still waits for a contact is `rejected`, and the files it gave contacts are no longer shared. The agent and its messages stay |
 | `GET /apps/reach` | `on`, `address`, `connector` (what to enter in the app), `listen`, `state` (`off`, `listening`, `waiting`), `reason`, `way` (`tailscale`, `netbird`, `own` or `null`: how the internet reaches this computer), `wrongKeys` (calls with a wrong key in the last hour) |
 | `PUT /apps/reach` with `{"on": true, "address": "https://klopf.example.org", "listen": "127.0.0.1:7560"}` | Opens or closes the way in. Also `way`, which only chooses the guide on the page Apps. What is left out stays. 400 for an address to listen on that is neither loopback nor private |
 

@@ -22,10 +22,12 @@ pub enum Goto {
     Records,
     /// Every message and file of the agents.
     Activity,
+    /// Apps from outside: the way in, their keys, and disconnecting one.
+    Apps,
 }
 
 impl Goto {
-    pub const ALL: [Goto; 8] = [
+    pub const ALL: [Goto; 9] = [
         Goto::Computer,
         Goto::Link,
         Goto::Contact,
@@ -34,6 +36,7 @@ impl Goto {
         Goto::Agents,
         Goto::Records,
         Goto::Activity,
+        Goto::Apps,
     ];
 
     /// The name a program gives back ([`super::understand`]).
@@ -47,6 +50,7 @@ impl Goto {
             Goto::Agents => "page_agents",
             Goto::Records => "page_records",
             Goto::Activity => "page_activity",
+            Goto::Apps => "page_apps",
         }
     }
 
@@ -83,6 +87,10 @@ mod tests {
             ("stopp den Agenten", false, Some(Goto::Agents)),
             ("zeig das Protokoll", false, Some(Goto::Records)),
             ("show me the activity", false, Some(Goto::Activity)),
+            ("Disconnect the Claude app", false, Some(Goto::Apps)),
+            ("Trenne die App", false, Some(Goto::Apps)),
+            ("new key for the Claude app", false, Some(Goto::Apps)),
+            ("Wie richte ich NetBird ein?", false, Some(Goto::Apps)),
             // Nothing to lead to: what "that" is stands nowhere.
             ("delete that", false, None),
             ("send it to Ben", true, None),

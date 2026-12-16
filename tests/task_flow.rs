@@ -396,11 +396,14 @@ async fn steps_3_to_10_of_the_acceptance_test() {
     assert!(tasks_page.contains("proj-124") && tasks_page.contains("Ended by you."), "the Tasks page shows it");
     // Deleting the record asks once more.
     let (_, html) = post_form(&w.anna, "/tasks/ben-proj-124/delete", &[("token", &token)]).await;
-    assert!(html.contains("Delete the record of proj-124?"), "{html}");
+    assert!(html.contains("Delete the record of proj-124 and its folder with all files in it?"), "{html}");
+    let folder = anna.data_dir.join("tasks/ben-proj-124");
+    assert!(folder.is_dir(), "not before the second click");
     assert!(anna.store.task("ben-proj-124").unwrap().is_some(), "not before the second click");
     let (status, _) = post_form(&w.anna, "/tasks/ben-proj-124/delete", &[("token", &token), ("step", "do")]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(anna.store.task("ben-proj-124").unwrap().is_none(), "an ended task can be removed");
+    assert!(!folder.exists(), "its folder goes with it");
     let (status, _) = api(&w.anna, Method::DELETE, "/tasks/ben-proj-123", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }

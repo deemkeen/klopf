@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod port;
+
 use iroh::{
     Endpoint, EndpointId, RelayMode, address_lookup::memory::MemoryLookup, endpoint::Connection, endpoint::presets,
 };
@@ -425,7 +427,7 @@ impl Programs {
 
 /// Turns the apps' way in on, at a free port. Returns the port.
 pub async fn open_for_apps(d: &TestDaemon) -> u16 {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = port::free();
     let body = serde_json::json!({
         "on": true, "address": "https://klopf.example.org", "listen": format!("127.0.0.1:{port}"),
     });

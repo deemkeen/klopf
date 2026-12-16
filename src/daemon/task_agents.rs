@@ -318,6 +318,45 @@ pub fn end(shared: &Shared, agent: &str, by: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Why an ended task could not be removed.
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveError {
+    #[error("{}", crate::http::text::NO_SUCH_TASK)]
+    NoSuchTask,
+    #[error("{}", crate::http::text::END_TASK_FIRST)]
+    NotEnded,
+    #[error("{0}")]
+    Folder(String),
+}
+
+/// Removes an ended task with its timeline and its folder, with every file in it. A folder that
+/// cannot be deleted keeps the task, so that nothing is left behind unseen.
+pub fn remove(shared: &Shared, agent: &str) -> Result<std::result::Result<(), RemoveError>> {
+    let Some(task) = shared.store.task(agent)? else { return Ok(Err(RemoveError::NoSuchTask)) };
+    if task.state != TaskState::Ended {
+        return Ok(Err(RemoveError::NotEnded));
+    }
+    let dir = super::calls::work_dir(shared, &task.agent);
+    // A link in its place is deleted itself, not what it leads to.
+    let gone = match dir.symlink_metadata() {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dir),
+        Ok(_) => std::fs::remove_file(&dir),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = gone
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(agent, "cannot delete the folder of the task: {e}");
+        return Ok(Err(RemoveError::Folder(crate::http::text::task_folder_stays(&dir.display().to_string()))));
+    }
+    if !shared.store.delete_task(agent)? {
+        return Ok(Err(RemoveError::NotEnded));
+    }
+    tracing::info!(agent, "task removed");
+    shared.bump();
+    Ok(Ok(()))
+}
+
 /// Answers the calls that wait for the person with `code`: those of a task, of a contact,
 /// or (both `None`) those whose deadline passed.
 pub fn refuse_waiting(shared: &Shared, agent: Option<&str>, contact: Option<&str>, code: &str) -> Result<()> {

@@ -359,7 +359,7 @@ impl Said {
             Said::Button(_, who) | Said::Make(Act::Describe { who, .. }) => who.as_deref(),
             Said::Make(Act::Other(who)) => Some(who),
             Said::Open(place) | Said::Pick(place, _) | Said::Back(place) | Said::Get(place, _) => Some(&place.who),
-            Said::Run { who, .. } => Some(who),
+            Said::Run { who, .. } | Said::AppFor { who, .. } => Some(who),
             _ => None,
         }
     }

@@ -58,9 +58,10 @@ fn note(m: &AgentMaking) -> String {
     m.note.as_ref().map(|(says, good)| feedback(says, *good)).unwrap_or_default()
 }
 
-/// The agent of the person's own with this name. Klopf's own agents are none.
+/// The agent of the person's own with this name. Klopf's own agents are none, and neither is
+/// an app from outside: it gets no script here.
 pub(super) fn own(shared: &Shared, name: &str) -> anyhow::Result<Option<Agent>> {
-    if name.is_empty() || shared.store.is_klopf_agent(name)? {
+    if name.is_empty() || shared.store.is_klopf_agent(name)? || shared.store.is_app(name)? {
         return Ok(None);
     }
     shared.store.agent(name)
@@ -130,19 +131,30 @@ pub(super) fn own_rows(shared: &Shared, linked: &[Contact], view: bool) -> anyho
         if shared.store.is_klopf_agent(&a.name)? {
             continue;
         }
+        let app = shared.store.is_app(&a.name)?;
         // The row names the agent; read aloud, the button names it too.
-        let press = format!(
-            r#"<button class="pill small" name="agent" value="view:{}" aria-label="{}">{}</button>"#,
-            esc(&a.name),
-            esc(&text::chat_agent_view(&a.name)),
-            esc(text::CHAT_VIEW)
-        );
+        let press = if app {
+            format!(
+                r#"<a class="pill small" href="/apps#app-{}" aria-label="{}">{}</a>"#,
+                esc(&a.name),
+                esc(&text::chat_agent_view(&a.name)),
+                esc(text::CHAT_VIEW)
+            )
+        } else {
+            let press = format!(
+                r#"<button class="pill small" name="agent" value="view:{}" aria-label="{}">{}</button>"#,
+                esc(&a.name),
+                esc(&text::chat_agent_view(&a.name)),
+                esc(text::CHAT_VIEW)
+            );
+            if view { form(shared.token(), "", &press) } else { String::new() }
+        };
         rows.push_str(&format!(
             r#"<li class="choices__row"><span class="choices__text"><span class="choices__who"><code>{name}</code></span><span class="quiet"><bdi>{sees} · {state}</bdi></span></span>{view}</li>"#,
             name = esc(&a.name),
             sees = esc(&super::ui::visibility_sentence(&a, linked)),
-            state = esc(&state(shared, &a)?),
-            view = if view { form(shared.token(), "", &press) } else { String::new() },
+            state = esc(&if app { text::CHAT_AGENT_IS_APP.to_owned() } else { state(shared, &a)? }),
+            view = press,
         ));
     }
     Ok(rows)

@@ -284,6 +284,7 @@ fn typed_in(typed: &str, last: Option<&Step>, m: &mut Making, contacts: &[Known]
                             | Intent::AccessThere
                             | Intent::Unread
                             | Intent::Use
+                            | Intent::Apps
                     )
                 }) =>
         {
@@ -468,6 +469,18 @@ mod tests {
         assert_eq!(t.m(), &Making { who: Some("c".into()), ..Default::default() });
         // Someone who is no contact starts nothing for them.
         assert_eq!(t.press(Act::Other("x".into())), tool(None));
+    }
+
+    #[test]
+    fn an_app_in_the_description_does_not_lead_away() {
+        for words in
+            ["Prüfe, ob die App auf dem Server läuft", "Can it check if the app still answers?", "Starte die App neu"]
+        {
+            let mut t = Talked::new();
+            t.type_("Neues Tool für Anna");
+            let step = t.type_(words);
+            assert!(matches!(step, Step::Show(Intent::Tool, _) | Step::Unsure(..)), "{words}: {step:?}");
+        }
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub use agents::{
     clean_description, valid_agent_name, valid_mailbox,
 };
 pub use approvals::{APPROVAL_PREFIX, Approval, ApprovalState, MAX_WAITING, NewApproval, Opened};
-pub use apps::{App, NewApp};
+pub use apps::{APP_STOPPED, App, NewApp};
 pub use asks::{Ask, MAX_OPEN_FROM_CONTACT, Received as AskReceived};
 pub use contacts::{Contact, ContactState, LinkedVia, Lookup, Reach, find_in};
 pub use documents::{

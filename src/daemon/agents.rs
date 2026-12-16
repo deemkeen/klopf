@@ -302,6 +302,7 @@ pub fn ensure(shared: &Shared, name: &str) -> anyhow::Result<Result<Agent, AddEr
 
 pub fn delete(shared: &Shared, name: &str) -> anyhow::Result<bool> {
     let _one = shared.apps.sending();
+    let app = shared.store.is_app(name)?;
     // Requests are addressed to the agent: what it shares ends with it.
     if let Some(me) = shared.me.upgrade() {
         super::grants::end_for_agent(&me, name)?;
@@ -309,6 +310,9 @@ pub fn delete(shared: &Shared, name: &str) -> anyhow::Result<bool> {
     let gone = shared.store.delete_agent(name)?;
     if gone {
         super::scripts::forget(shared, name)?;
+        if app {
+            super::app_files::stop(shared, name)?;
+        }
         super::app_files::forget_app(shared, name);
         tracing::info!(agent = name, "agent deleted");
         shared.bump();
@@ -328,7 +332,17 @@ fn not_everyone(shared: &Shared, name: &str, everyone: bool) -> anyhow::Result<(
 /// Replaces who sees an agent. `contacts` holds device IDs of accepted contacts, or `*`.
 pub fn set_visibility(shared: &Shared, name: &str, contacts: &[String]) -> anyhow::Result<()> {
     not_everyone(shared, name, contacts.iter().any(|c| c == ALL))?;
+    let _one = shared.apps.sending();
     shared.store.set_visibility(name, contacts)?;
+    stop_unticked(shared, name)
+}
+
+/// An app's message or call that still waits for a contact goes no more once the contact is
+/// unticked. The caller holds `apps.sending`, so that none is queued in between.
+fn stop_unticked(shared: &Shared, name: &str) -> anyhow::Result<()> {
+    if shared.store.is_app(name)? {
+        super::app_files::stop(shared, name)?;
+    }
     shared.bump();
     Ok(())
 }
@@ -336,9 +350,9 @@ pub fn set_visibility(shared: &Shared, name: &str, contacts: &[String]) -> anyho
 /// Shows an agent to one contact (or `*`), or hides it from them.
 pub fn set_visible(shared: &Shared, name: &str, contact: &str, visible: bool) -> anyhow::Result<()> {
     not_everyone(shared, name, visible && contact == ALL)?;
+    let _one = shared.apps.sending();
     shared.store.set_visible(name, contact, visible)?;
-    shared.bump();
-    Ok(())
+    stop_unticked(shared, name)
 }
 
 // ---------- "When a message arrives" (SPEC-STAGE3) ----------

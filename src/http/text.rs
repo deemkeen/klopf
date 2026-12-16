@@ -65,7 +65,7 @@ pub fn tool_removed(who: &str, tool: &str) -> String {
     format!("Removed {tool}. {who} can no longer run it here.")
 }
 pub fn task_removed(agent: &str) -> String {
-    format!("Removed {agent} and its timeline.")
+    format!("Removed {agent}, its timeline and its folder.")
 }
 pub const NO_SUCH_TASK: &str = "No such task here.";
 pub const BAD_MAX_DAYS: &str = "The maximum is a number of days from 1 to 365.";
@@ -222,8 +222,19 @@ pub fn unlock_task_label(task: &str) -> String {
 }
 pub const END_TASK: &str = "End task";
 pub const REMOVE_TASK: &str = "Delete the record";
-pub fn ask_delete_record(task: &str, who: &str) -> String {
+pub fn ask_delete_record(task: &str, who: &str, folder: bool) -> String {
+    if folder {
+        return format!(
+            "Delete the record of {task} and its folder with all files in it? The record shows what {who} did here. \
+             Neither can be brought back."
+        );
+    }
     format!("Delete the record of {task}? It shows what {who} did here, and it cannot be brought back.")
+}
+pub fn task_folder_stays(folder: &str) -> String {
+    format!(
+        "Klopf cannot delete the folder {folder}, so the task stays too. Delete the folder yourself, then try again."
+    )
 }
 pub const YES_DELETE_RECORD: &str = "Yes, delete it";
 pub const EXPORT_TASK: &str = "Export";
@@ -568,6 +579,13 @@ pub const APP_TAKEN: &str =
 pub const APP_BAD_PROVIDER: &str = "Klopf connects the Claude app. Write claude.";
 pub const APP_CHATGPT_LATER: &str =
     "ChatGPT takes no key. It needs a sign-in that this Klopf does not have yet. Claude works.";
+/// For `klopf mcp` and `klopf agent connect`: an app's agent belongs to the app.
+pub fn app_has_its_own_way(name: &str) -> String {
+    format!(
+        "{name} is an app from outside, such as the Claude app, and reaches Klopf over the internet: see the page Apps, \
+         or `klopf app list`. An agent on this computer needs a name of its own."
+    )
+}
 pub const APP_NOT_EVERYONE: &str = "An app knows only the contacts you choose, never all of them. Name each one.";
 pub const APP_BAD_DAYS: &str = "Choose 1 to 3,650 days.";
 pub const APP_BAD_ADDRESS: &str =
@@ -664,16 +682,24 @@ pub fn provider_name(provider: &str) -> &'static str {
 pub const APP_BAD_WAY: &str = "Choose tailscale, netbird or own.";
 // The page "Apps" under Advanced.
 pub const APPS_OPEN_CARD: &str = "Its contacts and its key are under Apps";
-pub const APPS_WAY_IN: &str = "The way in";
+pub const APPS_WAY_IN: &str = "Address on the internet";
+pub const APPS_STEP_ADDRESS: &str = "1. An address on the internet";
+pub const APPS_STEP_ADD: &str = "2. The app";
 pub const APPS_LEAD: &str = "The Claude app, also on your phone, can be one of your agents: it writes to the contacts you \
-     choose and reads their answers. It calls Klopf over the internet, so this computer needs an \
-     address there. You set that up once.";
-pub const APPS_CLOSED: &str = "Closed. Apps cannot reach this Klopf.";
-pub fn apps_open(listen: &str) -> String {
-    format!("Open. Klopf listens on {listen}.")
+     choose and reads their answers. It takes two steps, once: an address on the internet, so that Claude \
+     reaches this computer, and then the app itself.";
+pub const APPS_CLOSED: &str = "Off. Apps cannot reach this Klopf.";
+pub fn apps_open(address: Option<&str>) -> String {
+    match address {
+        Some(a) => format!("On: {}", a.trim_start_matches("https://")),
+        None => "On.".into(),
+    }
+}
+pub fn apps_listens(listen: &str) -> String {
+    format!("The tunnel or proxy passes every call on to {listen}, where Klopf listens.")
 }
 pub fn apps_not_yet(reason: Option<&str>) -> String {
-    format!("Not open yet. {} Klopf keeps trying.", reason.unwrap_or("It is opening the port."))
+    format!("Not ready yet. {} Klopf keeps trying.", reason.unwrap_or("It is opening the port."))
 }
 pub const APPS_SWITCH: &str = "Apps can reach this Klopf";
 pub const APPS_SWITCH_HINT: &str = "With the contacts you tick they can do what you can do there. Nothing else: \
@@ -745,22 +771,49 @@ pub fn apps_listen_hint(found: &[String]) -> String {
     format!("An address of this computer and a port. Klopf sees: {}.", found.join(", "))
 }
 pub const APPS_ADDRESS_LABEL: &str = "Your address on the internet";
-pub const APPS_SAVE_AND_OPEN: &str = "Save and open";
+pub const APPS_SAVE_AND_OPEN: &str = "Save and turn on";
 
 pub const APPS_CHECK_TITLE: &str = "Does it work?";
-pub const APPS_CHECK: &str = "Run this in a terminal, best on another computer. It should print 401: the call reached \
-     Klopf, and Klopf wants a key. Any other answer comes from something before Klopf.";
-pub const APPS_ADD_TITLE: &str = "Connect an app";
+pub const APPS_CHECK: &str = "Klopf calls its own address once, as Claude would, without the key.";
+pub const APPS_CHANGE_ADDRESS: &str = "Change the address";
+pub const APPS_CHECK_NOW: &str = "Check the address";
+pub const APPS_CHECK_FROM: &str = "From another computer";
+pub const APPS_CHECK_ELSEWHERE: &str = "Or run this on another computer. It should print 401: the call reached Klopf, and Klopf \
+     wants a key.";
+/// What came of "Check the address".
+pub fn apps_checked(answer: crate::daemon::apps::Answered, listen: &str) -> String {
+    use crate::daemon::apps::Answered;
+    match answer {
+        Answered::Klopf => "It works: the address leads to this Klopf.".into(),
+        Answered::Other(403) => {
+            "Something before Klopf refused the call (403). If you let in only Claude's servers, that is \
+             right, and Claude gets through. If not, look at who may call the address there."
+                .into()
+        }
+        Answered::Other(n @ (502..=504)) => format!(
+            "The address exists, but the tunnel or proxy does not find Klopf ({n}). Let it pass calls on to {listen}."
+        ),
+        Answered::Other(n) => format!(
+            "Something else answers at this address ({n}). Let the tunnel or proxy pass every call on to {listen}, \
+             without a sign-in of its own."
+        ),
+        Answered::Nothing => {
+            "Nothing answers at this address. Check how it is written, and whether the tunnel or proxy \
+             runs. A new address can take some minutes."
+                .into()
+        }
+    }
+}
+pub const APPS_ADD_TITLE: &str = "Connect another app";
+pub const APPS_ADD_AFTER: &str = "Set up the address above first: Claude needs both, the address and the key.";
 pub const APPS_ADD_BUTTON: &str = "Connect";
 pub const APPS_ADD_WHICH: &str = "Which app?";
 pub const APPS_ADD_CHATGPT: &str = "ChatGPT (needs a sign-in that Klopf does not have yet)";
 pub const APPS_ADD_NAME: &str = "Name";
 pub const APPS_ADD_NAME_HINT: &str = "Your contacts see this name, and that Anthropic can read along.";
 pub const APPS_CONTACTS: &str = "Who is it for?";
-pub const APPS_CONTACTS_HINT: &str = "With those you tick it may do what you may do: write to them, read the folders they \
-     share with all your agents or with this app, and use the tools they allowed you. They can write to it. What it reads \
-     is at the app's provider. Everyone else does not exist for it. Tick only people you trust: what they write could \
-     try to steer the app.";
+pub const APPS_CONTACTS_HINT: &str = "With them it may do what you may do: write, read the folders they share, use the tools they \
+     allowed you. They can write to it too. Tick only people you trust: what they write could try to steer the app.";
 /// Under a ticked contact, after its folders.
 pub fn apps_tools(n: usize, who: &str) -> String {
     format!("May use {} on {who}'s computer", plural(n as u64, "tool", "tools"))
@@ -792,7 +845,7 @@ pub fn apps_called(provider: &str, ago: Option<&str>) -> String {
         None => "Waiting for the first call.".into(),
     }
 }
-pub const APPS_WAY_CLOSED: &str = "The way in is closed, so it cannot reach Klopf now.";
+pub const APPS_WAY_CLOSED: &str = "Apps are turned off on this computer, so it cannot reach Klopf now.";
 pub fn apps_key_ends(day: Option<&str>, ended: bool) -> String {
     match day {
         Some(day) if ended => format!("Its key ended on {day}. Make a new one, or move the end date."),
@@ -810,8 +863,8 @@ pub const APPS_YES_NEW_KEY: &str = "Yes, a new key";
 pub const APPS_DISCONNECT: &str = "Disconnect";
 pub fn apps_ask_disconnect(name: &str) -> String {
     format!(
-        "Disconnect {name}? Its key stops working at once, and the files it gave your contacts are no longer shared. \
-         Its messages stay with you."
+        "Disconnect {name}? Its key stops working at once, what still waits for a contact's computer does not go out, and \
+         the files it gave your contacts are no longer shared. Its messages stay with you."
     )
 }
 pub const APPS_YES_DISCONNECT: &str = "Yes, disconnect";
@@ -826,19 +879,28 @@ pub const APPS_ENTER_OPEN: &str = "In Claude on the web, open Customize, Connect
      then Add custom connector. The phone has it too afterwards.";
 pub const APPS_ENTER_URL: &str = "Enter this address and go on:";
 pub const APPS_ENTER_NO_URL: &str =
-    "Enter your address with /mcp at its end. You have none yet: set up the way in on this page first.";
+    "Enter your address with /mcp at its end. You have none yet: set up the address above first.";
 pub const APPS_ENTER_API_KEY: &str =
     "As sign-in choose API key, and under Send as choose Authorization: Bearer. Paste this:";
 pub const APPS_ENTER_KEY: &str = "Key";
 pub const APPS_ENTER_OTHER: &str =
     "If Claude shows Request headers instead, choose authorization there and paste this:";
 pub const APPS_ENTER_BEARER: &str = "Key with Bearer before it";
-pub const APPS_ENTER_ALLOW: &str =
-    "Click Add. Under Tool permissions, let Claude ask you before klopf_request: that one sends.";
+pub const APPS_ENTER_ALLOW: &str = "Click Add. Under Tool permissions, let Claude ask you before klopf_request, which sends, and klopf_run, \
+     which changes something on a contact's computer.";
 /// What a stranger at the door gets. It does not name Klopf.
 pub const APP_NOT_SIGNED_IN: &str = "Not signed in.\n";
 pub const APP_TOO_MANY_CALLS: &str = "Too many calls at the same time.\n";
 /// What the app's model reads.
+/// What an app has given takes this much room here already.
+pub fn app_files_full(app: &str) -> String {
+    format!(
+        "The files this app gave take {} MB on this computer already. Your user can make room in Klopf: stop the \
+         share “{}”, or send or discard the messages that wait.",
+        crate::daemon::app_files::MAX_KEPT / (1024 * 1024),
+        crate::daemon::app_files::label(app)
+    )
+}
 pub const APP_DISCONNECTED: &str = "Your user disconnected this app from Klopf.";
 pub const APP_NO_SUCH_MESSAGE: &str = "There is no message with that ID.";
 pub fn app_person_needs_pin(name: &str) -> String {
@@ -1099,6 +1161,8 @@ pub fn reason(code: crate::proto::msg::ErrorCode, name: &str) -> String {
 }
 
 /// Why a fetch ended without the file, from the fixed table of SPEC-STAGE2, "Activity".
+pub const APP_STOPPED: &str = "The app was disconnected, or is no longer for this contact, before this went out.";
+
 /// `code` is a wire code or a local one. Never text from the other device.
 pub fn fetch_reason(code: &str, name: &str) -> String {
     match code {
@@ -1112,6 +1176,7 @@ pub fn fetch_reason(code: &str, name: &str) -> String {
         }
         "scanner" => "Your scanner rejected the file. Nothing was kept.".into(),
         "discarded" => "You discarded it.".into(),
+        crate::store::APP_STOPPED => APP_STOPPED.into(),
         "bad_path" => "The path breaks the path rules.".into(),
         "needs_update" => needs_update(name),
         "not_listed" => NOT_LISTED.into(),
@@ -1135,6 +1200,7 @@ pub const CHANGE_TYPES: &str = "Change what you accept";
 pub fn message_reason(code: &str, name: &str) -> String {
     match code {
         "discarded" => "You discarded it.".into(),
+        crate::store::APP_STOPPED => APP_STOPPED.into(),
         "needs_update" => needs_update(name),
         "agent_hidden" => AGENT_HIDDEN.into(),
         other => {
@@ -2787,6 +2853,7 @@ pub fn chat_examples(who: Option<&str>) -> Vec<String> {
     all.push("Mark messages as read".to_owned());
     all.push("Where are the settings?".to_owned());
     all.push("Create an agent".to_owned());
+    all.push("Connect the Claude app".to_owned());
     all.push("Was wartet?".to_owned());
     all
 }
@@ -3153,6 +3220,7 @@ pub const CHAT_AGENT_WORDS_HINT: &str = "Type both here, or in the field at the 
 pub fn chat_agent_exists(name: &str) -> String {
     format!("You already have an agent “{name}”. Klopf added nothing and overwrote nothing.")
 }
+pub const CHAT_AGENT_IS_APP: &str = "An app from outside. It reads its messages when you ask it.";
 pub fn chat_agent_view(name: &str) -> String {
     format!("View {name}")
 }
@@ -3448,6 +3516,27 @@ pub const CHAT_UNREAD_TITLE: &str = "Not read yet";
 pub const CHAT_DO_THEIR_AGENTS: &str = "Their agents";
 pub const CHAT_DO_MY_AGENTS: &str = "My agents";
 pub const CHAT_VIEW: &str = "View";
+// The card about apps from outside.
+pub const CHAT_DO_APPS: &str = "The Claude app";
+pub const CHAT_APPS_TITLE: &str = "Apps that use your Klopf";
+pub const CHAT_APPS_OPEN: &str = "Open Apps";
+pub const CHAT_APPS_FIRST: &str = "Connect the Claude app";
+pub const CHAT_APPS_WHAT: &str = "Also on your phone: ask Claude to write to your contacts, to read what they share with you, \
+     and to use the tools they allowed you. You choose for whom.";
+pub const CHAT_APPS_STEP_ADDRESS: &str = "An address on the internet";
+pub const CHAT_APPS_ADDRESS: &str = "Claude calls Klopf over the internet. Which of these do you have, or want to set up? \
+     Klopf shows you each step.";
+pub const CHAT_APPS_ADDRESS_OFF: &str = "You have one, but it is turned off now. Turn it on there.";
+pub fn chat_apps_address_there(address: &str) -> String {
+    format!("Done: {address}")
+}
+pub const CHAT_APPS_STEP_APP: &str = "The app";
+pub const CHAT_APPS_THEN: &str = "Once the address works, you choose the contacts and get the key for Claude.";
+pub const CHAT_APPS_CONNECT: &str = "Connect, and show the key";
+pub const CHAT_APPS_READS: &str = "What Claude reads and writes here is at Anthropic. ChatGPT does not work yet.";
+pub fn chat_did_app(app: &str, who: &str, on: bool) -> String {
+    if on { format!("{app} is for {who}") } else { format!("{app} is not for {who} any more") }
+}
 pub const CHAT_MANAGE_AGENTS: &str = "Manage agents";
 pub const CHAT_MY_AGENTS: &str = "Your agents on this computer";
 /// The heading of the card. The name follows.
@@ -3510,6 +3599,9 @@ pub const CHAT_PAGE_RECORDS_HOLDS: &str =
     "What contacts ran on this computer, step by step, and the tools you approved for them.";
 pub const CHAT_PAGE_ACTIVITY_HOLDS: &str =
     "Every message your agents sent and got, every file, and what is not read yet.";
+
+pub const CHAT_PAGE_APPS_HOLDS: &str = "How apps such as Claude reach this Klopf, and for each app its contacts, \
+     its key and “Disconnect”.";
 
 // What a program did with an earlier sentence.
 pub fn chat_earlier_read_as(program: &str, what: &str) -> String {

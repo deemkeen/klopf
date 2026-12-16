@@ -237,7 +237,7 @@ call is refused by itself when its deadline passes or the task is locked or ends
   `locked`. A running program is ended. Calls get `locked`. Unlock is one button too.
 - **End:** `task.end` from the proposer, "End task" from the customer, or the days run
   out. The timeline says who ended it. The task
-  and its timeline stay until the customer removes them.
+  and its timeline stay until the customer removes them. Its folder goes with them.
 - **The contact changes:** unlinked or blocked, all its tasks end and its diagnosis and
   "may propose tasks" are off. No longer verified, all its tasks are locked until it is
   verified again.

@@ -557,3 +557,96 @@ async fn asked_first_it_reads_only_names_the_contact_listed() {
     assert!(!events.to_string().contains("password"), "{events}");
     assert_eq!(w.read_receipt("2026/11/november.csv").await.unwrap()[1]["text"], "shop,sum\nbakery,12\n");
 }
+
+/// The person stopped the share of what the app gave: the next file opens a new one, and the
+/// old files stay closed.
+#[tokio::test]
+async fn a_stopped_share_does_not_come_back_with_the_next_file() {
+    let w = world().await;
+    for name in ["wrong.txt", "also.txt"] {
+        w.tool("klopf_request", with_file(name, "x")).await.unwrap();
+    }
+    let share = active(&w.anna, GrantDirection::Given);
+    grants::end(w.anna.shared(), &share[0]).unwrap().unwrap();
+    w.tool("klopf_request", with_file("right.txt", "y")).await.unwrap();
+    assert_eq!(w.names_given(), ["right.txt"]);
+    assert_ne!(active(&w.anna, GrantDirection::Given), share);
+    // While it lasts, files stay side by side.
+    w.tool("klopf_request", with_file("more.txt", "z")).await.unwrap();
+    assert_eq!(w.names_given(), ["more.txt", "right.txt"]);
+}
+
+/// What waits for a contact's computer does not go out any more once the contact is unticked or
+/// the app disconnected, with its file.
+#[tokio::test]
+async fn what_waits_stops_with_the_tick_and_with_the_app() {
+    let (anna, ben, lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Laptop");
+    set_up(&ben, "Ben", "Office Mac");
+    link_by_invite(&anna, &ben).await;
+    agents::add(ben.shared(), "books", "").unwrap().unwrap();
+    agents::set_visibility(ben.shared(), "books", &[ALL.into()]).unwrap();
+    agents::add(anna.shared(), "tax", "").unwrap().unwrap();
+    agents::set_visibility(anna.shared(), "tax", &[ALL.into()]).unwrap();
+    let port = open_for_apps(&anna).await;
+    let new = json!({ "name": "claude-app", "provider": "claude", "contacts": ["Ben"] });
+    let key = api(&anna, Method::POST, "/apps", Some(new)).await.1["key"].as_str().unwrap().to_owned();
+    let send = async |name: &str| {
+        let sent = app_tool(port, &key, "klopf_request", with_file(name, "x")).await.unwrap();
+        assert_eq!(sent["state"], "queued", "{sent}");
+        sent["id"].as_str().unwrap().to_owned()
+    };
+    let given = anna.shared().data_dir.join("apps/claude-app").join(ben.id().to_string());
+    let reason = |id: &str| anna.shared().store.outgoing(id).unwrap().unwrap().error;
+    app_tool(port, &key, "klopf_contacts", json!({})).await.unwrap();
+
+    let dir = stop(ben).await;
+    let tick = async |who: Value| {
+        let (status, _) = api(&anna, Method::PATCH, "/apps/claude-app", Some(json!({ "contacts": who }))).await;
+        assert_eq!(status, StatusCode::OK);
+    };
+    let first = send("first.txt").await;
+    assert!(given.join("first.txt").exists());
+    tick(json!([])).await;
+    assert_eq!(reason(&first).as_deref(), Some("app_stopped"));
+    assert!(!given.join("first.txt").exists(), "its file is taken back");
+    tick(json!(["Ben"])).await;
+    let status = app_tool(port, &key, "klopf_status", json!({ "id": first })).await.unwrap();
+    assert_eq!((status["state"].as_str(), status["reason"].as_str()), (Some("rejected"), Some(text::APP_STOPPED)));
+
+    let second = send("second.txt").await;
+    // What another agent of Anna's sends stays on its way.
+    let (_, own) =
+        api(&anna, Method::POST, "/messages", Some(json!({ "from": "tax", "to": "Ben/books", "text": "from tax" })))
+            .await;
+    assert_eq!(api(&anna, Method::DELETE, "/apps/claude-app", None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(reason(&second).as_deref(), Some("app_stopped"), "{own}");
+
+    let ben = start_again(dir, &lookup).await;
+    anna.shared().store.retry_now(None).unwrap();
+    let inbox = || ben.shared().store.inbox("books", 0, 9).unwrap();
+    assert!(eventually(40, || !inbox().is_empty()).await, "the other agent's message arrives");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let texts: Vec<String> = inbox().into_iter().map(|m| m.text).collect();
+    assert_eq!(texts, ["from tax"]);
+}
+
+/// An app cannot fill the disk: what it gave has a limit, also while it waits for Send.
+#[tokio::test]
+async fn what_it_gives_has_a_limit() {
+    let w = world().await;
+    w.tool("klopf_request", with_file("a.txt", "x")).await.unwrap();
+    let big = std::fs::File::create(w.given().join("big.bin")).unwrap();
+    big.set_len(klopf::daemon::app_files::MAX_KEPT - 10).unwrap();
+    for ask_first in [false, true] {
+        api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "askFirst": ask_first }))).await;
+        let no = w.tool("klopf_request", with_file("b.txt", "more than ten bytes")).await.unwrap_err();
+        assert!(no.contains("500 MB") && no.contains("from-claude-app"), "{no}");
+    }
+    // Room comes back as the sentence says.
+    api(&w.anna, Method::PATCH, "/apps/claude-app", Some(json!({ "askFirst": false }))).await;
+    let share = active(&w.anna, GrantDirection::Given);
+    grants::end(w.anna.shared(), &share[0]).unwrap().unwrap();
+    w.tool("klopf_request", with_file("b.txt", "more than ten bytes")).await.unwrap();
+    assert_eq!(w.names_given(), ["b.txt"]);
+}

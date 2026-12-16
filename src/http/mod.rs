@@ -16,6 +16,7 @@ pub mod asks;
 mod chat_about;
 mod chat_agent;
 mod chat_agents;
+mod chat_apps;
 mod chat_guide;
 mod chat_tool;
 mod chat_ui;
@@ -110,6 +111,9 @@ pub struct Server {
     tasks: Vec<JoinHandle<()>>,
 }
 
+/// How long a stop waits for requests that are still open.
+const CLOSING: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl Server {
     pub async fn shutdown(self) {
         let _ = self.stop.send(true);
@@ -129,13 +133,20 @@ fn serve_app(listeners: Listeners, app: Router) -> Server {
     let mut tasks = vec![];
     for listener in listeners.all {
         let app = app.clone().into_make_service_with_connect_info::<peer::Caller>();
-        let mut rx = rx.clone();
+        let (mut rx, mut late) = (rx.clone(), rx.clone());
         tasks.push(tokio::spawn(async move {
             let shutdown = async move {
                 let _ = rx.wait_for(|stop| *stop).await;
             };
-            if let Err(e) = axum::serve(listener, app).with_graceful_shutdown(shutdown).await {
-                tracing::error!("http server: {e}");
+            let serving = axum::serve(listener, app).with_graceful_shutdown(shutdown).into_future();
+            // `klopf inbox --wait 60` would hold the stop for a minute, and whoever restarts
+            // Klopf gives up before that.
+            tokio::select! {
+                r = serving => if let Err(e) = r { tracing::error!("http server: {e}") },
+                _ = async {
+                    let _ = late.wait_for(|stop| *stop).await;
+                    tokio::time::sleep(CLOSING).await;
+                } => {}
             }
         }));
     }

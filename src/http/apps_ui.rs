@@ -46,6 +46,8 @@ struct View {
     way: Option<Way>,
     /// The answer to the form of the way in.
     reach: Option<(String, bool)>,
+    /// What "Check the address" found, and whether that is good.
+    checked: Option<(String, bool)>,
     /// What was typed there if it failed: where Klopf listens, and the address.
     typed: Option<(String, String)>,
     /// The answer to "Connect an app" if it failed, with the form as typed.
@@ -83,7 +85,7 @@ fn page(shared: &Shared, view: View) -> anyhow::Result<Page> {
     for a in &all {
         body.push_str(&app_card(shared, &view, &reach, a, &linked, all.len() == 1)?);
     }
-    body.push_str(&add_card(shared, &view, &linked, all.is_empty() && reach.on)?);
+    body.push_str(&add_card(shared, &view, &linked, all.is_empty(), reach.on)?);
     let url = match (view.way, &view.key) {
         (Some(w), _) => format!("/apps?way={}", w.as_str()),
         // The page goes to what to enter in the app.
@@ -98,7 +100,7 @@ fn page(shared: &Shared, view: View) -> anyhow::Result<Page> {
 fn state_line(reach: &Reach) -> String {
     match (reach.on, reach.state.as_str()) {
         (false, _) => text::APPS_CLOSED.into(),
-        (_, "listening") => text::apps_open(&reach.listen),
+        (_, "listening") => text::apps_open(reach.address.as_deref()),
         _ => text::apps_not_yet(reach.reason.as_deref()),
     }
 }
@@ -115,6 +117,9 @@ fn way_in(shared: &Shared, view: &View, reach: &Reach, has_apps: bool) -> String
         s.push_str(&switch("/apps/on", token, &[], text::APPS_SWITCH, reach.on, false, false));
         s.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(text::APPS_SWITCH_HINT)));
         s.push_str(&copy_block(text::APP_ENTER_ADDRESS, connector));
+        if reach.on {
+            s.push_str(&format!(r#"<p class="hint">{}</p>"#, esc(&text::apps_listens(&reach.listen))));
+        }
     }
     if reach.wrong_keys > 0 {
         s.push_str(&format!(r#"<p class="hint warn">{}</p>"#, esc(&text::apps_wrong_keys(reach.wrong_keys))));
@@ -126,32 +131,53 @@ fn way_in(shared: &Shared, view: &View, reach: &Reach, has_apps: bool) -> String
             format!(r#"<a class="pill" href="/apps?way={}#ways"{current}>{}</a>"#, w.as_str(), esc(text::apps_way(w)))
         })
         .collect();
-    s.push_str(&format!(
+    let saved = view.reach.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
+    let mut setting = format!(
         r#"<div id="ways"><h3>{}</h3><p class="hint">{}</p><div class="actions ways">{ways}</div></div>"#,
         esc(text::APPS_WHICH_WAY),
         esc(text::APPS_WHICH_WAY_HINT)
-    ));
+    );
     if let Some(way) = way {
-        s.push_str(&guide(shared, view, reach, way, stored));
+        setting.push_str(&guide(shared, view, reach, way, stored));
     }
-    s.push_str(&view.reach.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default());
-    if let Some(connector) = &reach.connector {
+    let failed = view.typed.is_some();
+    if failed {
+        setting.push_str(&saved);
+    } else {
+        s.push_str(&saved);
+    }
+    if let Some(connector) = reach.connector.as_ref().filter(|_| reach.on) {
         let curl = format!("curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {connector}");
+        let answer = view.checked.as_ref().map(|(m, ok)| feedback(m, *ok)).unwrap_or_default();
         s.push_str(&format!(
-            r#"<details class="fold-in" id="way-check"><summary>{}</summary><p class="hint">{}</p>{}</details>"#,
+            r#"<div id="way-check"><h3>{}</h3><p class="hint">{}</p><div class="actions">{}</div>{answer}<details class="fold-in" id="way-check-elsewhere"><summary>{}</summary><p class="hint">{}</p>{}</details></div>"#,
             esc(text::APPS_CHECK_TITLE),
             esc(text::APPS_CHECK),
+            button_form("/apps/check", token, text::APPS_CHECK_NOW, "", &[]),
+            esc(text::APPS_CHECK_FROM),
+            esc(text::APPS_CHECK_ELSEWHERE),
             copy_block(text::APPS_COMMAND, &curl)
         ));
     }
+    // While there is no address, the steps to one are what the card is for.
+    if reach.connector.is_some() {
+        s.push_str(&format!(
+            r#"<details class="fold-in" id="way-change"{}><summary>{}</summary>{setting}</details>"#,
+            if view.way.is_some() || failed { " open" } else { "" },
+            esc(text::APPS_CHANGE_ADDRESS),
+        ));
+    } else {
+        s.push_str(&setting);
+    }
     // Once it stands, one line says so. It opens for what needs the person.
-    let open = reach.state != "listening" || !has_apps || view.way.is_some() || view.reach.is_some();
+    let open =
+        reach.state != "listening" || !has_apps || view.way.is_some() || view.reach.is_some() || view.checked.is_some();
     format!(
         r#"<details class="card fold" id="way-in"{}><summary><h2>{}</h2><span class="visibility">{}</span></summary>
 {s}
 </details>"#,
         if open { " open" } else { "" },
-        esc(text::APPS_WAY_IN),
+        esc(if has_apps { text::APPS_WAY_IN } else { text::APPS_STEP_ADDRESS }),
         esc(&state_line(reach)),
     )
 }
@@ -305,6 +331,21 @@ pub(super) async fn on(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Re
         Err(e) => return render(&shared, Err(e)),
     };
     render(&shared, page(&shared, view))
+}
+
+/// `POST /apps/check`: calls the person's own address once and says what answered.
+pub(super) async fn check(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let checked = async {
+        let reach = apps::reach(&shared)?;
+        let Some(connector) = reach.connector.as_deref().filter(|_| reach.on) else { return Ok(None) };
+        let answer = apps::check(connector).await?;
+        anyhow::Ok(Some((text::apps_checked(answer, &reach.listen), answer == apps::Answered::Klopf)))
+    };
+    let view = checked.await.map(|checked| View { checked, ..Default::default() });
+    render(&shared, view.and_then(|v| page(&shared, v)))
 }
 
 // ---------- an app ----------
@@ -550,7 +591,24 @@ fn free_name(shared: &Shared) -> anyhow::Result<String> {
     Ok(name)
 }
 
-fn add_card(shared: &Shared, view: &View, linked: &[Contact], first: bool) -> anyhow::Result<String> {
+/// A tick for each contact, named `contact-<device ID>`.
+fn contact_ticks(linked: &[Contact], on: impl Fn(&str) -> bool) -> String {
+    let rows: String = linked
+        .iter()
+        .map(|c| {
+            let field = format!("contact-{}", c.device_id);
+            format!(
+                r#"<li><label class="check"><input type="checkbox" name="{}" value="1"{}> {}</label></li>"#,
+                esc(&field),
+                if on(&field) { " checked" } else { "" },
+                esc(&c.told_apart(linked))
+            )
+        })
+        .collect();
+    format!(r#"<ul class="switches">{rows}</ul>"#)
+}
+
+fn add_card(shared: &Shared, view: &View, linked: &[Contact], first: bool, reached: bool) -> anyhow::Result<String> {
     let typed = view.add.as_ref().map(|(_, f)| f);
     let get = |k: &str| typed.and_then(|f| f.get(k)).cloned();
     let name = match get("name") {
@@ -561,28 +619,17 @@ fn add_card(shared: &Shared, view: &View, linked: &[Contact], first: bool) -> an
     let contacts = if linked.is_empty() {
         format!(r#"<p class="hint">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW))
     } else {
-        let rows: String = linked
-            .iter()
-            .map(|c| {
-                let field = format!("contact-{}", c.device_id);
-                let on = typed.is_some_and(|f| f.contains_key(&field));
-                format!(
-                    r#"<li><label class="check"><input type="checkbox" name="{}" value="1"{}> {}</label></li>"#,
-                    esc(&field),
-                    if on { " checked" } else { "" },
-                    esc(&c.told_apart(linked))
-                )
-            })
-            .collect();
-        format!(r#"<ul class="switches">{rows}</ul>"#)
+        contact_ticks(linked, |field| typed.is_some_and(|f| f.contains_key(field)))
     };
     Ok(format!(
         r#"<details class="card fold" id="add-app"{open}><summary><h2>{title}</h2></summary>
-{form}
+{after}{form}
 {answer}
 </details>"#,
-        open = if first || view.add.is_some() { " open" } else { "" },
-        title = esc(text::APPS_ADD_TITLE),
+        open = if (first && reached) || view.add.is_some() { " open" } else { "" },
+        title = esc(if first { text::APPS_STEP_ADD } else { text::APPS_ADD_TITLE }),
+        after =
+            if reached { String::new() } else { format!(r#"<p class="hint warn">{}</p>"#, esc(text::APPS_ADD_AFTER)) },
         answer = view.add.as_ref().map(|(m, _)| feedback(m, false)).unwrap_or_default(),
         form = form(
             "/apps/add",
@@ -620,6 +667,24 @@ fn add_card(shared: &Shared, view: &View, linked: &[Contact], first: bool) -> an
             )
         ),
     ))
+}
+
+/// "Connect", short, for the card of "Ask Klopf": only whom the app is for. The rest is as the
+/// page suggests it, and the page shows the key.
+pub(super) fn short_form(shared: &Shared, linked: &[Contact]) -> anyhow::Result<String> {
+    if linked.is_empty() {
+        return Ok(format!(r#"<p class="quiet">{}</p>"#, esc(text::NO_CONTACTS_TO_SHOW)));
+    }
+    let name = free_name(shared)?;
+    let fields = format!(
+        r#"<input type="hidden" name="provider" value="claude"><input type="hidden" name="name" value="{}"><input type="hidden" name="days" value="{DEFAULT_DAYS}"><p>{}</p>{}<p class="quiet">{}</p><p class="app-save"><button class="pill pill--primary">{}</button></p>"#,
+        esc(&name),
+        esc(text::APPS_CONTACTS),
+        contact_ticks(linked, |_| false),
+        esc(text::APPS_CONTACTS_HINT),
+        esc(text::CHAT_APPS_CONNECT),
+    );
+    Ok(form("/apps/add", shared.token(), &fields))
 }
 
 /// `POST /apps/add`.

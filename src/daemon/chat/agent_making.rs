@@ -363,6 +363,7 @@ pub(super) fn typed_in(
                             | Intent::AccessThere
                             | Intent::Agent
                             | Intent::Use
+                            | Intent::Apps
                     )
                 }) =>
         {

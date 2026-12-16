@@ -419,3 +419,28 @@ async fn mcp_refuses_a_bad_agent_name() {
     assert!(!ok);
     assert!(err.contains("is not an agent name"), "{err}");
 }
+
+/// The agent of an app from outside is not for `klopf mcp`: here it would take the app's
+/// unread messages away. The same agent name works once the app is disconnected.
+#[tokio::test]
+async fn mcp_refuses_the_agent_of_an_app() {
+    let (ben, anna, _l) = setup().await;
+    let to = anna.id().to_string();
+    let new = json!({ "name": "claude-app", "provider": "claude", "contacts": [to] });
+    assert!(api(&ben, reqwest::Method::POST, "/apps", Some(new)).await.0.is_success());
+
+    let (ok, out, err) = run(&ben, &["agent", "connect", "claude-app"]).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("claude-app is an app from outside"), "{err}");
+    let mut mcp = Mcp::start(&ben, "claude-app").await;
+    for tool in ["klopf_inbox", "klopf_contacts"] {
+        let err = mcp.tool(tool, json!({})).await.unwrap_err();
+        assert!(err.contains("claude-app is an app from outside"), "{err}");
+    }
+    mcp.stop().await;
+
+    assert!(api(&ben, reqwest::Method::DELETE, "/apps/claude-app", None).await.0.is_success());
+    let mut mcp = Mcp::start(&ben, "claude-app").await;
+    assert!(mcp.tool("klopf_inbox", json!({})).await.is_ok());
+    mcp.stop().await;
+}

@@ -15,7 +15,12 @@ The database moves to version 20; an older Klopf does not open it.
   it; that is off at first.
 - **The page "Apps", under Advanced,** does all of it in the browser: the steps for Tailscale, NetBird and a domain of
   your own with your values filled in, what to enter in Claude, and a card per app with its contacts, "Ask me before it
-  sends", the end of its key, its last call and "Disconnect". The same steps are in `docs/apps.md`.
+  sends", the end of its key, its last call and "Disconnect". "Check the address" calls your address
+  once and says what answered. The same steps are in `docs/apps.md`.
+- **Ask Klopf knows apps:** "Connect the Claude app" leads through the two steps, and "Which apps are connected?" shows each
+  app with a switch per contact.
+- **Two MCP servers, kept apart:** `klopf mcp` is for agents on this computer, the apps have their own, and the reference
+  compares them. `klopf mcp` refuses the name of an app, whose messages it would have taken away.
 - **The Claude app reads folders and gives text files.** It reads a folder that a contact shares with it or with all your
   agents: texts, images
   up to 3 MiB, and of other files name and size. What it reads is at Anthropic. With a message it can give the contact a text file; with
@@ -30,8 +35,12 @@ The database moves to version 20; an older Klopf does not open it.
   allowed each tool, and a change waits for Ben if Ben wants to be asked. New for the app: `klopf_tools`, `klopf_look`, `klopf_run`.
 - **The folder of a task:** its record shows where its programs run and where files they make are, with "Open the folder".
   `klopf task show` names it too, and the API has it as `folder`.
+- Removing an ended task deletes its folder too, with all files in it. "Delete the record" says so before. The folder stayed
+  behind until now, and a later task of the same name found the old files.
 - **A folder for one agent:** the window "Share a folder" asks who can read it, the person with all agents or one agent alone.
   "More choices" keeps the folder you chose.
+- `klopf stop`, `klopf service restart` and `klopf update` no longer wait for an agent that is waiting for messages. With `klopf
+  inbox --wait` running, stopping could take over 20 seconds, and `klopf stop` gave up.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
   decided. It stayed there after his answer and contradicted it.
 

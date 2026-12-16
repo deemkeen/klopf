@@ -39,6 +39,8 @@ pub const PIECE: usize = 96 * 1024;
 const MAX_UPLOADS: usize = 2;
 /// A file whose message never came is dropped after this time.
 const UPLOAD_KEPT: Duration = Duration::from_secs(600);
+/// How much the files one app gave may take here, with those that wait for "Send".
+pub const MAX_KEPT: u64 = 500 * 1024 * 1024;
 /// The longest name of one, so that a number still fits.
 const MAX_NAME: usize = 200;
 /// A file that arrived after the app stopped waiting is kept for it this long.
@@ -149,6 +151,17 @@ pub(super) struct Upload {
     touched: Instant,
 }
 
+impl Upload {
+    fn fresh(&self) -> bool {
+        self.touched.elapsed() < UPLOAD_KEPT
+    }
+}
+
+/// Drops the files whose message never came. The outbox calls it at least every 30 seconds.
+pub fn drop_old_uploads(shared: &Shared) {
+    shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner()).retain(Upload::fresh);
+}
+
 /// Takes one piece of a file. Without `upload` it begins a new one. Returns its ID.
 pub fn take_piece(
     shared: &Shared,
@@ -159,7 +172,7 @@ pub fn take_piece(
     piece: &[u8],
 ) -> Result<String, &'static str> {
     let mut all = shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner());
-    all.retain(|u| u.touched.elapsed() < UPLOAD_KEPT);
+    all.retain(Upload::fresh);
     let at = match upload {
         Some(id) => all.iter().position(|u| u.app == app && u.id == id).ok_or(text::CARD_FILE_LOST)?,
         None => {
@@ -190,6 +203,7 @@ pub fn take_piece(
 /// The name and the content of a file that is all there. It is gone from here afterwards.
 pub fn take_upload(shared: &Shared, app: &str, id: &str) -> Option<(String, Vec<u8>)> {
     let mut all = shared.apps.uploads.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(Upload::fresh);
     let at = all.iter().position(|u| u.app == app && u.id == id)?;
     let u = all.remove(at);
     u.there.iter().all(|t| *t).then_some((u.name, u.bytes))
@@ -230,6 +244,17 @@ fn write(app_dir: &Path, dir: &Path, name: &str, bytes: &[u8]) -> Result<String>
     Ok(free)
 }
 
+/// Without a share the folder for a contact goes: the person stopped it, or it ended with an
+/// earlier key. What it held stays closed, and a new share begins with the next file. The caller
+/// holds `apps.sending`.
+fn forget_closed(shared: &Shared, app: &str, device_id: &str) -> Result<()> {
+    let shared_now = shared.store.active_given_grants(device_id)?.iter().any(|g| g.own_agent == app);
+    if let Some(dir) = dir(shared, app, device_id).filter(|_| !shared_now) {
+        remove(std::fs::remove_dir_all(dir), "the folder");
+    }
+    Ok(())
+}
+
 /// A file in the folder a contact reads.
 struct Placed {
     name: String,
@@ -250,6 +275,7 @@ fn place(
     let (Some(above), Some(dir)) = (app_dir(shared, &app.name), dir(shared, &app.name, &contact.device_id)) else {
         return Ok(Err(text::NO_SUCH_CONTACT.into()));
     };
+    forget_closed(shared, &app.name, &contact.device_id)?;
     private_dir(&shared.data_dir.join(DIR))?;
     private_dir(&above)?;
     private_dir(&dir)?;
@@ -275,6 +301,39 @@ fn remove(done: std::io::Result<()>, what: &str) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!("removing {what} of an app: {e}"),
     }
+}
+
+/// Ends what is on its way from an app to contacts it is no longer for, and takes the files of
+/// those messages back. The caller holds `apps.sending`.
+pub(super) fn stop(shared: &Shared, app: &str) -> Result<()> {
+    let stopped = shared.store.stop_app(app)?;
+    for seq in &stopped {
+        clear(shared, *seq)?;
+    }
+    if !stopped.is_empty() {
+        tracing::info!(app, n = stopped.len(), "messages of an app stopped");
+        shared.outbox_changed.send_modify(|n| *n += 1);
+    }
+    Ok(())
+}
+
+/// The bytes of the files in the folders of an app, one for each contact.
+fn placed_bytes(shared: &Shared, app: &str) -> u64 {
+    let files_in = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    app_dir(shared, app)
+        .into_iter()
+        .flat_map(files_in)
+        .flat_map(|contact| files_in(contact.path()))
+        .filter_map(|f| f.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// The size of a file that is in a contact's folder already.
+pub fn placed_size(shared: &Shared, m: &Message) -> Option<usize> {
+    let name = m.ref_path.as_deref().filter(|n| valid_segment(n))?;
+    let file = dir(shared, &m.from_agent, &m.contact)?.join(name);
+    Some(file.symlink_metadata().ok()?.len() as usize)
 }
 
 /// "Disconnect": the folder of an app goes. Its shares have ended before.
@@ -359,6 +418,13 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
     if let Some(no) = over_limit(shared, m.app)?.map(Refusal::Said) {
         return Ok(Err(no));
     }
+    {
+        let _one = shared.apps.sending();
+        forget_closed(shared, m.app, &m.contact.device_id)?;
+    }
+    if placed_bytes(shared, m.app) + shared.store.held_bytes(m.app)? + file.len() as u64 > MAX_KEPT {
+        return Ok(Err(Refusal::Said(text::app_files_full(m.app))));
+    }
     let held = |shared: &Shared| asks::held_for(shared, m.contact, m.app);
     let mut placed = None;
     if !matches!(held(shared)?, Ok(true)) {
@@ -427,10 +493,10 @@ pub(super) async fn release(shared: &Arc<Shared>, seq: i64) -> Result<Result<(),
 }
 
 /// Takes the file of a message out of the contact's folder if the person discarded the message
-/// while it was about to go.
+/// while it was about to go, or if it goes no more.
 pub(super) fn clear(shared: &Shared, seq: i64) -> Result<()> {
     let Some(m) = shared.store.message(seq)? else { return Ok(()) };
-    let stopped = m.state == "expired" || m.error.as_deref() == Some("discarded");
+    let stopped = m.state == "expired" || matches!(m.error.as_deref(), Some("discarded" | crate::store::APP_STOPPED));
     if let (true, Some(l), Some(name)) = (stopped, &m.ref_label, &m.ref_path)
         && *l == label(&m.from_agent)
         && shared.store.is_app(&m.from_agent)?

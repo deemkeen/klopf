@@ -49,7 +49,8 @@ what happens when a message arrives, and where files and data go. The skill in
                                                          # --deadline 30m: stop trying after 30 minutes
     klopf inbox --agent <name> [--wait <seconds>]        # new messages as JSON lines
     klopf request <id>                                   # the state of a sent message, fetch or ask
-    klopf mcp --agent <name>                             # the MCP server, started by an agent
+    klopf mcp --agent <name>                             # the MCP server for an agent on this computer, started by it;
+                                                         # apps from outside have another, see "Two MCP servers"
     klopf hook --agent <name>                            # new messages for Claude Code's prompt hook
 
 Apps from outside (see [Apps](#apps) below):
@@ -119,7 +120,7 @@ Tasks (see [Tasks](#tasks) below):
     klopf task lock <agent>                   # pause a task; task unlock <agent> again
     klopf task lock --contact <contact>       # lock everything from them; task unlock --contact again
     klopf task end <agent>                    # end a task here, for good
-    klopf task remove <agent>                 # remove an ended task here, with its timeline
+    klopf task remove <agent>                 # remove an ended task here, with its timeline and its folder
     klopf task export <agent> [--out <file>]  # the task, every program version and the timeline, as JSON
     klopf task propose --from <agent> <contact> <file>   # propose tools or a task from a JSON file
                                               # --remove <tool>, without a file: give it back; no one has to approve that
@@ -141,11 +142,12 @@ same. Klopf does not write into the configuration of other programs:
 The JSON is for other MCP clients. [AGENTS.md](../AGENTS.md) tells an agent with a shell how
 to install Klopf, set it up and connect itself.
 
-It offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
+`klopf mcp` offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
 `klopf_inbox` for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and
 `klopf_ask_share` for shared folders, and `klopf_task_propose`, `klopf_task_tools`,
 `klopf_task_call`, `klopf_task_amend` and `klopf_task_end` for tasks. Agents without MCP
-use the CLI: every tool has a CLI command, listed in the skill.
+use the CLI: every tool has a CLI command, listed in the skill. The Claude app cannot use `klopf mcp`:
+see [Two MCP servers](#two-mcp-servers).
 
 [skills/klopf](../skills/klopf/SKILL.md) is a skill that teaches an agent all of this: the
 MCP tools, the CLI, linking, visibility, shared folders and the errors. For Claude Code, copy the folder
@@ -194,8 +196,8 @@ the answer to what you asked last, and then the field names it ("1 decision wait
 What you answered stays in the conversation as Klopf's message; a PIN never does. What you
 typed decides none of these: they are buttons.
 
-**Ask Klopf.** The start page has seven shortcuts
-(Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New agent) and the field "Ask
+**Ask Klopf.** The start page has eight shortcuts
+(Contacts, Find files, Permissions, Use a tool, Tasks, New tool, New agent, The Claude app) and the field "Ask
 Klopf". "What happens with what I type?" under it says where your words go. `/chat`, where
 this was a page of its own, leads to the start page. The answer is a card made from what this
 computer holds, and making it asks nobody: your contacts with when Klopf last reached them,
@@ -222,7 +224,9 @@ file?". "My laptop" is always your own, also where a contact's computer is calle
 shows what is not read yet: the messages your agents have not fetched, with "Mark as read"
 for each agent, and the notes you have not seen. Only the button marks, and only what the
 card showed. "Which agents does Ben have?" shows the agents Ben shows you, "Which agents do I
-have?" your own. Where Klopf has no card, it names the page that has it ("Where are the
+have?" your own. "Connect the Claude app" or "Which apps are connected?" leads to the card for apps:
+before the first one its two steps, the address on the internet and the app, and afterwards each app with
+a switch per contact. Typing connects and disconnects nothing. Where Klopf has no card, it names the page that has it ("Where are the
 settings?", "an invite", "the records") with a link; "block Ben" is still no order, but the
 card says on which page you do it. Where the rules do not understand a
 sentence, the card offers "Understand with Claude Code" (or opencode), if Klopf finds that
@@ -493,7 +497,8 @@ terminal window does not end it. What it writes goes to `klopf.log` in the data 
 (mode 0600); at a start, a log over 10 MiB moves to `klopf.log.1`. `klopf logs` prints the
 last 50 lines, `-n` another number, and `-f` keeps printing new lines until Ctrl-C.
 `klopf stop` asks the daemon through the local API to stop, as Ctrl-C would, and waits
-until its port is closed and its process has ended, at most 20 seconds. If the port is
+until its port is closed and its process has ended, at most 20 seconds. An agent or an app that
+waits for new messages does not hold it up. If the port is
 taken, `klopf daemon` says so and ends with exit code 1.
 
 `klopf daemon --foreground` runs in the terminal as before and writes to it, until Ctrl-C
@@ -651,6 +656,32 @@ With it on, Ben's messages wait in Ben's conversation with their full text until
 "Discard". Ben is not told. Proposals and calls to `tasks`, `diagnose` and task agents are
 not held: Klopf reads them itself, and the toolbox and the task's approvals decide them.
 
+## Two MCP servers
+
+Klopf has two, for two kinds of programs. Five tools have the same name in both and do not take, return
+or mark the same.
+
+| | For agents on this computer | For apps from outside |
+| --- | --- | --- |
+| Who uses it | Claude Code, Codex and other programs here | The Claude app, on the web, the desktop and the phone |
+| How it is reached | The program starts `klopf mcp --agent <name>` and talks to it over stdio | Anthropic calls `https://<your address>/mcp`, with a key |
+| Set up with | `klopf agent add`, or the page Agents | `klopf app reach` and `klopf app add`, or the page Apps |
+| On the internet | No | Yes, once you turn it on |
+| Whom it knows | Everyone you are linked with | The contacts you tick for it |
+| `klopf_inbox` | Marks what it returns as read, waits at most 60 seconds | Marks nothing, `klopf_seen` does; waits at most 25 seconds |
+| `klopf_request` | Points to a file in a folder you share: `ref_share`, `ref_path` | Takes the text of a file along: `file` |
+| A contact's file | `klopf_fetch` stores it and returns the path on this computer | `klopf_read` returns the text or the image |
+| A contact's tools | Proposes tools and tasks and calls those of its own tasks | Uses the ones you may use, and proposes nothing |
+| In both | `klopf_contacts`, `klopf_inbox`, `klopf_list`, `klopf_request`, `klopf_status` | the same names |
+| Only there | `klopf_ask_share`, `klopf_fetch`, `klopf_shares`, `klopf_task_amend`, `klopf_task_call`, `klopf_task_end`, `klopf_task_propose`, `klopf_task_tools` | `klopf_conversation`, `klopf_file_part`, `klopf_folders`, `klopf_look`, `klopf_read`, `klopf_request_attached`, `klopf_run`, `klopf_seen`, `klopf_tools`, `klopf_upload` |
+
+Each is an agent of its own, with its own name, inbox and folders. A connector belongs to your whole Claude
+account, so Claude Code on this computer may show the tools of both. They are then two agents of yours: an id or
+a folder of one is not for the other. To keep them apart, turn the connector off in Claude Code.
+
+`klopf mcp` and `klopf agent connect` refuse the name of an app, because an agent here would take the
+app's unread messages away.
+
 ## Apps
 
 The Claude app, also on a phone, can be one more agent of yours: it writes to the contacts you
@@ -664,7 +695,7 @@ for Tailscale, NetBird and a domain of your own, with your values filled in, and
     klopf app reach --address https://klopf.example.org
     klopf app add claude-app --for claude --to ben
 
-The second command prints what to enter in Claude, under "Add custom connector": the address, which ends
+`klopf app add` prints what to enter in Claude, under "Add custom connector": the address, which ends
 in `/mcp`, and the request header `authorization` with the key. Where Claude offers "API key" and "Send as
 Authorization: Bearer", enter the key without `Bearer `. Klopf shows the key once and stores only
 its hash.
@@ -675,7 +706,8 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** fifteen tools. `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
+- **What the app can do:** fifteen tools, which are not those of `klopf mcp` (see [Two MCP servers](#two-mcp-servers)).
+  `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
   `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
   `klopf_status` for messages, `klopf_folders`, `klopf_list` and
   `klopf_read` for files, `klopf_tools`, `klopf_look` and `klopf_run` for the tools on a contact's computer, and `klopf_file_part`, `klopf_upload` and
@@ -696,12 +728,15 @@ its hash.
   and `klopf_status` has the result later. It is no message and is in no inbox.
 - **What it gives:** `klopf_request` takes a text file of at most 100,000 bytes with the message (txt, md, csv, tsv, json, yaml, yml,
   toml, log). Klopf writes it into `apps/<agent>/<the contact's device ID>/` in the data directory and shares that with all of the
-  contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. A taken
-  name gets `-2`, `-3` and so on. The file of a held message is in no folder until you send it; `klopf held` shows its text, or
-  name and size of a file that is no text.
+  contact's agents as `from-<agent>`, until the app's key ends. `klopf app remove` ends the share and deletes the folder. If
+  you stop the share yourself, its files stay closed, and the next file opens a new one. All files an app gave, with those that
+  wait for Send, take at most 500 MB. A taken
+  name gets `-2`, `-3` and so on. The file of a held message is in no folder until you send it; `klopf held` shows the text of a text file of
+  at most 100,000 bytes, and name and size of any other.
 - **Whom it knows:** the contacts named with `--to`. Anyone else gets the answer of someone who does
   not exist, and cannot write to the app. `klopf agent show` and `klopf agent hide` change them at once, for
-  old messages too. "All contacts" is refused.
+  old messages too. A message or a call that still waits for a contact's computer does not go out any more once you hide the app
+  from that contact or disconnect it. "All contacts" is refused.
 - **Its messages go at once.** With `--ask-first`, or "Ask me before it sends" in its card on the page Apps, each one waits for
   you in the conversation and in `klopf held`. It can then open only files whose names the contact's Klopf has listed, as with the
   contact's hold switch: a made-up name would be a message too. The card also moves the end of its key.
@@ -711,6 +746,8 @@ its hash.
   the same time, 1 MiB each. `klopf_inbox` and `klopf_read` wait at most 25 seconds.
 - **Unread:** a message to an app counts as unread until the app marks it, and an app looks only when you ask it. "Mark as
   read" in Activity does it for the app.
+- **"Check the address"** on the page Apps calls your address once, as Claude would but without the key, and says what answered:
+  this Klopf, a tunnel or proxy that does not find it, something else, or nothing. Klopf calls it only when you click.
 - **Calls with a wrong key** in the last hour are counted on the page Apps and in `klopf app list`. They lock
   nobody out.
 - **Who reads along:** Anthropic reads what Claude reads, and so may whoever runs the proxy that
@@ -888,7 +925,7 @@ toolbox: the tools that contact may use here, each one approved by you.
   settings`) also counts calls: at most that many programs per hour for each task, and for
   the diagnosis per contact; past it calls get `rate_limited`.
 - **What a tool leaves behind,** such as a file it made, is in that folder. The task's record names it once a program has run,
-  with "Open the folder", and so does `klopf task show <agent>`.
+  with "Open the folder", and so does `klopf task show <agent>`. Removing the ended task deletes the folder with all files in it.
 - **A program that needs a login** does not find it by itself, because `HOME` is that
   folder and not the owner's home: it starts as if nobody had ever logged in. Claude Code,
   for example, answers "Not logged in · Please run /login", although the owner is logged

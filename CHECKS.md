@@ -4489,3 +4489,20 @@ the task.
 Not tried with the real app: a change that waits for Ben's OK, since Ben had approved the task to run right away, a tool that
 deletes, and "Ask me before it sends". The automated tests cover the three. Whether the calls came from the card or from
 Claude itself was not noted.
+
+## Apps made ready for a release
+
+On 16 December 2026, on a Mac, with the state after "One tick per contact" and the work on the page Apps, Ask Klopf and the docs.
+
+- **Tests:** 828 passed, three times in a row, and the 12 flows in a real browser. Once before, one test failed because another
+  had taken the port it had chosen; tests now choose ports below those the system hands out.
+- **An update from 0.8.0:** the released program made a data folder, and the release build opened it. The database went from
+  version 19 to 20, the agent in it stayed, and SQLite found nothing wrong. 0.8.0 then refused the folder and said why.
+- **Over NetBird Cloud,** with the connector of the author's account: contacts, folders, a file list, the tools and one look
+  answered, and a contact without a tick did not exist. "Check the address" found this Klopf.
+- **Found and fixed:** a look from a card failed after a restart of Klopf, or an hour after the card had opened. A review of the code
+  found that a message waiting for a contact's computer still went out after "Disconnect", that old files came back with
+  the next one after the person had stopped the share, and that nothing limited the disk space of an app's files.
+
+Not tried: the changed page and the new limits with the Claude app itself, Tailscale, an own domain, an iPhone, and any of this
+on Linux.

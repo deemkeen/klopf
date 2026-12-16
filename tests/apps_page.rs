@@ -38,10 +38,6 @@ fn key_in(html: &str) -> Option<String> {
     Some(format!("klopf_app_{key}"))
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
 async fn reach(d: &TestDaemon) -> Value {
     api(d, Method::GET, "/apps/reach", None).await.1
 }
@@ -76,7 +72,7 @@ async fn the_way_in_has_a_guide_for_each_way() {
 #[tokio::test]
 async fn the_way_in_opens_and_closes() {
     let (anna, _ben, _l) = anna_and_ben().await;
-    let listen = format!("127.0.0.1:{}", free_port());
+    let listen = format!("127.0.0.1:{}", port::free());
     // What does not fit changes nothing, and what was typed stays.
     for (listen, address, why) in [
         (listen.as_str(), "http://klopf.example.org", text::APP_BAD_ADDRESS),
@@ -93,7 +89,9 @@ async fn the_way_in_opens_and_closes() {
 
     let fields = [("way", "own"), ("listen", listen.as_str()), ("address", "https://klopf.example.org/mcp")];
     let html = send(&anna, "/apps/reach", &fields).await;
-    assert!(html.contains(&text::apps_open(&listen)) && html.contains("https://klopf.example.org/mcp"));
+    assert!(
+        html.contains(&text::apps_open(Some("klopf.example.org"))) && html.contains("https://klopf.example.org/mcp")
+    );
     assert!(html.contains(&format!("reverse_proxy {listen}")), "the guide names what is set");
     let now = reach(&anna).await;
     assert_eq!((now["state"].as_str(), now["way"].as_str()), (Some("listening"), Some("own")));
@@ -106,7 +104,8 @@ async fn the_way_in_opens_and_closes() {
     assert!(html.contains(text::APPS_CLOSED));
     assert!(std::net::TcpStream::connect(&listen).is_err());
     let html = send(&anna, "/apps/on", &[("visible", "1")]).await;
-    assert!(html.contains(&text::apps_open(&listen)));
+    assert!(html.contains(&text::apps_open(Some("https://klopf.example.org"))) && html.contains(&listen));
+    assert!(html.contains(text::APPS_CHECK_NOW));
 
     // Set on the command line, the address gives the way away.
     let (_, r) = api(&anna, Method::PUT, "/apps/reach", Some(json!({ "way": "netbird" }))).await;
@@ -237,4 +236,95 @@ async fn every_form_needs_the_pages_token() {
         }
     }
     assert!(!anna.shared().store.app("claude-app").unwrap().unwrap().ask_first);
+}
+
+/// "Ask Klopf" about apps: the two steps, the app with its contacts, and a switch for each.
+/// Typed words show, and change nothing.
+#[tokio::test]
+async fn ask_klopf_leads_to_the_app_and_back() {
+    let (anna, ben, _l) = anna_and_ben().await;
+    let ask = async |words: &str| send(&anna, "/chat", &[("q", words)]).await;
+    let ticked = async || {
+        let (_, all) = api(&anna, Method::GET, "/apps", None).await;
+        all[0]["contacts"].as_array().map(Vec::len)
+    };
+
+    // Nothing is set up: an address first, each way with its guide.
+    let html = ask("Wie verbinde ich die Claude App?").await;
+    assert!(html.contains(text::CHAT_APPS_FIRST) && html.contains(text::CHAT_APPS_THEN), "{html}");
+    for way in ["tailscale", "netbird", "own"] {
+        assert!(html.contains(&format!(r#"href="/apps?way={way}#ways""#)), "{way}");
+    }
+    assert!(!html.contains(r#"action="/apps/add""#), "the app comes after the address");
+
+    // The address stands: the contacts are ticked here, and the page shows the key once.
+    let listen = format!("127.0.0.1:{}", port::free());
+    let fields = [("way", "own"), ("listen", listen.as_str()), ("address", "https://klopf.example.org")];
+    let html = send(&anna, "/apps/reach", &fields).await;
+    assert!(html.contains(text::APPS_STEP_ADD) && html.contains(text::APPS_STEP_ADDRESS));
+    let html = send(&anna, "/chat", &[("do", "apps")]).await;
+    assert!(html.contains(&text::chat_apps_address_there("https://klopf.example.org")), "{html}");
+    assert!(html.contains(r#"action="/apps/add""#) && html.contains(r#"name="name" value="claude-app""#));
+    let field = format!("contact-{}", ben.id());
+    assert!(html.contains(&format!(r#"name="{field}" value="1">"#)), "nobody is ticked at first");
+    let html = send(
+        &anna,
+        "/apps/add",
+        &[("provider", "claude"), ("name", "claude-app"), ("days", "90"), (field.as_str(), "1")],
+    )
+    .await;
+    let key = key_in(&html).expect("the page shows the key");
+    assert_eq!(ticked().await, Some(1));
+
+    // From now on the card lists it, without the key, with a switch for each contact.
+    let html = ask("Which apps are connected?").await;
+    assert!(html.contains(text::CHAT_APPS_TITLE) && html.contains(r#"href="/apps#app-claude-app""#), "{html}");
+    assert!(html.contains("Ben &lt;b&gt;") && !html.contains("Ben <b>"));
+    assert!(!html.contains(&key) && !html.contains("klopf_app_"));
+    let id = ben.id().to_string();
+    let html = send(&anna, "/chat", &[("app", "claude-app"), ("contact", &id)]).await;
+    assert!(html.contains(text::SAVED) && html.contains("claude-app is not for Ben"), "{html}");
+    assert_eq!(ticked().await, Some(0));
+    // The same card beside Ben's conversation.
+    let aside = format!("/contacts/{id}/klopf");
+    let html = send(&anna, &aside, &[("q", "Darf die Claude App dir schreiben?")]).await;
+    assert!(html.contains(text::CHAT_APPS_TITLE), "{html}");
+    send(&anna, &aside, &[("app", "claude-app"), ("contact", &id), ("visible", "1")]).await;
+    assert_eq!(ticked().await, Some(1));
+
+    // A switch is for apps only, and for contacts only.
+    assert_eq!(api(&anna, Method::POST, "/agents", Some(json!({ "name": "books" }))).await.0, StatusCode::CREATED);
+    for (app, who) in [("books", id.as_str()), ("claude-app", "*"), ("nobody", id.as_str())] {
+        send(&anna, "/chat", &[("app", app), ("contact", who), ("visible", "1")]).await;
+    }
+    assert!(anna.shared().store.agent("books").unwrap().unwrap().visible_to.is_empty());
+    assert_eq!(ticked().await, Some(1));
+
+    // Words disconnect nothing: they name the page.
+    let html = ask("Trenne die Claude App").await;
+    assert!(html.contains(text::CHAT_PAGE_APPS_HOLDS) && html.contains(r#"href="/apps""#), "{html}");
+    assert_eq!(ticked().await, Some(1));
+
+    // Among the person's agents it is an app, and gets no script there.
+    let html = ask("Welche Agenten habe ich?").await;
+    assert!(html.contains(text::CHAT_AGENT_IS_APP) && html.contains(r#"value="view:books""#), "{html}");
+    assert!(!html.contains("view:claude-app"));
+
+    // Turned off, the card says so.
+    send(&anna, "/apps/on", &[]).await;
+    assert!(ask("Apps").await.contains(text::APPS_WAY_CLOSED));
+}
+
+/// "Check the address" calls it once and says what answered; without one there is nothing to call.
+#[tokio::test]
+async fn the_address_is_checked_from_the_page() {
+    let (anna, _ben, _l) = anna_and_ben().await;
+    let html = send(&anna, "/apps/check", &[]).await;
+    assert!(!html.contains(text::APPS_CHECK_NOW));
+    let listen = format!("127.0.0.1:{}", port::free());
+    // `.invalid` is never anybody's: no call leaves for a stranger.
+    let fields = [("way", "own"), ("listen", listen.as_str()), ("address", "https://klopf.invalid")];
+    assert!(send(&anna, "/apps/reach", &fields).await.contains(text::APPS_CHECK_NOW));
+    let html = send(&anna, "/apps/check", &[]).await;
+    assert!(html.contains("Nothing answers at this address."), "{html}");
 }

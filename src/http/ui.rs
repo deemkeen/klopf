@@ -101,6 +101,7 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/apps", get(super::apps_ui::apps_get))
         .route("/apps/reach", post(super::apps_ui::reach))
         .route("/apps/on", post(super::apps_ui::on))
+        .route("/apps/check", post(super::apps_ui::check))
         .route("/apps/add", post(super::apps_ui::add))
         .route("/apps/{name}/{action}", post(super::apps_ui::change))
         .route("/tasks", get(super::tasks_ui::tasks))

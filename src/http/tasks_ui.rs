@@ -234,7 +234,7 @@ fn task_card(shared: &Shared, t: &crate::store::TaskRow, ask: bool, alone: bool)
     let ask = if ask && t.state == TaskState::Ended {
         format!(
             r#"<div class="ask" role="alert"><p>{}</p><div class="actions">{} <a class="button secondary" data-swap href="/tasks#task-{}">{}</a></div></div>"#,
-            esc(&text::ask_delete_record(&t.name, &view.who)),
+            esc(&text::ask_delete_record(&t.name, &view.who, view.folder.is_some())),
             button_form(&path("delete"), token, text::YES_DELETE_RECORD, "danger", &[("step", "do")]),
             esc(&t.agent),
             esc(text::CANCEL),
@@ -286,8 +286,10 @@ pub(super) async fn task_action(
                 return tasks_page_with(&shared, view);
             }
             "delete" if !open => {
-                shared.store.delete_task(&agent)?;
-                shared.bump();
+                if let Err(e) = crate::daemon::task_agents::remove(&shared, &agent)? {
+                    let note = Some((e.to_string(), false));
+                    return tasks_page_with(&shared, View { contact: task.contact, note, ..Default::default() });
+                }
             }
             "folder" => {
                 // The folder of a task that is here, never one that the page names.

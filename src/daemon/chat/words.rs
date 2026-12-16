@@ -1254,6 +1254,9 @@ fn decide(words: &[Word], f: Frame) -> Told {
     if starts(&["tell", "sag", "sage", "frag", "frage"]) && words.get(1).is_some_and(|w| w.person && !w.owns) {
         return order(Some(Goto::Note));
     }
+    if let Some(told) = apps(words, f, asks) {
+        return told;
+    }
     // "Wer ist hier eigentlich alles dabei?"
     if who && says(&["dabei"]) && !tool && !agent {
         return topic(Intent::Contacts);
@@ -2100,6 +2103,74 @@ fn passive(words: &[Word]) -> bool {
     })
 }
 
+/// Apps from outside, such as the Claude app: the card that shows and connects them, or the
+/// page where one is changed. `None`: the words are about something else, also where an
+/// "app" is in them: "a tool that restarts the app", "start the app on Ben's computer".
+fn apps(words: &[Word], f: Frame, asks: bool) -> Option<Told> {
+    let says = |list: &[&str]| words.iter().any(|w| !w.person && list.contains(&w.typed.as_str()));
+    let any = |g: &[C]| words.iter().any(|w| w.any(g));
+    let person = words.iter().any(|w| w.person);
+    // "How does this app work?" is about Klopf itself.
+    let app = words.iter().enumerate().any(|(k, w)| {
+        !w.person
+            && APPS.contains(&w.typed.as_str())
+            && !(k > 0 && matches!(words[k - 1].typed.as_str(), "this" | "diese" | "dieser" | "dieses" | "klopf"))
+    });
+    // "Claude Code" is a program on this computer that writes.
+    let claude_code = words.windows(2).any(|w| w[0].typed == "claude" && w[1].typed == "code");
+    let named = !claude_code && says(&["claude", "claudes", "claude.ai", "chatgpt", "chatgpts", "gpt", "openai"]);
+    let way = says(&["tailscale", "netbird", "funnel", "connector", "connectors", "konnektor", "konnektoren"]);
+    let sure = (app && named) || says(&["claude-app", "chatgpt-app", "gpt-app", "app-schlüssel", "app-key"]);
+    let phone = says(&["handy", "handys", "phone", "smartphone", "iphone", "android", "ipad", "telefon", "unterwegs"]);
+    if !(app || named || way || sure || phone) {
+        return None;
+    }
+    let makes = any(&[C::Make, C::New]) || f.want;
+    let key = says(&["key", "keys", "schlüssel", "schlüssels", "app-schlüssel", "app-key"]);
+    // Something that is made, or that runs there: the app is only what it is about.
+    let thing = any(&[C::Tool, C::Program, C::Task]);
+    let there =
+        words.windows(2).any(|w| w[0].a(C::At) && w[1].person) || (person && words.iter().any(|w| w.a(C::Computer)));
+    if claude_code
+        || (thing && (makes || !asks || !(sure || named)))
+        || (any(&[C::Agent]) && !sure)
+        || ((any(&[C::Activity, C::Record]) || there) && !sure)
+        || (person && !sure && !named && any(&[C::Have]))
+        || (any(&[C::File, C::ShareNoun, C::ShareVerb]) && !sure && !(app && any(&[C::May, C::Can])))
+    {
+        return None;
+    }
+    if sure || app || named {
+        if any(&[C::Stop, C::Remove, C::Manage]) {
+            return Some(if asks || f.how { at_page(Goto::Apps) } else { order(Some(Goto::Apps)) });
+        }
+        if key {
+            return Some(at_page(Goto::Apps));
+        }
+    }
+    if way {
+        return Some(at_page(Goto::Apps));
+    }
+    let short = words.len() <= 3;
+    let about = asks || f.how || f.want || f.polite || f.show || any(&[C::Connect, C::Linked, C::Mine, C::May, C::Can]);
+    // "I lost my phone" is nothing Klopf shows.
+    let on_phone = phone && !person && (asks || f.how || f.want || f.polite) && !any(&[C::Contact, C::Note]);
+    (sure || ((app || named) && (short || about)) || on_phone).then(|| topic(Intent::Apps))
+}
+
+/// What people call an app from outside.
+const APPS: &[&str] = &[
+    "app",
+    "apps",
+    "applikation",
+    "applikationen",
+    "anwendung",
+    "anwendungen",
+    "handy-app",
+    "application",
+    "applications",
+];
+
 fn may_ask(words: &[Word]) -> bool {
     words.iter().any(|w| w.any(&[C::May, C::Can, C::Setting]))
 }
@@ -2154,6 +2225,63 @@ mod tests {
     fn read(words: &str) -> Read {
         let names: Vec<Vec<String>> = ["Anna", "Ben", "Dmitri"].iter().map(|n| tokens(n)).collect();
         read_with(words, &names)
+    }
+
+    #[test]
+    fn apps_from_outside() {
+        let names = [vec!["ben".to_owned()], vec!["carla".to_owned()]];
+        let at = |w: &str| {
+            let r = read_with(w, &names);
+            (r.reading, r.page)
+        };
+        for words in [
+            "Apps",
+            "Welche Apps sind verbunden?",
+            "Which apps are connected?",
+            "Verbinde die Claude App",
+            "connect the Claude app",
+            "I want to connect Claude",
+            "Wie verbinde ich ChatGPT?",
+            "Kann ich Klopf auf dem Handy nutzen?",
+            "How do I use Klopf on my phone?",
+            "Darf die Claude App an Ben schreiben?",
+            "What may the Claude app read?",
+            "Welche Ordner darf die App lesen?",
+            "Für wen ist die Claude-App?",
+            "Which tools can the Claude app use?",
+            "meine apps",
+            "Claude App",
+        ] {
+            assert_eq!(at(words), topic(Intent::Apps), "{words}");
+        }
+        for words in ["new key for the Claude app", "Wie trenne ich die Claude App?", "Set up Tailscale", "NetBird"] {
+            assert_eq!(at(words), at_page(Goto::Apps), "{words}");
+        }
+        for words in ["Disconnect the Claude app", "Trenne die App", "Entferne Claude"] {
+            assert_eq!(at(words), order(Some(Goto::Apps)), "{words}");
+        }
+        // An "app" that is something else, and Claude Code, which writes here.
+        for words in [
+            "New tool for Ben that restarts the app",
+            "Ein Tool für Ben, das die App neu startet",
+            "Start the app on Ben's computer",
+            "Create an agent that asks Claude",
+            "Which files does Ben share from the app?",
+            "How does this app work?",
+            "Show me the photos from Ben's phone",
+            "I lost my phone",
+            "Can Claude Code write a tool for Ben?",
+            "Which apps does Ben have?",
+        ] {
+            let (reading, page) = at(words);
+            assert!(
+                t_of(&reading).iter().all(|i| *i != Intent::Apps) && page != Some(Goto::Apps),
+                "{words}: {reading:?}"
+            );
+        }
+        // Somebody called Claude is a person.
+        let names = [vec!["claude".to_owned()]];
+        assert_eq!(read_with("Which files does Claude share?", &names).reading, Reading::Topics(vec![Intent::Files]));
     }
 
     fn topics(words: &str) -> Vec<Intent> {

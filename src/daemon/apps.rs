@@ -230,8 +230,8 @@ pub fn renew_key(shared: &Shared, name: &str) -> Result<Result<WithKey, AppError
     })
 }
 
-/// "Disconnect": the key is gone, the agent hidden, and the files it gave contacts are no longer
-/// shared. The agent and its messages stay.
+/// "Disconnect": the key is gone, the agent hidden, what is still on its way does not go out, and
+/// the files it gave contacts are no longer shared. The agent and its messages stay.
 pub fn remove(shared: &Shared, name: &str) -> Result<bool> {
     let _one = shared.apps.sending();
     let gone = shared.store.remove_app(name)?;
@@ -239,6 +239,7 @@ pub fn remove(shared: &Shared, name: &str) -> Result<bool> {
         if let Some(me) = shared.me.upgrade() {
             super::grants::end_for_agent(&me, name)?;
         }
+        super::app_files::stop(shared, name)?;
         super::app_files::forget_app(shared, name);
         tracing::info!(app = name, "app disconnected");
         shared.bump();
@@ -541,9 +542,76 @@ pub async fn set_reach(shared: &Shared, update: &ReachUpdate) -> Result<Result<R
     Ok(Ok(reach(shared)?))
 }
 
+// ---------- does the address lead here? ----------
+
+/// What answered when this computer called its own address on the internet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// Klopf: it asks for a key.
+    Klopf,
+    /// Something before Klopf, with this status.
+    Other(u16),
+    /// Nothing: no such name, no certificate, no answer.
+    Nothing,
+}
+
+/// Calls `connector` as an app does, without a key. Only the person's click does that; it
+/// goes to their own address and says nothing.
+pub async fn check(connector: &str) -> Result<Answered> {
+    const WAIT: Duration = Duration::from_secs(10);
+    let http = crate::client::local_http().redirect(reqwest::redirect::Policy::none()).timeout(WAIT).build()?;
+    let mut answer = match http.post(connector).send().await {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::info!("the address for apps did not answer: {:#}", anyhow::Error::from(e.without_url()));
+            return Ok(Answered::Nothing);
+        }
+    };
+    let status = answer.status().as_u16();
+    if status == 401 {
+        // The words of the door. Whatever else is there may be long: its start is enough.
+        let mut start = vec![];
+        while start.len() < text::APP_NOT_SIGNED_IN.len() {
+            match answer.chunk().await {
+                Ok(Some(part)) => start.extend_from_slice(&part),
+                _ => break,
+            }
+        }
+        if start == text::APP_NOT_SIGNED_IN.as_bytes() {
+            return Ok(Answered::Klopf);
+        }
+    }
+    Ok(Answered::Other(status))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn what_answers_at_the_address() {
+        use axum::{Router, http::StatusCode, routing::post};
+        let door = async || (StatusCode::UNAUTHORIZED, text::APP_NOT_SIGNED_IN);
+        let app = Router::new()
+            .route("/klopf", post(door))
+            .route("/other", post(async || (StatusCode::UNAUTHORIZED, "Please sign in to the proxy, and then go on.")))
+            .route("/gone", post(async || StatusCode::BAD_GATEWAY))
+            .route("/away", post(async || axum::response::Redirect::to("/klopf")));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let serving = tokio::spawn(async move { axum::serve(listener, app).await });
+        for (path, want) in [
+            ("klopf", Answered::Klopf),
+            ("other", Answered::Other(401)),
+            ("gone", Answered::Other(502)),
+            ("away", Answered::Other(303)),
+        ] {
+            assert_eq!(check(&format!("{at}/{path}")).await.unwrap(), want, "{path}");
+        }
+        serving.abort();
+        let _ = serving.await;
+        assert_eq!(check(&format!("{at}/klopf")).await.unwrap(), Answered::Nothing);
+    }
 
     #[test]
     fn only_loopback_and_private_addresses_listen() {

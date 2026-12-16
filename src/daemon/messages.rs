@@ -648,7 +648,15 @@ pub fn discard_held_incoming(shared: &Shared, seq: i64) -> Result<bool> {
 /// Send or Discard for a held message. Send starts its deadline: as long as the sender chose,
 /// counted from now. A text file of an app goes with it. Returns false if it is not held, and
 /// a sentence for the person if it cannot go and stays held.
+///
+/// It goes through to the end even if the page that asked is closed: between the share of the
+/// file and the message, the contact could read a file whose message still waits here.
 pub async fn decide_held(shared: &Arc<Shared>, seq: i64, send: bool) -> Result<Result<bool, String>> {
+    let shared = shared.clone();
+    tokio::spawn(async move { decide_to_the_end(&shared, seq, send).await }).await?
+}
+
+async fn decide_to_the_end(shared: &Arc<Shared>, seq: i64, send: bool) -> Result<Result<bool, String>> {
     if send && let Err(why) = super::app_files::release(shared, seq).await? {
         return Ok(Err(why));
     }
@@ -726,6 +734,7 @@ fn outbox_round(shared: &Arc<Shared>, last_prune: &mut Option<Instant>) -> Resul
     if shared.store.expire_messages(&now)? > 0 {
         changed(shared);
     }
+    super::app_files::drop_old_uploads(shared);
     if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
         let before = fmt_time(Utc::now() - chrono::Duration::from_std(SEEN_TTL)?);
         shared.store.prune_seen_requests(&before)?;
@@ -795,6 +804,10 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
     };
 
     for (i, m) in messages.iter().enumerate() {
+        // Stopped while this connection was made, such as by "Disconnect" of an app.
+        if store.message(m.seq)?.is_none_or(|now| now.state != OutState::Queued.as_str()) {
+            continue;
+        }
         if normalize_time(&m.deadline).is_some_and(|d| d <= Utc::now()) {
             store.finish_message(m.seq, OutState::Expired, None)?;
             changed(shared);

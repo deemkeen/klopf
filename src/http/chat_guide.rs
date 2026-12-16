@@ -128,6 +128,7 @@ fn links(at: &At, page: Goto, who: Option<&str>, all: &[Contact]) -> String {
             Goto::Agents => "/agents",
             Goto::Records => "/tasks",
             Goto::Activity => "/activity",
+            Goto::Apps => "/apps",
             _ => "/advanced",
         };
         return one(href, &text::chat_open_page(&name(page, None)));
@@ -170,6 +171,7 @@ pub(super) fn name(page: Goto, who: Option<&Contact>) -> String {
         Goto::Agents => text::NAV_AGENTS.to_owned(),
         Goto::Records => text::NAV_TASKS.to_owned(),
         Goto::Activity => text::NAV_ACTIVITY.to_owned(),
+        Goto::Apps => text::NAV_APPS.to_owned(),
     }
 }
 
@@ -183,6 +185,7 @@ fn holds(page: Goto) -> &'static str {
         Goto::Agents => text::CHAT_PAGE_AGENTS_HOLDS,
         Goto::Records => text::CHAT_PAGE_RECORDS_HOLDS,
         Goto::Activity => text::CHAT_PAGE_ACTIVITY_HOLDS,
+        Goto::Apps => text::CHAT_PAGE_APPS_HOLDS,
     }
 }
 

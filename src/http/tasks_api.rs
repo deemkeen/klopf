@@ -543,18 +543,22 @@ pub async fn task_action(
     }
 }
 
-/// `DELETE /tasks/{agent}`: removes an ended task and its timeline.
+/// `DELETE /tasks/{agent}`: removes an ended task, its timeline and its folder.
 pub async fn delete_task(
     State(shared): State<Arc<Shared>>,
     axum::extract::Path(agent): axum::extract::Path<String>,
 ) -> Response {
-    match shared.store.delete_task(&agent) {
-        Ok(true) => {
-            shared.bump();
-            StatusCode::NO_CONTENT.into_response()
+    use crate::daemon::task_agents::{RemoveError, remove};
+    match remove(&shared, &agent) {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => {
+            let status = match e {
+                RemoveError::NoSuchTask => StatusCode::NOT_FOUND,
+                RemoveError::NotEnded => StatusCode::CONFLICT,
+                RemoveError::Folder(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            error(status, &e.to_string())
         }
-        Ok(false) if matches!(shared.store.task(&agent), Ok(None)) => error(StatusCode::NOT_FOUND, text::NO_SUCH_TASK),
-        Ok(false) => error(StatusCode::CONFLICT, text::END_TASK_FIRST),
         Err(e) => internal(e),
     }
 }

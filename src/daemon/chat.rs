@@ -75,11 +75,13 @@ pub enum Intent {
     TheirAgents,
     /// The person's own agents, as a list.
     MyAgents,
+    /// Apps from outside, such as the Claude app: which are connected, and connecting one.
+    Apps,
 }
 
 impl Intent {
     /// Every intent.
-    pub const ALL: [Intent; 13] = [
+    pub const ALL: [Intent; 14] = [
         Intent::Contacts,
         Intent::Files,
         Intent::Access,
@@ -93,11 +95,20 @@ impl Intent {
         Intent::Unread,
         Intent::TheirAgents,
         Intent::MyAgents,
+        Intent::Apps,
     ];
 
     /// The shortcuts, in the order of their buttons.
-    pub const SHORTCUTS: [Intent; 7] =
-        [Intent::Contacts, Intent::Files, Intent::Access, Intent::Use, Intent::Tasks, Intent::Tool, Intent::Agent];
+    pub const SHORTCUTS: [Intent; 8] = [
+        Intent::Contacts,
+        Intent::Files,
+        Intent::Access,
+        Intent::Use,
+        Intent::Tasks,
+        Intent::Tool,
+        Intent::Agent,
+        Intent::Apps,
+    ];
 
     /// The value a button sends.
     pub fn key(self) -> &'static str {
@@ -115,6 +126,7 @@ impl Intent {
             Intent::Unread => "unread",
             Intent::TheirAgents => "their-agents",
             Intent::MyAgents => "my-agents",
+            Intent::Apps => "apps",
         }
     }
 
@@ -181,6 +193,13 @@ pub enum Said {
     /// "Mark as read" beside the messages of an agent: each agent with the place in its
     /// inbox the card showed. What came after that stays new.
     MarkRead(Vec<(String, i64)>),
+    /// The switch of a contact on the card of the apps: the app, the contact's device ID, and
+    /// whether the app is for them.
+    AppFor {
+        app: String,
+        who: String,
+        on: bool,
+    },
     Words(String),
     /// "Look around", chosen as the first thing to do: what one can ask.
     Help,
@@ -593,6 +612,7 @@ pub fn route(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contacts: &[
         // The card it stands in, again: there it says what came of it.
         Said::Run { who, .. } => return Step::Show(Intent::Use, Some(who.clone()).filter(exists)),
         Said::MarkRead(_) => return Step::Show(Intent::Unread, None),
+        Said::AppFor { .. } => return Step::Show(Intent::Apps, None),
         // The buttons of the tool in the making go through [`making::turn`].
         Said::Make(_) => return Step::Show(Intent::Tool, None),
         Said::Agent(_) => return Step::Show(Intent::Agent, None),

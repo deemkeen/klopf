@@ -5,6 +5,9 @@
 //! These tests run the real binary, each with its own data directory, home directory and
 //! port, so they never touch a daemon of the person.
 
+#[path = "common/port.rs"]
+mod port;
+
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -28,7 +31,7 @@ struct Own {
 
 impl Own {
     fn new() -> Own {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = port::free();
         Own { data: tempfile::tempdir().unwrap(), home: tempfile::tempdir().unwrap(), port, pids: Default::default() }
     }
 
@@ -750,6 +753,25 @@ fn version_names_the_version() {
         Some(c) => assert_eq!(text, format!("klopf {mine} ({})\n", &c[..c.len().min(12)])),
         None => assert_eq!(text, format!("klopf {mine}\n")),
     }
+}
+
+/// An agent that waits for a message for up to a minute does not hold the stop: whoever
+/// restarts or updates Klopf would give up before that.
+#[test]
+fn a_waiting_agent_does_not_hold_the_stop() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    assert!(own.run(&["agent", "add", "books"]).status.success());
+    let mut wait = own.command(&["inbox", "--agent", "books", "--wait", "60"]);
+    let mut waits = Killed(wait.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(waits.0.try_wait().unwrap().is_none(), "it waits");
+    let begun = Instant::now();
+    let stop = own.run(&["stop"]);
+    assert!(stop.status.success(), "{}", stderr(&stop));
+    assert!(begun.elapsed() < Duration::from_secs(10), "it took {:?}", begun.elapsed());
+    assert!(wait_until(5, || waits.0.try_wait().unwrap().is_some()), "the one that waits ends too");
 }
 
 /// `klopf agent list`: the agents on this computer, one line each, or JSON lines with --json.

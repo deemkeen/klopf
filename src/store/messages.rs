@@ -332,6 +332,13 @@ impl Store {
         Ok(())
     }
 
+    /// The name of that file and its size in bytes. A card and a page ask for it again and again,
+    /// and the content can be 10 MiB.
+    pub fn held_file_head(&self, seq: i64) -> Result<Option<(String, usize)>> {
+        let head = "SELECT name, length(bytes) FROM held_files WHERE message = ?1";
+        Ok(self.conn().query_row(head, [seq], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))).optional()?)
+    }
+
     /// The name and the content of the file that waits with a held message.
     pub fn held_file(&self, seq: i64) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self

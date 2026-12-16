@@ -27,7 +27,7 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
     };
     let here = || Some(about.to_owned());
     match said {
-        Said::Button(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents), _) => {
+        Said::Button(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents | Intent::Apps), _) => {
             return Step::Show(*intent, None);
         }
         Said::Button(intent, _) => return Step::Show(*intent, here()),
@@ -39,6 +39,7 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
         // done, and the card of this contact is shown.
         Said::Run { .. } => return Step::Show(Intent::Use, here()),
         Said::MarkRead(_) => return Step::Show(Intent::Unread, None),
+        Said::AppFor { .. } => return Step::Show(Intent::Apps, None),
         Said::Words(typed) => {
             // Someone else named: this before anything the words may mean, also "send it to
             // Anna" and "not to Anna". Another contact of the same name is not someone else
@@ -63,7 +64,9 @@ pub fn route_about(said: &Said, last: Option<&Step>, seen: Option<&Seen>, contac
         Step::Show(Intent::MyAgents, _) if matches!(said, Said::Words(w) if !words::says_mine(&words::tokens(w))) => {
             Step::Show(Intent::TheirAgents, here())
         }
-        Step::Show(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents), _) => Step::Show(intent, None),
+        Step::Show(intent @ (Intent::Agent | Intent::Unread | Intent::MyAgents | Intent::Apps), _) => {
+            Step::Show(intent, None)
+        }
         Step::Guide(page, _) => Step::Guide(page, here().filter(|_| page.of_a_contact())),
         Step::Show(intent, _) => Step::Show(intent, here()),
         Step::Several(wishes, _) => Step::Several(wishes, here()),

@@ -114,6 +114,9 @@ async fn take(shared: &Arc<Shared>, c: &Contact, said: Said) -> anyhow::Result<(
     if let Said::MarkRead(marks) = &said {
         return chat_guide::mark(shared, &talk, marks);
     }
+    if let Said::AppFor { .. } = &said {
+        return super::chat_apps::save(shared, &talk, &said);
+    }
     let Step::Folder(place) = &step else { return Ok(()) };
     match &said {
         Said::Open(_) => chat_ui::list(shared, &talk, place).await?,
@@ -264,6 +267,7 @@ fn answer(shared: &Shared, at: &At, c: &Contact, all: &[Contact], turn: &Turn) -
         Step::Guide(page, who) => chat_guide::way(at, *page, who.as_deref(), all),
         Step::Show(Intent::Unread, _) => chat_guide::unread(shared, at, all)?,
         Step::Show(Intent::MyAgents, _) => chat_agents::mine(shared, at, all)?,
+        Step::Show(Intent::Apps, _) => super::chat_apps::apps(shared, at, all, Some(c))?,
         Step::Help => {
             let examples: String =
                 text::chat_about_examples(&name).iter().map(|e| format!("<li>{}</li>", esc(e))).collect();

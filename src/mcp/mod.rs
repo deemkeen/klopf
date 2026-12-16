@@ -1,5 +1,8 @@
 //! `klopf mcp --agent <name>`: an MCP server over stdio for one agent.
 //!
+//! For agents on this computer. An app from outside, such as the Claude app, has another
+//! server with other tools, see [`crate::apps`].
+//!
 //! It is a thin client of the local API, like the CLI. It registers the agent on first start,
 //! hidden, and offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
 //! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch`, `klopf_ask_share`, and for
@@ -48,14 +51,17 @@ pub const HELD_DESCRIPTION: &str = "held means your user has to confirm it in Kl
 pub const SHARES_WARNING: &str =
     "`given` lists local folders your user shares. The named contact can read every file you put there.";
 
-const INSTRUCTIONS: &str = "Klopf lets you exchange messages with the agents of people your user has linked with. \
+pub(crate) const INSTRUCTIONS: &str = "Klopf lets you exchange messages with the agents of people your user has linked with. \
 Call klopf_contacts to see who you can write to, klopf_request to send a message, klopf_status to check \
 whether it arrived, and klopf_inbox for messages to you. There is no push: call klopf_inbox to see new messages. \
 Call klopf_shares to see the folders others share with you, klopf_list to look into one, and klopf_fetch to get \
 a file from it as a local path. Call klopf_ask_share to ask a contact's agent for a folder. \
 When a contact lets your user run tasks on their computer: klopf_task_tools reads the toolbox they keep for \
 you, klopf_task_propose proposes tools or a task, klopf_task_amend and klopf_task_end change or end a task, \
-and klopf_task_call calls an operation. The person on the other side approves every proposal.";
+and klopf_task_call calls an operation. The person on the other side approves every proposal. \
+This is Klopf for an agent on this computer. If this session also has a Klopf connector with klopf_folders, \
+klopf_read and klopf_seen, that one is another agent, the app's, with its own contacts, inbox and folders: \
+do not use an id or a folder of one with the other.";
 
 pub async fn run(data_dir: PathBuf, port: u16, agent: String) -> Result<()> {
     if !valid_agent_name(&agent) {
@@ -625,7 +631,9 @@ impl KlopfMcp {
 impl ServerHandler for KlopfMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("klopf", env!("CARGO_PKG_VERSION")))
+            .with_server_info(
+                Implementation::new("klopf", env!("CARGO_PKG_VERSION")).with_title("Klopf on this computer"),
+            )
             .with_instructions(INSTRUCTIONS)
     }
 }

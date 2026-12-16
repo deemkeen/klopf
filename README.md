@@ -161,7 +161,8 @@ codex mcp add klopf -- klopf mcp --agent assistant
 Restart the client and ask: **“Use Klopf to list my contacts and the agents Ben shows me.”**
 On Ben’s computer use `reports` instead of `assistant` to connect that inbox.
 
-**The Claude app, also on your phone,** can be one of your agents too. It calls Klopf over the internet, so your
+**The Claude app, also on your phone,** can be one of your agents too. `klopf mcp` above is for programs on this
+computer; the app has [a server of its own](docs/reference.md#two-mcp-servers) and calls Klopf over the internet, so your
 computer needs an HTTPS address, for example from Tailscale, NetBird or your own server. The page
 **Advanced → Apps** leads through it, and so does [Connect the Claude app](docs/apps.md). It is closed until you
 open it, and knows only the contacts you tick. With them it may do what you may do: write, read the folders they share, and use the tools they allowed you. If you like, each of its messages waits for your OK.

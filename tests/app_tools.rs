@@ -187,3 +187,93 @@ async fn ben_finds_the_folder_of_the_task() {
     let (_, html) = post_form(&w.ben, &format!("{record}/folder"), &[("token", token), ("page", "record")]).await;
     assert!(html.contains(text::TASK_FOLDER_GONE) && !html.contains(text::TASK_FOLDER_OPENED), "{html}");
 }
+
+/// Removing the ended task takes its folder along, never what a link in its place leads to.
+#[tokio::test]
+async fn a_removed_task_leaves_no_folder_behind() {
+    let w = world().await;
+    let ben = w.ben.shared();
+    let record = format!("/tasks/{}", w.task);
+    w.tool("klopf_tools", json!({ "contact": "ben" })).await.unwrap();
+    let v = w.tool("klopf_run", w.renew("bakery")).await.unwrap();
+    decide(&w.ben, "allow", json!({})).await;
+    w.result(&v["id"]).await;
+    let dir = ben.data_dir.join("tasks").join(&w.task);
+    std::fs::write(dir.join("left.txt"), "left by a tool").unwrap();
+
+    // A task that still runs keeps its folder.
+    assert_eq!(api(&w.ben, Method::DELETE, &record, None).await.0, StatusCode::CONFLICT);
+    assert!(dir.join("left.txt").exists());
+    assert_eq!(api(&w.ben, Method::POST, &format!("{record}/end"), None).await.0, StatusCode::OK);
+    assert!(dir.join("left.txt").exists(), "an ended task keeps it too");
+
+    // The question names the folder, and nothing is gone before the answer.
+    let token = ben.token();
+    let (_, html) = post_form(&w.ben, &format!("{record}/delete"), &[("token", token)]).await;
+    assert!(html.contains("and its folder with all files in it?"), "{html}");
+    assert!(dir.join("left.txt").exists());
+
+    // A folder that cannot be deleted keeps the task, and Ben learns why.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let (status, said) = api(&w.ben, Method::DELETE, &record, None).await;
+    // Root may delete everything, so there it is gone already.
+    if status != StatusCode::NO_CONTENT {
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(said.to_string().contains("so the task stays too"), "{said}");
+        assert!(ben.store.task(&w.task).unwrap().is_some());
+        mode(0o700);
+        post_form(&w.ben, &format!("{record}/delete"), &[("token", token), ("step", "do")]).await;
+    }
+    assert!(ben.store.task(&w.task).unwrap().is_none());
+    assert!(!dir.exists());
+}
+
+/// A link where the folder of a task should be goes, and what it leads to stays.
+#[tokio::test]
+async fn removing_a_task_does_not_follow_a_link() {
+    let w = world().await;
+    let ben = w.ben.shared();
+    let record = format!("/tasks/{}", w.task);
+    let elsewhere = w.ben.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("mine.txt"), "mine").unwrap();
+    let dir = ben.data_dir.join("tasks").join(&w.task);
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &dir).unwrap();
+    assert_eq!(api(&w.ben, Method::POST, &format!("{record}/end"), None).await.0, StatusCode::OK);
+    assert_eq!(api(&w.ben, Method::DELETE, &record, None).await.0, StatusCode::NO_CONTENT);
+    assert!(dir.symlink_metadata().is_err());
+    assert!(elsewhere.join("mine.txt").exists());
+}
+
+/// A card stays open in the chat while Klopf restarts, or for hours: a look on it still runs,
+/// without the list being asked for first. What does not exist is refused as before.
+#[tokio::test]
+async fn a_card_from_before_a_restart_still_looks() {
+    let (anna, ben, lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Laptop");
+    set_up(&ben, "Ben", "Server");
+    link_by_invite(&anna, &ben).await;
+    allow_tools(&anna, &ben).await;
+    let port = open_for_apps(&anna).await;
+    let new = json!({ "name": "claude-app", "provider": "claude", "contacts": ["Ben"] });
+    let key = api(&anna, Method::POST, "/apps", Some(new)).await.1["key"].as_str().unwrap().to_owned();
+    app_tool(port, &key, "klopf_tools", json!({ "contact": "ben" })).await.unwrap();
+
+    let anna = restart(anna, &lookup).await;
+    let up = async || tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok();
+    for _ in 0..100 {
+        if up().await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let look = |tool: &str| json!({ "on": "ben/diagnose", "tool": tool, "values": { "domain": "shop.example" } });
+    let v = app_tool(port, &key, "klopf_look", look("cert_expiry")).await.unwrap();
+    assert_eq!(v["output"], "shop.example 2027-03-01\n", "{v}");
+    let no = app_tool(port, &key, "klopf_look", look("nothing")).await.unwrap_err();
+    assert_eq!(no, text::APP_NO_SUCH_TOOL);
+    drop(anna);
+}

@@ -164,9 +164,24 @@ pub struct HeldFile {
     pub name: String,
     /// In bytes.
     pub size: usize,
-    /// Of a text file only.
+    /// Of a text file of at most 100,000 bytes only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+}
+
+fn held_file(shared: &Shared, m: &Message) -> anyhow::Result<Option<HeldFile>> {
+    use crate::daemon::{app_files, typecheck};
+    let Some((name, size)) = shared.store.held_file_head(m.seq)? else {
+        // In the contact's folder already, when Klopf ended between that and the message.
+        let placed = app_files::placed_size(shared, m);
+        return Ok(m.ref_path.clone().zip(placed).map(|(name, size)| HeldFile { name, size, text: None }));
+    };
+    let text = if typecheck::is_text_name(&name) && size <= app_files::MAX_GIVEN {
+        shared.store.held_file(m.seq)?.and_then(|(_, bytes)| String::from_utf8(bytes).ok())
+    } else {
+        None
+    };
+    Ok(Some(HeldFile { name, size, text }))
 }
 
 pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
@@ -178,11 +193,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
         .into_iter()
         .map(|m: Message| {
             let to = to(&m.contact, &m.to_agent);
-            let file = shared.store.held_file(m.seq)?.map(|(name, bytes)| HeldFile {
-                size: bytes.len(),
-                text: crate::daemon::typecheck::is_text_name(&name).then(|| String::from_utf8(bytes).ok()).flatten(),
-                name,
-            });
+            let file = held_file(shared, &m)?;
             Ok(HeldItem {
                 file,
                 kind: "message".into(),

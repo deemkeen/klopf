@@ -135,6 +135,7 @@ pub fn call(
     tool: &Offered,
     values: &Map<String, Value>,
 ) -> Result<Result<CallSent, String>> {
+    let _one = shared.apps.sending();
     if let Some(why) = super::app_files::over_limit(shared, app)? {
         return Ok(Err(why));
     }

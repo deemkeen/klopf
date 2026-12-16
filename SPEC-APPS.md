@@ -206,11 +206,14 @@ Three more tools, all read only:
 - The message points to the file, as `ref_share` and `ref_path` do today.
 - **With "Ask me before it sends"** the file waits with the message, in the database and so outside every
   folder. The person sees its text. Send writes it into the folder, Discard deletes it.
-- The end of the share moves with the end of the app's key. There is no reminder for it, and the person can stop it like any share.
+- The end of the share moves with the end of the app's key. There is no reminder for it, and the person can stop it like any share. Then its files
+  stay closed: the next file begins a new share with an empty folder.
 - Unticking a contact leaves the share: what was given was meant for them. Removing or blocking one deletes the folder.
 - The share and the message travel apart. Klopf tells the contact's computer of a new share
   first, as it does for a written program (SPEC-WRITE).
 - "Disconnect" ends the share and deletes the folder. The contact keeps what it fetched.
+- A message, a call or a fetch that still waits for the contact's computer ends with "Disconnect", and for an unticked contact
+  with the tick; its file is taken back. One held for the person waits on, for the person to decide.
 
 The person's own attachment in the chat does not reach Klopf this way. ChatGPT hands a tool
 an address to load it from; Claude offers nothing for a custom connector. See "Later".
@@ -357,6 +360,7 @@ this code never holds the API token.
 | Size of a request | 1 MiB, for a file's text in JSON |
 | Calls of one app at the same time | 4 |
 | Open connections on the listener | 64 |
+| Files one app gave, with those that wait for Send | 500 MiB |
 | Messages one app sends in an hour | The limit under Settings, 60 by default |
 
 ## Three ways to an address
@@ -534,6 +538,8 @@ hosted apps is not in its documentation.
 
 ### The page "Apps", under Advanced
 
+- **Two steps the first time:** "1. An address on the internet" and "2. The app". The second opens once the first
+  stands. Afterwards they are "Address on the internet", with "Change the address" folded, and "Connect another app".
 - **Reachability:** the switch "Apps can reach this Klopf", the address on the internet, the
   address and port here, and the guide for each of the three ways.
 - **Who can read along:** one sentence that fits the way chosen. "Anthropic reads what Claude
@@ -541,9 +547,12 @@ hosted apps is not in its documentation.
   person uses, since it cannot see it.
 - **One entry per app:** name, provider, contacts as ticks, below them what the app may read and how many tools it may use there,
   "Ask me before it sends", the end date, the last call, "New key" and "Disconnect".
-- **A check without the app:** a `curl` line for the address on the internet. Right is a 401. The
-  address here is no good for it: a Mac does not reach its own NetBird address. Klopf does not
-  call its own address, because its HTTP client is built without TLS.
+- **A check without the app:** "Check the address" calls the address on the internet once, without a key and without following
+  redirects, and says what answered. Right is a 401 in Klopf's words. Klopf calls it only on the click. Below it, folded, a
+  `curl` line for another computer. The address here is no good for a check: a Mac does not reach its own NetBird address.
+
+In "Ask Klopf", "Connect the Claude app" and "Which apps are connected?" lead to a card with the two steps, or with the
+apps and a switch per contact (CHAT-SPEC, section 17).
 
 Messages of an app appear in the conversation with the contact like those of any agent, with
 the app's name. Held ones wait where held messages wait today. "Agents" shows an app with
@@ -568,6 +577,11 @@ app like the ticks.
 
 `GET` and `POST /api/apps`, `PATCH` and `DELETE /api/apps/{name}`, `POST /api/apps/{name}/key`, `GET` and `PUT
 /api/apps/reach`. No MCP tool creates, changes or lists apps.
+
+The apps' MCP server and the one of `klopf mcp` are two servers for two kinds of programs. Both say so in their instructions,
+because Claude Code can have both at once. `klopf mcp` and `klopf agent connect` refuse the agent of an app: here it would
+take the app's unread messages away. `docs/reference.md`, "Two MCP servers", has the comparison, and a test holds its
+lists of tools to the code.
 
 ### Docs, in the same commits
 

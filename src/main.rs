@@ -268,8 +268,14 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         wait: u64,
     },
-    /// Run the MCP server for an agent over stdio. The agent is added, hidden, if it is new.
+    /// Run Klopf's MCP server for an agent on this computer, over stdio. The agent is added,
+    /// hidden, if it is new.
+    ///
+    /// Such an agent is Claude Code or Codex. `klopf agent connect <name>` prints the line for your
+    /// client. The Claude app, also on your phone, cannot use this one: it has a server of its own,
+    /// see `klopf app`.
     Mcp {
+        /// The name of the agent. Not the one of an app.
         #[arg(long)]
         agent: String,
     },
@@ -400,6 +406,9 @@ enum Command {
         command: ReceiptCommand,
     },
     /// Connect the Claude app, also on your phone, as one more agent of yours.
+    ///
+    /// It calls Klopf over the internet, at an address that you set up, with a key. An AI program
+    /// on this computer, such as Claude Code or Codex, needs none of this: see `klopf mcp`.
     App {
         #[command(subcommand)]
         command: AppCommand,
@@ -499,7 +508,8 @@ enum TaskCommand {
         /// <agent> here, or <contact>/<task name>, such as anna/proj-123.
         task: String,
     },
-    /// Remove an ended task here, with its timeline. `klopf task export` keeps a copy.
+    /// Remove an ended task here, with its timeline and the folder its programs ran in, with all
+    /// files in it. `klopf task export` keeps a copy of the timeline, not of the files.
     #[command(visible_alias = "delete")]
     Remove {
         /// The task's agent, as `klopf tasks` lists it.
@@ -628,7 +638,8 @@ enum AppCommand {
         /// Whose app it is: claude.
         #[arg(long = "for", value_name = "PROVIDER")]
         provider: String,
-        /// A contact the app may write to and hear from. Any number of contacts.
+        /// A contact the app is for. With them it may do what you may do: write, read the folders
+        /// they share, use the tools they allowed you. Any number of contacts.
         #[arg(long, value_name = "CONTACT", required = true, num_args = 1..)]
         to: Vec<String>,
         /// Ask me before it sends: each of its messages waits until you send it in Klopf. Left
@@ -649,9 +660,16 @@ enum AppCommand {
         json: bool,
     },
     /// Make a new key for an app and print it, once. The old one ends now.
-    Key { name: String },
-    /// Disconnect an app: its key ends now and no contact sees its agent. Its messages stay.
-    Remove { name: String },
+    Key {
+        /// The name of the app, as `klopf app list` shows it.
+        name: String,
+    },
+    /// Disconnect an app: its key ends now, no contact sees its agent, and the files it gave are no
+    /// longer shared. Its messages stay.
+    Remove {
+        /// The name of the app, as `klopf app list` shows it.
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1876,6 +1894,7 @@ async fn agent(client: &Client, connect: &klopf::connect::Connect, command: Agen
             if !client.agents().await?.iter().any(|a| a.name == name) {
                 return Err(ClientError::Api(text::NO_SUCH_AGENT.into()).into());
             }
+            client.not_an_app(&name).await?;
             print_connect(connect, &name);
             return Ok(());
         }

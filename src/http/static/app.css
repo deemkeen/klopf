@@ -1381,6 +1381,12 @@ p.back--chat { display: flex; flex-wrap: wrap; align-items: baseline; column-gap
 .card.fold[open] { padding-bottom: var(--s4); }
 .card.fold .card { border: 0; padding: 0; margin: var(--s3) 0 0; }
 .fold-in { margin-top: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s1); }
+@media (max-width: 640px) {
+  /* An address needs the whole line. */
+  #way-in > summary { display: grid; grid-template-columns: 1fr auto; align-content: center; }
+  #way-in > summary .visibility { grid-column: 1; }
+  #way-in > summary::after { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+}
 .fold-in > summary { display: flex; align-items: center; gap: var(--s3); font-size: 14px; font-weight: 600; }
 .fold-in h3 { margin: var(--s3) 0 var(--s1); font-size: 15px; }
 main .card a:not(.button):not(.pill):not(.rowlink) { color: var(--ink); text-underline-offset: 3px; }
