@@ -587,7 +587,12 @@ pub fn last_line(shared: &Shared, c: &Contact) -> anyhow::Result<Option<String>>
     #[cfg(debug_assertions)]
     {
         let full = history(shared, c, &since, None)?.pop().and_then(line_of);
-        debug_assert_eq!(line, full, "the side list's last line differs from the conversation's");
+        // Something may have arrived between the two: then the quick way says it now as well.
+        if line != full {
+            let again = items(shared, c, &since, true, None)?.pop().and_then(line_of);
+            let full = history(shared, c, &since, None)?.pop().and_then(line_of);
+            debug_assert_eq!(again, full, "the side list's last line differs from the conversation's");
+        }
     }
     Ok(line)
 }
