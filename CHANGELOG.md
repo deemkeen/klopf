@@ -44,7 +44,7 @@ can stay on 0.6.0 or later.
 
 **Fixed**
 
-- `klopf stop`, `klopf service restart` and `klopf update` no longer wait for an agent that is waiting for messages. With
+- `klopf stop` and `klopf service restart` no longer wait for an agent that is waiting for messages. With
   `klopf inbox --wait` running, stopping could take over 20 seconds, and `klopf stop` gave up.
 - The card "Sent to Ben" says "Sent is not approved, and nothing runs yet" only until Ben has
   decided. It stayed there after the answer and contradicted it.
