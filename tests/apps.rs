@@ -408,7 +408,7 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     assert_eq!((sent["state"].as_str(), sent["to"].as_str()), (Some("done"), Some("ben/books")), "{sent}");
     assert_eq!(w.at_ben(), ["Hello Ben"]);
     let status = w.tool("klopf_status", json!({ "id": sent["id"] })).await.unwrap();
-    assert_eq!(status["state"], "done");
+    assert_eq!((status["state"].as_str(), status["text"].as_str()), (Some("done"), Some("Hello Ben")), "{status}");
 
     // A message of another agent of Anna's, to the same contact.
     let body = json!({ "from": "tax", "to": "ben/books", "text": "Private" });
@@ -458,7 +458,9 @@ async fn a_message_comes_again_until_it_is_seen() {
         (m["from"].as_str(), m["untrusted"].as_bool(), v["more"].as_bool()),
         (Some("ben/books"), Some(true), Some(false))
     );
-    w.tool("klopf_seen", json!({ "id": m["id"] })).await.unwrap();
+    let seen = w.tool("klopf_seen", json!({ "id": m["id"] })).await.unwrap();
+    let up_to = json!({ "seen": m["id"], "from": "ben/books", "receivedAt": m["receivedAt"], "unread": 1 });
+    assert_eq!(seen, up_to);
     assert_eq!(w.unread().await, ["three"]);
     // Once more does no harm, and an older one does not bring the others back.
     w.tool("klopf_seen", json!({ "id": v["messages"][0]["id"] })).await.unwrap();
@@ -571,7 +573,8 @@ async fn it_shows_a_conversation() {
     assert_eq!(v["messages"], json!([]), "{v}");
 }
 
-/// The cards (MCP Apps): each tool that names one leads to a page that loads nothing.
+/// The cards (MCP Apps): each tool that names one leads to a page that names no address, and
+/// its list lets in Claude's typeface alone.
 #[tokio::test]
 async fn its_cards_are_whole_pages() {
     let w = world().await;
@@ -594,8 +597,15 @@ async fn its_cards_are_whole_pages() {
             (Some(uri), &json!("text/html;profile=mcp-app")),
             "{page}"
         );
+        assert_eq!(page["_meta"]["ui"]["csp"], json!({ "resourceDomains": ["https://assets.claude.ai"] }), "{uri}");
         let html = page["text"].as_str().unwrap();
-        assert!(html.starts_with("<!DOCTYPE html>") && !html.contains("/*base."), "{uri}");
+        assert!(
+            html.starts_with("<!DOCTYPE html>")
+                && !html.contains("/*base.")
+                && !html.contains("<!--icons")
+                && html.contains(r#"aria-label="Klopf""#),
+            "{uri}"
+        );
         // Nothing from elsewhere, and other people's words never as HTML.
         for bad in ["http:", "https:", "src=\"", "href=", "<form", "innerHTML", "insertAdjacentHTML", "eval("] {
             assert!(!html.contains(bad), "{uri} has {bad}");
@@ -607,16 +617,20 @@ async fn its_cards_are_whole_pages() {
         [
             "klopf_contacts",
             "klopf_conversation",
+            "klopf_folders",
             "klopf_inbox",
+            "klopf_list",
             "klopf_look",
             "klopf_read",
             "klopf_request",
             "klopf_run",
+            "klopf_seen",
+            "klopf_status",
             "klopf_tools"
         ]
     );
     let v = ask("resources/list", json!({})).await;
-    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 3, "{v}");
+    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 4, "{v}");
     for bad in ["ui://klopf/other", "ui://klopf", "file:///etc/hosts", ""] {
         assert!(ask("resources/read", json!({ "uri": bad })).await["error"].is_object(), "{bad}");
     }

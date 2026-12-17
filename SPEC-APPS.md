@@ -260,9 +260,14 @@ ChatGPT says that it implements the same standard.
 | the same | `klopf_conversation`, `klopf_request` | The messages between this app and one contact, and the state of each | Write, attach a file, mark as read |
 | the same | `klopf_inbox` | The new messages | Open the conversation, mark as read |
 | `ui://klopf/tools` | `klopf_tools`, `klopf_look`, `klopf_run` | The tools on a contact's computer, and what came of a call | Run one |
-| `ui://klopf/file` | `klopf_read` | Name, size, who shares it, the start of a text or the image | Download |
+| `ui://klopf/file` | `klopf_folders` | The folders the app may read, from whom and until when | Open one |
+| the same | `klopf_list` | What is in a folder: name, size, day, and what asks first | Open a folder or a file, go up |
+| the same | `klopf_read` | Name, size, who shares it, the start of a text or the image | Download, go up |
+| `ui://klopf/status` | `klopf_status` | Where a message or a tool stands, with its words or its result | |
+| the same | `klopf_seen` | Up to which message it is marked, and how many newer ones are unread | |
 
-Contacts and messages are one page, since one opens the other. After the name comes a part that changes with the page,
+So every tool that the model sees has a card. Contacts and messages are one page, since one opens the other, and so are folders
+and files. After the name comes a part that changes with the page,
 so that an app does not show an old one from its store.
 
 - **`klopf_conversation`** is a new tool, read only: the last 50 messages between this app and one
@@ -297,12 +302,20 @@ so that an app does not show an old one from its store.
 - **No approvals:** where Ben's request, a held message or a proposal waits for Anna, the card
   says that something waits and where. It has no button for it.
 - **One file per card**, HTML with its script and style inside, part of the `klopf` program. No build
-  step and no library, like the portal. It loads nothing from anywhere, so the strict rules
-  apply that the standard sets for a page that names no address.
+  step and no library, like the portal. It names no address, and its list for the frame has one:
+  `assets.claude.ai`, where Claude's typeface lies. Claude hands a card the rules that load it. Another app hands over none,
+  and then nothing is loaded.
 - **What a contact wrote is text.** The card puts it in as text, never as HTML, and makes no
   link of it.
-- **Light, dark, narrow:** the colours and the width come from the app. Checked at 320 pixels,
-  with the keyboard, and with a screen reader's names on every control.
+- **The look is Claude's:** colours, type, corners and lines come from the names the standard gives them, and where an app hands
+  over none, the values Claude documents stand in. Signs are drawn in the page. Klopf's name stands at the top of every card, as in
+  the side list, with "Refresh" beside it where there is one.
+- **It fits the place it gets:** checked at 296, 600 and 1256 pixels, light and dark. On a wide card, day and size of a file stand
+  beside its name, on a narrow one below it, and the fields of a tool stand side by side where there is room. Nothing scrolls inside
+  a card: long texts, lists and more than four tools begin short and have a button for the rest, and a list begins shorter where the
+  app has less height. What one presses is 44 pixels high for a finger and 36 for a mouse.
+- **A file opened on the card is read** as with `klopf_read`: the other person sees it in the receipts. So a list shows signs and no
+  small images, which would read every file.
 
 ## The way in
 

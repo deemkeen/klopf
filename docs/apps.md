@@ -221,8 +221,14 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
   Klopf takes the file only if Ben accepts its type from you. The file passes through Anthropic and, with NetBird Cloud, NetBird.
 - **A file Ben points to** has **Download** below the message, if the app may read its folder.
 - **Tools:** what you may do on Ben's computer, see above.
+- **Folders:** "Which folders may I read?" and "What is in Ben's receipts?" Tap a folder to open it, or a file to see it, and go
+  back with the arrow at the top. Ben sees in the receipts which files you opened.
 - **A file:** what it is, the start of a text or the image, and **Download**. That fetches the whole file from your computer,
   also a PDF, and Claude asks before it saves it. 9 MB took about half a minute on a phone.
+- **Where something stands:** "Has my message arrived?" or "Is the result of the tool there?" While it waits, the card looks again
+  by itself. When Claude marks messages as read, a small card says up to which one.
+
+The cards take their colours, light or dark, and their typeface from Claude, and fit the width they get.
 
 Claude does not see what you write on a card until it looks itself: ask it to. Where Ben has to allow something, or a message
 waits for you, the card says so; you decide that in Klopf, never on a card. What a card shows passes through

@@ -355,11 +355,9 @@ async fn an_app_and_its_key() {
 }
 
 /// An app that shows cards: `chat.html`, the pages of the cards with the rules the standard sets
-/// for a card that names no address, and a way on to Klopf with the key.
+/// for a card and what it names, and a way on to Klopf with the key.
 async fn chat_app(port: u16, key: String) -> String {
     use axum::{Router, extract::Path, http::header, response::Html, routing};
-    const RULES: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
-                         img-src 'self' data:; media-src 'self' data:; connect-src 'none'";
     async fn ask(port: u16, key: &str, method: &str, params: Value) -> Value {
         app_post(port, key, method, params).await.json().await.unwrap()
     }
@@ -371,7 +369,12 @@ async fn chat_app(port: u16, key: String) -> String {
         let page = ask(port, &k1, "resources/read", json!({ "uri": uri })).await;
         let page = &page["result"]["contents"][0];
         assert_eq!(page["mimeType"], "text/html;profile=mcp-app");
-        ([(header::CONTENT_SECURITY_POLICY, RULES)], Html(page["text"].as_str().unwrap().to_owned()))
+        let from = page["_meta"]["ui"]["csp"]["resourceDomains"][0].as_str().unwrap();
+        let rules = format!(
+            "default-src 'none'; script-src 'self' 'unsafe-inline' {from}; style-src 'self' 'unsafe-inline' {from}; \
+             img-src 'self' data: {from}; font-src 'self' {from}; media-src 'self' data: {from}; connect-src 'none'"
+        );
+        ([(header::CONTENT_SECURITY_POLICY, rules)], Html(page["text"].as_str().unwrap().to_owned()))
     };
     let rpc = async move |body: String| {
         let v: Value = serde_json::from_str(&body).unwrap();
@@ -415,6 +418,11 @@ async fn cards_in_the_chat() {
         let scan = [b"%PDF-1.4\n".to_vec(), (0..400_001u32).map(|i| (i % 251) as u8).collect()].concat();
         std::fs::write(root.join("scan.pdf"), &scan).unwrap();
         std::fs::write(root.join("notes.sh"), "#!/bin/sh\n").unwrap();
+        let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(root.join("long.txt"), long).unwrap();
+        for n in 1..=12 {
+            std::fs::write(root.join(format!("sums/table-{n:02}.csv")), format!("no\n{n}\n")).unwrap();
+        }
         let req = CreateGrant {
             agent: Some("books".into()),
             contact: anna.id().to_string(),
@@ -458,6 +466,8 @@ async fn cards_in_the_chat() {
                     json!(store.advance_inbox_cursor("claude-app", last.unwrap()).unwrap())
                 }
                 "news" => write("The sums are ready.", None).await,
+                "new id" => json!(anna.shared().store.inbox("claude-app", 0, 100).unwrap().pop().unwrap().id),
+                "my id" => json!(last().unwrap().id),
                 "file" => json!(last().unwrap().ref_path),
                 "unread" => json!(anna.shared().store.unread().unwrap()),
                 "last" => json!({ "replyTo": last().unwrap().reply_to.is_some() }),

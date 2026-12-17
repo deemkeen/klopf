@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Files in Klopf</title>
+<style id="fonts"></style>
+<style>
+/*base.css*/
+#image { display: block; margin: 12px auto 0; max-width: 100%; max-height: min(420px, 110vw); border-radius: var(--r-m); }
+@media (min-width: 560px) {
+  #rows .size { min-width: 64px; text-align: right; }
+  #rows .day { min-width: 52px; text-align: right; }
+}
+#all { margin: 4px 0 0 -8px; }
+</style>
+</head>
+<body>
+<!--icons-->
+<main>
+  <header class="top"><!--logo--></header>
+  <button type="button" class="quiet up" id="up" hidden></button>
+  <h1 id="title" tabindex="-1">Files in Klopf</h1>
+  <p id="about"></p>
+  <ul class="rows wide" id="rows" hidden></ul>
+  <pre id="text" hidden></pre>
+  <button type="button" class="quiet" id="all" hidden>Show more of it</button>
+  <img id="image" alt="" hidden>
+  <div class="foot">
+    <button type="button" id="act" hidden></button>
+    <p id="say" role="status">Looking in Klopf…</p>
+  </div>
+</main>
+<script>
+/*base.js*/
+const IMAGES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const MOST_SHOWN = 3 * 1024 * 1024;
+// What the tool was called with: the folder, and the place in it.
+let args = {};
+
+/// Empties the card for what comes next: a heading, what stands below it, and the way up.
+function page(title, about, above, run) {
+  ["rows", "text", "all", "image", "act"].forEach(id => show($(id), false));
+  $("title").textContent = title;
+  $("about").textContent = about;
+  up(host.serverTools && above, run);
+}
+const button = (label, plain, run) => {
+  $("act").textContent = label;
+  $("act").className = plain ? "plain" : "";
+  $("act").onclick = () => work($("act"), run);
+  show($("act"), true);
+};
+/// Asks Klopf for something else to show, and goes there.
+async function go(name, more, then) {
+  say("Looking in Klopf…");
+  args = more;
+  then(await ask("tools/call", { name, arguments: more }));
+  $("title").focus();
+}
+const above = path => path.split("/").slice(0, -1).join("/");
+const place = (from, share, path) => ({ from, share, ...(path ? { path } : {}) });
+
+// ---------- the folders ----------
+
+const toFolders = () => work($("up"), () => go("klopf_folders", {}, r => folders(said(r))));
+function folders(list) {
+  page("Folders you may read", list.length ? "Other people share them with you." : "");
+  const some = list.slice(0, room(57));
+  const draw = part => $("rows").replaceChildren(...part.map(f => row(
+    sign("folder"),
+    f.share,
+    [el("span", "", `From ${f.from}`), ...(f.expires ? [el("span", "", `until ${date(f.expires)}`)] : []),
+      ...(f.asksFirst ? [el("span", "pill warn", "Asks first")] : [])],
+    host.serverTools && (() => go("klopf_list", place(f.from, f.share), r => listing(said(r)))),
+  )));
+  draw(some);
+  show($("rows"), list.length > 0);
+  if (some.length < list.length) button(`Show all ${list.length}`, true, () => { draw(list); show($("act"), false); });
+  say(list.length ? "" : "Nobody shares a folder with this app now.");
+}
+
+// ---------- what is in one ----------
+
+function listing(v) {
+  const { from, share, path = "", after } = args, more = place(from, share, path);
+  let next = v.next, entries = v.entries, shown = room(45);
+  const inner = name => (path ? `${path}/${name}` : name);
+  page(path ? named(path) : share, path ? `In ${share}, from ${from}` : `From ${from}`,
+    path ? named(above(path)) || share : "All folders",
+    path ? () => work($("up"), () => go("klopf_list", place(from, share, above(path)), r => listing(said(r)))) : toFolders);
+  const one = e => {
+    const folder = e.kind === "dir", image = IMAGES[e.name.split(".").pop().toLowerCase()];
+    const about = [];
+    if (e.ask) about.push(el("span", "pill warn", "Asks first"));
+    if (e.modified) about.push(el("span", "day", on(e.modified, { day: "numeric", month: "short" })));
+    if (!folder && e.size !== undefined) about.push(el("span", "size", size(e.size)));
+    const open = folder
+      ? () => go("klopf_list", place(from, share, inner(e.name)), r => listing(said(r)))
+      : () => go("klopf_read", place(from, share, inner(e.name)), file);
+    return row(sign(folder ? "folder" : image ? "image" : "file"), e.name, about, host.serverTools && open);
+  };
+  const draw = () => {
+    $("rows").replaceChildren(...entries.slice(0, shown).map(one));
+    show($("rows"), entries.length > 0);
+    const left = entries.length - shown;
+    show($("act"), false);
+    if (left > 0 || (next && host.serverTools)) button("Show more", true, further);
+    const all = next || after ? "" : entries.length === 1 ? "1 entry" : `${entries.length} entries`;
+    say(entries.length ? (left > 0 ? all : "") : "This folder is empty.");
+  };
+  const further = async () => {
+    const before = shown;
+    if (entries.length <= shown && next) {
+      const n = await tool("klopf_list", { ...more, after: next });
+      entries = entries.concat(n.entries);
+      next = n.next;
+    }
+    shown += 20;
+    draw();
+    $("rows").children[before]?.querySelector("button")?.focus();
+  };
+  draw();
+}
+
+// ---------- one file ----------
+
+function file(r) {
+  const f = said(r), { from, share } = args, path = f.path;
+  const where = above(path);
+  args = place(from, share, path);
+  page(named(path), `From ${from}, folder ${where ? `${share}/${where}` : share}${f.size === undefined ? "" : `, ${size(f.size)}`}`,
+    named(where) || share, () => work($("up"), () => go("klopf_list", place(from, share, where), x => listing(said(x)))));
+  if (f.state !== "done") {
+    if (host.serverTools) button("Check again", true, () => { say("Looking…"); return go("klopf_read", place(from, share, path), file); });
+    return say(NOT_YET[f.state]);
+  }
+  const mine = args, body = r.content[1];
+  if (body?.type === "text" && (!f.characters || f.characters.from === 0)) clip($("text"), $("all"), body.text);
+
+  // The whole file, once.
+  let whole = null, tell = () => {};
+  const bytes = () => whole ??= bring({ ...mine, fetch: f.fetch }, p => tell(p)).catch(e => { whole = null; throw e; });
+  if (host.downloadFile && host.serverTools) {
+    button("Download", false, async () => {
+      tell = coming;
+      try { await save(named(path), await bytes()); } finally { tell = () => {}; }
+    });
+    say("");
+  } else {
+    say("This app offers no download. Open Klopf on your computer to see the file.");
+  }
+  const mime = IMAGES[f.type];
+  if (!mime) return;
+  const picture = data => {
+    if (args !== mine) return;
+    $("image").alt = named(path);
+    $("image").src = `data:${mime};base64,${data}`;
+    show($("image"), true);
+  };
+  if (body?.type === "image") return picture(body.data);
+  // Some apps, such as Claude on Android, keep the image from the card: it gets it itself.
+  if (host.serverTools && f.size <= MOST_SHOWN) bytes().then(w => picture(w.data), () => {});
+}
+
+begin("klopf-files", {
+  input: a => { args = a; if (a.path) $("title").textContent = named(a.path); else if (a.share) $("title").textContent = a.share; },
+  result: r => { const v = said(r); Array.isArray(v) ? folders(v) : v.entries ? listing(v) : file(r); },
+});
+</script>
+</body>
+</html>

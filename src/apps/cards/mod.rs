@@ -1,6 +1,6 @@
 //! The cards an app shows in its chat (SPEC-APPS, "Cards in the chat"): MCP Apps, the extension
-//! `io.modelcontextprotocol/ui`. Each is one page with its script and style inside, and loads
-//! nothing from anywhere.
+//! `io.modelcontextprotocol/ui`. Each is one page with its script and style inside, and names no
+//! address. The one thing that may come from elsewhere is Claude's typeface, see [`TYPEFACE`].
 
 use std::sync::LazyLock;
 
@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 
 pub const EXTENSION: &str = "io.modelcontextprotocol/ui";
 pub const MIME: &str = "text/html;profile=mcp-app";
+
+/// Where Claude keeps its typeface. Claude hands a card the rules that load it, and the frame
+/// lets in only what the card's own list names. An app that hands over none loads nothing.
+const TYPEFACE: &str = "https://assets.claude.ai";
 
 pub struct Card {
     name: &'static str,
@@ -22,7 +26,10 @@ impl Card {
     fn new(name: &'static str, title: &'static str, page: &str) -> Card {
         let page = page
             .replace("/*base.css*/", include_str!("base.css").trim_end())
-            .replace("/*base.js*/", include_str!("base.js").trim_end());
+            .replace("/*base.js*/", include_str!("base.js").trim_end())
+            // Without the room around it that the side list needs.
+            .replace("<!--logo-->", &crate::http::side::LOGO.replace("227 166 1323 554", "287 226 1203 434"))
+            .replace("<!--icons-->", include_str!("icons.html").trim_end());
         let uri = format!("ui://klopf/{name}/{}", &crate::tasks::sha256_hex(page.as_bytes())[..8]);
         Card { name, title, page, uri }
     }
@@ -34,14 +41,16 @@ impl Card {
     }
 }
 
-pub static FILE: LazyLock<Card> = LazyLock::new(|| Card::new("file", "A file", include_str!("file.html")));
+pub static FILES: LazyLock<Card> = LazyLock::new(|| Card::new("file", "Folders and files", include_str!("files.html")));
 pub static MESSAGES: LazyLock<Card> =
     LazyLock::new(|| Card::new("messages", "Contacts and messages", include_str!("messages.html")));
 pub static TOOLS: LazyLock<Card> =
     LazyLock::new(|| Card::new("tools", "Tools on a contact's computer", include_str!("tools.html")));
+pub static STATUS: LazyLock<Card> =
+    LazyLock::new(|| Card::new("status", "Where it stands", include_str!("status.html")));
 
-fn all() -> [&'static Card; 3] {
-    [&FILE, &MESSAGES, &TOOLS]
+fn all() -> [&'static Card; 4] {
+    [&FILES, &MESSAGES, &TOOLS, &STATUS]
 }
 
 fn meta(v: Value) -> MetaObject {
@@ -72,6 +81,6 @@ pub fn read(uri: &str) -> Option<ResourceContents> {
     Some(
         ResourceContents::text(&card.page, uri)
             .with_mime_type(MIME)
-            .with_meta(meta(json!({ "ui": { "prefersBorder": false } }))),
+            .with_meta(meta(json!({ "ui": { "prefersBorder": false, "csp": { "resourceDomains": [TYPEFACE] } } }))),
     )
 }

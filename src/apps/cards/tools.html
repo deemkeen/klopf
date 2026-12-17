@@ -3,56 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Tools in Klopf</title>
+<style id="fonts"></style>
 <style>
 /*base.css*/
-ul { list-style: none; margin: 0; padding: 0; }
-.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
-.head h1 { flex: 1; }
-.link { min-height: 44px; margin: -8px 0; padding: 0; background: transparent; border: 0; color: var(--quiet); font-size: 14px;
-  font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-#tools { margin-top: 8px; }
-#tools li { padding: 14px 0; }
-#tools li + li { border-top: 1px solid var(--line); }
-#tools b { display: block; font-weight: 600; overflow-wrap: anywhere; }
-.field { margin-top: 10px; }
-label { display: block; color: var(--ink); font-size: 14px; }
-input, select, textarea { width: 100%; min-height: 44px; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
-textarea { display: block; min-height: 68px; resize: vertical; }
-input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
-.act { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
-.act p { margin: 0; flex: 1 1 160px; color: var(--ink); }
+#tools { margin-top: 12px; }
+#tools > li { padding: 16px 0; border-top: var(--thin) solid var(--line); }
+#tools > li:last-child { padding-bottom: 0; }
+#tools b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+#tools .about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
+/* As many fields side by side as the card has room for. */
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-top: 12px; }
+.fields .long { grid-column: 1 / -1; }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
+.act p { margin: 0; flex: 1 1 160px; color: var(--soft); }
 .act p.bad { color: var(--bad); }
-pre { margin: 10px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto; border-radius: 10px; background: var(--sunk);
-  font: 13px/1.5 var(--font-mono, ui-monospace, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
-pre:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
+#tools li > .quiet { margin: 4px 0 0 -8px; }
 </style>
 </head>
 <body>
+<!--icons-->
 <main>
-  <div class="head">
-    <h1 id="title" tabindex="-1">Klopf</h1>
-    <button type="button" class="link" id="refresh" hidden>Refresh</button>
-  </div>
+  <header class="top">
+    <!--logo-->
+    <button type="button" class="quiet" id="refresh" hidden>Refresh</button>
+  </header>
+  <h1 id="title" tabindex="-1">Klopf</h1>
   <ul id="tools" hidden></ul>
-  <div class="foot"><p id="say" role="status">Asking in Klopf…</p></div>
+  <div class="foot">
+    <button type="button" class="plain" id="rest" hidden></button>
+    <p id="say" role="status">Asking in Klopf…</p>
+  </div>
 </main>
 <script>
 /*base.js*/
-const KINDS = { read: "Only looks", change: "Changes something", delete: "Deletes something" };
-const WAITS = ["held", "queued", "waiting", "answer_held"];
-// A call that waits is looked after this often, and for as long as it can still run.
-const EVERY = 5000, LONGEST = 16 * 60000;
+const KINDS = { read: ["Only looks", ""], change: ["Changes something", "warn"], delete: ["Deletes something", "bad"] };
+// So many tools stand there at first: each is tall.
+const FEW = 4;
 let who = "", args = null, fields = 0;
-
-function day(t) {
-  return new Date(t).toLocaleDateString(context.locale, { day: "numeric", month: "long", timeZone: context.timeZone });
-}
 
 /// One value to give, as a label and its control.
 function field(name, p) {
-  const box = el("div", "field"), l = el("label", "", name), id = `f${++fields}`;
+  const box = el("div", p.type === "text" ? "long" : ""), l = el("label", "", name), id = `f${++fields}`;
   let c;
   if (p.type === "enum" && p.values) {
     c = el("select");
@@ -91,56 +84,45 @@ function field(name, p) {
 
 /// Where the result of a tool stands: a sentence, and what the program printed.
 function results() {
-  const line = el("p"), out = el("pre");
+  const line = el("p"), out = el("pre"), all = el("button", "quiet", "Show all of it");
   line.setAttribute("role", "status");
-  out.tabIndex = 0;
   out.setAttribute("aria-label", "What it printed");
-  show(out, false);
-  let timer, shown = 0;
+  all.type = "button";
+  let end = () => {};
   const tell = (text, bad) => { line.textContent = text; line.classList.toggle("bad", !!bad); };
-  const put = r => {
-    tell(r.note, r.state === "failed");
-    const text = (r.output ?? "").trimEnd();
-    out.textContent = text;
-    show(out, !!text);
+  const put = r => { tell(r.note, r.state === "failed"); clip(out, all, (r.output ?? "").trimEnd()); };
+  clip(out, all, "");
+  return {
+    line, out, all, tell,
+    follow: r => { end(); end = follow(r, put); },
+    begin: text => { end(); clip(out, all, ""); tell(text); },
   };
-  const follow = r => {
-    clearTimeout(timer);
-    const mine = ++shown, began = Date.now();
-    put(r);
-    const later = id => {
-      timer = setTimeout(async () => {
-        if (mine !== shown || Date.now() - began > LONGEST) return;
-        if (document.hidden) return later(id);
-        try {
-          const n = await tool("klopf_status", { id });
-          if (mine !== shown) return;
-          put(n);
-          if (WAITS.includes(n.state)) later(id);
-        } catch { later(id); }
-      }, EVERY);
-    };
-    if (WAITS.includes(r.state) && host.serverTools) later(r.id);
-  };
-  const begin = text => { clearTimeout(timer); shown++; show(out, false); tell(text); };
-  return { line, out, tell, follow, begin };
 }
 
-function row(t) {
+function entry(t) {
   const li = el("li"), act = el("div", "act");
   li.append(el("b", "", t.does));
-  const more = [KINDS[t.kind] ?? KINDS.change];
-  if (t.task) more.push(t.until ? `in the task ${t.task} until ${day(t.until)}` : `in the task ${t.task}`);
-  li.append(el("p", "", more.join(", ")));
+  const about = el("p", "about"), [what, cls] = KINDS[t.kind] ?? KINDS.change;
+  about.append(el("span", `pill ${cls}`, what));
+  if (t.task) about.append(el("span", "", t.until ? `Task ${t.task}, until ${date(t.until)}` : `Task ${t.task}`));
+  li.append(about);
   if (t.locked) li.append(el("p", "bad", `${who} locked it for now.`));
   if (!host.serverTools) return li;
   const given = Object.entries(t.params).map(([name, p]) => [name, field(name, p)]);
-  li.append(...given.map(([, f]) => f.box));
+  if (given.length) {
+    const fields = el("div", "fields");
+    fields.append(...given.map(([, f]) => f.box));
+    li.append(fields);
+  }
   const r = results(), run = el("button", "", t.kind === "read" ? "Look" : "Run");
   run.type = "button";
   run.setAttribute("aria-label", `${run.textContent}: ${t.does}`);
   let sure = false;
-  const name = text => { run.textContent = text; run.setAttribute("aria-label", `${text}: ${t.does}`); };
+  const name = text => {
+    run.textContent = text;
+    run.classList.toggle("danger", sure);
+    run.setAttribute("aria-label", `${text}: ${t.does}`);
+  };
   run.onclick = () => work(run, async () => {
     let values;
     try {
@@ -160,7 +142,7 @@ function row(t) {
     }
   });
   act.append(run, r.line);
-  li.append(act, r.out);
+  li.append(act, r.out, r.all);
   return li;
 }
 
@@ -168,7 +150,12 @@ function list(v) {
   who = v.name;
   $("title").textContent = `What you may do on ${who}'s computer`;
   show($("tools"), v.tools.length > 0);
-  $("tools").replaceChildren(...v.tools.map(row));
+  $("tools").replaceChildren(...v.tools.slice(0, FEW).map(entry));
+  const rest = v.tools.slice(FEW);
+  show($("rest"), rest.length > 0);
+  $("rest").textContent = `Show all ${v.tools.length} tools`;
+  // Those there stay as they are, with what one has written.
+  $("rest").onclick = () => { $("tools").append(...rest.map(entry)); show($("rest"), false); };
   $("refresh").textContent = "Refresh";
   show($("refresh"), !!host.serverTools);
   $("refresh").onclick = () => load(v.contact);
@@ -189,9 +176,10 @@ function one(v) {
   if (given) li.append(el("p", "", given));
   const act = el("div", "act");
   act.append(r.line);
-  li.append(act, r.out);
+  li.append(act, r.out, r.all);
   $("tools").replaceChildren(li);
   show($("tools"), true);
+  show($("rest"), false);
   r.follow(v);
   $("refresh").textContent = "All tools there";
   show($("refresh"), !!host.serverTools);

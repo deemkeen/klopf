@@ -3,71 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Messages in Klopf</title>
+<style id="fonts"></style>
 <style>
 /*base.css*/
-ul { list-style: none; margin: 0; padding: 0; }
-.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
-.head h1 { flex: 1; }
-.head button { margin: -8px 0; padding: 0; border: 0; color: var(--quiet); font-size: 14px; font-weight: 500; text-decoration: underline;
-  text-underline-offset: 3px; }
-#back { margin-right: 6px; }
-#people { margin-top: 8px; }
-#people li + li { border-top: 1px solid var(--line); }
-#people li > * { position: relative; display: block; width: 100%; min-height: 56px; padding: 8px 0; }
-#people button { padding-right: 28px; border-radius: 0; background: transparent; color: var(--ink); font-weight: 400; text-align: left; }
-#people button::after { content: ""; position: absolute; right: 6px; top: 50%; width: 8px; height: 8px; margin-top: -5px;
-  border: solid var(--quiet); border-width: 2px 2px 0 0; transform: rotate(45deg); }
-#people button:hover b { text-decoration: underline; text-underline-offset: 3px; }
-#people b { font-weight: 600; overflow-wrap: anywhere; }
-#people span { display: block; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
-#people .quote { color: var(--ink); white-space: pre-wrap; }
-#talk { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-#talk li { max-width: 88%; align-self: flex-start; }
+#people .quote { flex-basis: 100%; color: var(--soft); white-space: pre-wrap; }
+#earlier { margin: 10px 0 0 -8px; }
+#talk { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+#talk li { max-width: min(88%, 560px); align-self: flex-start; }
 #talk li.mine { align-self: flex-end; }
-#talk .body { padding: 8px 12px; border-radius: 12px; background: var(--sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
-#talk .mine .body { background: var(--ink); color: var(--paper); }
-#talk p { font-size: 13px; }
+#talk .body { width: fit-content; padding: 8px 12px; border: var(--thin) solid var(--edge); border-radius: var(--r-xl);
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+#talk .mine .body { margin-left: auto; border-color: transparent; background: var(--sunk); }
+#talk p { margin-top: 4px; }
 #talk .mine p { text-align: right; }
-#talk .new { font-weight: 600; color: var(--ink); }
-.more { margin-top: 10px; }
-#write { margin-top: 14px; }
-label { display: block; color: var(--quiet); font-size: 14px; }
-select, textarea { width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
-select { min-height: 44px; margin-bottom: 8px; }
-textarea { display: block; min-height: 68px; resize: vertical; }
-.attach { display: flex; align-items: center; gap: 4px 12px; margin-top: 4px; }
-.attach button, #talk .link { padding: 0; border: 0; color: var(--quiet); font-size: 14px; font-weight: 500; text-decoration: underline;
-  text-underline-offset: 3px; white-space: nowrap; }
-.attach p { margin: 0; color: var(--ink); }
-select:focus-visible, textarea:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 1px; }
+#talk .wait { color: var(--warn); }
+#talk .pill { margin-left: 4px; }
+#talk li > button { margin: 6px 0 2px; }
+#talk .mine > button { display: flex; margin-left: auto; }
+/* Write as in the app: one field, and below it inside what one can do. */
+#write { margin-top: 16px; }
+#write select { margin-bottom: 8px; }
+.box { margin-top: 4px; padding: 4px; border: 1px solid var(--field); border-radius: var(--r-xl); background: var(--paper); }
+.box:focus-within { border-color: var(--ring); }
+.box textarea { margin: 0; padding: 8px 10px; border: 0; min-height: 52px; resize: none; background: transparent; outline: none; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.bar p { margin: 0; flex: 1 1 100px; padding-left: 10px; color: var(--ink); order: -1; }
+.bar #send { margin-left: auto; }
 </style>
 </head>
 <body>
+<!--icons-->
 <main>
-  <div class="head">
-    <button type="button" class="plain" id="back" hidden>Back</button>
-    <h1 id="title" tabindex="-1">Klopf</h1>
-    <button type="button" class="plain" id="refresh" hidden>Refresh</button>
-  </div>
-  <p id="about" hidden></p>
-  <ul id="people" hidden></ul>
-  <button type="button" class="plain more" id="earlier" hidden>Show earlier messages</button>
+  <header class="top">
+    <!--logo-->
+    <button type="button" class="quiet" id="refresh" hidden>Refresh</button>
+  </header>
+  <button type="button" class="quiet up" id="up" hidden></button>
+  <h1 id="title" tabindex="-1">Klopf</h1>
+  <ul class="rows" id="people" hidden></ul>
+  <button type="button" class="quiet" id="earlier" hidden>Show earlier messages</button>
   <ul id="talk" aria-label="Messages" hidden></ul>
   <!-- No form: the frame of a card may send none. -->
   <div id="write" hidden>
     <label id="toline" for="words"></label>
     <select id="to" aria-label="To" hidden></select>
-    <textarea id="words" maxlength="16000"></textarea>
-    <div class="attach">
-      <p id="file" hidden></p>
-      <button type="button" class="plain" id="attach">Attach a file</button>
+    <div class="box">
+      <textarea id="words" maxlength="16000"></textarea>
+      <div class="bar">
+        <p id="file" hidden></p>
+        <button type="button" class="quiet" id="attach"></button>
+        <button type="button" id="send" hidden>Send</button>
+      </div>
     </div>
     <input type="file" id="pick" aria-hidden="true" tabindex="-1" hidden>
   </div>
   <div class="foot">
-    <button type="button" id="send" hidden>Send</button>
     <button type="button" class="plain" id="seen" hidden>Mark as read</button>
     <p id="say" role="status">Looking in Klopf…</p>
   </div>
@@ -83,46 +75,36 @@ const MOST = 10 * 1024 * 1024, PIECE = 96 * 1024;
 let people = null, talk = null, file = null, shown = FEW, view = 0;
 
 const contact = address => address.split("/")[0];
-function when(t) {
-  const d = new Date(t), now = new Date();
-  const time = { hour: "2-digit", minute: "2-digit", timeZone: context.timeZone };
-  const day = x => x.toLocaleDateString("en", { timeZone: context.timeZone });
-  return d.toLocaleString(context.locale, day(d) === day(now) ? time : { day: "numeric", month: "short", ...time });
-}
-const clear = () => ["back", "refresh", "about", "people", "earlier", "talk", "write", "send", "seen"].forEach(id => show($(id), false));
+const clear = () => ["up", "refresh", "people", "earlier", "talk", "write", "send", "seen"].forEach(id => show($(id), false));
 
 // ---------- a list: contacts, or new messages ----------
 
-function row(name, lines, open) {
-  const li = el("li"), b = el(host.serverTools ? "button" : "div");
-  if (host.serverTools) { b.type = "button"; b.onclick = () => work(b, open); }
-  b.append(el("b", "", name), ...lines);
-  li.append(b);
-  return li;
-}
-
-function contacts(list) {
-  people = () => contacts(list);
+function contacts(list, all) {
+  people = { name: "Your contacts", show: () => contacts(list) };
   clear();
   $("title").textContent = "Your contacts";
   show($("people"), list.length > 0);
-  $("people").replaceChildren(...list.map(c => {
+  const some = list.slice(0, all ? Infinity : room(57));
+  show($("earlier"), some.length < list.length);
+  $("earlier").textContent = `Show all ${list.length}`;
+  $("earlier").onclick = () => contacts(list, true);
+  $("people").replaceChildren(...some.map(c => {
     const agents = c.agents.map(a => a.to.split("/").pop()).join(", ");
     const line = c.note ?? (agents ? `Agents: ${agents}` : c.person ? "In person" : "Shows no agent");
     const to = [...c.agents.map(a => a.to), ...(c.person ? [c.contact] : [])];
-    return row(c.name, [el("span", "", line)], () => load(c.contact, to));
+    return row(sign(c.name, "round"), c.name, [el("span", "", line)], host.serverTools && (() => load(c.contact, to)));
   }));
   say(list.length ? "" : "No contact is ticked for this app in Klopf.");
 }
 
 function fresh(r) {
-  people = () => fresh(r);
+  people = { name: "New messages", show: () => fresh(r) };
   clear();
   $("title").textContent = "New messages";
   show($("people"), r.messages.length > 0);
   $("people").replaceChildren(...r.messages.map(m =>
-    row(m.from, [el("span", "quote", m.text.length > 300 ? m.text.slice(0, 300) + "…" : m.text), el("span", "", when(m.receivedAt))],
-      () => load(contact(m.from)))));
+    row(sign(m.from, "round"), m.from, [el("span", "", when(m.receivedAt)), el("span", "quote", m.text.length > 300 ? m.text.slice(0, 300) + "…" : m.text)],
+      host.serverTools && (() => load(contact(m.from))))));
   if (r.messages.length) mark(r.messages.at(-1).id, () => { fresh({ messages: [] }); say("Marked as read."); });
   say(r.messages.length ? (r.more ? "There are more after these." : "") : "No new messages.");
 }
@@ -151,20 +133,22 @@ function conversation(t) {
   clear();
   const tools = !!host.serverTools;
   $("title").textContent = t.name;
-  show($("back"), !!people);
+  up(people?.name, () => { view++; clearTimeout(timer); talk = null; people.show(); $("title").focus(); });
   show($("refresh"), tools);
   const part = t.messages.slice(-shown);
   show($("talk"), part.length > 0);
   show($("earlier"), part.length < t.messages.length);
+  $("earlier").textContent = "Show earlier messages";
+  $("earlier").onclick = () => { shown = Infinity; conversation(talk); };
   $("talk").replaceChildren(...part.map(m => {
     const li = el("li", m.to ? "mine" : "");
     li.append(el("div", "body", m.text));
     if (m.file) li.append(...attached(m.file));
     const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state];
     const meta = el("p", "", `${m.to ? `To ${m.to}` : m.from}, ${when(m.at)}`);
-    if (m.unread) meta.append(" ", el("span", "new", "New"));
+    if (m.unread) meta.append(" ", el("span", "pill", "New"));
     li.append(meta);
-    if (state) li.append(el("p", m.state === "rejected" || m.state === "expired" ? "bad" : "new", state));
+    if (state) li.append(el("p", m.state === "rejected" || m.state === "expired" ? "bad" : "wait", state));
     return li;
   }));
   const can = tools && t.writeTo.length > 0;
@@ -186,7 +170,7 @@ function conversation(t) {
 function attached(f) {
   const line = el("p", "", `With the file ${f.path}`);
   if (!f.from || !host.serverTools || !host.downloadFile) return [line];
-  const b = el("button", "plain link", "Download");
+  const b = el("button", "plain", "Download");
   b.type = "button";
   b.setAttribute("aria-label", `Download ${named(f.path)}`);
   b.onclick = () => work(b, async () => {
@@ -227,17 +211,16 @@ new IntersectionObserver(all => {
   if (inView && !was) back();
 }).observe(document.querySelector("main"));
 
-$("back").onclick = () => { view++; clearTimeout(timer); talk = null; people(); $("title").focus(); };
 $("refresh").onclick = () => work($("refresh"), () => load(talk.contact));
-$("earlier").onclick = () => { shown = Infinity; conversation(talk); };
 
 function attach(f) {
   file = f;
   $("pick").value = "";
   show($("file"), !!f);
   $("file").textContent = f ? `${f.name}, ${size(f.size)}` : "";
-  $("attach").textContent = f ? "Remove" : "Attach a file";
+  $("attach").replaceChildren(...(f ? ["Remove"] : [icon("clip"), "Attach a file"]));
 }
+attach(null);
 $("attach").onclick = () => {
   if (busy) return;
   say("");

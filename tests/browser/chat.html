@@ -7,27 +7,46 @@
 card from another origin; here it is the same one, so that the flow can look inside. -->
 <style>
   body { margin: 12px; background: light-dark(#faf9f5, #262624); }
+  body.phone { margin: 0; }
   iframe { display: block; width: 100%; height: 40px; border: 0; }
 </style>
 <body><iframe id="card" title="Card" sandbox="allow-scripts allow-same-origin"></iframe></body>
 <script>
-  const { tool, args, dark, android, bare } = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  const { tool, args, dark, android, bare, maxHeight = 900 } = JSON.parse(decodeURIComponent(location.hash.slice(1)));
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   const card = document.getElementById('card');
   const send = (m) => card.contentWindow.postMessage({ jsonrpc: '2.0', ...m }, '*');
   const rpc = async (method, params) =>
     (await fetch('/rpc', { method: 'POST', body: JSON.stringify({ method, params }) })).json();
+  // What Claude hands to a card, as it documents it: names, values for both themes, its typeface.
+  const pair = (light, rest) => `light-dark(${light}, ${rest})`;
+  const variables = {
+    '--color-background-primary': pair('#FFFFFF', '#30302E'), '--color-background-secondary': pair('#F5F4ED', '#262624'),
+    '--color-background-inverse': pair('#141413', '#FAF9F5'), '--color-background-danger': pair('#F7ECEC', '#602A28'),
+    '--color-background-success': pair('#E9F1DC', '#1B4614'), '--color-background-warning': pair('#F6EEDF', '#483A0F'),
+    '--color-text-primary': pair('#141413', '#FAF9F5'), '--color-text-secondary': pair('#3D3D3A', '#C2C0B6'),
+    '--color-text-tertiary': pair('#73726C', '#9C9A92'), '--color-text-inverse': pair('#FFFFFF', '#141413'),
+    '--color-text-danger': pair('#7F2C28', '#EE8884'), '--color-text-success': pair('#265B19', '#7AB948'),
+    '--color-text-warning': pair('#5A4815', '#D1A041'), '--color-border-primary': pair('#1F1E1D66', '#DEDCD166'),
+    '--color-border-secondary': pair('#1F1E1D4D', '#DEDCD14D'), '--color-border-tertiary': pair('#1F1E1D26', '#DEDCD126'),
+    '--font-sans': '"Anthropic Sans", sans-serif', '--font-mono': 'ui-monospace, monospace',
+    '--font-text-sm-size': '14px', '--font-text-md-size': '16px', '--font-heading-md-size': '16px',
+    '--border-radius-md': '8px', '--border-radius-xl': '12px', '--border-width-regular': '0.5px',
+  };
+  const fonts = '@font-face { font-family: "Anthropic Sans"; src: local("Helvetica Neue"), local("DejaVu Sans"); }';
   window.saved = [];
   window.calls = [];
   addEventListener('message', async ({ data: m, source }) => {
     if (source !== card.contentWindow) return;
     if (m.method === 'ui/initialize') {
       const hostCapabilities = bare ? {} : { serverTools: {}, downloadFile: {} };
-      const hostContext = { theme: dark ? 'dark' : 'light', displayMode: 'inline', locale: 'en-GB', timeZone: 'UTC' };
+      const hostContext = { theme: dark ? 'dark' : 'light', displayMode: 'inline', locale: 'en-GB', timeZone: 'UTC',
+        containerDimensions: { width: card.clientWidth, maxHeight }, ...(bare ? {} : { styles: { variables, css: { fonts } } }) };
       send({ id: m.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test', version: '1' }, hostCapabilities, hostContext } });
     } else if (m.method === 'ui/notifications/initialized') {
       send({ method: 'ui/notifications/tool-input', params: { arguments: args } });
       const { result } = await rpc('tools/call', { name: tool, arguments: args });
+      window.came = result.content[0].text;
       // Claude on Android gives the card no image.
       if (android) result.content = result.content.filter((c) => c.type !== 'image');
       send({ method: 'ui/notifications/tool-result', params: result });

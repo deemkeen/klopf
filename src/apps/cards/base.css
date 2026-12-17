@@ -1,24 +1,123 @@
+/* The look of Claude: its own names for colours, type and corners, which it hands to each card,
+   and after the comma the values it documents for them. A frame is as wide as its card, so a
+   width asked of the page is the width of the card. */
 :root {
   color-scheme: light dark;
-  --ink: var(--color-text-primary, light-dark(#1b1f2a, #f1f2f6));
-  --quiet: var(--color-text-secondary, light-dark(#5a6072, #a9afc0));
-  --paper: var(--color-background-primary, light-dark(#ffffff, #1b202d));
-  --sunk: var(--color-background-secondary, light-dark(#f2f3f7, #141823));
-  --line: var(--color-border-primary, light-dark(#d5d8e2, #353b4d));
-  --bad: var(--color-text-danger, light-dark(#b3261e, #ff9d94));
+  --ink: var(--color-text-primary, light-dark(#141413, #faf9f5));
+  --soft: var(--color-text-secondary, light-dark(#3d3d3a, #c2c0b6));
+  --quiet: var(--color-text-tertiary, light-dark(#73726c, #9c9a92));
+  --paper: var(--color-background-primary, light-dark(#ffffff, #30302e));
+  --sunk: var(--color-background-secondary, light-dark(#f5f4ed, #262624));
+  --fill: var(--color-background-inverse, light-dark(#141413, #faf9f5));
+  --on-fill: var(--color-text-inverse, light-dark(#ffffff, #141413));
+  --line: var(--color-border-tertiary, light-dark(#1f1e1d26, #dedcd126));
+  --edge: var(--color-border-secondary, light-dark(#1f1e1d4d, #dedcd14d));
+  --field: var(--color-border-primary, light-dark(#1f1e1d66, #dedcd166));
+  --bad: var(--color-text-danger, light-dark(#7f2c28, #ee8884));
+  --bad-bg: var(--color-background-danger, light-dark(#f7ecec, #602a28));
+  --warn: var(--color-text-warning, light-dark(#5a4815, #d1a041));
+  --warn-bg: var(--color-background-warning, light-dark(#f6eedf, #483a0f));
+  --good: var(--color-text-success, light-dark(#265b19, #7ab948));
+  --good-bg: var(--color-background-success, light-dark(#e9f1dc, #1b4614));
+  --ring: var(--color-ring-primary, light-dark(#141413b3, #faf9f5b3));
+  --sans: var(--font-sans, "Anthropic Sans", system-ui, sans-serif);
+  --mono: var(--font-mono, ui-monospace, monospace);
+  --r-m: var(--border-radius-md, 8px);
+  --r-xl: var(--border-radius-xl, 12px);
+  --thin: var(--border-width-regular, .5px);
+  /* Three sizes: heading, body, small. And how high a thing to press is. */
+  --head: var(--font-heading-md-size, 16px);
+  --body: var(--font-text-sm-size, 14px);
+  --small: 13px;
+  --press: 36px;
+  --pad: 16px;
 }
+/* A finger needs more room than a mouse, and a phone zooms into a field with smaller type. */
+@media (pointer: coarse) { :root { --body: var(--font-text-md-size, 16px); --small: var(--font-text-sm-size, 14px); --press: 44px; } }
+@media (min-width: 560px) { :root { --pad: 20px; } }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: transparent; }
-body { color: var(--ink); font: 15px/1.45 var(--font-sans, system-ui, sans-serif); }
-main { padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
-h1 { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-p { margin: 2px 0 0; color: var(--quiet); font-size: 14px; overflow-wrap: anywhere; }
-.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
+body { color: var(--ink); font: 400 var(--body)/1.45 var(--sans); -webkit-text-size-adjust: 100%; }
+main { padding: var(--pad); background: var(--paper); border: var(--thin) solid var(--edge); border-radius: var(--r-xl); }
+h1 { margin: 0; font-size: var(--head); line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+h1:focus { outline: none; }
+p { margin: 2px 0 0; color: var(--quiet); font-size: var(--small); overflow-wrap: anywhere; }
+ul { list-style: none; margin: 0; padding: 0; }
+svg { display: block; width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round; }
+
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--press); padding: 0 14px;
+  border: var(--thin) solid transparent; border-radius: var(--r-m); background: var(--fill); color: var(--on-fill);
+  font: 500 var(--body)/1.2 var(--sans); cursor: pointer; transition: background .12s, opacity .12s; }
+button.plain { background: transparent; color: var(--ink); border-color: var(--edge); }
+button.quiet { padding: 0 8px; background: transparent; color: var(--soft); font-weight: 400; }
+button.danger { background: var(--bad-bg); color: var(--bad); }
+button[aria-disabled] { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+button svg { width: 18px; height: 18px; }
+
+/* The top of every card: whose card it is, and what renews it. */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; margin-bottom: 14px; }
+.top > button { margin: calc((20px - var(--press)) / 2) -8px; font-size: var(--small); }
+.logo { width: auto; height: 20px; stroke: none; }
+.logo .ink { fill: var(--ink); }
+.logo .look { fill: #56b4e9; } .logo .change { fill: #e69f00; } .logo .refused { fill: #cc79a7; }
+/* The way back, above the heading: an arrow and where it leads. */
+.up { margin: -8px 0 2px -13px; max-width: calc(100% + 13px); gap: 2px; font-size: var(--small); }
+.up span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
 .foot p { margin: 0; flex: 1 1 160px; }
-button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--ink); color: var(--paper);
-  font: inherit; font-weight: 600; cursor: pointer; }
-button[aria-disabled] { opacity: .55; cursor: default; }
-button.plain { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-button:focus-visible { outline: 3px solid var(--color-ring-primary, #6f8cff); outline-offset: 2px; }
+/* With nothing to press and nothing to say it takes no room. It stays, so that a screen reader hears the next words. */
+.foot:not(:has(> button:not([hidden]))):has(> p:empty) { margin: 0; }
+
+/* A row: a sign, a name, something about it, and an arrow where it leads on. On a narrow card what is
+   about it stands below the name, on a wide one `.wide` puts it beside. */
+.rows { margin: 12px -8px -8px; }
+.rows li + li { border-top: var(--thin) solid var(--line); }
+.row { display: grid; grid-template: "sign name go" auto "sign more go" auto / auto minmax(0, 1fr) auto; align-items: center;
+  align-content: center; column-gap: 12px; width: 100%; min-height: 56px; padding: 8px; text-align: left; }
+button.row { justify-content: stretch; background: transparent; color: var(--ink); border: 0; font-weight: 400; line-height: 1.45; }
+.row .sign { grid-area: sign; }
+.row b { grid-area: name; align-self: end; font-weight: 500; overflow-wrap: anywhere; }
+.row:not(:has(.more)) b { grid-row: 1 / -1; align-self: center; }
+.row .more { grid-area: more; align-self: start; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px;
+  color: var(--quiet); font-size: var(--small); overflow-wrap: anywhere; }
+.row .go { grid-area: go; width: 16px; height: 16px; color: var(--quiet); }
+@media (min-width: 560px) {
+  .rows.wide .row { grid-template: "sign name more go" auto / auto minmax(0, 1fr) auto auto; min-height: 44px; }
+  .rows.wide .row b { align-self: center; }
+  .rows.wide .row .more { align-self: center; justify-content: flex-end; gap: 2px 16px; font-variant-numeric: tabular-nums; }
+}
+.sign { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-m); background: var(--sunk); color: var(--soft); }
+.sign.round { border-radius: 50%; font-weight: 500; }
+.sign.good { background: var(--good-bg); color: var(--good); }
+.sign.warn { background: var(--warn-bg); color: var(--warn); }
+.sign.bad { background: var(--bad-bg); color: var(--bad); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--sunk); color: var(--soft); font-size: 12px; line-height: 1.5;
+  white-space: nowrap; }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+
+/* A finger leaves no hover behind. */
+@media (hover: hover) {
+  button:hover { opacity: .88; }
+  button.plain:hover, button.quiet:hover, button.row:hover { background: var(--sunk); opacity: 1; }
+  button.row:hover .sign { background: var(--paper); }
+}
+
+/* What a program printed, or the start of a text. It never scrolls inside the card. */
+pre { margin: 12px 0 0; padding: 12px; overflow: hidden; border-radius: var(--r-m); background: var(--sunk); color: var(--soft);
+  font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+label { display: block; color: var(--soft); font-size: var(--small); }
+input, select, textarea { width: 100%; min-height: var(--press); margin-top: 4px; padding: 7px 10px; border: 1px solid var(--field);
+  border-radius: var(--r-m); background: var(--paper); color: var(--ink); font: 400 var(--body)/1.45 var(--sans); }
+textarea { display: block; min-height: 64px; max-height: 320px; resize: vertical; field-sizing: content; }
 .bad { color: var(--bad); }
+/* Where the answer will stand, until it is here. */
+.bones { margin-top: 14px; }
+.bones i { display: block; height: 14px; margin-top: 12px; border-radius: 4px; background: var(--sunk); animation: breathe 1.6s ease-in-out infinite; }
+.bones i:nth-child(2) { width: 82%; }
+.bones i:nth-child(3) { width: 58%; }
+@keyframes breathe { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 [hidden] { display: none !important; }

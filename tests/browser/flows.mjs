@@ -370,28 +370,54 @@ const flows = {
         const d = $('body').ownerDocument;
         const e = [...d.querySelectorAll(css)].find((x) => x.checkVisibility() && x.innerText.includes(label));
         if (!e || e.hasAttribute('aria-disabled')) return null;
+        // While the app still makes room for the card, things move.
+        if (Math.abs(d.defaultView.innerHeight - d.body.getBoundingClientRect().height) > 1) return null;
         e.scrollIntoView({ block: 'nearest' });
         const outer = d.defaultView.frameElement;
         let r = e.getBoundingClientRect(), o = outer.getBoundingClientRect();
         if (o.top + r.bottom > innerHeight || o.top + r.top < 0) scrollBy(0, o.top + r.top - innerHeight / 2);
         r = e.getBoundingClientRect(); o = outer.getBoundingClientRect();
-        if (r.height < 44 && e.tagName === 'BUTTON') throw new Error(`${css} is only ${r.height} high`);
+        const least = d.defaultView.matchMedia('(pointer: coarse)').matches ? 44 : 36;
+        if (r.height < least && e.tagName === 'BUTTON') throw new Error(`${css} is only ${r.height} high`);
         return { x: o.left + r.left + r.width / 2, y: o.top + r.top + r.height / 2 };
       }, css, label);
       await sleep(80);
       for (const type of ['mousePressed', 'mouseReleased'])
         await tab.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
     };
+    if (look.width < 768) {
+      await tab.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+      check(await tab.run(() => matchMedia('(pointer: coarse)').matches), 'this is no touch screen');
+    }
     const open = async (tool, args = {}, how = {}) => {
       await tab.go('about:blank');
       await tab.go(`${more.chat}/#${encodeURIComponent(JSON.stringify({ tool, args, dark: look.dark, ...how }))}`);
     };
     const fits = async (what) => {
-      const wide = await inside(($) => { const d = $('body').ownerDocument; return d.documentElement.scrollWidth - d.defaultView.innerWidth; });
-      check(wide <= 0, `${what} is ${wide} pixels too wide`);
-      // The app learns the height from the card.
-      await until(`all of ${what}`, ($) => $('body').getBoundingClientRect().height - $('body').ownerDocument.defaultView.innerHeight <= 1);
-      if (process.env.KLOPF_PICTURES) await tab.picture(`${process.env.KLOPF_PICTURES}/card-${what.replaceAll(' ', '-')}-${look.name}.png`);
+      // As the window is, as narrow as a card gets, and as a panel beside the chat.
+      for (const width of [0, 296, 600]) {
+        await tab.run((w) => { document.getElementById('card').style.width = w ? w + 'px' : ''; }, width);
+        const wide = await until(`${what} at ${width}`, ($, w) => {
+          const d = $('body').ownerDocument, view = d.defaultView;
+          if (w && view.innerWidth !== w) return null;
+          // Nothing stands out of the card, or scrolls inside it.
+          const edge = d.documentElement.clientWidth;
+          const out = [...d.querySelectorAll('main *')].filter((e) => e.checkVisibility() && !e.closest('svg') && e.getBoundingClientRect().right > edge + 0.5);
+          return { by: d.documentElement.scrollWidth - view.innerWidth, out: out.map((e) => e.outerHTML.slice(0, 120)) };
+        }, width);
+        check(wide.by <= 0 && !wide.out.length, `${what} is too wide at ${width}`, wide);
+        // The app learns the height from the card.
+        await until(`all of ${what}`, ($) => $('body').getBoundingClientRect().height - $('body').ownerDocument.defaultView.innerHeight <= 1);
+        if (process.env.KLOPF_PICTURES && (width === 0 || look.width > 768))
+          await tab.picture(`${process.env.KLOPF_PICTURES}/card-${what.replaceAll(' ', '-')}-${look.name}${width ? `-${width}` : ''}.png`);
+      }
+      await tab.run(() => { document.getElementById('card').style.width = ''; });
+      // Until it stands still again: what one presses next must not move.
+      await until(`${what} as before`, ($) => {
+        const d = $('body').ownerDocument, outer = d.defaultView.frameElement;
+        return outer.clientWidth === outer.parentElement.clientWidth && Math.abs(d.defaultView.innerHeight - $('body').getBoundingClientRect().height) <= 1;
+      });
+      await sleep(60);
     };
 
     // Tools on Ben's computer.
@@ -433,9 +459,25 @@ const flows = {
       await fits('a look of Claude');
       await press('#refresh', 'All tools there');
       await reads('Delete the old logs');
+      await open('klopf_status', { id: await tab.run(() => JSON.parse(window.came).id) });
+      await reads('shop.example 2027-03-01');
+      await fits('a result looked after');
       await open('klopf_tools', { contact: 'ben' }, { bare: true });
       await reads('Delete the old logs');
       check(await inside(($) => !$('#tools button')), 'a button that does nothing');
+      // Many tools: the first ones, and what one has written there stays.
+      await open('klopf_tools', { contact: 'ben' });
+      await reads('Delete the old logs');
+      await tab.run(() => {
+        const v = JSON.parse(window.came);
+        v.tools = [...v.tools, ...v.tools];
+        send({ method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: JSON.stringify(v) }] } });
+      });
+      await reads('Show all 8 tools');
+      await press('#tools input');
+      await tab.type('shop.example');
+      await press('#rest');
+      await until('eight tools', ($) => $('#tools').children.length === 8 && $('#tools input').value === 'shop.example');
       await open('klopf_tools', { contact: 'dora' });
       await reads('There is no contact with that name');
       return;
@@ -501,8 +543,8 @@ const flows = {
     check(photo.uri === 'file:///photo.png' && photo.mimeType === 'image/png', 'another file was saved', photo);
     // While nothing happens the answers are short.
     await tab.until('a short question', () => window.calls.at(-1).arguments.unless_rev !== undefined);
-    await press('#back');
-    await reads('Your contacts');
+    await press('#up', 'Your contacts');
+    await reads('Agents: books');
 
     // New messages.
     await hand('read');
@@ -518,6 +560,19 @@ const flows = {
     await open('klopf_inbox');
     await press('#seen');
     await reads('Marked as read.');
+    // Claude marks one itself, and looks after one it sent.
+    await hand('news');
+    await hand('news');
+    await open('klopf_seen', { id: await hand('new id') });
+    await reads('Up to the message from ben/books');
+    await fits('marked as read');
+    await open('klopf_status', { id: await hand('my id') });
+    await reads('Delivered');
+    await reads('To ben/books');
+    await reads('Thanks');
+    await fits('a message that arrived');
+    await open('klopf_status', { id: 'nothing' });
+    await reads('There is no message with that ID');
 
     // A message Claude sent shows its conversation, and one that is refused says why.
     await open('klopf_request', { to: 'ben/books', text: 'From the chat' });
@@ -534,6 +589,12 @@ const flows = {
     await fits('a text');
     await press('#act', 'Download');
     await reads('Handed to your app');
+    await open('klopf_read', file('long.txt'));
+    await reads('line 12');
+    check(!(await text()).includes('line 13'), 'all of a long text at once');
+    await press('#all', 'Show more of it');
+    await reads('line 40');
+    await fits('a long text');
     for (const android of [false, true]) {
       await open('klopf_read', file('photo.png'), { android });
       await until('the image', ($) => $('#image').naturalWidth > 0);
@@ -549,6 +610,47 @@ const flows = {
     await reads('This app offers no download.');
     await open('klopf_read', file('missing.txt'));
     await reads('There is no such file');
+
+    // The folders, what is in one, and from there a file and back.
+    await open('klopf_folders');
+    await reads('From ben/books');
+    await fits('the folders');
+    await press('#rows button', 'receipts');
+    await reads('november.csv');
+    await reads('scan.pdf');
+    await fits('a folder');
+    await press('#rows button', 'sums');
+    await reads('In receipts, from ben/books');
+    await reads('13 entries');
+    check((await inside(($) => $('#rows').children.length)) === 8, 'it does not begin with eight');
+    await fits('a long folder');
+    await press('#act', 'Show more');
+    await reads('table-12.csv');
+    await press('#rows button', 'table-12.csv');
+    await reads('From ben/books, folder receipts/sums');
+    await fits('a file from its folder');
+    await press('#act', 'Download');
+    await reads('Handed to your app');
+    await press('#up', 'sums');
+    await reads('photo.png');
+    await press('#rows button', 'photo.png');
+    await until('the image', ($) => $('#image').naturalWidth > 0);
+    await press('#up', 'sums');
+    await reads('table-01.csv');
+    check(await inside(($) => $('#image').hidden), 'the image of before is still there');
+    await press('#up', 'receipts');
+    await reads('november.csv');
+    await press('#up', 'All folders');
+    await reads('Folders you may read');
+    // A place with little room, and an app that calls no tools for the card.
+    await open('klopf_list', { from: 'ben/books', share: 'receipts', path: 'sums' }, { maxHeight: 400 });
+    await reads('13 entries');
+    check((await inside(($) => $('#rows').children.length)) === 5, 'it takes more than there is room for');
+    await open('klopf_list', { from: 'ben/books', share: 'receipts' }, { bare: true });
+    await reads('november.csv');
+    check(await inside(($) => ![...$('main').querySelectorAll('button')].some((b) => b.checkVisibility())), 'a button that does nothing');
+    await open('klopf_list', { from: 'ben/books', share: 'nothing' });
+    await until('why not', ($) => $('#say').classList.contains('bad') && !$('.bones'));
   },
 
   async times() {

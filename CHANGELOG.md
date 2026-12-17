@@ -3,6 +3,14 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- **A card for every tool of the Claude app:** the folders you may read and what is in them, where you open folders and files
+  with a tap and go back up, where a message or a tool stands, and what was marked as read. All cards now look like Claude: its
+  colours, light and dark, its typeface and its corners, with Klopf's name at the top. They fit every width from 296 pixels,
+  and long texts and lists begin short. Let Claude load the connector's tools again to see them.
+- For apps, `klopf_status` also returns how the message begins, and `klopf_seen` up to whose message it marked.
+
 ## 0.9.0 - 2026-12-17
 
 The Claude app, also on your phone, can be one of your agents: it writes to your contacts, reads

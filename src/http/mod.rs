@@ -39,7 +39,7 @@ mod script_ui;
 mod share;
 mod share_guide;
 mod sheet;
-mod side;
+pub(crate) mod side;
 pub mod tasks_api;
 mod tasks_ui;
 pub mod text;

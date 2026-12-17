@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Where it stands in Klopf</title>
+<style id="fonts"></style>
+<style>
+/*base.css*/
+.state { display: flex; align-items: center; gap: 12px; }
+.state > div { flex: 1; min-width: 0; }
+blockquote { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-m); background: var(--sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
+#with { margin-top: 8px; }
+#all { margin: 4px 0 0 -8px; }
+</style>
+</head>
+<body>
+<!--icons-->
+<main>
+  <header class="top"><!--logo--></header>
+  <div class="state">
+    <span class="sign" id="sign" hidden></span>
+    <div>
+      <h1 id="title">Klopf</h1>
+      <p id="about"></p>
+    </div>
+  </div>
+  <blockquote id="words" hidden></blockquote>
+  <p id="with" hidden></p>
+  <pre id="out" aria-label="What it printed" hidden></pre>
+  <button type="button" class="quiet" id="all" hidden>Show all of it</button>
+  <div class="foot"><p id="say" role="status">Looking in Klopf…</p></div>
+</main>
+<script>
+/*base.js*/
+const LOOKS = { done: ["done", "good"], failed: ["no", "bad"], rejected: ["no", "bad"], expired: ["no", "bad"] };
+const MESSAGE = { done: "Delivered", held: "Waits for your OK", queued: "On its way", rejected: "Not delivered", expired: "Not delivered" };
+const TOOL = { done: "Done", failed: "It did not work", held: "Waits for your OK", queued: "On its way", waiting: "No result yet",
+  answer_held: "The result waits for an OK" };
+
+function head(title, about, [name, cls] = ["clock", "warn"]) {
+  $("title").textContent = title;
+  $("about").textContent = about;
+  $("sign").replaceChildren(icon(name));
+  $("sign").className = `sign ${cls}`;
+  show($("sign"), true);
+}
+
+/// A message that was sent, or a tool that was run.
+function put(v) {
+  if (v.tool) {
+    head(TOOL[v.state] ?? v.state, `${v.tool} on ${v.on}`, LOOKS[v.state]);
+    clip($("out"), $("all"), (v.output ?? "").trimEnd());
+  } else {
+    head(MESSAGE[v.state] ?? v.state, `To ${v.to}, ${when(v.createdAt)}`, LOOKS[v.state]);
+    $("words").textContent = v.text ?? "";
+    show($("words"), !!v.text);
+    $("with").textContent = v.file ? `With the file ${v.file}` : "";
+    show($("with"), !!v.file);
+  }
+  // A result that is here needs no more words.
+  say(v.state === "done" ? "" : v.state === "held" && !v.tool ? "Send it in Klopf on your computer, or discard it there." : v.reason ?? v.note ?? "");
+}
+
+function seen(v) {
+  head("Marked as read", v.from ? `Up to the message from ${v.from}, ${when(v.receivedAt)}` : "", LOOKS.done);
+  say(v.unread ? (v.unread === 1 ? "1 newer message is unread." : `${v.unread < 100 ? v.unread : "100 or more"} newer messages are unread.`) : "");
+}
+
+begin("klopf-status", { input: () => {}, result: r => { const v = said(r); v.seen ? seen(v) : follow(v, put); } });
+</script>
+</body>
+</html>

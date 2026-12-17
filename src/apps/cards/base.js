@@ -9,6 +9,46 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
+const icon = name => $("icons").content.querySelector(`[data-i="${name}"]`).cloneNode(true);
+/// A sign in front of a name: an icon, or with `round` the first letter of a person's name.
+function sign(what, cls = "") {
+  const s = el("span", `sign ${cls}`);
+  s.setAttribute("aria-hidden", "true");
+  s.append(cls === "round" ? (Array.from(what.trim())[0] ?? "").toUpperCase() : icon(what));
+  return s;
+}
+/// A row of a list. With `open` one can press it.
+function row(mark, name, more, open) {
+  const li = el("li"), b = el(open ? "button" : "div", "row");
+  b.append(mark, el("b", "", name));
+  if (more.length) { const m = el("span", "more"); m.append(...more); b.append(m); }
+  if (open) {
+    const go = icon("next");
+    go.classList.add("go");
+    b.append(go);
+    b.type = "button";
+    b.onclick = () => work(b, open);
+  }
+  li.append(b);
+  return li;
+}
+/// The button above the heading that leads up, and where to.
+function up(label, run) {
+  const b = $("up");
+  show(b, !!label);
+  if (!label) return;
+  b.replaceChildren(icon("back"), el("span", "", label));
+  b.onclick = run;
+}
+/// A long text: its first lines, and a button for the rest. A card does not scroll inside.
+function clip(pre, button, text, lines = 12, most = 1200) {
+  const short = text.split("\n").slice(0, lines).join("\n").slice(0, most);
+  pre.textContent = short;
+  show(pre, text !== "");
+  show(button, short.length < text.length);
+  pre.tabIndex = -1;
+  button.onclick = () => { pre.textContent = text; show(button, false); pre.focus(); };
+}
 
 let host = {}, context = {};
 const waiting = new Map();
@@ -48,9 +88,26 @@ function look(c) {
     if (k.startsWith("--") && typeof v === "string") root.style.setProperty(k, v);
   }
   try { new Intl.DateTimeFormat(context.locale, { timeZone: context.timeZone }); } catch { context.locale = context.timeZone = undefined; }
+  // The type of the app. The rules of the frame let it come from Claude alone.
+  if (typeof c.styles?.css?.fonts === "string") $("fonts").textContent = c.styles.css.fonts;
   const s = c.safeAreaInsets;
   if (s) document.body.style.padding = ["top", "right", "bottom", "left"].map(k => `${Number(s[k]) || 0}px`).join(" ");
 }
+
+/// How many rows of `high` pixels to show at first: as many as the app has room for, three to eight.
+function room(high) {
+  const most = Number(context.containerDimensions?.maxHeight);
+  return most > 0 ? Math.min(8, Math.max(3, Math.floor((most - 170) / high))) : 8;
+}
+const on = (t, how) => {
+  const d = new Date(t);
+  return isNaN(d) ? "" : d.toLocaleString(context.locale, { timeZone: context.timeZone, ...how });
+};
+function when(t) {
+  const time = { hour: "2-digit", minute: "2-digit" }, day = { day: "numeric", month: "short" }, key = { dateStyle: "short" };
+  return on(t, on(t, key) === on(Date.now(), key) ? time : { ...day, ...time });
+}
+const date = t => on(t, { day: "numeric", month: "long", year: "numeric" });
 
 // Pieces of a file that travel at the same time. Klopf takes four calls of an app at once.
 const AT_ONCE = 3;
@@ -92,8 +149,36 @@ async function save(name, { mimeType, data }) {
   r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
 }
 
+const WAITS = ["held", "queued", "waiting", "answer_held"];
+// What waits is looked after this often, and for as long as a call can still run.
+const EVERY = 5000, LONGEST = 16 * 60000;
+/// Gives `put` a status, and each later one while it waits. Returns what ends that.
+function follow(first, put) {
+  let timer, over = false;
+  const began = Date.now();
+  const later = id => {
+    timer = setTimeout(async () => {
+      if (over || Date.now() - began > LONGEST) return;
+      if (document.hidden) return later(id);
+      try {
+        const n = await tool("klopf_status", { id });
+        if (over) return;
+        put(n);
+        if (WAITS.includes(n.state)) later(id);
+      } catch { later(id); }
+    }, EVERY);
+  };
+  put(first);
+  if (WAITS.includes(first.state) && host.serverTools) later(first.id);
+  return () => { over = true; clearTimeout(timer); };
+}
+
 /// Begins the card. `on.input` gets what the tool was called with, `on.result` its answer.
 function begin(name, on) {
+  const bones = el("div", "bones"), main = document.querySelector("main");
+  bones.append(el("i"), el("i"), el("i"));
+  main.insertBefore(bones, main.lastElementChild);
+  const fail = why => { bones.remove(); say(why, true); };
   window.addEventListener("message", e => {
     const m = e.data;
     if (e.source !== window.parent || m?.jsonrpc !== "2.0") return;
@@ -109,8 +194,8 @@ function begin(name, on) {
       return post(known ? { id: m.id, result: {} } : { id: m.id, error: { code: -32601, message: "Method not found" } });
     }
     if (m.method === "ui/notifications/tool-input") on.input(p.arguments ?? {});
-    if (m.method === "ui/notifications/tool-result") (async () => on.result(p))().catch(e => say(e.message, true));
-    if (m.method === "ui/notifications/tool-cancelled") say("The app stopped before the answer was here.");
+    if (m.method === "ui/notifications/tool-result") { bones.remove(); (async () => on.result(p))().catch(e => fail(e.message)); }
+    if (m.method === "ui/notifications/tool-cancelled") fail("The app stopped before the answer was here.");
     if (m.method === "ui/notifications/host-context-changed") look(p);
   });
   ask("ui/initialize", {
@@ -127,5 +212,5 @@ function begin(name, on) {
     };
     new ResizeObserver(tell).observe(document.body);
     tell();
-  }, e => say(e.message, true));
+  }, e => fail(e.message));
 }

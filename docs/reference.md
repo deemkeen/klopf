@@ -713,11 +713,12 @@ its hash.
   `klopf_read` for files, `klopf_tools`, `klopf_look` and `klopf_run` for the tools on a contact's computer, and `klopf_file_part`, `klopf_upload` and
   `klopf_request_attached`, which only a card uses. It cannot approve or release anything, share a folder of yours, propose tools or tasks, or
   change a setting.
-- **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages, tools and files as
-  small pages in the chat. On them you can write, mark messages as read, run a tool, save a file of up to 10 MiB through the app, and
+- **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages, tools, folders,
+  files and where a message or a tool stands as small pages in the chat. Every tool that the model sees has one. On them you can
+  write, mark messages as read, run a tool, look through a folder, save a file of up to 10 MiB through the app, and
   attach one to a message: PDF, Office and OpenDocument files, images and text. An attached file waits in memory until its
   message goes, for at most 10 minutes. They
-  load nothing from elsewhere and approve nothing. What a card shows passes through the app's provider too.
+  approve nothing, and load nothing from elsewhere but Claude's typeface, from `assets.claude.ai`, where Claude tells them to. What a card shows passes through the app's provider too.
 - **What it reads:** the folders its contacts share with the app's agent or with all your agents. One shared with another
   agent only stays closed. `klopf app list` shows them. Each read is a fetch: the
   file lands in the folder `Klopf`, with the same checks, receipts and "Ask me first". The app gets text, 200,000
