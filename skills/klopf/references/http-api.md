@@ -164,11 +164,11 @@ All of these are **your user's**.
 
 | Call | Does |
 | --- | --- |
-| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming`, `mayPropose`, `locked` and `maxDays` |
+| `GET /contacts` | All contacts with `state`: `accepted`, `pending_in` (knocking here), `pending_out` (we knocked), `declined`, `blocked`. Each also has `verified`, `holdOutgoing`, `holdIncoming`, `getFiles`, `mayPropose`, `locked` and `maxDays` |
 | `GET /contacts/{id}` | One contact, by nickname, name or the first 8 or more characters of its device ID; 404 or 409 if none or several fit |
 | `GET /contacts/{id}/agents` | The agents this contact shows you: `[{"name": "books", "description": "…"}]`, like `klopf agents <contact>`. Asks their computer, so it fails when it is offline |
 | `PATCH /contacts/{id}` with `{"nickname": "ben-office"}` | Sets the local nickname; `null` removes it. **Your user's** |
-| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming`, `mayPropose` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), "Ben may propose tasks" (only for a verified contact, 400 otherwise; 409 if one of your user's own agents is named `tasks`), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
+| `PATCH /contacts/{id}` with `holdOutgoing`, `holdIncoming`, `getFiles`, `mayPropose` or `types` | The two hold switches ("Ask me before anything is sent", "Show me messages from Ben before my agents get them"), "Get files from Ben without asking me", "Ben may propose tasks" (only for a verified contact, 400 otherwise; 409 if one of your user's own agents is named `tasks`), and the accepted file types: a list of `documents`, `images`, `code`. **Your user's** |
 | `PATCH /contacts/{id}` with `diagnose`, `locked` or `maxDays` | The read tools of the contact's toolbox it may run at any time (a list of names; `[]` for none; 400 for a tool that is not a read tool; 409 if one of your user's own agents is named `diagnose`), "Lock everything from Ben" (`true` or `false`), and the longest task it may propose (1 to 365 days, default 7). **Your user's** Fields apply one after another; a field refused with 400 or 409 leaves the ones before it changed, so send one at a time when that matters (a bad `maxDays` changes nothing) |
 | `DELETE /contacts/{id}` | Removes a contact, or cancels an own knock. **Your user's**: it cannot be undone, and linking again starts over with an invite or a knock |
 | `POST /contacts/{id}/accept`, `/decline`, `/block` | Same as the CLI. **Your user's** |

@@ -346,4 +346,11 @@ async fn the_cli_holds_lists_passes_and_discards() {
     let (ok, _, err) = cli(&anna, &["contact", "hold-incoming", "Ben", "off"]).await;
     assert!(ok, "{err}");
     assert!(!anna.shared().store.contact(&ben.id().to_string()).unwrap().unwrap().hold_incoming);
+
+    for (state, on) in [("on", true), ("off", false)] {
+        let (ok, out, err) = cli(&anna, &["contact", "get-files", "Ben", state]).await;
+        assert!(ok, "{err}");
+        assert_eq!(out.trim(), klopf::http::text::getting_files("Ben", on));
+        assert_eq!(anna.shared().store.contact(&ben.id().to_string()).unwrap().unwrap().get_files, on);
+    }
 }

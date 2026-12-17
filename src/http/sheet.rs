@@ -293,12 +293,23 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
             )
         })
         .collect();
+    let by_itself = form(
+        &format!("/contacts/{}/get-files", c.device_id),
+        token,
+        &format!(
+            "{}{}{}",
+            hidden(&[]),
+            tick("visible", "1", &text::get_files_switch(&name), c.get_files, false),
+            save_button()
+        ),
+    );
     let files = fold(
         "files",
         &text::files_from_title(&name),
-        &text::they_land_in(&shown),
+        &if c.get_files { text::gets_files_itself(&shown) } else { text::they_land_in(&shown) },
         &format!(
-            r#"<div class="sheet-row"><p class="quiet grow">{used}</p><button type="button" class="pill" data-copy="{full}" data-copied="{copied}">{copy}</button></div><div class="ticks-row"><span class="quiet">{accept}</span>{type_forms}</div>"#,
+            r#"<div class="ticks-col">{by_itself}<p class="quiet">{by_itself_line}</p></div><div class="sheet-row"><p class="quiet grow">{used}</p><button type="button" class="pill" data-copy="{full}" data-copied="{copied}">{copy}</button></div><div class="ticks-row"><span class="quiet">{accept}</span>{type_forms}</div>"#,
+            by_itself_line = esc(text::GET_FILES_LINE),
             used = esc(&text::used_checks(used, quota)),
             full = esc(&full),
             copied = esc(text::COPIED),
@@ -565,6 +576,11 @@ pub(super) async fn action(
         "types" => {
             let group = f.get("group").map(String::as_str).unwrap_or_default();
             super::files_ui::set_type(shared, c, group, f.contains_key("visible"))?;
+            saved("files")
+        }
+        "get-files" => {
+            shared.store.set_get_files(id, f.contains_key("visible"))?;
+            shared.bump();
             saved("files")
         }
         "hold" | "hold-incoming" => {

@@ -99,6 +99,7 @@ Shared folders:
     klopf pass <n>                           # pass one held incoming message on to its agent, for example i7
     klopf discard <n>                        # discard one held item
     klopf contact hold-incoming <contact> on # messages from them wait for your "Pass on"; off again
+    klopf contact get-files <contact> on     # get files their messages bring without asking you; off again
     klopf pin <contact>                      # a PIN to tell by phone; the other side runs verify
     klopf verify <contact> --pin <digits>
     klopf receipts [--contact <contact>]     # receipts of files you served and fetched
@@ -362,7 +363,8 @@ yourself, with it or with all of Ben's agents.
 The paper clip points to a file in a folder you share with Ben: it opens the folders
 window (below) with "Choose" at each file, and the file stays where it is until Ben fetches
 it. A note from Ben with a file comes with Klopf's question
-"Get the file" or "Not now"; nothing is fetched before you answer. A fetched file lands in
+"Get the file" or "Not now"; nothing is fetched before you answer, unless you chose "Always
+get files from Ben" (see [Files](#files)). A fetched file lands in
 Klopf's folder for fetched files, checked on arrival, with a receipt for both of you, and
 "Show in folder" opens it on this computer. When a file is refused, the conversation says
 why: its type is not one you accept from Ben (with a link to change that), Klopf takes that
@@ -471,7 +473,7 @@ in one list, with the box "At any time" beside each tool that only reads, and "T
 (asked once more; first end
 the task that uses it), whether Ben may propose tasks and for how many days at most, and each
 folder you share with Ben, with "30 more days" and "Stop sharing" (which asks once).
-"The record" leads to the tasks. Folded under "Files from Ben" are the folder those files
+"The record" leads to the tasks. Folded under "Files from Ben" are the switch "Get files from Ben without asking me", the folder those files
 land in, how much of the quota they use, and the types you accept; under "Messages with your
 agents", once you have an agent, the two switches that let Klopf ask you before a message
 goes out or comes in. "If something feels wrong" locks
@@ -762,6 +764,17 @@ Files are fetched, never pushed. A fetched file lands in the folder `Klopf` in y
 directory, under one folder per contact, with at most 500 MiB per contact. Both can be
 changed with `PUT /api/settings` (`inboxDir`, `inboxQuotaMb`). Before a file is kept, Klopf checks its name, size, checksum and
 type, and marks it as coming from outside. It never opens or runs it.
+
+**Getting files without being asked.** Under "Files from Ben" on Ben's sheet ("What Ben may do" in the head of the conversation)
+is the switch "Get files from Ben without asking me", off at first; in a terminal `klopf contact get-files ben on`. With it, Klopf
+gets the file as soon as a message from Ben brings one, to you or to one of your agents:
+
+- It changes when a file comes, not which: the types you accept from Ben, the checks, the limit and the receipt stay.
+- It counts for messages from then on. A file that waited before still waits for "Get the file".
+- With "Show me messages from Ben before my agents get them" the file of a held message comes when you click "Pass on".
+- The file lands in the folder `Klopf` and in no folder you share. Copy it there yourself if others shall read it.
+- An agent still gets its file with `klopf fetch` or `klopf_fetch`, which returns the path. The file is not stored twice.
+- With 20 files of one contact on their way, the next one waits for you.
 
 An optional scanner checks each file first. It is set only in `config.json` in the data
 directory, mode 0600, and read when the daemon starts:

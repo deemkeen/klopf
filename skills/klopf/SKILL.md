@@ -49,7 +49,7 @@ write programs into the folder `tools` that your user already shares with that c
   who may start it), the runs of that command, resuming a paused command and continuing
   a conversation that reached the limit;
 - the limit (`klopf settings --limit`);
-- the switches of a contact (holding outgoing messages, holding incoming messages,
+- the switches of a contact (holding outgoing messages, holding incoming messages, getting files without asking,
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
   contact's toolbox; "run right away" or "ask me each time" for a task's changes;
@@ -419,6 +419,9 @@ shows only as a new entry in `klopf shares --received`.
 With the hold switch on for a contact, an ask is `held` like a message. Lists and reads
 still go out, but only with paths the contact listed itself: list the folder first and
 use the names it returns. A path you made up ends as `rejected` with `not_listed`.
+
+If your user turned on "Get files from Ben without asking me" (`klopf contact get-files ben on`),
+Klopf may have the file of a message already. Call `klopf_fetch` as always: it gives you the path.
 
 Who decides: sharing a folder, ending a share and the accepted file types are your
 user's. Listing and fetching from what is shared with you, and asking for a folder, are

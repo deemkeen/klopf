@@ -262,6 +262,7 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
             tracing::info!(peer = %remote.fmt_short(), from = %req.from, to = %req.to, seq, "message received");
             shared.bump();
             shared.inbox_seq.send_replace(seq);
+            super::fetches::get_soon(shared, seq);
             if to_person {
                 // A note for the person: no agent starts, the person hears of it. An answer
                 // to the person's own work there (SPEC-UI, U7) is no note: the person hears
@@ -632,6 +633,9 @@ pub fn pass_held_incoming(shared: &Shared, seq: i64) -> Result<bool> {
     tracing::info!(seq, to = %m.to_agent, "held message passed on");
     shared.bump();
     shared.inbox_seq.send_replace(seq);
+    if let Err(e) = super::fetches::get_by_itself(shared, seq) {
+        tracing::error!("getting a file without asking: {e:#}");
+    }
     super::on_message::arrived(shared, &m.contact, &m.to_agent, seq);
     Ok(true)
 }

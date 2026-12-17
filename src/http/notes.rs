@@ -2,8 +2,8 @@
 //! person, and a note may point to a file in a folder one side shares with the other.
 //!
 //! The person's mailbox is no agent: others write to it as the bare contact name, `anna`, and
-//! only a contact checked with a PIN may. A note's file is never fetched by itself. Under a
-//! note with a file Klopf asks, and fetches it on "Get the file".
+//! only a contact checked with a PIN may. Under a note with a file Klopf asks, and fetches it on
+//! "Get the file", unless the person chose "Get files from Ben without asking me".
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -25,8 +25,6 @@ use crate::{
     store::{Contact, ContactState, Fetch, FetchState, Message, PERSON},
 };
 
-/// The fetch started by "Get the file" under a note: `note_fetch:{message seq}` → fetch seq.
-const FETCH_KEY: &str = "note_fetch:";
 /// "Not now" under a note with a file: `note_later:{message seq}`.
 const LATER_KEY: &str = "note_later:";
 
@@ -74,10 +72,7 @@ fn incoming(m: &Message) -> bool {
 }
 
 fn fetch_of(shared: &Shared, m: &Message) -> anyhow::Result<Option<Fetch>> {
-    let Some(seq) = shared.store.setting(&format!("{FETCH_KEY}{}", m.seq))?.and_then(|s| s.parse::<i64>().ok()) else {
-        return Ok(None);
-    };
-    shared.store.fetch_by_seq(seq)
+    fetches::of_message(shared, m)
 }
 
 fn later(shared: &Shared, m: &Message) -> anyhow::Result<bool> {
@@ -112,8 +107,11 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str
             html.push_str(&their_bubble(&text::they_wrote(&writer(c, m)), &body, &initial));
             if file.is_some() {
                 if let Some(f) = fetch_of(shared, m)? {
-                    html.push_str(&you_bubble(text::GET_THE_FILE));
-                    html.push_str(&fetch_bubble(&f, &who, token, &back, &action_url(c, m, "get")));
+                    let by_itself = fetches::was_by_itself(shared, m)?;
+                    if !by_itself {
+                        html.push_str(&you_bubble(text::GET_THE_FILE));
+                    }
+                    html.push_str(&fetch_bubble(&f, &who, token, &back, &action_url(c, m, "get"), by_itself));
                 } else if later(shared, m)? {
                     html.push_str(&you_bubble(text::NOT_NOW));
                     html.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::file_later(&who))), ""));
@@ -167,15 +165,18 @@ fn action_url(c: &Contact, m: &Message, action: &str) -> String {
 }
 
 /// What Klopf knows of a fetch it started for a note.
-/// `again` is where "Try again" goes after a fetch that ended without the file.
-fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str, again: &str) -> String {
+/// `again` is where "Try again" goes after a fetch that ended without the file. One that began
+/// `by_itself` names the switch.
+fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str, again: &str, by_itself: bool) -> String {
     let name = file_name(&f.path);
     match f.state {
         FetchState::Done => {
             let size = text::bytes(f.size.unwrap_or_default());
             let path = f.local_path.as_deref().unwrap_or_default();
             let inner = format!(
-                r#"<h3 class="with-mark">{CHECK_ICON}{here}</h3><p>{checked}</p><p class="code-line"><code>{path}</code></p><div class="replies replies--left">{show}</div>"#,
+                r#"<h3 class="with-mark">{CHECK_ICON}{here}</h3><p>{checked}</p><p class="code-line"><code>{path}</code></p><div class="replies replies--left">{show}</div>{why}"#,
+                why =
+                    if by_itself { switch_line(back, &text::got_by_itself(who), text::CHANGE) } else { String::new() },
                 here = esc(text::FILE_HERE),
                 checked = esc(&text::file_checked(&size)),
                 path = esc(&home_short(path)),
@@ -199,6 +200,11 @@ fn fetch_bubble(f: &Fetch, who: &str, token: &str, back: &str, again: &str) -> S
     }
 }
 
+/// A quiet line with the way to the switch "Get files from Ben without asking me".
+fn switch_line(back: &str, says: &str, link: &str) -> String {
+    format!(r#"<p class="quiet file-switch">{} <a href="{}/sheet#files">{}</a></p>"#, esc(says), esc(back), esc(link))
+}
+
 /// A path under the home folder as `~/…`.
 fn home_short(path: &str) -> String {
     match std::env::var("HOME") {
@@ -219,7 +225,14 @@ pub(super) fn decisions(shared: &Shared, c: &Contact) -> anyhow::Result<(u64, St
             continue;
         }
         n += 1;
-        out.push_str(&klopf_bubble(&format!("<p>{}</p>", esc(&text::file_offer(&writer(c, &m), file_name(path)))), ""));
+        let (who, file) = (writer(c, &m), file_name(path));
+        let offer = if c.get_files {
+            format!("<p>{}</p>", esc(&text::file_still_waits(&who, file)))
+        } else {
+            let always = switch_line(&back, "", &text::always_get_files(&c.display_name()));
+            format!("<p>{}</p>{always}", esc(&text::file_offer(&who, file)))
+        };
+        out.push_str(&klopf_bubble(&offer, ""));
         out.push_str(&format!(
             r#"<div class="replies">{}{}</div>"#,
             reply(&action_url(c, &m, "get"), token, text::GET_THE_FILE, "pill--primary", &back, &[]),
@@ -443,7 +456,7 @@ fn decide(shared: &Shared, id: &str, seq: i64, action: &str) -> anyhow::Result<P
     }
     match action {
         "get" => match fetches::start_for_note(shared, &m)? {
-            Ok(f) => shared.store.set_setting(&format!("{FETCH_KEY}{seq}"), &f.seq.to_string())?,
+            Ok(f) => fetches::set_of_message(shared, &m, &f, false)?,
             Err(_) => {
                 let done = (text::GET_THE_FILE.to_owned(), text::file_gone(&c.display_name()));
                 return conversation::page(shared, id, View { done: Some(done), ..Default::default() });

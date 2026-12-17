@@ -1,6 +1,7 @@
 //! SPEC-UI, U6: notes and files in a conversation. The person is addressed as the contact
 //! alone, `anna`; only a contact checked with a PIN may write to her. A note's file is
-//! fetched only after "Get the file". No agent can write as the person.
+//! fetched only after "Get the file", or at once with "Get files from Ben without asking me". No
+//! agent can write as the person.
 
 mod common;
 
@@ -211,6 +212,121 @@ async fn a_file_is_fetched_only_after_get_the_file() {
     assert!(conv.contains(&text::decisions_wait_below(0)) || conv.contains(text::NOTHING_WAITS));
     let placed = w.anna.shared().data_dir.join("Klopf");
     assert!(walk(&placed).iter().any(|p| p.ends_with("estimate.pdf")), "in Klopf's folder for fetched files");
+}
+
+/// "Get files from Ben without asking me": off at first, for messages from then on, with the same checks.
+#[tokio::test]
+async fn with_the_switch_a_file_comes_without_asking() {
+    let w = world(true).await;
+    w.ben_shares().await;
+    let root = w._base.path().canonicalize().unwrap().join("receipts");
+    std::fs::write(root.join("sum.py"), b"print(1)\n").unwrap();
+    let (ben_id, at) = (w.ben.id().to_string(), format!("/contacts/{}", w.ben.id()));
+    let token = w.anna.shared().token().to_owned();
+    let esc = |t: String| klopf::http::html::esc(&t).to_string();
+    let fetched = |n: usize| {
+        let all = w.anna.shared().store.fetches(None, 50).unwrap();
+        all.len() == n && all.iter().all(|f| f.state.is_final())
+    };
+
+    // One from before waits, and shows the way to the switch.
+    write(&w.ben, &w.anna, "From before.", Some("receipts/estimate.pdf")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 1).await);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains(&format!(r#"href="{at}/sheet#files">{}"#, esc(text::always_get_files("Ben")))), "{conv}");
+    let (_, sheet) = page(&w.anna, &format!("{at}/sheet")).await;
+    assert!(sheet.contains(&esc(text::get_files_switch("Ben"))), "{sheet}");
+    assert!(!sheet.contains("Klopf gets them without asking you"), "off at first: {sheet}");
+    let (_, sheet) =
+        post_form(&w.anna, &format!("{at}/get-files"), &[("token", &token), ("page", "sheet"), ("visible", "1")]).await;
+    assert!(sheet.contains("Klopf gets them without asking you") && sheet.contains(text::SAVED), "{sheet}");
+    assert!(w.anna.shared().store.contact(&ben_id).unwrap().unwrap().get_files);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains(&esc(text::file_still_waits("Ben", "estimate.pdf"))), "the one from before: {conv}");
+    assert!(conv.contains(text::GET_THE_FILE), "{conv}");
+    let seq = received(&w.anna, &w.ben)[0].seq;
+    post_form(&w.anna, &format!("{at}/notes/{seq}/later"), &[("token", &token), ("back", &at)]).await;
+    assert!(fetched(0));
+
+    write(&w.ben, &w.anna, "The estimate.", Some("receipts/estimate.pdf")).await;
+    assert!(eventually(20, || fetched(1)).await, "it came without a click");
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains(text::FILE_HERE) && conv.contains(&esc(text::got_by_itself("Ben"))), "{conv}");
+    assert!(!conv.contains(r#"pill--primary" name="label" value="Get the file""#), "nothing to decide: {conv}");
+    assert!(walk(&w.anna.shared().data_dir.join("Klopf")).iter().any(|p| p.ends_with("estimate.pdf")));
+
+    // Code is not accepted from Ben: the same refusal, and the way to change it.
+    write(&w.ben, &w.anna, "The script.", Some("receipts/sum.py")).await;
+    assert!(eventually(20, || fetched(2)).await);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains("You do not accept this type of file from Ben.") && conv.contains(text::TRY_AGAIN), "{conv}");
+    assert!(!walk(&w.anna.shared().data_dir.join("Klopf")).iter().any(|p| p.ends_with("sum.py")));
+
+    // Off again: Klopf asks.
+    let (status, c) = api(&w.anna, Method::PATCH, &at, Some(json!({ "getFiles": false }))).await;
+    assert_eq!((status, &c["getFiles"]), (StatusCode::OK, &json!(false)), "{c}");
+    write(&w.ben, &w.anna, "Once more.", Some("receipts/estimate.pdf")).await;
+    assert!(eventually(15, || received(&w.anna, &w.ben).len() == 4).await);
+    let (_, conv) = page(&w.anna, &at).await;
+    assert!(conv.contains(&esc(text::file_offer("Ben", "estimate.pdf"))), "{conv}");
+    assert!(fetched(2));
+}
+
+/// The file of a message to an agent comes for that agent, and after "Pass on" if messages are held.
+#[tokio::test]
+async fn with_the_switch_an_agents_file_comes_when_its_message_does() {
+    let w = world(false).await;
+    w.ben_shares().await;
+    for name in ["archive", "tax"] {
+        klopf::daemon::agents::add(w.anna.shared(), name, "").unwrap().unwrap();
+        w.anna.shared().store.set_visible(name, &w.ben.id().to_string(), true).unwrap();
+    }
+    let (anna, ben_id) = (w.anna.shared(), w.ben.id().to_string());
+    anna.store.set_get_files(&ben_id, true).unwrap();
+    anna.store.set_hold_incoming(&ben_id, true).unwrap();
+    let file = json!({ "share": "receipts", "path": "estimate.pdf" });
+    let m = json!({ "from": "books", "to": "anna/tax", "text": "Here", "ref": file });
+    let (status, m) = api(&w.ben, Method::POST, "/messages", Some(m)).await;
+    assert!(status.is_success(), "{m}");
+    let held = || anna.store.held_incoming().unwrap();
+    assert!(eventually(15, || held().len() == 1).await);
+    assert!(anna.store.fetches(None, 50).unwrap().is_empty(), "held: nothing is fetched yet");
+    assert!(messages::pass_held_incoming(anna, held()[0].seq).unwrap());
+    let done = || anna.store.fetches(None, 50).unwrap().first().is_some_and(|f| f.state == FetchState::Done);
+    assert!(eventually(20, done).await);
+    // The receipt names the agent it is for, not just any.
+    assert_eq!(anna.store.fetches(None, 50).unwrap()[0].own_agent, "tax");
+}
+
+/// A message can be here before the share it points into, and one contact cannot fill the line.
+#[tokio::test]
+async fn with_the_switch_klopf_looks_again_for_the_folder_but_not_for_everything() {
+    use klopf::daemon::fetches;
+    let w = world(true).await;
+    let (anna, ben_id) = (w.anna.shared(), w.ben.id().to_string());
+    anna.store.set_get_files(&ben_id, true).unwrap();
+    let far = "2099-01-01T00:00:00Z";
+    let arrives = |id: &str| {
+        let file = Some(("receipts", "estimate.pdf"));
+        anna.store.store_incoming_with_ref(&ben_id, id, PERSON, PERSON, "Here", None, file, far).unwrap();
+        received(&w.anna, &w.ben).into_iter().map(|m| m.seq).max().unwrap()
+    };
+    let first = arrives("early");
+    fetches::get_soon(anna, first);
+    assert!(anna.store.fetches(None, 50).unwrap().is_empty());
+    w.ben_shares().await;
+    let done = || anna.store.fetches(None, 50).unwrap().iter().any(|f| f.state == FetchState::Done);
+    assert!(eventually(20, done).await, "it looked again");
+
+    let grant = anna.store.grants(GrantDirection::Received, None).unwrap().remove(0);
+    for n in 0..20 {
+        let f = anna.store.insert_fetch(&format!("f{n}"), &ben_id, "tax", &grant.id, "slow.pdf", far).unwrap();
+        anna.store.retry_fetch(f.seq, FetchState::NeedsApproval, "2098-01-01T00:00:00Z", 9).unwrap();
+    }
+    let late = arrives("one too many");
+    assert!(!fetches::get_by_itself(anna, late).unwrap());
+    let (_, conv) = page(&w.anna, &format!("/contacts/{ben_id}")).await;
+    assert!(conv.contains(text::GET_THE_FILE), "it waits for the person: {conv}");
 }
 
 #[tokio::test]

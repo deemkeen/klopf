@@ -332,6 +332,9 @@ pub struct ContactUpdate {
     /// "Show me messages from Ben before my agents get them". Left out: unchanged.
     #[serde(default, rename = "holdIncoming")]
     pub hold_incoming: Option<bool>,
+    /// "Get files from Ben without asking me". Left out: unchanged.
+    #[serde(default, rename = "getFiles")]
+    pub get_files: Option<bool>,
     /// "Ben may propose tasks" (SPEC-TASKS). Only for a verified contact. Left out: unchanged.
     #[serde(default, rename = "mayPropose")]
     pub may_propose: Option<bool>,
@@ -416,6 +419,12 @@ pub async fn patch_contact(
     }
     if let Some(on) = update.hold_incoming {
         if let Err(e) = shared.store.set_hold_incoming(&contact.device_id, on) {
+            return internal(e);
+        }
+        shared.bump();
+    }
+    if let Some(on) = update.get_files {
+        if let Err(e) = shared.store.set_get_files(&contact.device_id, on) {
             return internal(e);
         }
         shared.bump();

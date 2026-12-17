@@ -93,6 +93,9 @@ pub struct Contact {
     /// "Show me messages from Ben before my agents get them".
     #[serde(default)]
     pub hold_incoming: bool,
+    /// "Get files from Ben without asking me".
+    #[serde(default)]
+    pub get_files: bool,
     /// "Ben may propose tasks" (SPEC-TASKS).
     #[serde(default)]
     pub may_propose: bool,
@@ -155,7 +158,7 @@ impl Contact {
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
                        created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing, \
-                       hold_incoming, may_propose, locked_at, max_days";
+                       hold_incoming, may_propose, locked_at, max_days, get_files";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -180,6 +183,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         may_propose: r.get::<_, i64>(15)? != 0,
         locked: r.get::<_, Option<String>>(16)?.is_some(),
         max_days: r.get::<_, i64>(17)?.clamp(1, i64::from(crate::tasks::proposal::MAX_DAYS)) as u32,
+        get_files: r.get::<_, i64>(18)? != 0,
     })
 }
 
@@ -424,6 +428,15 @@ impl Store {
     pub fn set_hold_incoming(&self, device_id: &str, on: bool) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET hold_incoming = ?2, updated_at = ?3 WHERE device_id = ?1",
+            params![device_id, on as i64, now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The switch "Get files from Ben without asking me". It counts for messages from now on.
+    pub fn set_get_files(&self, device_id: &str, on: bool) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE contacts SET get_files = ?2, updated_at = ?3 WHERE device_id = ?1",
             params![device_id, on as i64, now()],
         )?;
         Ok(n == 1)

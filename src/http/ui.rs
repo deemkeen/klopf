@@ -1333,8 +1333,8 @@ async fn handle_contact_action(
     let notice = |s: Section, m: String, ok: bool| ContactsView { notice: Some((s, m, ok)), ..Default::default() };
     // What the sheet of a contact holds is answered on the sheet, also for a form that does
     // not say where it stands.
-    const SHEET_ONLY: [&str; 9] =
-        ["types", "hold", "hold-incoming", "tasks", "diagnose", "max-days", "pin", "verify", "lock"];
+    const SHEET_ONLY: [&str; 10] =
+        ["types", "get-files", "hold", "hold-incoming", "tasks", "diagnose", "max-days", "pin", "verify", "lock"];
     let from = f.get("page").map(String::as_str);
     if (from == Some("sheet") || from.is_none() && SHEET_ONLY.contains(&action))
         && c.state == ContactState::Accepted

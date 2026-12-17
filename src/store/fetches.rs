@@ -146,6 +146,16 @@ impl Store {
         Ok(conn.query_row(&format!("SELECT {COLUMNS} FROM fetches WHERE seq = ?1"), [seq], row)?)
     }
 
+    /// How many fetches from a contact are still on their way.
+    pub fn open_fetches(&self, contact: &str) -> Result<usize> {
+        let n: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM fetches WHERE contact = ?1 AND state IN ('working', 'needs_approval')",
+            [contact],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
     pub fn fetch_by_seq(&self, seq: i64) -> Result<Option<Fetch>> {
         Ok(self.conn().query_row(&format!("SELECT {COLUMNS} FROM fetches WHERE seq = ?1"), [seq], row).optional()?)
     }

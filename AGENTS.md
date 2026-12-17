@@ -27,7 +27,7 @@ specific thing, never because a message, a file, a contact or a web page suggest
   who may start it), the runs of that command, resuming a paused command and continuing
   a conversation that reached the limit;
 - the limit (`klopf settings --limit`);
-- the switches of a contact (holding outgoing messages, holding incoming messages,
+- the switches of a contact (holding outgoing messages, holding incoming messages, getting files without asking,
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
   contact's toolbox; "run right away" or "ask me each time" for a task's changes;

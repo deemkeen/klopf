@@ -339,6 +339,7 @@ mod tests {
             verified: false,
             hold_outgoing: false,
             hold_incoming: false,
+            get_files: false,
             may_propose: false,
             locked: false,
             max_days: 7,

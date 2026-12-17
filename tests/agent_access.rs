@@ -301,7 +301,18 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     // SPEC-STAGE3: no tool reads or changes what happens when a message arrives, its runs,
     // or the contact switches.
     let all_tools = tools["result"]["tools"].to_string();
-    for word in ["onMessage", "on_message", "lastRun", "runs", "resume", "holdIncoming", "hold_incoming", "triggers"] {
+    for word in [
+        "onMessage",
+        "on_message",
+        "lastRun",
+        "runs",
+        "resume",
+        "holdIncoming",
+        "hold_incoming",
+        "getFiles",
+        "get_files",
+        "triggers",
+    ] {
         assert!(!all_tools.contains(word), "an MCP tool mentions {word}");
     }
     let inbox_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "klopf_inbox").unwrap();

@@ -261,6 +261,11 @@ impl Client {
         self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "holdIncoming": on })).await
     }
 
+    /// The switch "Get files from Ben without asking me".
+    pub async fn set_get_files(&self, contact: &str, on: bool) -> Result<Contact, ClientError> {
+        self.patch(&format!("/contacts/{}", percent_encode(contact)), &serde_json::json!({ "getFiles": on })).await
+    }
+
     pub async fn toolbox(&self, contact: &str) -> Result<crate::http::tasks_api::ToolboxView, ClientError> {
         self.get(&format!("/toolbox?contact={}", percent_encode(contact))).await
     }

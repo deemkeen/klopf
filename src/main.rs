@@ -592,6 +592,14 @@ enum ContactCommand {
         #[arg(value_parser = clap::value_parser!(u32).range(1..=365))]
         days: u32,
     },
+    /// "Get files from Ben without asking me": on or off. On, Klopf gets the file a message brings
+    /// at once, for you and for your agents, with the usual checks.
+    GetFiles {
+        /// Nickname, name, or the first 8 or more characters of the device ID.
+        contact: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// "Show me messages from Ben before my agents get them": on or off.
     HoldIncoming {
         /// Nickname, name, or the first 8 or more characters of the device ID.
@@ -999,6 +1007,12 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Contact { command: ContactCommand::MaxDays { contact, days } } => {
             let c = client()?.set_max_days(&contact, days).await?;
             println!("{}", text::max_days_set(&c.display_name(), c.max_days));
+            Ok(())
+        }
+        Command::Contact { command: ContactCommand::GetFiles { contact, state } } => {
+            let on = state == "on";
+            let c = client()?.set_get_files(&contact, on).await?;
+            println!("{}", text::getting_files(&c.display_name(), on));
             Ok(())
         }
         Command::Contact { command: ContactCommand::HoldIncoming { contact, state } } => {

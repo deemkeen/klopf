@@ -5,6 +5,11 @@ the newest comes first. A release takes its text from its section here.
 
 ## Unreleased
 
+The database moves to version 21, and an older Klopf does not open it afterwards.
+
+- **Get files without being asked:** under "Files from Ben" on Ben's sheet is the new switch "Get files from Ben without
+  asking me", in a terminal `klopf contact get-files ben on`. Klopf then gets the file a message brings at once, to you or to
+  one of your agents, with the same types, checks and limit as before. It is off at first.
 - **A card for every tool of the Claude app:** the folders you may read and what is in them, where you open folders and files
   with a tap and go back up, where a message or a tool stands, and what was marked as read. All cards now look like Claude: its
   colours, light and dark, its typeface and its corners, with Klopf's name at the top. They fit every width from 296 pixels,

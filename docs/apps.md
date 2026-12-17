@@ -218,7 +218,8 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
   themselves while you can see the card; after an hour of quiet use **Refresh**.
 - **Attach a file,** below the field: a photo, a PDF, an Office file or a text of up to 10 MiB from your phone or computer. It
   goes out when you click **Send**, shared with Ben like the text files above. Code and archives cannot go this way. Ben's
-  Klopf takes the file only if Ben accepts its type from you. The file passes through Anthropic and, with NetBird Cloud, NetBird.
+  Klopf takes the file only if Ben accepts its type from you. Ben or Ben's agent gets it, or Ben's Klopf at once with "Get files from
+  you without asking me"; it then lies in Ben's folder `Klopf`, not in a folder Ben shares. The file passes through Anthropic and, with NetBird Cloud, NetBird.
 - **A file Ben points to** has **Download** below the message, if the app may read its folder.
 - **Tools:** what you may do on Ben's computer, see above.
 - **Folders:** "Which folders may I read?" and "What is in Ben's receipts?" Tap a folder to open it, or a file to see it, and go

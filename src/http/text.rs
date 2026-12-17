@@ -4186,6 +4186,38 @@ pub fn note_refused(who: &str, code: &str) -> String {
 pub fn file_offer(who: &str, file: &str) -> String {
     format!("{who} sent you a file: {file}. Klopf fetches it only when you say so.")
 }
+/// The same with the switch on: the file came before, or too many were on their way.
+pub fn file_still_waits(who: &str, file: &str) -> String {
+    format!("{who} sent you a file: {file}. This one still waits for you.")
+}
+/// The switch under "Files from Ben" on the sheet, and what it does.
+pub fn get_files_switch(name: &str) -> String {
+    format!("Get files from {name} without asking me.")
+}
+pub const GET_FILES_LINE: &str = "When a message brings a file, to you or to one of your agents, Klopf gets it at once. It still \
+     takes only the types below and checks each file.";
+/// On the folded line of "Files from Ben".
+pub fn gets_files_itself(folder: &str) -> String {
+    format!("Klopf gets them without asking you. They land in {folder}")
+}
+/// Below the offer of a file: the way to the switch.
+pub fn always_get_files(name: &str) -> String {
+    format!("Always get files from {name}")
+}
+/// Below a file Klopf got by the switch.
+pub fn got_by_itself(name: &str) -> String {
+    format!("Klopf gets files from {name} without asking you.")
+}
+/// `klopf contact get-files`.
+pub fn getting_files(name: &str, on: bool) -> String {
+    if on {
+        format!(
+            "From now on Klopf gets the files that messages from {name} bring, without asking you. It takes only the types you accept."
+        )
+    } else {
+        format!("Klopf no longer gets files from {name} by itself. It asks you, and your agents get theirs.")
+    }
+}
 pub const GET_THE_FILE: &str = "Get the file";
 pub fn file_later(who: &str) -> String {
     format!("The file stays in {who}'s folder. You can get it later.")

@@ -43,6 +43,12 @@ pub const FETCH_DEADLINE: Duration = Duration::from_secs(24 * 3600);
 pub const FIRST_WAIT: Duration = Duration::from_secs(30);
 /// The first repeat of a read that needs approval, doubling up to [`RETRY_CAP`].
 pub const APPROVAL_FIRST: Duration = Duration::from_secs(5);
+/// So many files of one contact may be on their way before Klopf gets no more by itself.
+const MOST_BY_ITSELF: usize = 20;
+/// When Klopf looks again for the folder of a file it gets by itself: the message can be here
+/// before the share is.
+const LOOK_AGAIN: [Duration; 4] =
+    [Duration::from_secs(1), Duration::from_secs(4), Duration::from_secs(15), Duration::from_secs(60)];
 /// The default quota of one contact's folder in the inbox, in MiB.
 pub const DEFAULT_QUOTA_MB: u64 = 500;
 /// The longest one attempt may take: connecting, the answer, 10 MiB and the acknowledgement.
@@ -197,6 +203,107 @@ pub fn start_for_note(shared: &Shared, m: &crate::store::Message) -> Result<Resu
     changed(shared);
     shared.fetch_wakeup.notify_one();
     Ok(Ok(f))
+}
+
+/// The fetch of the file a message points to: `note_fetch:{message seq}` → fetch seq.
+const OF_MESSAGE: &str = "note_fetch:";
+/// The same key says that Klopf began it by itself.
+const BY_ITSELF: &str = "note_by_itself:";
+
+/// The fetch of the file a message points to, if one was begun.
+pub fn of_message(shared: &Shared, m: &crate::store::Message) -> Result<Option<Fetch>> {
+    match shared.store.setting(&format!("{OF_MESSAGE}{}", m.seq))?.and_then(|s| s.parse::<i64>().ok()) {
+        Some(seq) => shared.store.fetch_by_seq(seq),
+        None => Ok(None),
+    }
+}
+
+/// Whether the switch began it and not the person.
+pub fn was_by_itself(shared: &Shared, m: &crate::store::Message) -> Result<bool> {
+    Ok(shared.store.setting(&format!("{BY_ITSELF}{}", m.seq))?.is_some())
+}
+
+/// Remembers the fetch of a message. The person's own "Try again" is no longer by itself.
+pub fn set_of_message(shared: &Shared, m: &crate::store::Message, f: &Fetch, by_itself: bool) -> Result<()> {
+    let key = format!("{BY_ITSELF}{}", m.seq);
+    if by_itself {
+        shared.store.set_setting(&key, "1")?;
+    } else {
+        shared.store.delete_setting(&key)?;
+    }
+    shared.store.set_setting(&format!("{OF_MESSAGE}{}", m.seq), &f.seq.to_string())
+}
+
+/// "Get files from Ben without asking me", for a message that just entered an inbox. Returns
+/// whether it has to look again, since the folder is not known here yet.
+pub fn get_by_itself(shared: &Shared, seq: i64) -> Result<bool> {
+    let Some(m) = shared.store.message(seq)?.filter(|m| m.direction.is_in()) else { return Ok(false) };
+    let (Some(label), Some(file)) = (m.ref_label.as_deref(), m.ref_path.as_deref()) else { return Ok(false) };
+    let on = shared
+        .store
+        .contact(&m.contact)?
+        .is_some_and(|c| c.state == ContactState::Accepted && c.get_files && !c.locked);
+    if !on || of_message(shared, &m)?.is_some() {
+        return Ok(false);
+    }
+    if shared.store.open_fetches(&m.contact)? >= MOST_BY_ITSELF {
+        tracing::info!(seq, "too many files of this contact are on their way: the file waits for the person");
+        return Ok(false);
+    }
+    let started = if m.to_agent == crate::store::PERSON {
+        start_for_note(shared, &m)?
+    } else {
+        // The agent it is for gets it, through a folder that agent may read.
+        let mut grants = shared.store.grants(GrantDirection::Received, Some(&m.contact))?;
+        grants.retain(|g| {
+            g.state == GrantState::Active
+                && g.label == label
+                && (g.own_agent == m.to_agent || g.own_agent == crate::store::ALL)
+        });
+        // The folder of the agent that wrote, if it was one; else the one with the label.
+        grants.sort_by_key(|g| g.peer_agent != m.from_agent);
+        match grants.into_iter().next() {
+            // A folder for all is not read as an app, which has not asked for this file.
+            Some(g) if shared.store.app(&m.to_agent)?.is_some() => start_for_person(shared, &g, file)?,
+            Some(g) => start_as(shared, &m.to_agent, &g, file)?,
+            None => Err(StartError::NoShare),
+        }
+    };
+    match started {
+        Ok(f) => {
+            tracing::info!(message = seq, fetch = f.seq, "getting a file without asking");
+            set_of_message(shared, &m, &f, true)?;
+            shared.bump();
+            Ok(false)
+        }
+        Err(e) => Ok(e == StartError::NoShare),
+    }
+}
+
+/// [`get_by_itself`] for a message that came from outside just now, and again for a while if its
+/// folder is not known here yet.
+pub fn get_soon(shared: &Shared, seq: i64) {
+    match get_by_itself(shared, seq) {
+        Ok(false) => return,
+        Ok(true) => {}
+        Err(e) => return tracing::error!("getting a file without asking: {e:#}"),
+    }
+    let Some(shared) = shared.me.upgrade() else { return };
+    tokio::spawn(async move {
+        for wait in LOOK_AGAIN {
+            tokio::time::sleep(wait).await;
+            let device = shared.store.message(seq).ok().flatten().and_then(|m| parse_device_id(&m.contact));
+            let Some(device) = device else { return };
+            if let Err(e) = super::grants::pull(&shared, device).await {
+                tracing::warn!("pulling shares: {e:#}");
+            }
+            match get_by_itself(&shared, seq) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => return tracing::error!("getting a file without asking: {e:#}"),
+            }
+        }
+    });
 }
 
 /// The own mailbox that uses a folder a contact shares: the agent it was given to, or for one
