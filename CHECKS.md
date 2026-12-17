@@ -4521,3 +4521,15 @@ compressed. New crates: `sse-stream` and `async-trait`, both MIT or Apache-2.0.
 A test failed once more because another had its port. A test program now reserves its port with a locked file.
 
 Not checked: Linux, the build with Rust 1.91 and `cargo deny`. The CI does all three.
+
+## 0.10.0 prepared
+
+On 17 December 2026, at the author's word: the cards and the switch for files from `chatdev`, carried over to `main`, and two
+corrections to 0.9.0. The version is 0.10.0 in `Cargo.toml` and `Cargo.lock`, and the changelog's section is written.
+`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, all tests (831 in 56 programs) and the 12 flows in a
+real browser pass on macOS; the flows of the cards look at them at 296, 600 and 1256 pixels, light and dark.
+
+Tried by hand between test Klopfs on one Mac: with the switch on, a picture arrived without a click, at the person and at an
+agent; one from before went on waiting. A database of 0.9.0 was opened and moved to version 21.
+
+Not checked: the new cards in the Claude app itself, Linux, the build with Rust 1.91 and `cargo deny`. The CI does the last three.

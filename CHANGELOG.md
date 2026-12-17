@@ -3,18 +3,32 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.10.0 - 2026-12-17
 
-The database moves to version 21, and an older Klopf does not open it afterwards.
+Klopf can get the files a contact sends you without asking each time, and the Claude app shows a card
+for everything it does with Klopf.
 
-- **Get files without being asked:** under "Files from Ben" on Ben's sheet is the new switch "Get files from Ben without
-  asking me", in a terminal `klopf contact get-files ben on`. Klopf then gets the file a message brings at once, to you or to
-  one of your agents, with the same types, checks and limit as before. It is off at first.
-- **A card for every tool of the Claude app:** the folders you may read and what is in them, where you open folders and files
-  with a tap and go back up, where a message or a tool stands, and what was marked as read. All cards now look like Claude: its
-  colours, light and dark, its typeface and its corners, with Klopf's name at the top. They fit every width from 296 pixels,
-  and long texts and lists begin short. Let Claude load the connector's tools again to see them.
-- For apps, `klopf_status` also returns how the message begins, and `klopf_seen` up to whose message it marked.
+After the update, run `klopf service restart` once. The database moves to version 21, and an older
+Klopf does not open it afterwards: to be able to go back, copy the data directory first. Contacts
+can stay on 0.6.0 or later.
+
+**Files**
+
+- **Get files without being asked.** Under "Files from Ben" on Ben's sheet ("What Ben may do" in the conversation) is the new
+  switch "Get files from Ben without asking me", in a terminal `klopf contact get-files ben on`. Klopf then
+  gets the file a message brings at once, to you or to one of your agents. It is off at first, and the
+  types you accept, the checks and the limit of 500 MiB stay. The files land in the folder `Klopf`, never in one you share.
+- A file that waits for you has the way to the switch below it: "Always get files from Ben".
+
+**The Claude app**
+
+- **A card for everything.** New are the folders you may read and what is in them, where you open folders and files with a tap
+  and go back up; where a message or a tool stands; and what was marked as read. To see them, let Claude
+  load the tools again in the connector's settings and open a new chat.
+- **The cards look like Claude:** its colours, light and dark, its typeface and its corners, with Klopf's name at
+  the top. They fit every width, from a phone to a wide window, and long texts and lists begin short. For the
+  typeface they load from one address, `assets.claude.ai`; before, they loaded nothing.
+- `klopf_status` also returns how the message begins, and `klopf_seen` up to whose message it marked.
 
 ## 0.9.0 - 2026-12-17
 
