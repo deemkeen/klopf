@@ -32,7 +32,9 @@ The block passes when this works:
 | Acceptance with an outside person |  |
 
 Since 0.11.0 there is also a Homebrew tap, `deemkeen/homebrew-klopf`, outside this repository. Its formula
-installs the release archives; after a release, `scripts/bump.sh <version>` in the tap points it at the new one.
+installs the release archives. The last job of the release, `update-tap`, runs `scripts/bump.sh <version>` there,
+checks one archive against the new sum and pushes, with a deploy key that may write to the tap only
+(`TAP_DEPLOY_KEY` in the environment `homebrew`, for tags `v*`). By hand, the script does the same.
 
 ## Decisions
 

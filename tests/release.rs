@@ -232,6 +232,21 @@ fn actions_are_pinned_and_permissions_are_small() {
     assert_eq!(release.matches("id-token: write").count(), 2, "attestations and Trusted Publishing");
 }
 
+/// The tap follows a release, not a pre-release, after the release is public. Its job has no
+/// permission on this repository and is the only one that uses a secret, the deploy key of
+/// the environment `homebrew`.
+#[test]
+fn the_tap_follows_a_release_with_its_own_key_only() {
+    let yml = workflow("release.yml");
+    let tap = job(&yml, "update-tap");
+    assert!(tap.contains("needs: [version, publish-release]"), "{tap}");
+    assert!(tap.contains("if: needs.version.outputs.prerelease == 'false'"), "{tap}");
+    assert!(tap.contains("environment: homebrew") && tap.contains("permissions: {}"), "{tap}");
+    assert!(tap.contains("repository: deemkeen/homebrew-klopf") && tap.contains("sha256sum -c"), "{tap}");
+    let secrets: Vec<&str> = yml.lines().filter(|l| l.contains("secrets.")).collect();
+    assert_eq!(secrets, ["          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}"]);
+}
+
 // ---------- the package ----------
 
 /// The crate holds src, Cargo.toml, Cargo.lock, the README and the licenses: no spec, no

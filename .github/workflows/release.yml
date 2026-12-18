@@ -7,11 +7,14 @@
 # 5. publish-crate: waits for the author's approval in the environment `release`, then
 #    `cargo publish` with a short-lived token from crates.io Trusted Publishing.
 # 6. publish-release: the draft becomes public.
+# 7. update-tap: the formula of the Homebrew tap deemkeen/homebrew-klopf names the new version
+#    and its checksums, after one archive was checked against them and started.
 #
 # A tag with a suffix, such as v0.2.0-rc.1, runs 1 to 4, publishes the release at once as a
 # pre-release, and never publishes a crate.
 #
-# No token is stored. Each job gets only the permissions it needs.
+# One key is stored: TAP_DEPLOY_KEY, a deploy key that may write to the tap and nothing else, in the
+# environment `homebrew`, which only tags v* may use. Each job gets only the permissions it needs.
 name: Release
 
 on:
@@ -183,3 +186,35 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+  update-tap:
+    needs: [version, publish-release]
+    if: needs.version.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: homebrew
+    permissions: {}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: deemkeen/homebrew-klopf
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+      - name: Point the formula at the release
+        run: scripts/bump.sh "$VERSION"
+      - name: The archive matches and starts
+        run: |
+          name="klopf-v${VERSION}-x86_64-unknown-linux-musl"
+          want="$(grep -A1 -- "-x86_64-unknown-linux-musl.tar.gz" Formula/klopf.rb | sed -n 's/.*sha256 "\(.*\)"/\1/p')"
+          curl -fsSL -o "/tmp/${name}.tar.gz" "https://github.com/deemkeen/klopf/releases/download/v${VERSION}/${name}.tar.gz"
+          echo "${want}  /tmp/${name}.tar.gz" | sha256sum -c -
+          tar -C /tmp -xzf "/tmp/${name}.tar.gz"
+          "/tmp/${name}/klopf" --version | grep -F "${VERSION}"
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then echo "The formula names ${VERSION} already."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Klopf ${VERSION}"
+          git push
