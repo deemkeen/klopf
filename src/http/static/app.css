@@ -1059,6 +1059,8 @@ details.program ins { color: var(--ok, #1e7b34); text-decoration: none; }
 
 /* Notes and files in a conversation (SPEC-UI, U6) */
 .note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A web address in a message: the text as written, underlined so it reads as a link. */
+a.in-text, .stream .bubble a.in-text { display: inline; color: inherit; font-weight: inherit; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .stream .bubble--note { gap: var(--s2); font-weight: 600; }
 .stream .bubble--note .filecard { background: color-mix(in srgb, var(--on-fill) 10%, var(--fill)); }
 .stream .bubble--note .filecard__icon { background: var(--on-fill); color: var(--fill); }

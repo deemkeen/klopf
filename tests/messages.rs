@@ -407,7 +407,7 @@ async fn activity_page() {
     let (_, html) = page(&ben, "/activity").await;
     assert!(html.contains(text::NO_MESSAGES));
 
-    let evil = "<script>alert('x')</script>\nsecond line";
+    let evil = "<script>alert('x')</script>\nsecond line, https://example.org/doc.";
     let m = send(&anna, "tax", "ben/books", evil);
     assert!(eventually(10, || state(&anna, &m.id) == "done").await);
     let rejected = send(&anna, "tax", "ben/secret", "x");
@@ -424,12 +424,15 @@ async fn activity_page() {
     assert!(html.contains("books received a message from anna/tax"));
     assert!(html.contains("Waiting for books to read it"));
     assert!(!html.contains("<script>alert"), "the text is not on the list");
+    assert!(!html.contains("in-text"), "nor its link");
 
     // The full text, escaped, with its line break kept.
     let seq = ben.shared().store.inbox("books", 0, 10).unwrap()[0].seq;
     let (_, html) = page(&ben, &format!("/activity/{seq}")).await;
     assert!(html.contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;\nsecond line"));
     assert!(!html.contains(evil));
+    // A web address is a link, the text around it as written.
+    assert!(html.contains(r#"second line, <a class="in-text" href="https://example.org/doc" target="_blank" rel="noopener noreferrer nofollow">https://example.org/doc</a>.</pre>"#));
     assert!(html.contains(&m.id));
     assert!(html.contains(&klopf::http::html::esc(text::UNTRUSTED_NOTE)));
 

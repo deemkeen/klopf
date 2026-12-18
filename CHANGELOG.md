@@ -3,6 +3,13 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+- **Web addresses in messages are links.** An `http://` or `https://` address in a note or a message opens in a new
+  tab. Only the page shows it so; the message itself stays as written, for you, your agents and the contact.
+- **A new contact sees your picture at once.** Klopf sends your card, with name and picture, as soon as you are linked;
+  until now it could take up to five minutes.
+
 ## 0.11.0 - 2026-12-18
 
 You have a profile: a picture, your name and this computer's, and your contacts see a change by

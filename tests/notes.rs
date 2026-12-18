@@ -118,6 +118,25 @@ async fn the_person_writes_and_the_other_person_reads_it_in_the_conversation() {
 }
 
 #[tokio::test]
+async fn a_web_address_in_a_note_is_a_link_and_the_note_stays_as_written() {
+    let w = world(true).await;
+    let words = "The plan: https://example.org/plan?a=1&b=2. See you!";
+    let link = r#"<a class="in-text" href="https://example.org/plan?a=1&amp;b=2" target="_blank" rel="noopener noreferrer nofollow">https://example.org/plan?a=1&amp;b=2</a>"#;
+    let mine = write(&w.anna, &w.ben, words, None).await;
+    assert!(mine.contains(&format!("The plan: {link}. See you!")), "Anna sees the link too: {mine}");
+
+    assert!(eventually(15, || received(&w.ben, &w.anna).len() == 1).await, "Ben's Klopf took the note");
+    assert_eq!(received(&w.ben, &w.anna)[0].text, words, "what arrived is what she wrote");
+    let (_, conv) = page(&w.ben, &format!("/contacts/{}", w.anna.id())).await;
+    let conv = conv.split(r#"id="main""#).nth(1).unwrap();
+    assert!(conv.contains(link), "{conv}");
+    // The side list's last line stays text.
+    let (_, home) = page(&w.ben, "/").await;
+    let side = home.split(r#"id="main""#).next().unwrap();
+    assert!(side.contains("https://example.org/plan") && !side.contains("in-text"), "{side}");
+}
+
+#[tokio::test]
 async fn only_a_contact_checked_with_a_pin_may_write() {
     let w = world(false).await;
     // Without the check there is no field, only the way to the check.

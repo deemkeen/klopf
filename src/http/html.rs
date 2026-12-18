@@ -18,6 +18,66 @@ pub fn esc(s: &str) -> String {
     out
 }
 
+/// Escapes text like [`esc`], and makes each web address in it (http or https) a link that opens
+/// in a new tab. Only the page changes, not the text: the link shows the whole address, so the
+/// person sees where it goes.
+pub fn linked(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some((start, len)) = next_address(rest) {
+        let address = &rest[start..start + len];
+        out.push_str(&esc(&rest[..start]));
+        out.push_str(&format!(
+            r#"<a class="in-text" href="{0}" target="_blank" rel="noopener noreferrer nofollow">{0}</a>"#,
+            esc(address)
+        ));
+        rest = &rest[start + len..];
+    }
+    out.push_str(&esc(rest));
+    out
+}
+
+/// Where the first web address in `s` starts, and how long it is.
+fn next_address(s: &str) -> Option<(usize, usize)> {
+    // ASCII lowercase keeps every byte where it is.
+    let lower = s.to_ascii_lowercase();
+    let mut from = 0;
+    loop {
+        let start = from + ["https://", "http://"].iter().filter_map(|p| lower[from..].find(p)).min()?;
+        // "xhttp://" is no address of its own.
+        let joined = s[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '/');
+        let scheme = if lower[start..].starts_with("https://") { 8 } else { 7 };
+        let len = address_len(&s[start..]);
+        if !joined && len > scheme {
+            return Some((start, len));
+        }
+        from = start + scheme;
+    }
+}
+
+/// The length of the address at the start of `s`: up to a space or a quote, without the
+/// punctuation that ends a sentence or a bracket it is in.
+fn address_len(s: &str) -> usize {
+    let mut end = s
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`' | '“' | '”' | '„' | '«' | '»'))
+        .unwrap_or(s.len());
+    loop {
+        let Some(last) = s[..end].chars().next_back() else { return end };
+        let open = |o: char| s[..end].matches(o).count();
+        let unbalanced = match last {
+            ')' => open('(') < open(')'),
+            ']' => open('[') < open(']'),
+            '}' => open('{') < open('}'),
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' => true,
+            _ => false,
+        };
+        if !unbalanced {
+            return end;
+        }
+        end -= last.len_utf8();
+    }
+}
+
 /// The first 8 characters of a device ID.
 pub fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
@@ -325,6 +385,33 @@ mod tests {
             esc(r#"<script>alert("x")</script> & 'y'"#),
             "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"
         );
+    }
+
+    /// The addresses `linked` made links of, in order.
+    fn links(s: &str) -> Vec<String> {
+        let out = linked(s);
+        out.split(r#"<a class="in-text" href=""#).skip(1).map(|p| p[..p.find('"').unwrap()].to_owned()).collect()
+    }
+
+    #[test]
+    fn links_web_addresses_and_keeps_the_text() {
+        let a = r#"<a class="in-text" href="https://example.org/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer nofollow">https://example.org/a?b=1&amp;c=2</a>"#;
+        assert_eq!(linked("See https://example.org/a?b=1&c=2."), format!("See {a}."));
+        // Without an address, as esc.
+        assert_eq!(linked("<b> & 'x'"), esc("<b> & 'x'"));
+        assert_eq!(
+            links("(see http://x.de/wiki/A_(b)), and https://y.com/, ok?"),
+            ["http://x.de/wiki/A_(b)", "https://y.com/"]
+        );
+        assert_eq!(links("[https://x.de/p]"), ["https://x.de/p"]);
+        assert_eq!(links("**https://x.de**"), ["https://x.de"]);
+        assert_eq!(links("„https://x.de/ä?q=ü“ weiter"), ["https://x.de/ä?q=ü"]);
+        assert_eq!(links("HTTPS://X.DE\nhttp://y.de"), ["HTTPS://X.DE", "http://y.de"]);
+        // No address: a bare scheme, one in a word, another scheme.
+        assert!(links("https:// and xhttps://x.de and javascript:alert(1) and ftp://x.de").is_empty());
+        // A quote ends it, so nothing gets out of the attribute.
+        assert_eq!(links(r#"https://x.de/"onmouseover="a"#), ["https://x.de/"]);
+        assert!(!linked(r#"https://x.de/'onmouseover='a"#).contains("'on"));
     }
 
     #[test]

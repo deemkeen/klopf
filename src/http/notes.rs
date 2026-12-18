@@ -16,7 +16,7 @@ use chrono::{DateTime, Local};
 
 use super::{
     conversation::{self, View, klopf_bubble, local, reply, their_bubble, you_bubble},
-    html::{Page, esc, form},
+    html::{Page, esc, form, linked},
     text,
     ui::{Fields, render, stale, token_ok},
 };
@@ -103,7 +103,7 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str
         let mut html = String::new();
         if incoming(m) {
             let card = file.map(|(label, path)| file_card(file_name(path), &text::in_their_folder(&who, label)));
-            let body = format!(r#"<p class="note-text">{}</p>{}"#, esc(&m.text), card.unwrap_or_default());
+            let body = format!(r#"<p class="note-text">{}</p>{}"#, linked(&m.text), card.unwrap_or_default());
             html.push_str(&their_bubble(&text::they_wrote(&writer(c, m)), &body, &initial));
             if file.is_some() {
                 if let Some(f) = fetch_of(shared, m)? {
@@ -150,7 +150,7 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str
                 other_agent(m)
                     .map(|a| format!(r#"<p class="note-to">{}</p>"#, esc(&text::to_agent_of(a, &who))))
                     .unwrap_or_default(),
-                esc(&m.text),
+                linked(&m.text),
                 card.unwrap_or_default(),
                 state.map(|s| format!(r#"<p class="note-state">{}</p>"#, esc(&s))).unwrap_or_default(),
             ));

@@ -15,7 +15,7 @@ use axum::{
 use chrono::{DateTime, Duration, Local, NaiveDate};
 
 use super::{
-    html::{Nav, Page, esc, form},
+    html::{Nav, Page, esc, form, linked},
     side::{KLOPF_ICON, Mark},
     text,
     ui::render,
@@ -765,7 +765,7 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         let incoming = h.kind == "message_in";
         let own = if incoming { h.to.as_str() } else { h.from.as_str() };
         if !h.text.is_empty() {
-            let body = format!("<p>{}</p>", esc(&h.text));
+            let body = format!("<p>{}</p>", linked(&h.text));
             out.push_str(&if incoming {
                 their_bubble(&text::they_wrote(&who), &body, &initial)
             } else {

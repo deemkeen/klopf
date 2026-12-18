@@ -19,7 +19,7 @@ use super::{
     files_ui::{self, FileItem, FileWords, Show},
     html::{
         Nav, Page, avatar, avatar_of, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line,
-        layout, switch,
+        layout, linked, switch,
     },
     run_ui, share, text,
     waiting_ui::{self, PinView},
@@ -2472,7 +2472,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
             sentence = esc(&words.sentence(&m)),
             side = if m.direction.is_in() { "in" } else { "out" },
             label = esc(&label),
-            text = esc(&m.text),
+            text = linked(&m.text),
         ),
     })
 }
