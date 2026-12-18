@@ -323,7 +323,7 @@ async fn only_the_key_opens_and_it_is_written_nowhere() {
 // ---------- the tools ----------
 
 #[tokio::test]
-async fn it_speaks_both_revisions_and_offers_fifteen_tools() {
+async fn it_speaks_both_revisions_and_offers_eighteen_tools() {
     let w = world().await;
     let hello =
         json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
@@ -368,11 +368,14 @@ async fn it_speaks_both_revisions_and_offers_fifteen_tools() {
         "inbox",
         "list",
         "look",
+        "picture",
+        "profile",
         "read",
         "request",
         "request_attached",
         "run",
         "seen",
+        "set_picture",
         "status",
         "tools",
         "upload",
@@ -390,9 +393,13 @@ async fn it_speaks_both_revisions_and_offers_fifteen_tools() {
 async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     let w = world().await;
     let known = w.tool("klopf_contacts", json!({})).await.unwrap();
+    let to_id = format!("{}/books", w.ben.id());
     assert_eq!(
         known,
-        json!([{ "contact": "ben", "name": "Ben", "person": false, "agents": [{ "to": "ben/books", "description": "" }] }])
+        json!([{
+            "contact": "ben", "name": "Ben", "person": false,
+            "agents": [{ "to": "ben/books", "to_id": to_id, "description": "" }],
+        }])
     );
 
     // Carl is there, and linked, and gets the answer of someone who does not exist.
@@ -409,6 +416,10 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     assert_eq!(w.at_ben(), ["Hello Ben"]);
     let status = w.tool("klopf_status", json!({ "id": sent["id"] })).await.unwrap();
     assert_eq!((status["state"].as_str(), status["text"].as_str()), (Some("done"), Some("Hello Ben")), "{status}");
+    // The address by ID reaches the same agent.
+    let by_id = w.tool("klopf_request", json!({ "to": to_id, "text": "By ID" })).await.unwrap();
+    assert_eq!((by_id["state"].as_str(), by_id["to"].as_str()), (Some("done"), Some("ben/books")), "{by_id}");
+    assert_eq!(w.at_ben(), ["Hello Ben", "By ID"]);
 
     // A message of another agent of Anna's, to the same contact.
     let body = json!({ "from": "tax", "to": "ben/books", "text": "Private" });
@@ -621,6 +632,7 @@ async fn its_cards_are_whole_pages() {
             "klopf_inbox",
             "klopf_list",
             "klopf_look",
+            "klopf_profile",
             "klopf_read",
             "klopf_request",
             "klopf_run",
@@ -630,7 +642,7 @@ async fn its_cards_are_whole_pages() {
         ]
     );
     let v = ask("resources/list", json!({})).await;
-    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 4, "{v}");
+    assert_eq!(v["result"]["resources"].as_array().unwrap().len(), 5, "{v}");
     for bad in ["ui://klopf/other", "ui://klopf", "file:///etc/hosts", ""] {
         assert!(ask("resources/read", json!({ "uri": bad })).await["error"].is_object(), "{bad}");
     }

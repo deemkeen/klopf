@@ -18,7 +18,8 @@ use super::{
     api::{self, read_status},
     files_ui::{self, FileItem, FileWords, Show},
     html::{
-        Nav, Page, avatar, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line, layout, switch,
+        Nav, Page, avatar, avatar_of, button_form, copy_block, copy_line, direction, esc, feedback, form, id_line,
+        layout, switch,
     },
     run_ui, share, text,
     waiting_ui::{self, PinView},
@@ -69,6 +70,11 @@ pub fn routes() -> Router<Arc<Shared>> {
         .route("/settings/notify-waiting", post(notify_waiting))
         .route("/advanced/programs/check", post(check_writers))
         .route("/settings/limit", post(set_limit))
+        .route("/settings/names", post(set_names))
+        .route("/settings/picture", post(set_picture))
+        .route("/pictures/me", get(own_picture))
+        .route("/pictures/proposed", get(proposed_picture))
+        .route("/pictures/{id}", get(contact_picture))
         .route("/i", get(landing))
         .route("/c", get(landing))
         .route("/people", get(people))
@@ -311,7 +317,12 @@ struct ComputerView {
     pin_for: Option<String>,
     /// "Check again" was clicked: the programs that write were asked just now.
     writers_checked: bool,
+    /// The answer to "Save" under "Your name", and on an error the names as typed.
+    names: Option<NamesAnswer>,
 }
+
+/// What "Save" under "Your name" says, whether it went well, and the names as typed if not.
+type NamesAnswer = ((String, bool), Option<(String, String)>);
 
 /// Klopf's conversation after one of its buttons.
 pub(super) fn home_with_klopf(shared: &Shared, klopf: super::klopf_ui::View) -> anyhow::Result<Page> {
@@ -471,6 +482,7 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
     let invite_only = current.invite_only;
     let saved = if view.invite_only_saved { feedback(text::SAVED, true) } else { String::new() };
     let notices_card = notices_card(token, &current, view.notify_waiting_saved);
+    let names_card = profile_card(shared, token, &current, view.names.as_ref());
     let writers_card = writers_card(shared, token, view.writers_checked);
     let no_contacts = if shared.store.count_contacts(ContactState::Accepted)? == 0 {
         format!(r#"<p class="empty">{}</p>"#, esc(text::NO_CONTACTS_YET))
@@ -515,6 +527,7 @@ fn computer_page(shared: &Shared, view: ComputerView) -> anyhow::Result<Page> {
 <p class="hint">{knock}<br>{decide}</p>
 {invite_only_form}
 </section>
+{names_card}
 {notices_card}
 {writers_card}
 {no_contacts}"#,
@@ -660,6 +673,152 @@ async fn link_sentence(shared: &Arc<Shared>, target: &str) -> LinkFeedback {
 
 /// The card "Notices" on Home: the switch "Tell me when something waits for me", or the
 /// sentence that this system has none.
+/// The card "Your profile": the picture, which changes with a click, and the person's name and
+/// this computer's, as contacts see them.
+fn profile_card(shared: &Shared, token: &str, current: &settings::Settings, answer: Option<&NamesAnswer>) -> String {
+    let (name, device) = match answer.and_then(|(_, typed)| typed.as_ref()) {
+        Some((n, d)) => (n.clone(), d.clone()),
+        None => (current.name.clone().unwrap_or_default(), current.device_label.clone().unwrap_or_default()),
+    };
+    let said = answer.map(|((m, ok), _)| feedback(m, *ok)).unwrap_or_default();
+    let version = shared.store.setting(crate::store::keys::CARD_VERSION).ok().flatten().unwrap_or_default();
+    let has_picture = current.picture;
+    let picture = if has_picture {
+        format!(r#"<img class="avatar__img" src="/pictures/me?v={}" alt="">"#, esc(&version))
+    } else {
+        String::new()
+    };
+    let remove = if has_picture {
+        form(
+            "/settings/picture",
+            token,
+            &format!(
+                r#"<input type="hidden" name="remove" value="1"><button class="linklike small">{}</button>"#,
+                esc(text::PICTURE_REMOVE)
+            ),
+        )
+    } else {
+        String::new()
+    };
+    let picture_form = format!(
+        r#"<div class="profile__picture">{form}{remove}</div>"#,
+        form = form(
+            "/settings/picture",
+            token,
+            &format!(
+                r#"<input type="hidden" name="picture" value=""><label class="profile__face" for="picture-file" title="{change}"><span class="avatar avatar--xl" aria-hidden="true">{initial}{picture}</span><span class="profile__change">{change}</span></label><input class="profile__file" id="picture-file" type="file" accept="image/png,image/jpeg,image/webp,image/*" data-picture data-max="{max}" data-too-large="{too_large}">"#,
+                change = esc(text::PICTURE_CHANGE),
+                initial = esc(&super::side::initial(&name)),
+                max = crate::daemon::picture::MAX_BYTES,
+                too_large = esc(text::PICTURE_BROWSER_TOO_LARGE),
+            ),
+        ),
+    );
+    format!(
+        r#"<section class="card" id="profile-card"><h2>{title}</h2><div class="profile">{picture_form}{names_form}</div>{said}<p class="hint">{lead}</p></section>"#,
+        title = esc(text::PROFILE_TITLE),
+        lead = esc(text::NAMES_LEAD),
+        names_form = form(
+            "/settings/names",
+            token,
+            &format!(
+                r#"<div class="names"><label for="own-name">{q_name}</label><input id="own-name" name="name" value="{name}" maxlength="64" required autocomplete="name"><label for="own-device">{q_device}</label><input id="own-device" name="device_label" value="{device}" maxlength="64"></div><div class="actions"><button>{save}</button></div>"#,
+                q_name = esc(text::SETUP_YOUR_NAME),
+                q_device = esc(text::SETUP_THIS_COMPUTER),
+                name = esc(&name),
+                device = esc(&device),
+                save = esc(text::SAVE),
+            ),
+        ),
+    )
+}
+
+/// "Save" under "Your name".
+async fn set_names(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    let get = |k: &str| f.get(k).map(|v| v.trim().to_owned()).unwrap_or_default();
+    let (name, device) = (get("name"), get("device_label"));
+    let page = (|| {
+        let before = settings::read(&shared)?;
+        let update =
+            SettingsUpdate { name: Some(name.clone()), device_label: Some(device.clone()), ..Default::default() };
+        let answer = match settings::apply(&shared, update)? {
+            Err(e) => ((e.to_string(), false), Some((name, device))),
+            Ok(after) if after.name == before.name && after.device_label == before.device_label => {
+                ((text::NAME_UNCHANGED.to_owned(), true), None)
+            }
+            Ok(_) => {
+                let linked = shared.store.count_contacts(ContactState::Accepted)?;
+                ((text::names_saved(linked).to_owned(), true), None)
+            }
+        };
+        computer_page(&shared, ComputerView { names: Some(answer), ..Default::default() })
+    })();
+    render(&shared, page)
+}
+
+/// The picture under "Your profile": a new one from the browser, which made it small, or
+/// "Remove the picture".
+async fn set_picture(State(shared): State<Arc<Shared>>, Form(f): Fields) -> Response {
+    if !token_ok(&shared, &f) {
+        return stale();
+    }
+    use crate::daemon::picture;
+    let page = (|| {
+        let answer = if f.contains_key("remove") {
+            picture::set_own(&shared, None)?.map(|_| text::PICTURE_REMOVED)
+        } else {
+            let b64 = f.get("picture").map(|v| v.trim()).unwrap_or_default();
+            let b64 = b64.split_once(',').map_or(b64, |(_, data)| data);
+            match data_encoding::BASE64.decode(b64.as_bytes()) {
+                Ok(bytes) => picture::set_own(&shared, Some(&bytes))?.map(|_| text::PICTURE_SAVED),
+                Err(_) => Err(picture::Invalid::NotAPicture),
+            }
+        };
+        let answer = match answer {
+            Ok(said) => ((said.to_owned(), true), None),
+            Err(e) => ((e.to_string(), false), None),
+        };
+        computer_page(&shared, ComputerView { names: Some(answer), ..Default::default() })
+    })();
+    render(&shared, page)
+}
+
+/// The own picture, for the page "This computer".
+async fn own_picture(State(shared): State<Arc<Shared>>) -> Response {
+    picture_response(crate::daemon::picture::own(&shared))
+}
+
+/// The picture an agent proposes, for Klopf's question.
+async fn proposed_picture(State(shared): State<Arc<Shared>>) -> Response {
+    let found = crate::daemon::picture::proposal(&shared).map(|p| {
+        p.and_then(|p| p.picture).and_then(|b| crate::daemon::picture::check(&b).ok().map(|k| (b, k.to_owned())))
+    });
+    picture_response(found)
+}
+
+/// A contact's picture, for its avatar.
+async fn contact_picture(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    picture_response(shared.store.contact_picture(&id))
+}
+
+fn picture_response(found: anyhow::Result<Option<(Vec<u8>, String)>>) -> Response {
+    use axum::http::{StatusCode, header};
+    match found {
+        Ok(Some((bytes, kind))) => {
+            ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=86400".to_owned())], bytes)
+                .into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => {
+            tracing::error!("reading a picture: {e:#}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
 fn notices_card(token: &str, current: &settings::Settings, saved: bool) -> String {
     let body = if current.notices {
         form(
@@ -992,7 +1151,7 @@ fn contacts_page(shared: &Shared, view: ContactsView) -> anyhow::Result<Page> {
             manage = esc(text::MANAGE),
             manage_who = esc(&text::manage_contact(&c.display_name())),
             id = esc(&c.device_id),
-            avatar = avatar(&c.display_name(), ""),
+            avatar = avatar_of(c, ""),
             name = esc(&c.display_name()),
             mark = if c.verified {
                 format!(
@@ -1199,7 +1358,7 @@ pub(super) fn contact_page(shared: &Shared, id: &str, view: ContactView) -> anyh
             } else {
                 String::new()
             },
-            avatar = avatar(&name, if c.state == ContactState::PendingIn { "large knocking" } else { "large" }),
+            avatar = avatar_of(&c, if c.state == ContactState::PendingIn { "large knocking" } else { "large" }),
             name = esc(&name),
             subtitle = esc(&subtitle),
             idline = id_line(&c.device_id),

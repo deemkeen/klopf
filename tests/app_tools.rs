@@ -142,7 +142,7 @@ async fn the_tick_at_the_contact_decides() {
     for (tool, args) in
         [("klopf_tools", json!({ "contact": "ben" })), ("klopf_look", expiry), ("klopf_run", w.renew("bakery"))]
     {
-        assert_eq!(w.tool(tool, args).await.unwrap_err(), text::NO_SUCH_CONTACT, "{tool}");
+        assert_eq!(w.tool(tool, args).await.unwrap_err(), text::APP_NO_SUCH_CONTACT, "{tool}");
     }
     assert_eq!(api(&w.ben, Method::GET, "/approvals", None).await.1, json!([]));
 }

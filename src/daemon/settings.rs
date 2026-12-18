@@ -12,6 +12,9 @@ pub const MAX_LEN: usize = 64;
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub name: Option<String>,
+    /// Whether there is a profile picture. It is read and set on its own.
+    #[serde(default)]
+    pub picture: bool,
     pub device_label: Option<String>,
     pub invite_only: bool,
     /// Where fetched files go.
@@ -70,6 +73,7 @@ pub fn read(shared: &Shared) -> Result<Settings> {
     let s = &shared.store;
     Ok(Settings {
         name: s.setting(keys::NAME)?,
+        picture: s.setting(keys::PICTURE)?.is_some(),
         device_label: s.setting(keys::DEVICE_LABEL)?,
         invite_only: s.flag(keys::INVITE_ONLY)?,
         inbox_dir: inbox_dir(s).to_string_lossy().into_owned(),
@@ -129,6 +133,8 @@ pub fn apply(shared: &Shared, update: SettingsUpdate) -> Result<std::result::Res
     if card_changed {
         let v: u32 = s.setting(keys::CARD_VERSION)?.and_then(|v| v.parse().ok()).unwrap_or(0);
         s.set_setting(keys::CARD_VERSION, &(v + 1).to_string())?;
+        // Every linked contact gets the new card by itself.
+        shared.wake_cards();
     }
     if let Some(on) = update.invite_only {
         s.set_flag(keys::INVITE_ONLY, on)?;

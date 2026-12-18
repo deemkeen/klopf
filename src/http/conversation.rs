@@ -218,11 +218,11 @@ pub(super) fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str
     )
 }
 
-/// The other side's own words, under "Ben wrote".
-pub(super) fn their_bubble(who_line: &str, body: &str, initial: &str) -> String {
+/// The other side's own words, under "Ben wrote". `face` is the avatar's HTML, from
+/// [`super::side::face`].
+pub(super) fn their_bubble(who_line: &str, body: &str, face: &str) -> String {
     format!(
-        r#"<div class="msg msg--them"><span class="avatar avatar--s" aria-hidden="true">{initial}</span><div class="bubble bubble--them"><span class="bubble__who">{who_line}</span>{body}</div></div>"#,
-        initial = esc(initial),
+        r#"<div class="msg msg--them"><span class="avatar avatar--s" aria-hidden="true">{face}</span><div class="bubble bubble--them"><span class="bubble__who">{who_line}</span>{body}</div></div>"#,
         who_line = esc(who_line),
     )
 }
@@ -290,7 +290,7 @@ fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str>) -> anyho
 /// its newest item, and a note only its line: enough for the side list's last line.
 fn items(shared: &Shared, c: &Contact, since: &str, newest: bool, to: Option<&str>) -> anyhow::Result<Vec<Item>> {
     let who = c.display_name();
-    let initial = super::side::initial(&who);
+    let initial = super::side::face(c);
     let mut items: Vec<Item> = vec![];
     let mut agents: Vec<String> = vec![crate::tasks::DIAGNOSE_AGENT.to_owned()];
     let tasks = shared.store.tasks(Some(&c.device_id))?;
@@ -648,7 +648,7 @@ pub(super) fn reply(action: &str, token: &str, label: &str, class: &str, back: &
 fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, String)> {
     let token = shared.token();
     let who = c.display_name();
-    let initial = super::side::initial(&who);
+    let initial = super::side::face(c);
     let back = format!("/contacts/{}", c.device_id);
     let mut n = 0;
     let mut out = String::new();
@@ -1126,7 +1126,7 @@ pub(super) fn head(shared: &Shared, c: &Contact, back: &str) -> anyhow::Result<S
     let work = work_link(shared, c, "pill")?;
     Ok(format!(
         r#"<header class="head"><div class="head__top"><div class="head__who"><span class="avatar" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div><div class="head__actions">{work}<a class="pill" href="/contacts/{id}/folders">{share}</a><a class="pill" href="/contacts/{id}/sheet">{sheet}</a>{lock}</div></div></header>"#,
-        initial = esc(&super::side::initial(&who)),
+        initial = super::side::face(c),
         name = esc(&who),
         facts = facts.join(" · "),
         id = esc(&c.device_id),

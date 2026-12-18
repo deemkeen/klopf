@@ -210,7 +210,7 @@ has nothing for it. Errors carry `bad_command`, `bad_cwd` or `not_verified`.
 ## Apps
 
 All of it is **your user's**. An app is an agent of its own that reaches Klopf from outside with
-a key, at a listener of its own that serves only the apps' fifteen MCP tools (not those of
+a key, at a listener of its own that serves only the apps' eighteen MCP tools (not those of
 `klopf mcp`). This API is never there.
 
 | Call | Does |
@@ -243,7 +243,12 @@ user's**: nobody can reach this computer while it is stopped.
 `inboxQuotaMb`, `verifiedOnly`, `notifyWaiting`, `limit`, `scanner` and `notices`. `PUT /settings`
 with any of these fields except `scanner` and `notices` changes them; all are **your
 user's**. `notifyWaiting` is the switch "Tell me when something waits for me";
-`notices` says whether this computer can show notices at all. `limit` (60 unless set, 1 to
+`notices` says whether this computer can show notices at all. A new `name` or `deviceLabel` goes to every linked contact
+by itself, each when its computer is online. `picture` says whether there is a profile picture:
+`GET /settings/picture` returns it, `PUT /settings/picture` with a PNG, JPEG or WebP of at most 45 KB as
+the body sets it (`400` with the reason otherwise), `DELETE /settings/picture` removes it. Contacts see it.
+`PUT /settings/picture/proposal?agent=<name>` only proposes a picture (an empty body: none) and answers `202`;
+your user decides in Klopf's conversation. `klopf_set_picture` of `klopf mcp` uses it. `limit` (60 unless set, 1 to
 1,000) counts the starts of a command in an hour, the messages of a conversation that
 can start it, the calls of each task (and of a contact's diagnosis) in an hour, and the messages of
 each app in an hour; a change shows in Activity and gives a notice. `inviteOnly: true` drops every

@@ -100,13 +100,26 @@ enum Command {
         #[arg(long)]
         no_browser: bool,
     },
-    /// Show the limit, or change it with --limit. The limit counts the starts of a command
-    /// in an hour, the messages of a conversation that can start it, and the calls of each
-    /// task (and of a contact's diagnosis) in an hour.
+    /// Show the limit, or change it with --limit, and your name and this computer's with --name
+    /// and --device. The limit counts the starts of a command in an hour, the messages of a
+    /// conversation that can start it, and the calls of each task (and of a contact's
+    /// diagnosis) in an hour. A new name reaches your contacts by itself.
     Settings {
         /// The new limit, from 1 to 1,000. Only the person changes it, never an agent.
         #[arg(long)]
         limit: Option<u32>,
+        /// Your new name, as others see it. Only the person changes it, never an agent.
+        #[arg(long)]
+        name: Option<String>,
+        /// The new name of this computer, for example "Laptop".
+        #[arg(long)]
+        device: Option<String>,
+        /// A profile picture: a PNG, JPEG or WebP file of at most 45 KB. Contacts see it.
+        #[arg(long, conflicts_with = "no_picture")]
+        picture: Option<std::path::PathBuf>,
+        /// No profile picture any more.
+        #[arg(long)]
+        no_picture: bool,
         /// Print one JSON line instead of text.
         #[arg(long)]
         json: bool,
@@ -870,21 +883,57 @@ async fn run(cli: Cli) -> Result<()> {
             println!("{}", answer["message"].as_str().unwrap_or_default());
             Ok(())
         }
-        Command::Settings { limit, json } => {
+        Command::Settings { limit, name, device, picture, no_picture, json } => {
             let c = client()?;
+            let mut said_picture = None;
+            if let Some(path) = &picture {
+                let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+                let _: klopf::daemon::settings::Settings = c.put_bytes("/settings/picture", bytes).await?;
+                said_picture = Some(text::PICTURE_SAVED);
+            } else if no_picture {
+                let _: klopf::daemon::settings::Settings = c.delete("/settings/picture").await?;
+                said_picture = Some(text::PICTURE_REMOVED);
+            }
             let before: klopf::daemon::settings::Settings = c.get("/settings").await?;
-            let after: klopf::daemon::settings::Settings = match limit {
-                Some(n) => c.put("/settings", &serde_json::json!({ "limit": n })).await?,
-                None => before.clone(),
-            };
+            let mut update = serde_json::Map::new();
+            if let Some(n) = limit {
+                update.insert("limit".into(), n.into());
+            }
+            if let Some(n) = &name {
+                update.insert("name".into(), n.as_str().into());
+            }
+            if let Some(d) = &device {
+                update.insert("deviceLabel".into(), d.as_str().into());
+            }
+            let after: klopf::daemon::settings::Settings =
+                if update.is_empty() { before.clone() } else { c.put("/settings", &update).await? };
             if json {
-                println!("{}", serde_json::json!({ "limit": after.limit }));
-            } else if limit.is_none() {
-                println!("{}", text::limit_line(after.limit));
-            } else if before.limit == after.limit {
-                println!("{}", text::limit_unchanged(after.limit));
-            } else {
-                println!("{}", text::limit_changed(before.limit, after.limit));
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "limit": after.limit, "name": after.name, "device": after.device_label, "picture": after.picture
+                    })
+                );
+                return Ok(());
+            }
+            let renamed = (before.name != after.name || before.device_label != after.device_label).then(|| {
+                text::renamed(after.name.as_deref().unwrap_or(""), after.device_label.as_deref().unwrap_or(""))
+            });
+            match limit {
+                None if renamed.is_none() && (name.is_some() || device.is_some()) => {
+                    println!("{}", text::NAME_UNCHANGED)
+                }
+                None if renamed.is_none() && said_picture.is_some() => {}
+                None if renamed.is_none() => println!("{}", text::limit_line(after.limit)),
+                None => {}
+                Some(_) if before.limit == after.limit => println!("{}", text::limit_unchanged(after.limit)),
+                Some(_) => println!("{}", text::limit_changed(before.limit, after.limit)),
+            }
+            if let Some(line) = renamed {
+                println!("{line}");
+            }
+            if let Some(line) = said_picture {
+                println!("{line}");
             }
             Ok(())
         }
@@ -1704,11 +1753,16 @@ async fn contact_agents(client: &Client, reference: &str) -> Result<()> {
     #[derive(serde::Serialize)]
     struct Line {
         to: String,
+        to_id: String,
         description: String,
     }
     let handle = klopf::daemon::messages::contact_handle(&contacts, &contact.device_id);
     for a in list {
-        let line = Line { to: format!("{handle}/{}", a.name), description: a.description };
+        let line = Line {
+            to: format!("{handle}/{}", a.name),
+            to_id: format!("{}/{}", contact.device_id, a.name),
+            description: a.description,
+        };
         println!("{}", serde_json::to_string(&line)?);
     }
     Ok(())

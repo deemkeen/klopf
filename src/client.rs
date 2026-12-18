@@ -143,6 +143,12 @@ impl Client {
         self.send(req).await
     }
 
+    /// PUT with raw bytes as the body, such as a picture.
+    pub async fn put_bytes<T: DeserializeOwned>(&self, path: &str, bytes: Vec<u8>) -> Result<T, ClientError> {
+        let req = self.http.put(format!("{}{path}", self.base)).body(bytes);
+        self.send(req).await
+    }
+
     pub async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         let req = self.http.delete(format!("{}{path}", self.base));
         self.send(req).await

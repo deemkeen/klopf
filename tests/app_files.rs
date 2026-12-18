@@ -473,7 +473,7 @@ async fn it_gives_a_contact_a_text_file() {
     assert!(w.tool("klopf_request", bad).await.is_err());
     let mut stranger = with_file("a.txt", "x");
     stranger["to"] = "carl/law".into();
-    assert_eq!(w.tool("klopf_request", stranger).await.unwrap_err(), text::NO_SUCH_CONTACT);
+    assert_eq!(w.tool("klopf_request", stranger).await.unwrap_err(), text::APP_NO_SUCH_CONTACT);
     assert_eq!(w.names_given(), ["sums-2.csv", "sums.csv"]);
     assert_eq!(w.ben.shared().store.inbox("books", 0, 9).unwrap().len(), 2);
     // The largest one goes, however it is written in JSON.

@@ -56,7 +56,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use tokio::{net::TcpListener, sync::watch, task::JoinHandle};
 
@@ -163,6 +163,8 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/status", get(api::status))
         .route("/shutdown", post(api::shutdown))
         .route("/settings", get(api::get_settings).put(api::put_settings))
+        .route("/settings/picture", get(api::get_picture).put(api::put_picture).delete(api::delete_picture))
+        .route("/settings/picture/proposal", put(api::propose_picture))
         .route("/invites", post(api::create_invite))
         .route("/link", post(api::link))
         .route("/contacts", get(api::contacts))

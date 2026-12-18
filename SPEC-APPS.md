@@ -114,7 +114,7 @@ An app is an agent plus a key plus two settings.
 
 ## The tools
 
-Five tools at first, eight with those under "Files", twelve with those under "Cards in the chat", fifteen with those under "Tools of a contact", not the thirteen of `klopf mcp`. Each has a title and the hints both providers
+Five tools at first, eight with those under "Files", twelve with those under "Cards in the chat", fifteen with those under "Tools of a contact", eighteen with the profile (`klopf_profile`, `klopf_set_picture`, and `klopf_picture` for the card), not the fourteen of `klopf mcp`. Each has a title and the hints both providers
 ask for; a tool without `readOnlyHint` counts as writing in ChatGPT and asks every time.
 
 | Tool | Does | Hint |

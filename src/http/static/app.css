@@ -457,6 +457,8 @@ main { max-width: 720px; }
 .side-advanced { min-height: var(--target); display: flex; align-items: center; justify-content: center; gap: var(--s2); border-radius: var(--r-btn);
   color: var(--ink); font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .side-advanced:hover { background: var(--panel); }
+/* The version at the foot of every page. */
+footer.version { padding: var(--s4) var(--s4) var(--s5); text-align: center; font-size: 12px; color: var(--muted); }
 .side-advanced[aria-current="page"] { background: var(--panel); text-decoration: none; outline: 2px solid var(--ink); outline-offset: -2px; }
 .notice-line .feedback { margin: 0 0 var(--s3); }
 
@@ -744,6 +746,27 @@ main .avatar {
   letter-spacing: 0.02em;
 }
 main .avatar.knocking { background: var(--in); color: var(--brass); box-shadow: 0 0 0 2px var(--brass); }
+main .avatar { position: relative; }
+/* "Your profile": the picture to click, and beside it the two names. */
+.profile { display: flex; gap: var(--s5); align-items: flex-start; flex-wrap: wrap; }
+.profile > form:last-child { flex: 1 1 240px; min-width: 0; }
+.profile__picture { display: flex; flex-direction: column; align-items: center; gap: var(--s1); }
+.profile__picture form { display: contents; }
+.profile__face { position: relative; display: block; cursor: pointer; border-radius: 50%; }
+.profile__face:focus-within, .profile__face:hover { outline: 2px solid var(--look); outline-offset: 3px; }
+.profile__file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.profile__change { position: absolute; inset: auto 0 0 0; padding: 2px 0; border-radius: 0 0 48px 48px; font-size: 11px; font-weight: 600;
+  text-align: center; color: #fff; background: rgb(0 0 0 / 0.55); opacity: 0; transition: opacity 0.15s; }
+.profile__face:hover .profile__change, .profile__face:focus-within .profile__change { opacity: 1; }
+@media (hover: none) { .profile__change { opacity: 1; } }
+main .avatar.avatar--xl { width: 96px; height: 96px; font-size: 36px; }
+/* The picture an agent proposes, as contacts would see it. */
+.proposed-picture { display: block; width: 96px; height: 96px; margin-top: 10px; border-radius: 50%; object-fit: cover; }
+.profile .names { display: grid; gap: var(--s1); }
+.profile .names input { margin-bottom: var(--s2); }
+#profile-card .feedback { margin-top: var(--s3); }
+/* A profile picture covers the initial; marks such as "reached" come after it and stay on top. */
+.avatar__img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
 main .avatar.large { width: 52px; height: 52px; font-size: 20px; }
 
 .person { display: flex; align-items: center; gap: var(--s4); }

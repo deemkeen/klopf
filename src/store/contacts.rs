@@ -96,6 +96,9 @@ pub struct Contact {
     /// "Get files from Ben without asking me".
     #[serde(default)]
     pub get_files: bool,
+    /// Whether the contact sent a profile picture. The picture itself is read on its own.
+    #[serde(default)]
+    pub has_picture: bool,
     /// "Ben may propose tasks" (SPEC-TASKS).
     #[serde(default)]
     pub may_propose: bool,
@@ -158,7 +161,7 @@ impl Contact {
 
 const COLUMNS: &str = "device_id, name, device_label, card_version, nickname, state, linked_via, \
                        created_at, updated_at, invite, next_knock_at, knock_tries, verified_at, hold_outgoing, \
-                       hold_incoming, may_propose, locked_at, max_days, get_files";
+                       hold_incoming, may_propose, locked_at, max_days, get_files, picture IS NOT NULL";
 
 fn from_row(r: &Row) -> rusqlite::Result<Contact> {
     let state: String = r.get(5)?;
@@ -184,6 +187,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Contact> {
         locked: r.get::<_, Option<String>>(16)?.is_some(),
         max_days: r.get::<_, i64>(17)?.clamp(1, i64::from(crate::tasks::proposal::MAX_DAYS)) as u32,
         get_files: r.get::<_, i64>(18)? != 0,
+        has_picture: r.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -434,6 +438,52 @@ impl Store {
     }
 
     /// The switch "Get files from Ben without asking me". It counts for messages from now on.
+    /// Linked contacts that may not have our card of this version yet.
+    pub fn without_card(&self, version: u32) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT device_id FROM contacts WHERE state = 'accepted' AND coalesce(card_sent, 0) < ?1 ORDER BY device_id",
+        )?;
+        let ids = stmt.query_map(params![version], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
+    /// The contact has our card of this version.
+    pub fn card_sent(&self, device_id: &str, version: u32) -> Result<()> {
+        self.conn().execute(
+            "UPDATE contacts SET card_sent = max(coalesce(card_sent, 0), ?2) WHERE device_id = ?1",
+            params![device_id, version],
+        )?;
+        Ok(())
+    }
+
+    /// Takes a contact's card and picture unless we hold a newer card. Returns whether
+    /// anything changed. The picture must have been checked.
+    pub fn newer_card(&self, device_id: &str, card: &Card, picture: Option<(&[u8], &str)>) -> Result<bool> {
+        let (bytes, kind) = picture.map_or((None, None), |(b, k)| (Some(b), Some(k)));
+        let n = self.conn().execute(
+            "UPDATE contacts SET name = ?2, device_label = ?3, card_version = ?4, picture = ?5, picture_type = ?6
+             WHERE device_id = ?1 AND coalesce(card_version, 0) <= ?4
+               AND (name IS NOT ?2 OR device_label IS NOT ?3 OR card_version IS NOT ?4
+                    OR picture IS NOT ?5 OR picture_type IS NOT ?6)",
+            params![device_id, card.name, card.device, card.card_version, bytes, kind],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// A contact's profile picture and its media type.
+    pub fn contact_picture(&self, device_id: &str) -> Result<Option<(Vec<u8>, String)>> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT picture, picture_type FROM contacts WHERE device_id = ?1 AND picture IS NOT NULL",
+                params![device_id],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        Ok(row.and_then(|(b, t)| t.map(|t| (b, t))))
+    }
+
     pub fn set_get_files(&self, device_id: &str, on: bool) -> Result<bool> {
         let n = self.conn().execute(
             "UPDATE contacts SET get_files = ?2, updated_at = ?3 WHERE device_id = ?1",

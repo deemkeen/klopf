@@ -53,6 +53,10 @@ pub enum Msg {
     PinReply(PinReply),
     #[serde(rename = "pin.confirm")]
     PinConfirm(PinConfirm),
+    /// The sender's card after a change of name or device label. The answer is the same type,
+    /// with the card of the one who answers.
+    #[serde(rename = "card")]
+    Card(CardUpdate),
 }
 
 impl Msg {
@@ -76,6 +80,7 @@ impl Msg {
             Msg::PinStart(_) => "pin.start",
             Msg::PinReply(_) => "pin.reply",
             Msg::PinConfirm(_) => "pin.confirm",
+            Msg::Card(_) => "card",
         }
     }
 }
@@ -118,6 +123,15 @@ impl Hello {
     pub fn common_version(&self) -> Option<u32> {
         self.versions.iter().copied().filter(|v| VERSIONS.contains(v)).max()
     }
+}
+
+/// `card`: a contact's new card, and the answer with the other one's. It always carries the
+/// current profile picture, in base64: none means there is none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CardUpdate {
+    pub card: Card,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 /// What a device tells others about itself.
@@ -675,9 +689,9 @@ mod tests {
     #[test]
     fn hello_lists_the_stage_2_features() {
         let v: Value = serde_json::from_slice(&encode(&Msg::Hello(Hello::request()))).unwrap();
-        assert_eq!(v["features"], serde_json::json!(["grants", "pin", "person"]));
+        assert_eq!(v["features"], serde_json::json!(["grants", "pin", "person", "card"]));
         let Msg::Hello(h) = decode(&encode(&Msg::Hello(Hello::response()))).unwrap() else { panic!() };
-        assert_eq!(h.known_features(), ["grants", "pin", "person"]);
+        assert_eq!(h.known_features(), ["grants", "pin", "person", "card"]);
     }
 
     #[test]

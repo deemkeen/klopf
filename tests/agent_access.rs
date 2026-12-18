@@ -121,7 +121,8 @@ async fn cli_agents_lists_what_a_contact_shows() {
     let (ok, out, err) = run(&anna, &["agents", "ben"]).await;
     assert!(ok, "{err}");
     let lines: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(lines, vec![json!({ "to": "ben/books", "description": "Bookkeeping questions" })]);
+    let to_id = format!("{}/books", ben.id());
+    assert_eq!(lines, vec![json!({ "to": "ben/books", "to_id": to_id, "description": "Bookkeeping questions" })]);
     assert!(out.starts_with(r#"{"to":"ben/books","#), "`to` first, as klopf_contacts: {out}");
     let to = lines[0]["to"].as_str().unwrap();
     let (ok, out, err) = run(&anna, &["send", "--from", "tax", to, "hello"]).await;
@@ -289,6 +290,7 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
             "klopf_inbox",
             "klopf_list",
             "klopf_request",
+            "klopf_set_picture",
             "klopf_shares",
             "klopf_status",
             "klopf_task_amend",
@@ -325,7 +327,11 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     // Contacts, with the agents each one shows.
     let contacts = tax.tool("klopf_contacts", json!({})).await.unwrap();
     assert_eq!(contacts[0]["contact"], "ben");
-    assert_eq!(contacts[0]["agents"], json!([{ "to": "ben/books", "description": "Bookkeeping questions" }]));
+    let to_id = format!("{}/books", ben.id());
+    assert_eq!(
+        contacts[0]["agents"],
+        json!([{ "to": "ben/books", "to_id": to_id, "description": "Bookkeeping questions" }])
+    );
 
     // Send.
     let sent = tax
@@ -397,6 +403,49 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
 
     tax.stop().await;
     books.stop().await;
+}
+
+/// An address by the contact's ID still finds them after they change their name, and a picture
+/// from an agent waits for the person's OK.
+#[tokio::test]
+async fn an_address_by_id_lasts_and_a_picture_waits_for_the_person() {
+    let (ben, anna, _l) = setup().await;
+    let mut tax = Mcp::start(&anna, "tax").await;
+    let contacts = tax.tool("klopf_contacts", json!({})).await.unwrap();
+    let to_id = contacts[0]["agents"][0]["to_id"].as_str().unwrap().to_owned();
+
+    let update = klopf::daemon::settings::SettingsUpdate { name: Some("Benedikt".into()), ..Default::default() };
+    klopf::daemon::settings::apply(ben.shared(), update).unwrap().unwrap();
+    let renamed =
+        || anna.shared().store.contact(&ben.id().to_string()).unwrap().unwrap().name.as_deref() == Some("Benedikt");
+    assert!(common::eventually(10, renamed).await, "the new name did not arrive");
+    assert!(tax.tool("klopf_request", json!({ "to": "ben/books", "text": "old" })).await.is_err());
+    let sent = tax.tool("klopf_request", json!({ "to": to_id, "text": "still there" })).await.unwrap();
+    assert_eq!(sent["state"], "done", "{sent}");
+
+    // The picture: nothing changes before the person says so.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("me.png");
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    std::fs::write(&path, data_encoding::BASE64.decode(dot.as_bytes()).unwrap()).unwrap();
+    let v = tax.tool("klopf_set_picture", json!({ "path": path })).await.unwrap();
+    assert_eq!(v["waiting"], true, "{v}");
+    assert!(klopf::daemon::picture::own(anna.shared()).unwrap().is_none(), "set without the person");
+    let (_, html) = common::page(&anna, "/").await;
+    assert!(html.contains("Your agent tax wants to make this your profile picture."), "{html}");
+    assert!(html.contains(r#"src="/pictures/proposed"#), "{html}");
+    let token = anna.shared().token().to_owned();
+    common::post_form(&anna, "/klopf/picture/proposed/use", &[("token", &token)]).await;
+    assert!(klopf::daemon::picture::own(anna.shared()).unwrap().is_some(), "not taken");
+
+    // Removing it waits as well, and Decline keeps it.
+    tax.tool("klopf_set_picture", json!({ "remove": true })).await.unwrap();
+    let (_, html) = common::page(&anna, "/").await;
+    assert!(html.contains("Your agent tax wants to remove your profile picture."), "{html}");
+    common::post_form(&anna, "/klopf/picture/proposed/decline", &[("token", &token)]).await;
+    assert!(klopf::daemon::picture::own(anna.shared()).unwrap().is_some(), "removed after Decline");
+    assert!(klopf::daemon::picture::proposal(anna.shared()).unwrap().is_none());
+    tax.stop().await;
 }
 
 #[tokio::test]

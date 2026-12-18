@@ -89,7 +89,7 @@ pub(super) struct NoteItem {
 /// The notes with a contact since a time, oldest first, each with what followed its file.
 pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str>) -> anyhow::Result<Vec<NoteItem>> {
     let who = c.display_name();
-    let initial = super::side::initial(&who);
+    let initial = super::side::face(c);
     let token = shared.token();
     let back = format!("/contacts/{}", c.device_id);
     let mut out = vec![];

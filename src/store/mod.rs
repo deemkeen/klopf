@@ -681,10 +681,21 @@ const SCHEMA_V21: &str = r#"
 ALTER TABLE contacts ADD COLUMN get_files INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// Version 22: `contacts.card_sent`, the version of our own card the contact is known to have.
+const SCHEMA_V22: &str = r#"
+ALTER TABLE contacts ADD COLUMN card_sent INTEGER;
+"#;
+
+/// Version 23: the contact's profile picture, with its media type.
+const SCHEMA_V23: &str = r#"
+ALTER TABLE contacts ADD COLUMN picture BLOB;
+ALTER TABLE contacts ADD COLUMN picture_type TEXT;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
     SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-    SCHEMA_V20, SCHEMA_V21,
+    SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
@@ -717,6 +728,13 @@ pub mod keys {
     pub const NAME: &str = "name";
     pub const DEVICE_LABEL: &str = "device_label";
     pub const CARD_VERSION: &str = "card_version";
+    /// The own profile picture, in base64, and its media type.
+    pub const PICTURE: &str = "picture";
+    pub const PICTURE_TYPE: &str = "picture_type";
+    /// A picture an agent of `klopf mcp` proposes, in base64, empty to remove the picture, and
+    /// that agent's name. It waits for the person's OK in Klopf's conversation.
+    pub const PICTURE_PROPOSED: &str = "picture_proposed";
+    pub const PICTURE_PROPOSED_BY: &str = "picture_proposed_by";
     pub const INVITE_ONLY: &str = "invite_only";
     /// Stage 2: where fetched files go, and how much of it one contact may fill.
     pub const INBOX_DIR: &str = "inbox_dir";

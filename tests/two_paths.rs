@@ -17,6 +17,7 @@ const TABLE: &[(&str, &[&str])] = &[
     ("klopf_list", &["ls --agent"]),
     ("klopf_fetch", &["fetch --agent"]),
     ("klopf_ask_share", &["ask --from"]),
+    ("klopf_set_picture", &["settings --picture --no-picture"]),
     ("klopf_task_propose", &["task propose --from"]),
     ("klopf_task_tools", &["task tools --from"]),
     ("klopf_task_call", &["task call --from --deadline --wait --json"]),

@@ -651,6 +651,22 @@ const flows = {
     check(await inside(($) => ![...$('main').querySelectorAll('button')].some((b) => b.checkVisibility())), 'a button that does nothing');
     await open('klopf_list', { from: 'ben/books', share: 'nothing' });
     await until('why not', ($) => $('#say').classList.contains('bad') && !$('.bones'));
+    if (more.photo) {
+      // The profile: a tap on the picture, and the card makes the photo a small square.
+      await open('klopf_profile');
+      await reads('Office Mac');
+      await fits('the profile');
+      const chooser = tab.once('Page.fileChooserOpened');
+      await press('#change', 'Change the picture');
+      const { backendNodeId } = await chooser;
+      await tab.send('DOM.setFileInputFiles', { files: [more.photo], backendNodeId });
+      await reads('Saved. Your contacts get the new picture');
+      await until('the picture', ($) => !$('#picture').hidden && $('#picture').naturalWidth === 256);
+      await fits('the profile with a picture');
+      await press('#remove', 'Remove the picture');
+      await reads('The picture is removed.');
+      check(await inside(($) => $('#picture').hidden), 'the picture stayed');
+    }
   },
 
   async times() {

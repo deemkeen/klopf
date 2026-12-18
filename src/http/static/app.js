@@ -104,6 +104,40 @@
     if (e.target.matches?.('[data-autosubmit]')) e.target.form.requestSubmit();
   });
 
+  // The profile picture: the browser crops the photo to a square of 256 pixels and makes it
+  // small enough to travel with the card, then sends it as the form's field.
+  document.addEventListener('change', async (e) => {
+    const input = e.target;
+    if (!input.matches?.('[data-picture]') || !input.files?.[0]) return;
+    const form = input.form;
+    const max = Number(input.dataset.max) || 46080;
+    try {
+      const bitmap = await createImageBitmap(input.files[0]);
+      const side = Math.min(bitmap.width, bitmap.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 256;
+      canvas.getContext('2d').drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 256, 256);
+      let blob = null;
+      for (const quality of [0.9, 0.8, 0.7, 0.6, 0.5, 0.4]) {
+        blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', quality));
+        if (blob && blob.size <= max) break;
+      }
+      if (!blob || blob.size > max) throw new Error('too large');
+      const data = await new Promise((done, fail) => {
+        const reader = new FileReader();
+        reader.onload = () => done(String(reader.result));
+        reader.onerror = fail;
+        reader.readAsDataURL(blob);
+      });
+      form.querySelector('input[name="picture"]').value = data;
+      form.requestSubmit();
+    } catch {
+      alert(input.dataset.tooLarge);
+    } finally {
+      input.value = '';
+    }
+  });
+
   // "No, keep it" and "Cancel": the same page again, in place. Without the script the link
   // loads it.
   document.addEventListener('click', async (e) => {

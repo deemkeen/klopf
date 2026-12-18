@@ -902,6 +902,9 @@ pub fn app_files_full(app: &str) -> String {
     )
 }
 pub const APP_DISCONNECTED: &str = "Your user disconnected this app from Klopf.";
+/// For an app: also when a contact changed their name, which changes how it is written.
+pub const APP_NO_SUCH_CONTACT: &str =
+    "There is no contact with that name or ID. Contacts can change their names: look with klopf_contacts.";
 pub const APP_NO_SUCH_MESSAGE: &str = "There is no message with that ID.";
 pub fn app_person_needs_pin(name: &str) -> String {
     format!(
@@ -2353,6 +2356,22 @@ pub fn command_not_paused(agent: &str) -> String {
     format!("The command of {agent} is not paused.")
 }
 pub const RESUME: &str = "Resume";
+
+/// An agent of `klopf mcp` proposes a profile picture; the person decides in Klopf's conversation.
+pub fn picture_proposed(agent: &str) -> String {
+    format!("Your agent {agent} wants to make this your profile picture. Your contacts would see it.")
+}
+pub fn picture_removal_proposed(agent: &str) -> String {
+    format!("Your agent {agent} wants to remove your profile picture.")
+}
+pub const PICTURE_TAKE: &str = "Use it";
+/// Klopf's row in the side list while a proposed picture waits.
+pub const SIDE_PICTURE: &str = "A new profile picture waits for your OK.";
+pub const PICTURE_DECLINE: &str = "Decline";
+pub const PICTURE_PROPOSAL_GONE: &str = "Nothing waits for this any more.";
+/// What `klopf_set_picture` of `klopf mcp` answers.
+pub const PICTURE_WAITS: &str =
+    "Your user decides in Klopf whether to use it. Nothing changes before that; you get no answer.";
 pub fn paused_after(limit: u32) -> String {
     format!("Paused after {limit} starts in an hour")
 }
@@ -2407,6 +2426,38 @@ pub fn limit_changed(from: u32, to: u32) -> String {
 pub fn limit_unchanged(limit: u32) -> String {
     format!("The limit is {limit} already.")
 }
+/// `klopf settings --name` or `--device`: the new names.
+pub fn renamed(name: &str, device: &str) -> String {
+    let who = if device.is_empty() { name.to_owned() } else { format!("{name} ({device})") };
+    format!("You are now {who}. Your contacts get the new name by themselves, each when their computer is online.")
+}
+/// The card "Your profile" under Advanced, This computer.
+pub const PROFILE_TITLE: &str = "Your profile";
+/// At the foot of every page.
+pub fn running_version(version: &str) -> String {
+    format!("Klopf {version}")
+}
+pub const NO_PICTURE: &str = "There is no profile picture.";
+pub const APP_PICTURE_EITHER: &str = "Give either data or remove.";
+pub const PICTURE_CHANGE: &str = "Change the picture";
+pub const PICTURE_REMOVE: &str = "Remove the picture";
+pub const PICTURE_SAVED: &str =
+    "Saved. Your contacts get the new picture by themselves, each when their computer is online.";
+pub const PICTURE_REMOVED: &str = "The picture is removed. Your contacts see your initial again.";
+/// The browser could not make a photo small enough.
+pub const PICTURE_BROWSER_TOO_LARGE: &str = "This picture stays too large. Choose another one.";
+pub const NAMES_LEAD: &str =
+    "Your contacts see your picture, your name and this computer's. A change goes to each of them by itself.";
+/// After "Save" under "Your name".
+pub fn names_saved(linked_contacts: u64) -> &'static str {
+    if linked_contacts == 0 {
+        "Saved. People see the new name when you link with them."
+    } else {
+        "Saved. Your contacts get the new name by themselves, each when their computer is online."
+    }
+}
+/// `klopf settings --name` or `--device` with the names it has already.
+pub const NAME_UNCHANGED: &str = "Your name and this computer's are like that already.";
 /// The line of `klopf settings`.
 pub fn limit_line(limit: u32) -> String {
     format!("Limit      {limit} starts or calls an hour, and messages per conversation")

@@ -124,6 +124,16 @@ pub fn initials(name: &str) -> String {
     if out.is_empty() { "?".into() } else { out }
 }
 
+/// A contact's round avatar: initials, and the picture over them if the contact sent one.
+pub fn avatar_of(c: &crate::store::Contact, extra: &str) -> String {
+    let class = if extra.is_empty() { "avatar".to_owned() } else { format!("avatar {extra}") };
+    format!(
+        r#"<span class="{class}" aria-hidden="true">{}{}</span>"#,
+        esc(&initials(&c.display_name())),
+        super::side::picture(c)
+    )
+}
+
 /// A round avatar with initials. `extra` adds classes such as `knocking` or `large`.
 pub fn avatar(name: &str, extra: &str) -> String {
     let class = if extra.is_empty() { "avatar".to_owned() } else { format!("avatar {extra}") };
@@ -196,6 +206,14 @@ pub struct Page {
     pub body: String,
 }
 
+/// This Klopf's version, and its commit if the build was given one, as `klopf version` says it.
+pub fn version_line() -> String {
+    match option_env!("KLOPF_COMMIT").filter(|c| !c.is_empty()) {
+        Some(commit) => format!("{} ({})", crate::VERSION, &commit[..commit.len().min(12)]),
+        None => crate::VERSION.to_owned(),
+    }
+}
+
 /// A page of the portal. `side` is the side list; without it, as on the first start, the
 /// page is one column.
 pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> String {
@@ -236,12 +254,14 @@ pub fn layout(status: &Status, token: &str, page: &Page, side: Option<&str>) -> 
 <main id="main" data-page="{kind}" data-url="{url}"{live}>
 {up}{tabs}{body}
 </main>
+<footer class="version">{version}</footer>
 </div>
 </div>
 </body>
 </html>
 "#,
         token = esc(token),
+        version = esc(&text::running_version(&version_line())),
         title = esc(&title),
         kind = esc(page.kind),
         url = esc(&page.url),

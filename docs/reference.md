@@ -18,6 +18,8 @@ what happens when a message arrives, and where files and data go. The skill in
                              # (see "Your Klopf on another computer" below)
     klopf version [--json]   # the version of this Klopf and of the running daemon
     klopf settings           # the limit; --limit <n> changes it, from 1 to 1,000; --json
+                             # --name <name>, --device <computer>: your name and this computer's
+                             # --picture <file>: your profile picture; --no-picture removes it
     klopf invite [--pin] [--json]   # create an invite: a link and a text line, with --pin also a PIN
     klopf link <string>      # link with an invite, or knock at an address
     klopf contacts [--json]  # contacts and pending knocks; for each contact whether a PIN was
@@ -143,10 +145,11 @@ same. Klopf does not write into the configuration of other programs:
 The JSON is for other MCP clients. [AGENTS.md](../AGENTS.md) tells an agent with a shell how
 to install Klopf, set it up and connect itself.
 
-`klopf mcp` offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
+`klopf mcp` offers fourteen tools: `klopf_contacts`, `klopf_request`, `klopf_status` and
 `klopf_inbox` for messages, `klopf_shares`, `klopf_list`, `klopf_fetch` and
-`klopf_ask_share` for shared folders, and `klopf_task_propose`, `klopf_task_tools`,
-`klopf_task_call`, `klopf_task_amend` and `klopf_task_end` for tasks. Agents without MCP
+`klopf_ask_share` for shared folders, `klopf_set_picture` to propose a profile picture, and
+`klopf_task_propose`, `klopf_task_tools`, `klopf_task_call`, `klopf_task_amend` and
+`klopf_task_end` for tasks. Agents without MCP
 use the CLI: every tool has a CLI command, listed in the skill. The Claude app cannot use `klopf mcp`:
 see [Two MCP servers](#two-mcp-servers).
 
@@ -164,6 +167,23 @@ the second answer. After
 it the portal asks once what you want to do first: link with someone, share a folder, make an
 agent of your own, or look around. "Not now" ends the question; sharing a folder waits until
 you are linked with someone.
+
+To change either name later: `klopf settings --name <your name> --device <this computer>`, one
+of the two alone is fine. Under Advanced, This computer, the card **Your profile** has both
+fields and your picture: click it to choose a photo, which the browser crops to a square of 256
+pixels and makes small enough. `klopf settings --picture <file>` takes a PNG, JPEG or WebP of
+at most 45 KB, `--no-picture` removes it. Contacts see your picture instead of your initial,
+and you see theirs; Klopf takes only those three kinds of picture, never SVG. An agent cannot
+change your picture by itself: `klopf_set_picture` of `klopf mcp` only proposes one, and Klopf
+asks you in its conversation, with the picture, **Use it** or **Decline**. In the Claude app
+only the card of `klopf_profile` sets it, when you tap the picture there.
+
+An address such as `ben/books` follows the name, so it changes when Ben renames himself.
+`klopf_contacts` and `klopf agents` also give `to_id`, the same address by Ben's ID,
+which never changes; agents keep that one in scripts and notes. Every linked contact gets the new names by itself, each when its
+computer is online, and answers with its own, so both sides show the current ones. A contact
+whose Klopf is 0.10.0 or older gets them only when one of you links again, for example with
+`klopf link klopf:<their device ID>`; that changes nothing else.
 
 The browser tab shows Klopf's icon and names this Klopf, such as "Klopf (Ben@dabox)", so that
 the tabs of two computers can be told apart. The number before it counts what waits for you and
@@ -674,8 +694,8 @@ or mark the same.
 | `klopf_request` | Points to a file in a folder you share: `ref_share`, `ref_path` | Takes the text of a file along: `file` |
 | A contact's file | `klopf_fetch` stores it and returns the path on this computer | `klopf_read` returns the text or the image |
 | A contact's tools | Proposes tools and tasks and calls those of its own tasks | Uses the ones you may use, and proposes nothing |
-| In both | `klopf_contacts`, `klopf_inbox`, `klopf_list`, `klopf_request`, `klopf_status` | the same names |
-| Only there | `klopf_ask_share`, `klopf_fetch`, `klopf_shares`, `klopf_task_amend`, `klopf_task_call`, `klopf_task_end`, `klopf_task_propose`, `klopf_task_tools` | `klopf_conversation`, `klopf_file_part`, `klopf_folders`, `klopf_look`, `klopf_read`, `klopf_request_attached`, `klopf_run`, `klopf_seen`, `klopf_tools`, `klopf_upload` |
+| In both | `klopf_contacts`, `klopf_inbox`, `klopf_list`, `klopf_request`, `klopf_set_picture`, `klopf_status` | the same names |
+| Only there | `klopf_ask_share`, `klopf_fetch`, `klopf_shares`, `klopf_task_amend`, `klopf_task_call`, `klopf_task_end`, `klopf_task_propose`, `klopf_task_tools` | `klopf_conversation`, `klopf_file_part`, `klopf_folders`, `klopf_look`, `klopf_picture`, `klopf_profile`, `klopf_read`, `klopf_request_attached`, `klopf_run`, `klopf_seen`, `klopf_tools`, `klopf_upload` |
 
 Each is an agent of its own, with its own name, inbox and folders. A connector belongs to your whole Claude
 account, so Claude Code on this computer may show the tools of both. They are then two agents of yours: an id or
@@ -708,7 +728,7 @@ its hash.
   private network or VPN (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). It refuses
   `0.0.0.0` and public addresses, because this last stretch is plain HTTP. If the address is not there
   yet or the port is taken, Klopf tries again every 10 seconds.
-- **What the app can do:** fifteen tools, which are not those of `klopf mcp` (see [Two MCP servers](#two-mcp-servers)).
+- **What the app can do:** eighteen tools, which are not those of `klopf mcp` (see [Two MCP servers](#two-mcp-servers)).
   `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
   `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
   `klopf_status` for messages, `klopf_folders`, `klopf_list` and

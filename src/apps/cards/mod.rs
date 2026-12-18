@@ -48,9 +48,11 @@ pub static TOOLS: LazyLock<Card> =
     LazyLock::new(|| Card::new("tools", "Tools on a contact's computer", include_str!("tools.html")));
 pub static STATUS: LazyLock<Card> =
     LazyLock::new(|| Card::new("status", "Where it stands", include_str!("status.html")));
+pub static PROFILE: LazyLock<Card> =
+    LazyLock::new(|| Card::new("profile", "Your profile", include_str!("profile.html")));
 
-fn all() -> [&'static Card; 4] {
-    [&FILES, &MESSAGES, &TOOLS, &STATUS]
+fn all() -> [&'static Card; 5] {
+    [&FILES, &MESSAGES, &TOOLS, &STATUS, &PROFILE]
 }
 
 fn meta(v: Value) -> MetaObject {

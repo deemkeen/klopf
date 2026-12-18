@@ -102,6 +102,24 @@ pub fn initial(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".to_owned())
 }
 
+/// A contact's profile picture over the initial, if it sent one. The address carries the card
+/// version, so a new picture is fetched and an old one may be kept.
+pub fn picture(c: &Contact) -> String {
+    if !c.has_picture {
+        return String::new();
+    }
+    format!(
+        r#"<img class="avatar__img" src="/pictures/{}?v={}" alt="" loading="lazy">"#,
+        esc(&c.device_id),
+        c.card_version.unwrap_or(0)
+    )
+}
+
+/// What goes into a contact's round avatar: the initial, and the picture over it.
+pub fn face(c: &Contact) -> String {
+    format!("{}{}", esc(&initial(&c.display_name())), picture(c))
+}
+
 /// One of three colours, the same for a contact on every page.
 fn tint(device_id: &str) -> &'static str {
     match device_id.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32)) % 3 {
@@ -207,6 +225,8 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         text::check_really(&waits.pin_offers[0].display_name())
     } else if ending > 0 {
         text::side_ending(ending)
+    } else if waits.picture.is_some() {
+        text::SIDE_PICTURE.to_owned()
     } else if theirs > 0 {
         text::waits_elsewhere(theirs)
     } else {
@@ -241,9 +261,10 @@ pub fn side_list(shared: &Shared, status: &Status, current: &Current) -> anyhow:
         } else {
             let mark = r.mark.class().map(|m| format!(r#"<span class="{m}"></span>"#)).unwrap_or_default();
             format!(
-                r#"<span class="avatar{tint}" aria-hidden="true">{letter}{mark}</span>"#,
+                r#"<span class="avatar{tint}" aria-hidden="true">{letter}{picture}{mark}</span>"#,
                 tint = tint(&c.device_id),
                 letter = esc(&initial(&name)),
+                picture = picture(c),
             )
         };
         let last = if c.locked {
@@ -340,6 +361,7 @@ mod tests {
             hold_outgoing: false,
             hold_incoming: false,
             get_files: false,
+            has_picture: false,
             may_propose: false,
             locked: false,
             max_days: 7,

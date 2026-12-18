@@ -876,3 +876,53 @@ fn settings_shows_and_changes_the_limit() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(stderr(&out), "This message does not exist.\n");
 }
+
+/// `klopf settings --name` and `--device` rename; the same names again change nothing, and an
+/// empty name is refused.
+#[test]
+fn settings_change_the_names() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let out = own.run(&["settings", "--name", "Dimi", "--device", "Mac"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "You are now Dimi (Mac). Your contacts get the new name by themselves, each when their computer is online.\n"
+    );
+    let out = own.run(&["settings", "--device", "Mac"]);
+    assert_eq!(stdout(&out), "Your name and this computer's are like that already.\n");
+    let out = own.run(&["settings", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(stdout(&out).trim()).unwrap();
+    assert_eq!((v["name"].as_str(), v["device"].as_str()), (Some("Dimi"), Some("Mac")));
+    let out = own.run(&["status"]);
+    assert!(stdout(&out).contains("Dimi (Mac)"), "{}", stdout(&out));
+    let out = own.run(&["settings", "--name", " "]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!stderr(&out).is_empty());
+}
+
+/// `klopf settings --picture` takes a small PNG and refuses anything else; `--no-picture` removes it.
+#[test]
+fn settings_set_the_picture() {
+    let own = Own::new();
+    let setup = own.run_noting_pid(&["setup", "--name", "Ben", "--device", "Laptop"]);
+    assert!(setup.status.success(), "{}", stderr(&setup));
+    let dir = tempfile::tempdir().unwrap();
+    let dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let png = dir.path().join("me.png");
+    std::fs::write(&png, data_encoding::BASE64.decode(dot.as_bytes()).unwrap()).unwrap();
+    let svg = dir.path().join("me.svg");
+    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+
+    let out = own.run(&["settings", "--picture", svg.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(stderr(&out), "Klopf takes a PNG, JPEG or WebP picture.\n");
+    let out = own.run(&["settings", "--picture", png.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).starts_with("Saved. Your contacts get the new picture"), "{}", stdout(&out));
+    let v: serde_json::Value = serde_json::from_str(stdout(&own.run(&["settings", "--json"])).trim()).unwrap();
+    assert_eq!(v["picture"], true);
+    let out = own.run(&["settings", "--no-picture"]);
+    assert_eq!(stdout(&out), "The picture is removed. Your contacts see your initial again.\n");
+}

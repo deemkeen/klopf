@@ -441,6 +441,7 @@ fn no_mcp_tool_touches_the_settings_of_the_person() {
             "klopf_inbox",
             "klopf_list",
             "klopf_request",
+            "klopf_set_picture",
             "klopf_shares",
             "klopf_status",
             "klopf_task_amend",

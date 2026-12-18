@@ -3,6 +3,24 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+The database moves to version 23; an older Klopf does not open it.
+
+- **A profile picture.** Under Advanced, This computer, the card **Your profile** has your picture, your name and this
+  computer's. Click the picture to choose a photo: the browser crops it to a square and makes it small. Contacts see it
+  instead of your initial, and you see theirs. Also `klopf settings --picture <file>`, the API (`/settings/picture`),
+  and in the Claude app `klopf_profile`, a card where you tap the picture to change it. An agent of `klopf mcp` can
+  only propose one with `klopf_set_picture`: Klopf asks you with the picture, **Use it** or **Decline**, and Claude
+  cannot set one by itself. Klopf takes PNG, JPEG and WebP of up to 45 KB, never SVG.
+- **A new name reaches your contacts by itself.** Change your name or this computer's in the same card, or with
+  `klopf settings --name Dimi --device Mac`, and each linked contact gets it when their computer is online, and sends
+  you theirs back. Until now they kept the old name until one of you linked again. A contact on 0.10.0 or older still
+  needs that, and gets no picture.
+- **Addresses that last.** `klopf_contacts` and `klopf agents` give each agent `to_id` beside `to`: the same address by
+  the contact's ID, which still works after they rename themselves. Agents keep it in scripts and notes.
+- **The version of Klopf** stands at the foot of every page.
+
 ## 0.10.0 - 2026-12-17
 
 Klopf can get the files a contact sends you without asking each time, and the Claude app shows a card

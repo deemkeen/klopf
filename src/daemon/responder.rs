@@ -12,7 +12,7 @@ use iroh::{
 };
 
 use super::{
-    Shared, agents, asks,
+    Shared, agents, asks, cards,
     documents::{self, Reply},
     grants, linking, messages, pin,
 };
@@ -127,6 +127,7 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         Ok(Msg::PinStart(start)) => pin::handle_start(&shared, remote, start),
         Ok(Msg::PinConfirm(confirm)) => pin::handle_confirm(&shared, remote, confirm),
         Ok(Msg::GrantAsk(ask)) => asks::handle_ask(&shared, remote, ask),
+        Ok(Msg::Card(update)) => cards::handle_card(&shared, remote, update),
         // Answers are never requests.
         Ok(
             Msg::Error(_)

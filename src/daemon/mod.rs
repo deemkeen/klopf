@@ -8,6 +8,7 @@ pub mod approvals;
 pub mod apps;
 pub mod asks;
 pub mod calls;
+pub mod cards;
 pub mod chat;
 pub mod checks;
 pub mod diagnosis;
@@ -22,6 +23,7 @@ pub mod messages;
 pub mod notices;
 pub mod on_message;
 pub mod peer;
+pub mod picture;
 pub mod pin;
 mod responder;
 pub mod runner;
@@ -126,6 +128,10 @@ pub struct Shared {
     /// One call at a time per agent (SPEC-TASKS).
     pub(crate) call_locks: linking::KnockLocks,
     ack_wakeup: tokio::sync::Notify,
+    /// Wakes the sender of our card after a change of name or device label.
+    card_wakeup: tokio::sync::Notify,
+    /// The tries of sending our card, per contact.
+    cards: cards::Pending,
     ask_wakeup: tokio::sync::Notify,
     /// Wakes the worker for proposals (SPEC-TASKS).
     pub(crate) tasks_wakeup: tokio::sync::Notify,
@@ -306,6 +312,11 @@ impl Shared {
         self.outbox_wakeup.notify_one();
     }
 
+    /// Makes the sender of our card look at the contacts now.
+    pub fn wake_cards(&self) {
+        self.card_wakeup.notify_one();
+    }
+
     /// Makes the sender of acknowledgements look at what is open now.
     pub fn wake_acks(&self) {
         self.ack_wakeup.notify_one();
@@ -417,6 +428,8 @@ impl Daemon {
             fetch_locks: Default::default(),
             call_locks: Default::default(),
             ack_wakeup: Default::default(),
+            card_wakeup: Default::default(),
+            cards: Default::default(),
             ask_wakeup: Default::default(),
             tasks_wakeup: Default::default(),
             acks: Default::default(),
@@ -441,6 +454,7 @@ impl Daemon {
         messages::spawn_outbox(shared.clone());
         fetches::spawn_fetcher(shared.clone());
         acks::spawn_ack_sender(shared.clone());
+        cards::spawn_card_sender(shared.clone());
         asks::spawn_ask_sender(shared.clone());
         grants::spawn_sweeper(shared.clone());
         tasks::spawn_worker(shared.clone());

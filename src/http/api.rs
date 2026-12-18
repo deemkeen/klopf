@@ -168,6 +168,60 @@ pub async fn put_settings(State(shared): State<Arc<Shared>>, Json(update): Json<
     }
 }
 
+/// `GET /settings/picture`: the own profile picture, with its media type.
+pub async fn get_picture(State(shared): State<Arc<Shared>>) -> Response {
+    match crate::daemon::picture::own(&shared) {
+        Ok(Some((bytes, kind))) => ([(axum::http::header::CONTENT_TYPE, kind)], bytes).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, text::NO_PICTURE),
+        Err(e) => internal(e),
+    }
+}
+
+/// `PUT /settings/picture`: a PNG, JPEG or WebP picture of at most 45 KB as the body. Every
+/// linked contact gets it by itself.
+pub async fn put_picture(State(shared): State<Arc<Shared>>, body: axum::body::Bytes) -> Response {
+    set_picture(&shared, Some(&body))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProposalQuery {
+    pub agent: String,
+}
+
+/// `PUT /settings/picture/proposal?agent=<name>`: an agent proposes a picture, or with an empty
+/// body no picture. It waits for the person's OK in Klopf's conversation.
+pub async fn propose_picture(
+    State(shared): State<Arc<Shared>>,
+    Query(q): Query<ProposalQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    if !crate::store::valid_agent_name(&q.agent) {
+        return error(StatusCode::BAD_REQUEST, "No such agent.");
+    }
+    let bytes = (!body.is_empty()).then_some(&body[..]);
+    match crate::daemon::picture::propose(&shared, &q.agent, bytes) {
+        Ok(Ok(())) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "waiting": true }))).into_response(),
+        Ok(Err(invalid)) => error(StatusCode::BAD_REQUEST, &invalid.to_string()),
+        Err(e) => internal(e),
+    }
+}
+
+/// `DELETE /settings/picture`: no picture any more.
+pub async fn delete_picture(State(shared): State<Arc<Shared>>) -> Response {
+    set_picture(&shared, None)
+}
+
+fn set_picture(shared: &Shared, bytes: Option<&[u8]>) -> Response {
+    match crate::daemon::picture::set_own(shared, bytes) {
+        Ok(Ok(())) => match settings::read(shared) {
+            Ok(s) => Json(s).into_response(),
+            Err(e) => internal(e),
+        },
+        Ok(Err(invalid)) => error(StatusCode::BAD_REQUEST, &invalid.to_string()),
+        Err(e) => internal(e),
+    }
+}
+
 // ---------- invites and links ----------
 
 #[derive(Debug, Default, Deserialize)]

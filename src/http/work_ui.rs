@@ -24,7 +24,6 @@ use serde_json::Value;
 use super::{
     conversation::local,
     html::{Nav, Page, esc, form},
-    side::initial,
     text,
     ui::{Fields, render, stale, token_ok},
 };
@@ -146,7 +145,7 @@ fn head(c: &Contact, sub: &str) -> String {
     let who = c.display_name();
     format!(
         r#"<header class="head head--sheet"><div class="head__top"><div class="head__who"><span class="avatar avatar--l" aria-hidden="true">{initial}</span><div><h1 class="head__name">{title}</h1><span class="head__sub">{sub}</span></div></div></div></header>"#,
-        initial = esc(&initial(&who)),
+        initial = super::side::face(c),
         title = esc(&text::on_computer(&who)),
         sub = esc(sub),
     )

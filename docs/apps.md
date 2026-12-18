@@ -18,7 +18,7 @@ For Claude Code, Codex or another program on this computer you need none of this
 
 - Anthropic reads what Claude reads and writes here. Your contacts see that in the description of the
   app's agent.
-- The address is public. Klopf serves fifteen tools there, for messages, files and tools of the contacts
+- The address is public. Klopf serves eighteen tools there, for messages, files and tools of the contacts
   you tick, and every call needs the app's key. Your files, the web UI and your settings are not at that address.
 - Your computer has to be on. While it sleeps, the app does not reach Klopf.
 - ChatGPT does not work yet. It needs a sign-in that Klopf does not have.
@@ -226,6 +226,8 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
   back with the arrow at the top. Ben sees in the receipts which files you opened.
 - **A file:** what it is, the start of a text or the image, and **Download**. That fetches the whole file from your computer,
   also a PDF, and Claude asks before it saves it. 9 MB took about half a minute on a phone.
+- **Your profile:** "Show my Klopf profile." Tap the picture to choose a photo; the card makes it a small square
+  and Klopf sends it to your contacts. Only you change it there: Claude cannot set a picture by itself. The name changes in Klopf on your computer.
 - **Where something stands:** "Has my message arrived?" or "Is the result of the tool there?" While it waits, the card looks again
   by itself. When Claude marks messages as read, a small card says up to which one.
 

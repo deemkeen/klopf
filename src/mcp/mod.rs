@@ -4,10 +4,10 @@
 //! server with other tools, see [`crate::apps`].
 //!
 //! It is a thin client of the local API, like the CLI. It registers the agent on first start,
-//! hidden, and offers thirteen tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
-//! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch`, `klopf_ask_share`, and for
-//! tasks (SPEC-TASKS) `klopf_task_propose`, `klopf_task_tools`, `klopf_task_call`,
-//! `klopf_task_amend` and `klopf_task_end`. The inbox
+//! hidden, and offers fourteen tools: `klopf_contacts`, `klopf_request`, `klopf_status`,
+//! `klopf_inbox`, `klopf_shares`, `klopf_list`, `klopf_fetch`, `klopf_ask_share`,
+//! `klopf_set_picture`, and for tasks (SPEC-TASKS) `klopf_task_propose`, `klopf_task_tools`,
+//! `klopf_task_call`, `klopf_task_amend` and `klopf_task_end`. The inbox
 //! cursor lives in the daemon's `settings`, per agent, so a restart of this server does not
 //! replay old messages. Stdout carries only the protocol; logs and
 //! errors go to stderr.
@@ -88,6 +88,16 @@ pub struct KlopfMcp {
     /// Set once the agent is registered with the daemon.
     registered: Arc<Mutex<bool>>,
     tool_router: ToolRouter<Self>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PictureArgs {
+    /// The absolute path of a PNG, JPEG or WebP file of at most 45 KB.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// True for no picture any more.
+    #[serde(default)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -278,6 +288,8 @@ struct ContactOut {
 #[derive(Debug, Serialize)]
 struct AgentOut {
     to: String,
+    /// The same address by the contact's ID, which stays when the contact renames itself.
+    to_id: String,
     description: String,
 }
 
@@ -314,7 +326,8 @@ impl KlopfMcp {
     }
 
     #[tool(description = "List the people your user is linked with, and for each one the agents you may write to. \
-        Use the `to` value of an agent with klopf_request.")]
+        Use the `to` value of an agent with klopf_request. `to_id` is the same address by the contact's ID: it stays \
+        when they change their name, so keep that one in anything that lasts, such as a script or a note.")]
     async fn klopf_contacts(&self) -> Result<CallToolResult, McpError> {
         let client = match self.client().await {
             Ok(c) => Arc::new(c),
@@ -337,7 +350,11 @@ impl KlopfMcp {
             let (agents, note) = match agents {
                 Ok(list) => (
                     list.into_iter()
-                        .map(|a| AgentOut { to: format!("{handle}/{}", a.name), description: a.description })
+                        .map(|a| AgentOut {
+                            to: format!("{handle}/{}", a.name),
+                            to_id: format!("{}/{}", c.device_id, a.name),
+                            description: a.description,
+                        })
                         .collect(),
                     None,
                 ),
@@ -394,6 +411,34 @@ impl KlopfMcp {
                 }
                 Ok(json(&value))
             }
+            Err(e) => Ok(refused(e.to_string())),
+        }
+    }
+
+    #[tool(description = "Propose a profile picture for your user, which every linked contact would see, only when \
+        your user asks for it: give `path`, the absolute path of a PNG, JPEG or WebP file of at most 45 KB on this \
+        computer, or `remove` true for no picture. Your user decides in Klopf; nothing changes before that. A larger \
+        photo is refused: your user can choose it under Advanced, This computer, where the browser makes it smaller.")]
+    async fn klopf_set_picture(&self, Parameters(args): Parameters<PictureArgs>) -> Result<CallToolResult, McpError> {
+        let client = match self.client().await {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e.to_string())),
+        };
+        let bytes = match (args.path.as_deref(), args.remove) {
+            (Some(_), true) | (None, false) => return Ok(refused("Give either path or remove.")),
+            (None, true) => vec![],
+            (Some(path), false) => match std::fs::read(path) {
+                Ok(bytes) if bytes.is_empty() => {
+                    return Ok(refused(crate::daemon::picture::Invalid::Empty.to_string()));
+                }
+                Ok(bytes) => bytes,
+                Err(e) => return Ok(refused(format!("{path}: {e}"))),
+            },
+        };
+        let path = format!("/settings/picture/proposal?agent={}", self.agent);
+        let done: Result<serde_json::Value, _> = client.put_bytes(&path, bytes).await;
+        match done {
+            Ok(_) => Ok(json(&serde_json::json!({ "waiting": true, "note": text::PICTURE_WAITS }))),
             Err(e) => Ok(refused(e.to_string())),
         }
     }
@@ -670,7 +715,7 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_tools() {
+    fn fourteen_tools() {
         let router = KlopfMcp::tool_router();
         let mut names: Vec<_> = router.list_all().into_iter().map(|t| t.name.to_string()).collect();
         names.sort();
@@ -683,6 +728,7 @@ mod tests {
                 "klopf_inbox",
                 "klopf_list",
                 "klopf_request",
+                "klopf_set_picture",
                 "klopf_shares",
                 "klopf_status",
                 "klopf_task_amend",

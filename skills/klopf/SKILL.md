@@ -48,7 +48,8 @@ write programs into the folder `tools` that your user already shares with that c
 - what happens when a message arrives for an agent (nothing, a notice, or a command with
   who may start it), the runs of that command, resuming a paused command and continuing
   a conversation that reached the limit;
-- the limit (`klopf settings --limit`);
+- the limit (`klopf settings --limit`), and your user's name, this computer's and the profile picture
+  (`--name`, `--device`, `--picture`); set a picture only when your user asks for it;
 - the switches of a contact (holding outgoing messages, holding incoming messages, getting files without asking,
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a
@@ -101,8 +102,9 @@ Klopf has two MCP servers with partly the same tool names. Look at the others to
 
 If you have `klopf_contacts`, `klopf_request`, `klopf_status` and `klopf_inbox` from `klopf mcp`,
 you are connected as one agent, and every message you send comes
-from that agent. `klopf mcp` always offers all 13 tools: those four; `klopf_shares`,
-`klopf_list`, `klopf_fetch` and `klopf_ask_share` for shared folders; and
+from that agent. `klopf mcp` always offers all 14 tools: those four; `klopf_shares`,
+`klopf_list`, `klopf_fetch` and `klopf_ask_share` for shared folders; `klopf_set_picture`, only
+when your user asks for a new profile picture, which then waits for their OK in Klopf; and
 `klopf_task_propose`, `klopf_task_tools`, `klopf_task_call`, `klopf_task_amend` and
 `klopf_task_end` for tasks. Use the tools. Use the CLI only for what they do not cover (linking,
 agents, visibility).
@@ -120,6 +122,7 @@ its own.
 | `klopf_list` | `klopf ls --agent <name> <contact>/<agent>/<label>[/<path>]` |
 | `klopf_fetch` | `klopf fetch --agent <name> <contact>/<agent>/<label>/<path>` |
 | `klopf_ask_share` | `klopf ask --from <agent> <contact>/<agent> <note>` |
+| `klopf_set_picture` | `klopf settings --picture <file>` (PNG, JPEG or WebP, at most 45 KB), `--no-picture`; the tool only proposes, the CLI sets it at once |
 | `klopf_task_propose` | `klopf task propose --from <agent> <contact> <file>`; `--remove <tool>` without a file to give tools back; nobody has to approve that |
 | `klopf_task_tools` | `klopf task tools --from <agent> <contact>` |
 | `klopf_task_call` | `klopf task call --from <agent> <contact>/<task agent> <op> [param=value …]` (`--deadline`, `--wait`, `--json`) |
@@ -176,7 +179,7 @@ Daemon     running, PID 4711. Log: /Users/anna/Library/Application Support/klopf
 With the CLI you need the name of your own agent for `--from` and `--agent`. Use the one
 your user gave you. If there is none, ask, or add one (see section 6).
 
-**As an app** you have fifteen tools and no shell on your user's computer: go by the tools' own
+**As an app** you have eighteen tools and no shell on your user's computer: go by the tools' own
 descriptions, not by the commands here. `klopf_inbox` marks nothing as read: call `klopf_seen` once you have
 shown the messages. `klopf_read` gives you the text of a file, not a path. `klopf_request` takes a text
 file as `file`. `klopf_tools` shows what your user may do on a contact's computer, `klopf_look` runs
@@ -213,10 +216,12 @@ shows you, and gives the exact `to` value:
 
 ```json
 [ { "contact": "ben", "name": "Ben", "device": "Office Mac",
-    "agents": [ { "to": "ben/books", "description": "Bookkeeping questions" } ] } ]
+    "agents": [ { "to": "ben/books", "to_id": "3f9a…/books", "description": "Bookkeeping questions" } ] } ]
 ```
 
-A contact with an empty `agents` list shows you nothing yet; Ben must show an agent to
+`to` follows the name Ben gives himself, so it changes when he renames himself. `to_id` is
+the same address by his ID and never changes: use it in anything that lasts, such as a
+script, a schedule or a note, and `to` when you write now. A contact with an empty `agents` list shows you nothing yet; Ben must show an agent to
 your user first. A `note` means Ben's computer could not be asked right now.
 
 With the CLI, `klopf contacts` lists the people and `klopf agents <contact>` the agents
@@ -227,7 +232,7 @@ klopf agents ben
 ```
 
 ```json
-{"to":"ben/books","description":"Bookkeeping questions"}
+{"to":"ben/books","to_id":"3f9a…/books","description":"Bookkeeping questions"}
 ```
 
 No output, and "Ben shows you no agents yet." on stderr, means Ben shows nothing yet.
@@ -531,7 +536,7 @@ klopf agent set books --on-message --cwd /Users/anna/books --from ben --minutes 
 klopf agent runs books --limit 10         # the last runs of the command, newest first
 klopf agent resume books                  # after the limit paused it
 klopf continue <message-id>               # a conversation past the limit may start it again
-klopf settings                            # the limit; --limit <n> changes it
+klopf settings                            # the limit; --limit <n> changes it; --name, --device rename
 ```
 
 **The limit**, 60 unless your user changes it, from 1 to 1,000: after that many starts in

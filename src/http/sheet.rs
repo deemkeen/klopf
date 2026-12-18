@@ -12,7 +12,7 @@ use chrono::Local;
 use super::{
     conversation::local,
     html::{Nav, Page, esc, form},
-    side::{Mark, initial},
+    side::Mark,
     text,
     ui::home_with_notice,
     waiting_ui::run_verify,
@@ -126,7 +126,7 @@ pub(super) fn page(shared: &Shared, id: &str, view: View) -> anyhow::Result<Page
     }
     let head = format!(
         r#"<header class="head head--sheet"><div class="head__top"><div class="head__who"><span class="avatar avatar--l" aria-hidden="true">{initial}</span><div><h1 class="head__name"><bdi>{name}</bdi></h1><span class="head__sub">{facts}</span></div></div></div></header>"#,
-        initial = esc(&initial(&name)),
+        initial = super::side::face(&c),
         name = esc(&name),
         facts = facts.join(" · "),
     );

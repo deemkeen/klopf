@@ -112,7 +112,7 @@ If `iroh` does not re-export `Signature`, add `iroh-base` as a direct dependency
 
 ## Wire protocol
 
-Stage 2 stays in protocol version 1 with ALPN `klopf/1`. A daemon that speaks Stage 2 lists two features in `hello`: `"features": ["grants", "pin"]`. It sends a Stage 2 message only to a peer that listed the feature. For any other peer the UI says "Anna needs to update Klopf." SPEC-UI (U6) adds a third, `"person"`: the person's own mailbox, for notes to the person and folders the person shares without an agent. A peer without it is told before a note or such a folder is sent.
+Stage 2 stays in protocol version 1 with ALPN `klopf/1`. A daemon that speaks Stage 2 lists two features in `hello`: `"features": ["grants", "pin"]`. It sends a Stage 2 message only to a peer that listed the feature. For any other peer the UI says "Anna needs to update Klopf." SPEC-UI (U6) adds a third, `"person"`: the person's own mailbox, for notes to the person and folders the person shares without an agent. A peer without it is told before a note or such a folder is sent. A fourth, `"card"`: a new name or device label goes to every linked contact by itself, as `{ "type": "card", "card": { "name", "device", "cardVersion" } }`, and the contact answers with its own card in the same form. Both carry `"picture"`, the profile picture in base64 (PNG, JPEG or WebP of at most 45 KB, told by its first bytes), or leave it out for none; a picture of another kind counts as none. A knock never carries a picture. A card with a lower `cardVersion` than the one held is ignored. Klopf keeps per contact the version of its own card the contact has (`contacts.card_sent`) and sends again with the backoff of the outbox until it is taken; a contact without the feature gets nothing.
 
 ### New messages
 
@@ -127,6 +127,7 @@ Stage 2 stays in protocol version 1 with ALPN `klopf/1`. A daemon that speaks St
 | `receipt.ack` | The grantee | `result` | `grants` |
 | `pin.start` | The device whose person types the PIN | `pin.reply` or `error` | `pin` |
 | `pin.confirm` | The same device | `result` or `error` | `pin` |
+| `card` | Either side, after a change of name or device label | `card` with its own card, or `error` | `card` |
 
 Every new type needs a contact in state `accepted`, as in Stage 1. There is one exception: `pin.start` and `pin.confirm` are also open to a device that has just knocked with a valid invite that needs a PIN. `status` is new as an answer: it reports a state that is not final. `knock.reply` gains the state `pin`.
 
@@ -763,7 +764,7 @@ These never travel over the wire. The API returns them with a 4xx status, as `co
 | `klopf receipts [--contact <contact>]` | Lists receipts |
 | `klopf receipt show <id> [--json]`, `klopf receipt verify <file>` | Shows or exports one receipt. Checks an exported receipt without a daemon |
 | `klopf send ... [--ref <label>/<path>]` | Changed: a message can point to a shared file |
-| `klopf agents <contact>` | Lists the agents a contact shows you, one JSON line each with `to` and `description`, as `klopf_contacts` gives them. Asks the contact's computer. Prints nothing on stdout and "Ben shows you no agents yet." on stderr when there are none |
+| `klopf agents <contact>` | Lists the agents a contact shows you, one JSON line each with `to`, `to_id` (the same address by the contact's ID, which stays when they rename themselves) and `description`, as `klopf_contacts` gives them. Asks the contact's computer. Prints nothing on stdout and "Ben shows you no agents yet." on stderr when there are none |
 | `klopf request <id>` | Prints the state of an own message, fetch or ask as one JSON line, as `GET /requests/{id}` returns it, with `kind`. The ID is the one `send`, `fetch` or `ask` printed |
 
 ### MCP tools

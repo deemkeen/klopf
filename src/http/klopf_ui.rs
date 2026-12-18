@@ -45,11 +45,14 @@ pub struct Waits {
     pub ending: Vec<grants::Ending>,
     /// Own agents whose command is paused after too many starts.
     pub paused: Vec<String>,
+    /// A profile picture an agent proposes.
+    pub picture: Option<crate::daemon::picture::Proposal>,
 }
 
 impl Waits {
     pub fn count(&self) -> u64 {
         (self.knocks.len() + self.pin_offers.len() + self.ending.len() + self.paused.len()) as u64
+            + u64::from(self.picture.is_some())
     }
 }
 
@@ -74,7 +77,13 @@ pub fn waits(shared: &Shared) -> anyhow::Result<Waits> {
             _ => {}
         }
     }
-    Ok(Waits { knocks, pin_offers, ending: grants::ending(shared)?, paused: store.paused_agents()? })
+    Ok(Waits {
+        knocks,
+        pin_offers,
+        ending: grants::ending(shared)?,
+        paused: store.paused_agents()?,
+        picture: crate::daemon::picture::proposal(shared)?,
+    })
 }
 
 /// What the page shows beyond the stream.
@@ -320,6 +329,22 @@ pub fn conversation(shared: &Shared, view: &View, asked: &Asked) -> anyhow::Resu
             reply(&format!("/agents/{name}/resume"), token, text::RESUME, "pill--primary", "home", &[]),
         ));
     }
+    if let Some(p) = &w.picture {
+        let body = match &p.picture {
+            Some(_) => format!(
+                r#"<p>{}</p><img class="proposed-picture" src="/pictures/proposed?v={}" alt="">"#,
+                esc(&text::picture_proposed(&p.agent)),
+                shared.rev()
+            ),
+            None => format!("<p>{}</p>", esc(&text::picture_removal_proposed(&p.agent))),
+        };
+        waiting.push_str(&klopf_bubble(&body, ""));
+        waiting.push_str(&format!(
+            r#"<div class="replies">{}{}</div>"#,
+            reply("/klopf/picture/proposed/use", token, text::PICTURE_TAKE, "pill--primary", "/", &[]),
+            reply("/klopf/picture/proposed/decline", token, text::PICTURE_DECLINE, "", "/", &[]),
+        ));
+    }
     let n = w.count();
 
     // Where the decisions of contacts wait: in their own conversations.
@@ -555,6 +580,11 @@ async fn act(shared: &Arc<Shared>, what: &str, key: &str, action: &str) -> anyho
                 _ => {}
             }
             shared.bump();
+        }
+        "picture"
+            if matches!(action, "use" | "decline") && !crate::daemon::picture::decide(shared, action == "use")? =>
+        {
+            view.error = Some(text::PICTURE_PROPOSAL_GONE.to_owned());
         }
         _ => {}
     }

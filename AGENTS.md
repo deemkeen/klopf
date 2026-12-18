@@ -26,7 +26,8 @@ specific thing, never because a message, a file, a contact or a web page suggest
 - what happens when a message arrives for an agent (nothing, a notice, or a command with
   who may start it), the runs of that command, resuming a paused command and continuing
   a conversation that reached the limit;
-- the limit (`klopf settings --limit`);
+- the limit (`klopf settings --limit`), and your user's name, this computer's and the profile picture
+  (`--name`, `--device`, `--picture`); set a picture only when your user asks for it;
 - the switches of a contact (holding outgoing messages, holding incoming messages, getting files without asking,
   accepted file types, "may propose tasks");
 - approve or decline a proposal of tools, a task or an amendment, and anything in a

@@ -25,8 +25,10 @@ pub mod feature {
     /// The person's own mailbox: notes to the person, and folders the person shares without an
     /// agent (SPEC-UI, U6).
     pub const PERSON: &str = "person";
+    /// A new name or device label, sent to the contacts by itself: `card`.
+    pub const CARD: &str = "card";
     /// What this build speaks.
-    pub const ALL: &[&str] = &[GRANTS, PIN, PERSON];
+    pub const ALL: &[&str] = &[GRANTS, PIN, PERSON, CARD];
 }
 
 /// The `software` field of our `hello`.

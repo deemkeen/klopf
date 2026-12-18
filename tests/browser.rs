@@ -449,7 +449,10 @@ async fn cards_in_the_chat() {
             "cards",
             look,
             &anna,
-            json!({ "chat": chat, "scan": scan.len(), "attach": [root.join("scan.pdf"), root.join("notes.sh")] }),
+            json!({
+                "chat": chat, "scan": scan.len(), "attach": [root.join("scan.pdf"), root.join("notes.sh")],
+                "photo": root.join("photo.png"),
+            }),
             async |what| match what {
                 "answer" => write("Yes. <img src=x onerror=alert(1)>", last().map(|m| m.id)).await,
                 "file for her" => {
