@@ -4533,3 +4533,18 @@ Tried by hand between test Klopfs on one Mac: with the switch on, a picture arri
 agent; one from before went on waiting. A database of 0.9.0 was opened and moved to version 21.
 
 Not checked: the new cards in the Claude app itself, Linux, the build with Rust 1.91 and `cargo deny`. The CI does the last three.
+
+## 0.11.0 prepared
+
+On 18 December 2026, at the author's word: names that reach contacts by themselves, the profile picture, addresses by ID
+and the version on each page, from `chatdev`, carried over to `main`. The version is 0.11.0 in `Cargo.toml` and
+`Cargo.lock`, and the changelog's section is written. `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D
+warnings`, all tests (848 in 57 programs) and the 12 flows in a real browser pass on macOS; the flow of the cards looks at
+the profile card at 296, 600 and 1256 pixels, light and dark, with and without a picture.
+
+Tried by hand between test Klopfs on one Mac: a new name arrived in about two seconds, and later at a contact that had been
+offline; a photo of 100 KB chosen in the browser was cropped to 256 pixels and reached the contact; one of 45 KB or more is
+refused by the CLI; a picture an agent proposed waited until Use it. A database of 0.10.0 was opened and moved to version 23.
+
+Not checked: the profile card in the Claude app itself, Linux, the build with Rust 1.91 and `cargo deny`. The CI does the
+last three.

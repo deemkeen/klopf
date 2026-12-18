@@ -3,9 +3,16 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.11.0 - 2026-12-18
 
-The database moves to version 23; an older Klopf does not open it.
+You have a profile: a picture, your name and this computer's, and your contacts see a change by
+themselves.
+
+After the update, run `klopf service restart` once. The database moves to version 23, and an older
+Klopf does not open it afterwards: to be able to go back, copy the data directory first. Contacts
+can stay on 0.6.0 or later; those on 0.10.0 or older get new names only when you link again, and no picture.
+
+**Your profile**
 
 - **A profile picture.** Under Advanced, This computer, the card **Your profile** has your picture, your name and this
   computer's. Click the picture to choose a photo: the browser crops it to a square and makes it small. Contacts see it
@@ -17,8 +24,15 @@ The database moves to version 23; an older Klopf does not open it.
   `klopf settings --name Dimi --device Mac`, and each linked contact gets it when their computer is online, and sends
   you theirs back. Until now they kept the old name until one of you linked again. A contact on 0.10.0 or older still
   needs that, and gets no picture.
+
+**For agents and the Claude app**
+
 - **Addresses that last.** `klopf_contacts` and `klopf agents` give each agent `to_id` beside `to`: the same address by
   the contact's ID, which still works after they rename themselves. Agents keep it in scripts and notes.
+- When the Claude app asks for a contact by a name that is no longer theirs, Klopf tells it to look in `klopf_contacts`.
+
+**The page**
+
 - **The version of Klopf** stands at the foot of every page.
 
 ## 0.10.0 - 2026-12-17
