@@ -200,6 +200,8 @@ impl Shared {
         self.rev.fetch_add(1, Ordering::Relaxed);
         // Any change may be a block, a removal or a lost verification: a running call looks.
         self.lock_seq.send_modify(|n| *n += 1);
+        // Or a new contact, who gets our card, and its picture with the answer, at once.
+        self.card_wakeup.notify_one();
     }
 
     /// The API token, for embedding in pages served to an allowed host. Never log it.

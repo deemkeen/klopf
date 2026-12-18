@@ -282,11 +282,17 @@ async fn a_message_past_its_deadline_ends_as_expired() {
 
 #[tokio::test]
 async fn the_61st_request_in_a_minute_gets_busy() {
-    let (ben, anna, _l) = setup().await;
+    let (ben, _anna, lookup) = setup().await;
     // Since Stage 2 a new connection from a device with the feature `grants` makes both sides
-    // pull with `grants.list`, which counts toward the same limit. Connect as a Stage 1 device,
-    // so only the requests below count.
-    let conn = anna.shared().endpoint.connect(ben.id(), ALPN).await.unwrap();
+    // pull with `grants.list`, and a new contact gets the card at once; both count toward the
+    // same limit. So the requests come from a contact of its own, a Stage 1 device without a
+    // name, and only the requests below count.
+    let ep = raw_endpoint(&lookup).await;
+    let id = ep.id().to_string();
+    ben.shared().store.start_knock(&id, klopf::store::LinkedVia::Address, None).unwrap();
+    ben.shared().store.accept(&id, None).unwrap();
+    agents::set_visible(ben.shared(), "books", &id, true).unwrap();
+    let conn = raw_connect(&ep, ben.id()).await;
     let stage_1 = Hello { features: vec![], ..Hello::request() };
     assert!(matches!(raw_exchange(&conn, &framed(&encode(&Msg::Hello(stage_1)))).await, Some(Msg::Hello(_))));
     for i in 0..60 {

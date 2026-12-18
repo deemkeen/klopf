@@ -243,6 +243,23 @@ fn png() -> Vec<u8> {
     out
 }
 
+/// A picture set before linking reaches a new contact at once, not only at the sender's next
+/// round five minutes later: in both directions.
+#[tokio::test]
+async fn a_new_contact_gets_the_picture_at_once() {
+    let (anna, ben, _lookup) = start_pair().await;
+    set_up(&anna, "Anna", "Laptop");
+    set_up(&ben, "Ben", "Server");
+    klopf::daemon::picture::set_own(ben.shared(), Some(&png())).unwrap().unwrap();
+    klopf::daemon::picture::set_own(anna.shared(), Some(&png())).unwrap().unwrap();
+    // The senders have had their round with nobody to send to.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    link_by_invite(&anna, &ben).await;
+    let has = |d: &TestDaemon, o: &TestDaemon| contact_of(d, o).is_some_and(|c| c.has_picture);
+    assert!(eventually(10, || has(&anna, &ben)).await, "Anna did not get Ben's picture");
+    assert!(eventually(10, || has(&ben, &anna)).await, "Ben did not get Anna's picture");
+}
+
 #[tokio::test]
 async fn a_picture_reaches_the_contact_and_can_go_again() {
     use reqwest::Method;

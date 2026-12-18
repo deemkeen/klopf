@@ -2,8 +2,9 @@
 //! answers with its own card, so both sides end up with the other's current one.
 //!
 //! Each contact keeps the version of our card it is known to have (`contacts.card_sent`). The
-//! sender looks for contacts behind the current version: after a change in the settings, at
-//! startup, and with the backoff of the outbox for a contact that is not reachable. A contact
+//! sender looks for contacts behind the current version: after any change, such as one in the
+//! settings or a new contact, at startup, and with the backoff of the outbox for a contact that
+//! is not reachable. A contact
 //! whose Klopf does not know `card` yet is left alone until the next start.
 
 use std::{
