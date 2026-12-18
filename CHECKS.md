@@ -4548,3 +4548,19 @@ refused by the CLI; a picture an agent proposed waited until Use it. A database 
 
 Not checked: the profile card in the Claude app itself, Linux, the build with Rust 1.91 and `cargo deny`. The CI does the
 last three.
+
+## 0.11.1 prepared
+
+On 18 December 2026, at the author's word: a new contact gets the card, and so the picture, at once, and web addresses in
+messages are links on the page while the message stays as written; both from `chatdev`, carried over to `main`. The
+version is 0.11.1 in `Cargo.toml` and `Cargo.lock`, and the changelog's section is written. `cargo fmt --check`, `cargo
+clippy --locked --all-targets -- -D warnings`, all tests (852 in 57 programs) and the 12 flows in a real browser pass on
+macOS, and `cargo publish --dry-run` packs and builds.
+
+Tried by hand between test Klopfs on one Mac: a note with two addresses, one in brackets and one with a query, showed both
+as links that open in a new tab, on both sides; the side list kept the text. The picture is checked by a test, which
+fails without the change: a new contact has it within seconds, where 0.11.0 took up to five minutes. The database stays at
+version 23.
+
+Not checked: Linux, the build with Rust 1.91 and `cargo deny`; the CI does them. The job that updates the Homebrew tap runs
+for the first time with this release.

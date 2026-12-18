@@ -3,7 +3,10 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
-## Unreleased
+## 0.11.1 - 2026-12-18
+
+Two small things for the page and your contacts. After the update, run `klopf service restart` once; the database
+stays at version 23, so you can go back to 0.11.0.
 
 - **Web addresses in messages are links.** An `http://` or `https://` address in a note or a message opens in a new
   tab. Only the page shows it so; the message itself stays as written, for you, your agents and the contact.
