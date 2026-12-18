@@ -54,6 +54,9 @@ The [installer](install.sh) checks the download against `SHA256SUMS` and puts `k
 <details>
 <summary>Other install options, updates and background service</summary>
 
+- With [Homebrew](https://github.com/deemkeen/homebrew-klopf): `brew tap deemkeen/klopf`, once
+  `brew trust deemkeen/klopf` (Homebrew loads formulae from other taps only then), and `brew install klopf`.
+  Update with `brew upgrade klopf`.
 - Download a [release](https://github.com/deemkeen/klopf/releases/latest), use `cargo binstall klopf`,
   or build from crates.io with `cargo install klopf --locked`.
 - On a Mac, an archive downloaded with a browser is quarantined, and macOS blocks `klopf`.

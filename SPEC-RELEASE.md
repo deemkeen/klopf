@@ -23,13 +23,16 @@ The block passes when this works:
 | In | Out |
 | --- | --- |
 | Public repository on GitHub with CI and a release pipeline | Windows |
-| Builds for macOS and Linux, an install script and the crate on crates.io | Homebrew, npm, auto-update |
+| Builds for macOS and Linux, an install script and the crate on crates.io | npm, auto-update |
 | Setup without the web UI | Local agents block: next, with its own spec |
 | The daemon as a service of the user | Discovery, mailbox, own relay |
 | One line to connect an agent | Telemetry, website, pricing |
 | README as the first page | New protocol messages |
 | The two open findings of the Stage 2 review |  |
 | Acceptance with an outside person |  |
+
+Since 0.11.0 there is also a Homebrew tap, `deemkeen/homebrew-klopf`, outside this repository. Its formula
+installs the release archives; after a release, `scripts/bump.sh <version>` in the tap points it at the new one.
 
 ## Decisions
 

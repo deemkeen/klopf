@@ -63,8 +63,9 @@ curl -fsSL https://raw.githubusercontent.com/deemkeen/klopf/main/install.sh | sh
 ```
 
 It puts `klopf` into `~/.local/bin` and says when that folder is not on the `PATH`. Then
-use `~/.local/bin/klopf` until a new shell has it. With Rust: `cargo binstall klopf` or
-`cargo install klopf --locked`.
+use `~/.local/bin/klopf` until a new shell has it. With Homebrew, if your user prefers it:
+`brew tap deemkeen/klopf`, `brew trust deemkeen/klopf` (trusting a tap is your user's decision), then
+`brew install klopf`. With Rust: `cargo binstall klopf` or `cargo install klopf --locked`.
 
 Check: `klopf version`. It prints the version, and later also the daemon's.
 
