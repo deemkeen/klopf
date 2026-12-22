@@ -53,7 +53,9 @@ Only the newest release gets security fixes.
   token in the `api-token` file can do everything the local user can do in Klopf,
   including `PUT /api/agents/{name}` with an `onMessage` command. That command then runs
   as the user when a message arrives. Keep the data directory private; Klopf creates it
-  readable by the user only.
+  readable by the user only. The copies of the database from before an update,
+  `klopf.sqlite.v<version>.bak`, are as private as the database, and still hold what you
+  deleted since.
 - **A contact's agent writes text your agent reads.** Messages from a linked contact can
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but
   it cannot judge its content. Give an agent that answers messages only the tools and

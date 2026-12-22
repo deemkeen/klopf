@@ -46,6 +46,8 @@ what happens when a message arrives, and where files and data go. The skill in
                                                     # show, hide, set and remove refuse tasks, diagnose
                                                     # and task agents: Klopf runs them itself
     klopf send --from <agent> <contact>/<agent> <text>   # a message; --reply-to <id> to answer
+                                                        # with --reply-to, --failed: what they
+                                                        # asked for did not work; the text says why
                                                          # <contact> alone: to the person, if they
                                                          # checked you with a PIN
                                                          # --deadline 30m: stop trying after 30 minutes
@@ -629,7 +631,8 @@ says so and uses nothing.
 Such a script differs from a command of your own: it knows neither the inbox nor `klopf`.
 Klopf starts it once for each message, with the text of the message on standard input, and
 sends back what it prints, at most 16,384 bytes. When it fails or prints nothing, the sender
-gets "That did not work. Please try again later." and never the reason; that is in the log.
+gets "That did not work. Please try again later.", marked "Did not work", and never the
+reason; that is in the log.
 It runs as you, with your environment and in the agent's folder, so it can do everything you
 can: read it before you use it. A message counts as read before the script starts, so none
 runs it twice. Messages that waited in the inbox are answered at the next start too. Klopf
@@ -813,6 +816,13 @@ machine, give it its own data directory and port:
     klopf --data-dir /tmp/klopf-b --port 7558 stop
 
 `KLOPF_DATA_DIR` and `KLOPF_PORT` do the same.
+
+A new version of Klopf may change its database, `klopf.sqlite`. Before it does, it copies the
+database as it was to `klopf.sqlite.v<version>.bak` beside it, and keeps the two newest copies.
+If the copy cannot be written, for example because the disk is full, Klopf changes nothing and
+does not start. An older Klopf refuses the new database. To go back, stop Klopf, install the
+older version, delete `klopf.sqlite-wal` and `klopf.sqlite-shm`, and put the copy in the place
+of `klopf.sqlite`. What came after the update is then gone.
 
 The programs you write in the portal for a contact's computer lie in `written/<the
 contact's device ID>/` in the data directory, one file per thing, named by its short name.

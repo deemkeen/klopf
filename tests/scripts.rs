@@ -255,6 +255,8 @@ async fn a_failure_tells_the_sender_nothing_but_that() {
     assert!(eventually(20, || w.answers("dev").len() == 3).await);
     let texts: Vec<String> = w.answers("dev").into_iter().map(|m| m.text).collect();
     assert_eq!(texts, [text::SCRIPT_SORRY, text::SCRIPT_SORRY, "fine"]);
+    let marks: Vec<bool> = w.answers("dev").into_iter().map(|m| m.failed).collect();
+    assert_eq!(marks, [true, true, false], "Klopf marks its own answer for a script");
     w.quiet().await;
     let log = klopf::daemon::runner::log_tail(w.anna.shared(), "books", 50).unwrap_or_default();
     assert!(log.contains("SECRET-REASON"), "the person reads why: {log}");

@@ -278,8 +278,9 @@ pub(super) fn answer(ok: bool, printed: &[u8]) -> Option<String> {
 /// Sends the answer to `m`, or the sentence that there is none.
 pub(super) fn reply(shared: &Shared, agent: &str, m: &Message, text: Option<&str>) -> Result<(), String> {
     let to = super::messages::address(&m.contact, &m.from_agent);
+    let failed = text.is_none();
     let text = text.unwrap_or(text::SCRIPT_SORRY);
-    match super::messages::send(shared, agent, &to, text, Some(&m.id), None) {
+    match super::messages::send_with_ref(shared, agent, &to, text, Some(&m.id), failed, None, None) {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => Err(e.to_string()),
         Err(e) => Err(format!("{e:#}")),

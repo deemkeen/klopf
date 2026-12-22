@@ -73,11 +73,13 @@ pub struct Message {
     pub ref_path: Option<String>,
     /// For an incoming message in an inbox: its place there. The inbox cursor moves over it.
     pub inbox_pos: Option<i64>,
+    /// An answer whose sender says that what was asked did not work (SPEC-STATUS).
+    pub failed: bool,
 }
 
-pub(super) const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos";
+pub(super) const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos, failed";
 /// The number of columns in [`COLUMNS`]: the index of a column added after them.
-const N_COLUMNS: usize = 18;
+const N_COLUMNS: usize = 19;
 
 pub(super) fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -100,6 +102,7 @@ pub(super) fn from_row(r: &Row) -> rusqlite::Result<Message> {
         ref_label: r.get(15)?,
         ref_path: r.get(16)?,
         inbox_pos: r.get(17)?,
+        failed: r.get::<_, i64>(18)? != 0,
     })
 }
 
@@ -205,10 +208,11 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Message> {
-        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, None, deadline, false)
+        self.queue_message_with_ref(id, contact, from_agent, to_agent, text, reply_to, false, None, deadline, false)
     }
 
-    /// Queues an outgoing message that may point to a shared file: `(label, path)`.
+    /// Queues an outgoing message that may point to a shared file: `(label, path)`. `failed`
+    /// marks an answer: what was asked did not work.
     #[allow(clippy::too_many_arguments)]
     pub fn queue_message_with_ref(
         &self,
@@ -218,6 +222,7 @@ impl Store {
         to_agent: &str,
         text: &str,
         reply_to: Option<&str>,
+        failed: bool,
         file_ref: Option<(&str, &str)>,
         deadline: &str,
         held: bool,
@@ -225,8 +230,8 @@ impl Store {
         let now = now();
         let conn = self.conn();
         conn.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, ref_label, ref_path)
-             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, ?11, ?7, ?8, ?12, ?9, ?10)",
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, ref_label, ref_path, failed)
+             VALUES (?1, 'out', ?2, ?3, ?4, ?5, ?6, ?11, ?7, ?8, ?12, ?9, ?10, ?13)",
             params![
                 id,
                 contact,
@@ -239,7 +244,8 @@ impl Store {
                 file_ref.map(|r| r.0),
                 file_ref.map(|r| r.1),
                 if held { OutState::Held.as_str() } else { OutState::Queued.as_str() },
-                now
+                now,
+                failed
             ],
         )?;
         let seq = conn.last_insert_rowid();
@@ -429,7 +435,7 @@ impl Store {
         reply_to: Option<&str>,
         deadline: &str,
     ) -> Result<Stored> {
-        self.store_incoming_with_ref(contact, id, from_agent, to_agent, text, reply_to, None, deadline)
+        self.store_incoming_with_ref(contact, id, from_agent, to_agent, text, reply_to, false, None, deadline)
     }
 
     /// As [`Store::store_incoming`], for a message that may point to a shared file.
@@ -442,6 +448,7 @@ impl Store {
         to_agent: &str,
         text: &str,
         reply_to: Option<&str>,
+        failed: bool,
         file_ref: Option<(&str, &str)>,
         deadline: &str,
     ) -> Result<Stored> {
@@ -468,8 +475,8 @@ impl Store {
         let (state, done_at, pos) =
             if hold { ("held_in", None, None) } else { ("received", Some(&now), Some(next_inbox_pos(&tx)?)) };
         tx.execute(
-            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path, inbox_pos)
-             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO messages (id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, created_at, done_at, ref_label, ref_path, inbox_pos, failed)
+             VALUES (?1, 'in', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 id,
                 contact,
@@ -483,7 +490,8 @@ impl Store {
                 done_at,
                 file_ref.map(|r| r.0),
                 file_ref.map(|r| r.1),
-                pos
+                pos,
+                failed
             ],
         )?;
         let seq = tx.last_insert_rowid();

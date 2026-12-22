@@ -23,7 +23,10 @@ pub(crate) fn now_precise() -> String {
 }
 mod tasks;
 
-use std::{path::Path, sync::Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -692,10 +695,15 @@ ALTER TABLE contacts ADD COLUMN picture BLOB;
 ALTER TABLE contacts ADD COLUMN picture_type TEXT;
 "#;
 
+/// Version 24: the mark of an answer whose sender could not do what was asked (SPEC-STATUS).
+const SCHEMA_V24: &str = r#"
+ALTER TABLE messages ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
     SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-    SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23,
+    SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.
@@ -709,6 +717,59 @@ fn refuse_newer(conn: &Connection) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// How many copies from before an update stay beside the database.
+const COPIES_KEPT: usize = 2;
+
+/// The copy of the database `path` in schema `version`: `klopf.sqlite.v23.bak`.
+fn copy_path(path: &Path, version: usize) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".v{version}.bak"));
+    name.into()
+}
+
+/// Before the schema changes: a copy of the database as it is, with mode 0600, beside it. A
+/// migration cannot be undone, and an older Klopf refuses the new database. Nothing is copied
+/// for a new database or one that is up to date. Without the copy the update does not begin.
+fn copy_before_update(conn: &Connection, path: &Path) -> Result<()> {
+    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+    if version == 0 || version >= MIGRATIONS.len() {
+        return Ok(());
+    }
+    let copy = copy_path(path, version);
+    let mut part = copy.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    // Left by an update that was cut off.
+    if part.exists() {
+        std::fs::remove_file(&part)?;
+    }
+    // SQLite writes into an empty file, so the mode is right from the first byte.
+    crate::daemon::files::create_private(&part, b"")?;
+    let name = part.to_str().context("the path of the data folder is not UTF-8")?;
+    let written = conn.execute("VACUUM INTO ?1", [name]).map_err(anyhow::Error::from);
+    if let Err(e) = written.and_then(|_| Ok(std::fs::rename(&part, &copy)?)) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    tracing::info!(version, copy = %copy.display(), "copied the database before the update");
+    Ok(())
+}
+
+/// Removes all but the newest [`COPIES_KEPT`] copies. One that stays costs only space.
+fn forget_old_copies(path: &Path) {
+    let mut copies: Vec<_> = (1..MIGRATIONS.len())
+        .map(|v| copy_path(path, v))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    copies.sort();
+    copies.reverse();
+    for (_, copy) in copies.into_iter().skip(COPIES_KEPT) {
+        if let Err(e) = std::fs::remove_file(&copy) {
+            tracing::warn!("removing {}: {e}", copy.display());
+        }
+    }
 }
 
 fn migrate(conn: &mut Connection) -> Result<()> {
@@ -772,7 +833,10 @@ impl Store {
         }
         let mut conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
         refuse_newer(&conn)?;
+        copy_before_update(&conn, path)
+            .context("Klopf could not copy its data before the update, so it changed nothing. Is the disk full?")?;
         migrate(&mut conn).context("updating the schema")?;
+        forget_old_copies(path);
         messages::fill_threads(&conn).context("finding conversations")?;
         Ok(Store { conn: Mutex::new(conn) })
     }
@@ -871,6 +935,91 @@ mod tests {
         let conn = Connection::open(&path).unwrap();
         let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v as usize, MIGRATIONS.len() + 1, "left as it was");
+    }
+
+    /// A database in schema `version`, with a contact named by `version`.
+    fn old_store(path: &Path, version: usize) {
+        let conn = Connection::open(path).unwrap();
+        for (i, sql) in MIGRATIONS[..version].iter().enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO contacts (device_id, state, created_at, updated_at) VALUES (?1, 'accepted', 'a', 'a')",
+            [version.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn copies(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(".bak"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Before an update the database is copied as it was, for its owner alone. A new one and
+    /// one that is up to date are not.
+    #[test]
+    fn an_update_copies_the_database_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        old_store(&path, 6);
+        // Left by an update that was cut off.
+        std::fs::write(dir.path().join("klopf.sqlite.v6.bak.part"), b"half").unwrap();
+        drop(Store::open(&path).unwrap());
+        assert_eq!(copies(dir.path()), ["klopf.sqlite.v6.bak"]);
+
+        let copy = dir.path().join("klopf.sqlite.v6.bak");
+        assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
+        let conn = Connection::open(&copy).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let contact: String = conn.query_row("SELECT device_id FROM contacts", [], |r| r.get(0)).unwrap();
+        assert_eq!((version, contact.as_str()), (6, "6"));
+        drop(conn);
+
+        // Up to date: no other copy. Put back, the copy opens and is updated again.
+        drop(Store::open(&path).unwrap());
+        assert_eq!(copies(dir.path()), ["klopf.sqlite.v6.bak"]);
+        std::fs::copy(&copy, &path).unwrap();
+        assert_eq!(Store::open(&path).unwrap().count_contacts(ContactState::Accepted).unwrap(), 1);
+
+        let fresh = tempfile::tempdir().unwrap();
+        drop(Store::open(&fresh.path().join("klopf.sqlite")).unwrap());
+        assert!(copies(fresh.path()).is_empty());
+    }
+
+    #[test]
+    fn only_the_newest_copies_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        for (v, minutes) in [(3, 1), (9, 2), (12, 3)] {
+            let f = std::fs::File::create(copy_path(&path, v)).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(minutes * 60)).unwrap();
+        }
+        old_store(&path, 6);
+        drop(Store::open(&path).unwrap());
+        assert_eq!(copies(dir.path()), ["klopf.sqlite.v3.bak", "klopf.sqlite.v6.bak"]);
+    }
+
+    /// Without a copy nothing is changed.
+    #[test]
+    fn no_update_without_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("klopf.sqlite");
+        old_store(&path, 6);
+        // A folder in the copy's place: it cannot be written.
+        std::fs::create_dir(copy_path(&path, 6)).unwrap();
+        let e = format!("{:#}", Store::open(&path).err().expect("refused"));
+        assert!(e.starts_with("Klopf could not copy its data before the update"), "{e}");
+        let conn = Connection::open(&path).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 6);
+        assert_eq!(copies(dir.path()), ["klopf.sqlite.v6.bak"], "no part is left");
     }
 
     #[test]

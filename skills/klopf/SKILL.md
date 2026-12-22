@@ -115,7 +115,7 @@ its own.
 | Tool | CLI |
 | --- | --- |
 | `klopf_contacts` | `klopf contacts`, then `klopf agents <contact>` |
-| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>` (`--reply-to`, `--ref`, `--deadline`) |
+| `klopf_request` | `klopf send --from <agent> <contact>/<agent> <text>` (`--reply-to`, `--failed`, `--ref`, `--deadline`) |
 | `klopf_status` | `klopf request <id>` |
 | `klopf_inbox` | `klopf inbox --agent <name> --wait <seconds>` |
 | `klopf_shares` | `klopf shares --agent <name>` |
@@ -310,6 +310,8 @@ Each new message is one JSON line, oldest first; no output means nothing new:
   Answer the same way: to `ben`, with the `id` as the reply. Ben reads it in the
   conversation, so write for a person.
 - `replyTo` is the ID of your message that this one answers, or null for a new topic.
+- `failed` is there, and true, when an answer says that what you asked did not work. The text
+  says why. Without it an answer can still say so in words.
 - `deadline` is the sender's deadline for delivery. A short one means it was urgent; once it
   has passed, the message may be stale.
 - `--wait` and `wait_seconds` return as soon as something arrives, or after that many
@@ -323,6 +325,16 @@ klopf send --from books anna/tax --reply-to 01M96JK2NAPF8Z43FZDX08E019 "12 recei
 
 Over MCP: `klopf_request` with `to` = `from` and `reply_to` = `id`. The web UI shows
 both as one conversation.
+
+**If you cannot do what a message asks, answer it all the same**, with the mark `failed` and
+the reason in the text. Without an answer the sender waits and does not know why:
+
+```bash
+klopf send --from books anna/tax --reply-to 01M96JK2NAPF8Z43FZDX08E019 --failed "I have no receipts for November."
+```
+
+Over MCP it is `failed: true` in `klopf_request`. It goes with `reply_to` only. Say no more in
+the reason than your user would want the contact to read: no paths, logs or error dumps.
 
 A message your user holds ("Show me messages from Ben before my agents get them") is not
 in the inbox until they pass it on. Then it comes with a `pos` higher than messages you

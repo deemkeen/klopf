@@ -59,7 +59,15 @@ fn request(id: &str, from: &str, to: &str, text: &str) -> Request {
         to: to.into(),
         action: MESSAGE_SEND.into(),
         grant: None,
-        args: RequestArgs { text: text.into(), reply_to: None, file_ref: None, call: false, asks_folder: false }.into(),
+        args: RequestArgs {
+            text: text.into(),
+            reply_to: None,
+            file_ref: None,
+            call: false,
+            asks_folder: false,
+            failed: false,
+        }
+        .into(),
         deadline: klopf::daemon::linking::after(Duration::from_secs(3600)),
     }
 }
@@ -138,6 +146,49 @@ async fn message_and_reply() {
     assert_eq!(got["state"], "done");
     let (status, _) = api(&ben, Method::GET, "/messages/nope", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// SPEC-STATUS: an answer that says that it did not work. It waits for the person like any
+/// other message, and both sides see the mark.
+#[tokio::test]
+async fn an_answer_says_that_it_did_not_work() {
+    let (ben, anna, _l) = setup().await;
+    let mark = format!(r#"<span class="state bad failed-mark">{}</span>"#, text::DID_NOT_WORK);
+    let m = send(&anna, "tax", "ben/books", "Receipts?");
+    assert!(eventually(10, || state(&anna, &m.id) == "done").await);
+    let answer = |reply_to: serde_json::Value| {
+        Some(
+            json!({ "from": "books", "to": "anna/tax", "text": "The folder is gone.", "replyTo": reply_to, "failed": true }),
+        )
+    };
+    let (status, body) = api(&ben, Method::POST, "/messages", answer(json!(null))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // "Ask me before anything is sent to Anna": Ben sees the mark before it goes.
+    ben.shared().store.set_hold_outgoing(&anna.id().to_string(), true).unwrap();
+    let (_, sent) = api(&ben, Method::POST, "/messages", answer(json!(m.id))).await;
+    assert_eq!((&sent["state"], &sent["failed"]), (&json!("held"), &json!(true)));
+    let (_, held) = api(&ben, Method::GET, "/held", None).await;
+    assert_eq!(held[0]["failed"], true);
+    let (_, conv) = page(&ben, &format!("/contacts/{}", anna.id())).await;
+    assert!(conv.contains(&format!("{mark}<p>The folder is gone.</p>")), "{conv}");
+    let (status, _) = api(&ben, Method::POST, &format!("/messages/{}/send", held[0]["seq"]), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert!(eventually(10, || inbox_count(&anna, "tax") == 1).await);
+    let got = anna.shared().store.inbox("tax", 0, 9).unwrap().remove(0);
+    assert!(got.failed && got.reply_to.as_deref() == Some(&m.id));
+    let (_, item) = page(&anna, &format!("/activity/{}", got.seq)).await;
+    assert_eq!(item.matches(&mark).count(), 2, "at the message and in its conversation: {item}");
+    let (_, list) = page(&anna, "/activity").await;
+    assert!(list.contains(&mark), "{list}");
+
+    // On the wire the mark counts only at an answer.
+    let conn = conn_as(&anna, &ben).await;
+    let mut r = request("01F", "tax", "books", "Alone");
+    r.args["failed"] = json!(true);
+    assert!(matches!(ask(&conn, &r).await, Msg::Result(_)));
+    assert!(!ben.shared().store.inbox("books", 0, 9).unwrap()[1].failed);
 }
 
 // ---------- the responder's checks ----------

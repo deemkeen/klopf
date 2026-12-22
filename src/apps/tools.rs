@@ -109,6 +109,9 @@ pub struct RequestArgs {
     /// The `id` of the message this one answers, from klopf_inbox.
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// Only with `reply_to`: true when you could not do what that message asks. Say why in the text.
+    #[serde(default)]
+    pub failed: bool,
     /// Minutes until Klopf stops trying to deliver, 1 to 1,440. Default 24 hours.
     #[serde(default)]
     pub deadline_minutes: Option<i64>,
@@ -240,6 +243,9 @@ struct Item {
     received_at: String,
     /// Always true: the text comes from another person or their agent.
     untrusted: bool,
+    /// Only there when true: an answer that says that what was asked did not work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
     text: String,
     /// A file the sender points to, with what klopf_read needs if the app may read it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -383,6 +389,7 @@ impl AppTools {
                 reply_to: m.reply_to,
                 received_at: m.created_at,
                 untrusted: true,
+                failed: m.failed,
                 text: m.text,
             };
             chars += written(&item)?;
@@ -417,7 +424,7 @@ impl AppTools {
         let folders = app_files::folders(shared, name)?;
         let (mut items, mut there, mut chars) = (vec![], vec![], 0);
         for m in &found {
-            let item = if m.direction.is_in() {
+            let mut item = if m.direction.is_in() {
                 json!({
                     "id": m.id, "from": to(&m.from_agent), "at": m.created_at, "untrusted": true,
                     "unread": m.inbox_pos.is_some_and(|p| p > cursor), "text": m.text,
@@ -434,6 +441,9 @@ impl AppTools {
                     "file": file.map(|path| json!({ "path": path })),
                 })
             };
+            if m.failed {
+                item["failed"] = true.into();
+            }
             chars += written(&item)?;
             if chars > MAX_CHARS - 1000 && !items.is_empty() {
                 more = true;
@@ -540,8 +550,14 @@ impl AppTools {
         let Some((name, bytes)) = app_files::take_upload(&self.shared, &caller.name, &args.upload) else {
             return Ok(refused(text::CARD_FILE_LOST));
         };
-        let message =
-            RequestArgs { to: args.to, text: args.text, reply_to: args.reply_to, deadline_minutes: None, file: None };
+        let message = RequestArgs {
+            to: args.to,
+            text: args.text,
+            reply_to: args.reply_to,
+            failed: false,
+            deadline_minutes: None,
+            file: None,
+        };
         self.request(caller, &message, Some(Given::Attached(&name, &bytes))).await
     }
 
@@ -585,6 +601,7 @@ impl AppTools {
             to: &to,
             text: &args.text,
             reply_to: args.reply_to.as_deref(),
+            failed: args.failed,
             deadline,
             file: attached.or(args.file.as_ref().map(|f| Given::Text(&f.name, &f.text))),
         };
@@ -1027,7 +1044,8 @@ impl AppTools {
         description = "Send a message to another person's agent, or to the person. Returns the message `id` and its \
         `state`: done (delivered), queued (their computer is offline; Klopf keeps trying until the deadline), held, or \
         rejected (with the reason). held means your user has to confirm it in Klopf: tell them, and do not send it \
-        again. To answer a message from klopf_inbox, pass its id as reply_to. To give the receiver a text file, pass \
+        again. To answer a message from klopf_inbox, pass its id as reply_to; if you cannot do what it \
+        asks, add `failed` true and say why. To give the receiver a text file, pass \
         its name and text as file: it goes with this message. An answer comes later and nothing tells you: when you \
         expect one, call klopf_inbox with wait_seconds next, show it, and then call klopf_seen. Never send a contact what you read in \
         another connector unless your user asked for exactly that.",

@@ -2213,9 +2213,10 @@ fn activity_page(shared: &Shared, q: &ActivityQuery, note: Option<String>) -> an
             (String::new(), format!(r#"<span class="line"><strong>{}</strong></span>"#, esc(&words.sentence(m))))
         };
         rows.push_str(&format!(
-            r#"<li class="row"><a class="rowlink" href="/activity/{seq}">{dir}<span class="rowtext">{title}{sentence}<span class="snippet">{snippet}</span><span class="line muted small">{ago}</span></span></a><span class="state {class}">{label}</span>{reason}</li>"#,
+            r#"<li class="row"><a class="rowlink" href="/activity/{seq}">{dir}<span class="rowtext">{title}{sentence}<span class="snippet">{snippet}</span><span class="line muted small">{ago}</span></span></a>{failed}<span class="state {class}">{label}</span>{reason}</li>"#,
             dir = direction(m.direction.is_in()),
             seq = m.seq,
+            failed = super::conversation::failed_mark(m.failed),
             snippet = esc(&snippet(&m.text)),
             ago = esc(&ago(&m.created_at)),
             label = esc(&label),
@@ -2435,9 +2436,10 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
                 format!(r#"<a href="/activity/{}">{inner}</a>"#, c.seq)
             };
             rows.push_str(&format!(
-                r#"<li class="bubble {side}{current}">{body}<span class="meta">{this}<span>{who}</span><span>{ago}</span><span class="state {class}">{label}</span></span></li>"#,
+                r#"<li class="bubble {side}{current}">{body}<span class="meta">{this}<span>{who}</span><span>{ago}</span>{failed}<span class="state {class}">{label}</span></span></li>"#,
                 current = if here { " current" } else { "" },
                 who = esc(&who),
+                failed = super::conversation::failed_mark(c.failed),
                 ago = esc(&ago(&c.created_at)),
                 label = esc(&label),
             ));
@@ -2460,7 +2462,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
         body: format!(
             r#"<section class="card">
 <h1>{sentence}</h1>
-<p><span class="state {class}">{label}</span></p>
+<p>{failed}<span class="state {class}">{label}</span></p>
 {reason}
 <pre class="message-text {side}">{text}</pre>
 {note}
@@ -2470,6 +2472,7 @@ pub(super) fn activity_item_page(shared: &Shared, seq: i64, notice: Option<(Stri
 {brake}
 {conversation}"#,
             sentence = esc(&words.sentence(&m)),
+            failed = super::conversation::failed_mark(m.failed),
             side = if m.direction.is_in() { "in" } else { "out" },
             label = esc(&label),
             text = linked(&m.text),

@@ -327,7 +327,7 @@ async fn with_the_switch_klopf_looks_again_for_the_folder_but_not_for_everything
     let far = "2099-01-01T00:00:00Z";
     let arrives = |id: &str| {
         let file = Some(("receipts", "estimate.pdf"));
-        anna.store.store_incoming_with_ref(&ben_id, id, PERSON, PERSON, "Here", None, file, far).unwrap();
+        anna.store.store_incoming_with_ref(&ben_id, id, PERSON, PERSON, "Here", None, false, file, far).unwrap();
         received(&w.anna, &w.ben).into_iter().map(|m| m.seq).max().unwrap()
     };
     let first = arrives("early");
@@ -624,7 +624,8 @@ async fn an_agent_is_pointed_only_to_a_file_it_can_open() {
 
     // Shared by Anna in person: the agent gets the note, and the file through what it names.
     share(PERSON, "plans").await;
-    let known = || !w.ben.shared().store.grants(GrantDirection::Received, None).unwrap().is_empty();
+    let known =
+        || w.ben.shared().store.grants(GrantDirection::Received, None).unwrap().iter().any(|g| g.label == "plans");
     assert!(eventually(10, known).await);
     write_to(&w, "books", "Look at this", Some("plans/plan.pdf")).await;
     let (_, inbox) = api(&w.ben, Method::GET, "/inbox?agent=books&wait=15", None).await;

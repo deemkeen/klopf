@@ -76,6 +76,17 @@ async fn cli_send_and_inbox() {
     let reply: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(reply["replyTo"], id);
     assert_eq!(reply["from"], "ben/books");
+    assert_eq!(reply.get("failed"), None, "only there when true");
+
+    // An answer that says that it did not work. Without a message it answers there is none.
+    let no = ["send", "--from", "books", "--reply-to", &id, "--failed", "anna/tax", "No", "receipts."];
+    let (ok, _, err) = run(&ben, &no).await;
+    assert!(ok, "{err}");
+    let (_, out, _) = run(&anna, &["inbox", "--agent", "tax", "--wait", "5"]).await;
+    let reply: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!((&reply["failed"], &reply["text"]), (&json!(true), &json!("No receipts.")));
+    let (ok, _, err) = run(&ben, &["send", "--from", "books", "--failed", "anna/tax", "No."]).await;
+    assert!(!ok && err.contains("--reply-to"), "{err}");
 
     // Refused: the reason from the table, and a failing exit code.
     let (ok, _, err) = run(&anna, &["send", "--from", "tax", "ben/secret", "hi"]).await;
@@ -361,6 +372,16 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
     assert_eq!(inbox[0]["from"], "ben/books");
     assert_eq!(inbox[0]["replyTo"], id);
     assert_eq!(inbox[0]["text"], "Yes, 14 receipts.");
+
+    // It could not do it, and says so.
+    let no = json!({ "to": "anna/tax", "text": "The folder is gone.", "reply_to": id, "failed": true });
+    let sent = books.tool("klopf_request", no).await.unwrap();
+    assert_eq!((&sent["state"], &sent["failed"]), (&json!("done"), &json!(true)));
+    let inbox = tax.tool("klopf_inbox", json!({ "wait_seconds": 5 })).await.unwrap();
+    assert_eq!((&inbox[0]["failed"], &inbox[0]["replyTo"]), (&json!(true), &json!(id)));
+    let alone = json!({ "to": "anna/tax", "text": "No.", "failed": true });
+    let err = books.tool("klopf_request", alone).await.unwrap_err();
+    assert_eq!(err, klopf::daemon::messages::SendError::FailedNeedsReply.to_string());
 
     // A restart of the MCP server does not replay old messages.
     tax.stop().await;

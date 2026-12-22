@@ -717,6 +717,9 @@ pub struct NewMessage {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// Only with `replyTo`: what that message asked for did not work. The text says why.
+    #[serde(default)]
+    pub failed: bool,
     /// A file in a folder the sending agent shares with the receiver.
     #[serde(default, rename = "ref")]
     pub file_ref: Option<NewRef>,
@@ -758,6 +761,9 @@ pub struct OutgoingView {
     pub error: Option<String>,
     /// The sentence for a person: why it was rejected, or what it waits for.
     pub reason: Option<String>,
+    /// Only there when true: an answer that says that what was asked did not work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingView> {
@@ -784,6 +790,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
         done_at: m.done_at.clone(),
         error: m.error.clone(),
         reason,
+        failed: m.failed,
     })
 }
 
@@ -797,8 +804,16 @@ pub async fn post_message(State(shared): State<Arc<Shared>>, Json(new): Json<New
         Some(Some(d)) => Some(d),
         Some(None) => return error(StatusCode::BAD_REQUEST, text::BAD_DEADLINE_MINUTES),
     };
-    let queued =
-        messages::send_with_ref(&shared, &new.from, &new.to, &new.text, new.reply_to.as_deref(), file_ref, deadline);
+    let queued = messages::send_with_ref(
+        &shared,
+        &new.from,
+        &new.to,
+        &new.text,
+        new.reply_to.as_deref(),
+        new.failed,
+        file_ref,
+        deadline,
+    );
     let m = match queued {
         Ok(Ok(m)) => m,
         Ok(Err(
@@ -871,6 +886,9 @@ pub struct InboxItem {
     pub deadline: String,
     /// Always true: the text comes from another person or their agent.
     pub untrusted: bool,
+    /// Only there when true: an answer that says that what you asked did not work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
     pub text: String,
     /// A file the sender shares, to fetch with `klopf_fetch`.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
@@ -931,6 +949,7 @@ async fn read_inbox_with(
             reply_to: m.reply_to,
             received_at: m.created_at,
             untrusted: true,
+            failed: m.failed,
             text: m.text,
         })
         .collect())

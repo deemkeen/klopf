@@ -314,6 +314,10 @@ pub struct RequestArgs {
     /// other side may offer to share one. A Klopf that does not know it shows the note alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks_folder: bool,
+    /// Only in an answer: what `reply_to` asked for did not work, and the text says why
+    /// (SPEC-STATUS). A Klopf that does not know it shows the text alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 /// `args.ref` of `message.send`: a file in a folder the sender shares with the receiver.
@@ -930,8 +934,15 @@ mod tests {
             to: "b".into(),
             action: MESSAGE_SEND.into(),
             grant: None,
-            args: RequestArgs { text: "hi".into(), reply_to: None, file_ref: None, call: false, asks_folder: false }
-                .into(),
+            args: RequestArgs {
+                text: "hi".into(),
+                reply_to: None,
+                file_ref: None,
+                call: false,
+                asks_folder: false,
+                failed: false,
+            }
+            .into(),
             deadline: "d".into(),
         };
         let v: Value = serde_json::from_slice(&encode(&Msg::Request(r))).unwrap();
@@ -949,6 +960,9 @@ mod tests {
         let args = RequestArgs { asks_folder: true, ..args };
         let v = serde_json::to_value(&args).unwrap();
         assert_eq!(v, serde_json::json!({"text":"hi","replyTo":null,"asksFolder":true}));
+        let args = RequestArgs { asks_folder: false, failed: true, reply_to: Some("01A".into()), ..args };
+        let v = serde_json::to_value(&args).unwrap();
+        assert_eq!(v, serde_json::json!({"text":"hi","replyTo":"01A","failed":true}));
     }
 
     #[test]

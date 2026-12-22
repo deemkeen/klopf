@@ -37,15 +37,17 @@ while :; do
       */*) [ -z "$reply_to" ] || { echo "$id from $from: an agent's answer, left alone"; continue; } ;;
     esac
     printf '%s' "$line" | jq -j .text >"$work/message"
+    mark=
     if answer <"$work/message" >"$work/answer" && [ -s "$work/answer" ]; then
       # A message holds at most 16,384 bytes. iconv drops a character cut in half.
       text=$(head -c 16000 "$work/answer" | iconv -c -f UTF-8 -t UTF-8)
     else
       echo "$id from $from: no answer" >&2
       text=$SORRY
+      mark=--failed
       failed=1
     fi
-    if "$@" send --from "$KLOPF_AGENT" --reply-to "$id" -- "$from" "$text" </dev/null; then
+    if "$@" send --from "$KLOPF_AGENT" --reply-to "$id" $mark -- "$from" "$text" </dev/null; then
       echo "$id from $from: answered"
     else
       echo "$id from $from: the answer was not sent" >&2

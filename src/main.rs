@@ -248,6 +248,9 @@ enum Command {
         /// The ID of the message this one answers.
         #[arg(long)]
         reply_to: Option<String>,
+        /// Say that what the message asked for did not work. Only with --reply-to; the text says why.
+        #[arg(long, requires = "reply_to")]
+        failed: bool,
         /// Point to a file in a folder `--from` shares with the receiver: <label>/<path>.
         #[arg(long = "ref", value_name = "LABEL/PATH")]
         file_ref: Option<String>,
@@ -986,6 +989,9 @@ async fn run(cli: Cli) -> Result<()> {
                 };
                 let n = format!("{prefix}{}", h.seq);
                 println!("{n}  {}", terminal_safe(&h.sentence));
+                if h.failed {
+                    println!("      [{}]", text::DID_NOT_WORK);
+                }
                 for line in h.text.split('\n') {
                     println!("      {}", terminal_safe(line));
                 }
@@ -1099,7 +1105,7 @@ async fn run(cli: Cli) -> Result<()> {
             let connect = klopf::connect::Connect::new(&std::path::absolute(&data_dir)?, cli.port);
             agent(&client()?, &connect, command).await
         }
-        Command::Send { from, to, text, reply_to, file_ref, deadline } => {
+        Command::Send { from, to, text, reply_to, failed, file_ref, deadline } => {
             let file_ref = match file_ref.as_deref().map(|r| r.split_once('/')) {
                 None => None,
                 Some(Some((label, path))) => Some((label, path)),
@@ -1110,7 +1116,7 @@ async fn run(cli: Cli) -> Result<()> {
                 Some(Ok(minutes)) => Some(minutes),
                 Some(Err(e)) => return Err(ClientError::Api(e.into()).into()),
             };
-            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), file_ref, deadline).await
+            send(&client()?, &from, &to, &text.join(" "), reply_to.as_deref(), failed, file_ref, deadline).await
         }
         Command::Ls { agent, target } => {
             let client = client()?;
@@ -1800,16 +1806,18 @@ fn keeps_trying_until(deadline: &str) -> String {
     text::keeps_trying_until(&t.format("%H:%M").to_string(), t.date_naive() != chrono::Local::now().date_naive())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send(
     client: &Client,
     from: &str,
     to: &str,
     text: &str,
     reply_to: Option<&str>,
+    failed: bool,
     file_ref: Option<(&str, &str)>,
     deadline_minutes: Option<i64>,
 ) -> Result<()> {
-    let m = client.send_message_with_ref(from, to, text, reply_to, file_ref, deadline_minutes).await?;
+    let m = client.send_message_with_ref(from, to, text, reply_to, failed, file_ref, deadline_minutes).await?;
     match m.state.as_str() {
         "done" => println!("{} {}.", text::DELIVERED, text::to_whom(&m.to)),
         "held" => println!("{}", text::WAITING_FOR_YOUR_OK),

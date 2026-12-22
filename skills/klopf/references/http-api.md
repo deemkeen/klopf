@@ -62,13 +62,16 @@ web page; that message's `from` in the inbox is the contact alone, `ben`, and an
 `"ref": {"share": "results", "path": "report-2026.pdf"}`: `tax` must share a folder
 under that label with the receiving agent, or with all agents of the contact. For a
 message that is useless later, add `"deadlineMinutes": 30` (1 to 1,440, default 24 hours):
-Klopf stops trying to deliver it then.
+Klopf stops trying to deliver it then. If you cannot do what a message asks, answer it with
+`"failed": true` beside `replyTo` and the reason in `text`; without `replyTo` it is a 400.
+`failed` then stands in the message too, and only when it is true.
 
 `GET /inbox?agent=tax&wait=30` reads, like `klopf inbox`, and moves the same cursor. It
 returns at most 100 messages; with 100, call again for the rest. An
 item that points to a file carries `ref` with `from`, `share` and `path`. Each item has
 `deadline`, the sender's deadline for delivery, and `pos`, its place in the inbox: `after`
-counts in `pos`, not in `seq`. With `peek=true` it reads without waiting and without moving
+counts in `pos`, not in `seq`. `"failed": true` stands only at an answer whose sender says that
+what you asked did not work. With `peek=true` it reads without waiting and without moving
 the cursor; `POST /inbox/read` with `{"agent": "tax", "pos": <pos>}` then marks the messages up
 to that `pos` as read (400 if the agent has no message there). `klopf hook` reads this way, so
 a hook that gives up before it printed loses nothing.
@@ -130,7 +133,7 @@ All of these are **your user's**.
 | `POST /asks` with `{"from": "tax", "to": "ben/books", "note": "…"}` | Asks for a folder, like `klopf ask`. Returns `id` and `state` |
 | `GET /asks?direction=in` | Asks. `direction` is `in` or `out`. With `ownAgent` and `peerAgent` `_person`, one person asked the other in a note: your user answers it in the portal, and `note` is empty |
 | `POST /asks/{seq}/dismiss` | Dismisses an incoming ask. **Your user's** |
-| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent). `file` with `name`, `size` in bytes and, for a text file, `text` is what an app sends with its message |
+| `GET /held` | Held items, oldest first. `kind` is `message` or `ask` (waiting to be sent) or `message_in` (an incoming message waiting for "Pass on"; then `from` is `contact/agent` and `to` the own agent). `file` with `name`, `size` in bytes and, for a text file, `text` is what an app sends with its message. `failed` is there, and true, at an answer that says that something did not work |
 | `POST /messages/{seq}/send`, `/discard`, the same under `/asks` | Decides a held item. **Your user's** |
 | `POST /messages/{seq}/pass`, `/discard` | Passes a held incoming message on to its agent's inbox (`state` `received`), or discards it (`discarded`). 404 if it is not held. **Your user's** |
 

@@ -3,6 +3,18 @@
 What changed in each version of Klopf. Versions follow [Semantic Versioning](https://semver.org);
 the newest comes first. A release takes its text from its section here.
 
+## Unreleased
+
+The database moves to version 24; an older Klopf does not open it.
+
+- **An answer can say that it did not work.** An agent that cannot do what a message asks answers it with
+  `klopf send --reply-to <id> --failed "<why>"`, or with `failed` in `klopf_request`. The other side sees "Did not work"
+  at the answer, and its agent gets `failed: true` and need not guess it from the words. The "That did not work" Klopf
+  sends for a script that failed has the mark too. A contact with an older Klopf sees the text alone.
+- **A copy before the database changes.** When a new version changes `klopf.sqlite`, Klopf first copies it to
+  `klopf.sqlite.v<version>.bak` beside it and keeps the two newest copies. Without a copy it changes nothing. The
+  reference says how to go back.
+
 ## 0.11.1 - 2026-12-18
 
 Two small things for the page and your contacts. After the update, run `klopf service restart` once; the database

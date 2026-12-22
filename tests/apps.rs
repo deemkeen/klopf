@@ -455,6 +455,33 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     assert!(w.anna.shared().store.agent("claude-app").unwrap().unwrap().visible_to.is_empty());
 }
 
+/// An answer that says that it did not work, from the app and to it.
+#[tokio::test]
+async fn an_app_says_and_hears_that_something_did_not_work() {
+    let w = world().await;
+    w.write_to_app(&w.ben, "books", "Can you?").await;
+    let v = w.tool("klopf_inbox", json!({})).await.unwrap();
+    assert_eq!(v["messages"][0].get("failed"), None, "only there when true");
+    let asked = v["messages"][0]["id"].clone();
+    let alone = json!({ "to": "ben/books", "text": "I cannot", "failed": true });
+    let why = klopf::daemon::messages::SendError::FailedNeedsReply.to_string();
+    assert_eq!(w.tool("klopf_request", alone).await.unwrap_err(), why);
+    let no = json!({ "to": "ben/books", "text": "I cannot", "reply_to": asked, "failed": true });
+    let sent = w.tool("klopf_request", no).await.unwrap();
+    assert!(eventually(10, || w.at_ben() == ["I cannot"]).await);
+    assert!(w.ben.shared().store.inbox("books", 0, 9).unwrap()[0].failed);
+
+    let no =
+        json!({ "from": "books", "to": "anna/claude-app", "text": "Nor I", "replyTo": sent["id"], "failed": true });
+    let (status, m) = api(&w.ben, Method::POST, "/messages", Some(no)).await;
+    assert_eq!((status, m["state"].as_str()), (StatusCode::CREATED, Some("done")), "{m}");
+    let v = w.tool("klopf_inbox", json!({})).await.unwrap();
+    assert_eq!((&v["messages"][1]["text"], &v["messages"][1]["failed"]), (&json!("Nor I"), &json!(true)));
+    let talk = w.tool("klopf_conversation", json!({ "contact": "ben" })).await.unwrap();
+    let marks: Vec<bool> = talk["messages"].as_array().unwrap().iter().map(|m| m["failed"] == true).collect();
+    assert_eq!(marks, [false, true, true]);
+}
+
 #[tokio::test]
 async fn a_message_comes_again_until_it_is_seen() {
     let w = world().await;

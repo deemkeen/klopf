@@ -148,6 +148,9 @@ pub struct HeldItem {
     pub to: String,
     /// The message's full text, or the ask's note.
     pub text: String,
+    /// Only there when true: an answer that says that what was asked did not work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
     pub created_at: String,
     /// The sentence the web UI shows.
     pub sentence: String,
@@ -204,6 +207,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
                 from: m.from_agent,
                 to,
                 text: m.text,
+                failed: m.failed,
                 created_at: m.created_at,
             })
         })
@@ -220,6 +224,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
             from: a.own_agent,
             to,
             text: a.note,
+            failed: false,
             created_at: a.created_at,
         }
     }));
@@ -235,6 +240,7 @@ pub fn held_items(shared: &Shared) -> anyhow::Result<Vec<HeldItem>> {
             from,
             to: m.to_agent,
             text: m.text,
+            failed: m.failed,
             created_at: m.created_at,
         }
     }));

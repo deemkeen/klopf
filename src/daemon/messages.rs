@@ -254,6 +254,8 @@ pub fn handle_request(shared: &Shared, remote: EndpointId, req: Request) -> Repl
         &req.to,
         &args.text,
         args.reply_to.as_deref(),
+        // Without a message it answers, the mark says nothing.
+        args.failed && args.reply_to.is_some(),
         args.file_ref.as_ref().map(|r| (r.label.as_str(), r.path.as_str())),
         &fmt_time(deadline),
     );
@@ -327,6 +329,8 @@ pub enum SendError {
     TooLong,
     #[error("replyTo is not a message ID.")]
     BadReplyTo,
+    #[error("Only an answer can say that something did not work. Give the ID of the message it answers.")]
+    FailedNeedsReply,
     #[error("This agent shares no folder with this name with this contact. Look with klopf_shares.")]
     NoShare,
     #[error("The path breaks the path rules.")]
@@ -374,22 +378,25 @@ pub fn send(
     reply_to: Option<&str>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
-    send_with_ref(shared, from, to, text, reply_to, None, deadline)
+    send_with_ref(shared, from, to, text, reply_to, false, None, deadline)
 }
 
 /// As [`send`], for a message that points to a file `(label, path)` in a folder the sending
 /// agent shares with the contact. The daemon accepts it only if `from` has an active given
-/// grant with this label to the contact and the file is shared.
+/// grant with this label to the contact and the file is shared. `failed` marks an answer:
+/// what was asked did not work.
+#[allow(clippy::too_many_arguments)]
 pub fn send_with_ref(
     shared: &Shared,
     from: &str,
     to: &str,
     text: &str,
     reply_to: Option<&str>,
+    failed: bool,
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, reply_to, file_ref, deadline, Hold::AsSet, None, false)
+    send_message(shared, from, to, text, reply_to, failed, file_ref, deadline, Hold::AsSet, None, false)
 }
 
 /// As [`send`], for a call with the ID it was recorded under, so that it goes out marked
@@ -403,13 +410,13 @@ pub fn send_call(
     id: &str,
     deadline: Duration,
 ) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, Some(deadline), Hold::AsSet, Some(id), false)
+    send_message(shared, from, to, text, None, false, None, Some(deadline), Hold::AsSet, Some(id), false)
 }
 
 /// As [`send`], for a request that carries nothing of the person's, such as reading a
 /// contact's toolbox: like a folder list, it goes out with the hold switch on.
 pub fn send_unheld(shared: &Shared, from: &str, to: &str, text: &str) -> Result<Result<Message, SendError>> {
-    send_message(shared, from, to, text, None, None, None, Hold::Never, None, false)
+    send_message(shared, from, to, text, None, false, None, None, Hold::Never, None, false)
 }
 
 /// A note the person writes in a conversation (SPEC-UI, U6) to the contact's person, with a
@@ -421,7 +428,7 @@ pub fn send_as_person(
     file_ref: Option<(&str, &str)>,
 ) -> Result<Result<Message, SendError>> {
     // The device ID finds exactly this contact, whatever it is called.
-    send_message(shared, PERSON, &contact.device_id, text, None, file_ref, None, Hold::Never, None, true)
+    send_message(shared, PERSON, &contact.device_id, text, None, false, file_ref, None, Hold::Never, None, true)
 }
 
 /// "Ask for a folder": a note to the contact's person that also says it asks for a folder.
@@ -429,7 +436,8 @@ pub fn ask_folder_as_person(shared: &Shared, contact: &Contact, text: &str) -> R
     // Known before the note can leave: the outbox reads it while it sends.
     let id = new_id();
     shared.store.note_asks_folder(&id, &contact.device_id)?;
-    let sent = send_message(shared, PERSON, &contact.device_id, text, None, None, None, Hold::Never, Some(&id), true)?;
+    let sent =
+        send_message(shared, PERSON, &contact.device_id, text, None, false, None, None, Hold::Never, Some(&id), true)?;
     if sent.is_err() {
         shared.store.forget_folder_note(&id)?;
     }
@@ -451,7 +459,7 @@ pub fn send_as_person_to_agent(
         return Ok(Err(SendError::BadTarget));
     }
     let to = format!("{}/{agent}", contact.device_id);
-    send_message(shared, PERSON, &to, text, reply_to, file_ref, None, Hold::Never, None, true)
+    send_message(shared, PERSON, &to, text, reply_to, false, file_ref, None, Hold::Never, None, true)
 }
 
 /// Who sends a request of the operator's side (SPEC-TASKS; SPEC-UI, U7): an own agent, or
@@ -486,7 +494,7 @@ pub(crate) fn send_by(
 ) -> Result<Result<Message, SendError>> {
     let person = by == By::Person;
     let hold = if may_hold && !person { Hold::AsSet } else { Hold::Never };
-    send_message(shared, by.mailbox(), to, text, None, None, deadline, hold, call_id, person)
+    send_message(shared, by.mailbox(), to, text, None, false, None, deadline, hold, call_id, person)
 }
 
 /// Whether a message of an agent waits for the person.
@@ -501,17 +509,19 @@ enum Hold {
 /// A message of an app with a text file. `file_ref` points to the file if it is in its folder
 /// by now; without it the message waits for the person, and the file with it. The caller asked
 /// [`super::asks::held_for`] which of the two it is.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn send_with_app_file(
     shared: &Shared,
     from: &str,
     to: &str,
     text: &str,
     reply_to: Option<&str>,
+    failed: bool,
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
 ) -> Result<Result<Message, SendError>> {
     let hold = if file_ref.is_some() { Hold::Never } else { Hold::Always };
-    send_message(shared, from, to, text, reply_to, file_ref, deadline, hold, None, false)
+    send_message(shared, from, to, text, reply_to, failed, file_ref, deadline, hold, None, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -521,6 +531,7 @@ fn send_message(
     to: &str,
     text: &str,
     reply_to: Option<&str>,
+    failed: bool,
     file_ref: Option<(&str, &str)>,
     deadline: Option<Duration>,
     hold: Hold,
@@ -557,6 +568,9 @@ fn send_message(
     let reply_to = reply_to.map(str::trim).filter(|r| !r.is_empty());
     if reply_to.is_some_and(|r| !valid_id(r)) {
         return Ok(Err(SendError::BadReplyTo));
+    }
+    if failed && reply_to.is_none() {
+        return Ok(Err(SendError::FailedNeedsReply));
     }
     if let Some((label, file)) = file_ref {
         let shared_file = crate::proto::msg::FileRef { label: label.to_owned(), path: file.to_owned() };
@@ -610,6 +624,7 @@ fn send_message(
         agent,
         text,
         reply_to,
+        failed,
         file_ref,
         &deadline,
         held,
@@ -827,6 +842,7 @@ async fn deliver(shared: &Arc<Shared>, contact: &str, messages: Vec<Message>) ->
                 text: m.text.clone(),
                 reply_to: m.reply_to.clone(),
                 call: store.operator_call(&m.id)?.is_some(),
+                failed: m.failed,
                 asks_folder: m.from_agent == PERSON && m.to_agent == PERSON && store.is_folder_note(&m.id)?,
                 file_ref: m
                     .ref_label

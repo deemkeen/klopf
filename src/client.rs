@@ -515,21 +515,27 @@ impl Client {
         text: &str,
         reply_to: Option<&str>,
     ) -> Result<OutgoingView, ClientError> {
-        self.send_message_with_ref(from, to, text, reply_to, None, None).await
+        self.send_message_with_ref(from, to, text, reply_to, false, None, None).await
     }
 
     /// A message that may point to a file `(share, path)` in a folder `from` shares with the
-    /// receiver, and may have a deadline shorter than 24 hours.
+    /// receiver, and may have a deadline shorter than 24 hours. `failed` marks an answer: what
+    /// was asked did not work.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message_with_ref(
         &self,
         from: &str,
         to: &str,
         text: &str,
         reply_to: Option<&str>,
+        failed: bool,
         file_ref: Option<(&str, &str)>,
         deadline_minutes: Option<i64>,
     ) -> Result<OutgoingView, ClientError> {
         let mut body = serde_json::json!({ "from": from, "to": to, "text": text, "replyTo": reply_to });
+        if failed {
+            body["failed"] = true.into();
+        }
         if let Some((share, path)) = file_ref {
             body["ref"] = serde_json::json!({ "share": share, "path": path });
         }

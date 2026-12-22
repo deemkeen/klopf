@@ -1344,6 +1344,8 @@ pub const FIELD_REQUEST_ID: &str = "Request ID";
 pub const UNTRUSTED_NOTE: &str = "This text comes from another person or their agent.";
 pub const CONVERSATION: &str = "Conversation";
 pub const THIS_MESSAGE: &str = "This message";
+/// The mark of an answer whose sender could not do what was asked (SPEC-STATUS).
+pub const DID_NOT_WORK: &str = "Did not work";
 pub fn conversation_title(own_agent: &str, remote: &str) -> String {
     format!("{own_agent} and {remote}")
 }

@@ -362,6 +362,8 @@ pub struct Outgoing<'a> {
     pub to: &'a str,
     pub text: &'a str,
     pub reply_to: Option<&'a str>,
+    /// An answer: what was asked did not work.
+    pub failed: bool,
     pub deadline: Option<Duration>,
     pub file: Option<Given<'a>>,
 }
@@ -404,7 +406,7 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
             if let Some(no) = over_limit(shared, m.app)?.map(Refusal::Said) {
                 return Ok(Err(no));
             }
-            let sent = messages::send_with_ref(shared, m.app, m.to, m.text, m.reply_to, None, m.deadline)?;
+            let sent = messages::send_with_ref(shared, m.app, m.to, m.text, m.reply_to, m.failed, None, m.deadline)?;
             return Ok(sent.map_err(Refusal::from));
         }
     };
@@ -456,7 +458,7 @@ pub async fn send(shared: &Arc<Shared>, m: &Outgoing<'_>) -> Result<Result<Messa
         None if !shared.store.agent(m.app)?.is_some_and(|a| a.visible_to_contact(&m.contact.device_id)) => {
             Err(SendError::AgentHidden.into())
         }
-        None => messages::send_with_app_file(shared, m.app, m.to, m.text, m.reply_to, file_ref, m.deadline)?
+        None => messages::send_with_app_file(shared, m.app, m.to, m.text, m.reply_to, m.failed, file_ref, m.deadline)?
             .map_err(Refusal::from),
     };
     match (&sent, &placed) {

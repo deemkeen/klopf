@@ -1066,6 +1066,9 @@ a.in-text, .stream .bubble a.in-text { display: inline; color: inherit; font-wei
 .stream .bubble--note .filecard__icon { background: var(--on-fill); color: var(--fill); }
 .stream .bubble--note .filecard__meta { color: inherit; opacity: .8; font-weight: 400; }
 .stream .bubble--them .filecard { margin-top: 6px; background: var(--panel); }
+.failed-mark { margin-right: var(--s1); }
+.row > .failed-mark + .state { margin-left: 0; }
+.stream .bubble > .failed-mark { display: inline-block; align-self: flex-start; margin: 2px 0 var(--s1); }
 .note-to { font-size: 13px; opacity: .8; }
 .stream .note-answer { margin: -4px 0 0 38px; }
 .note-state { align-self: flex-end; margin: -6px 0 0; font-size: 13px; color: var(--muted); }

@@ -220,6 +220,15 @@ pub(super) fn event(kind: Kind, sentence: &str, at: DateTime<Local>, below: &str
 
 /// The other side's own words, under "Ben wrote". `face` is the avatar's HTML, from
 /// [`super::side::face`].
+/// "Did not work" above the words of an answer that says so, or nothing.
+pub(super) fn failed_mark(failed: bool) -> String {
+    if failed {
+        format!(r#"<span class="state bad failed-mark">{}</span>"#, esc(text::DID_NOT_WORK))
+    } else {
+        String::new()
+    }
+}
+
 pub(super) fn their_bubble(who_line: &str, body: &str, face: &str) -> String {
     format!(
         r#"<div class="msg msg--them"><span class="avatar avatar--s" aria-hidden="true">{face}</span><div class="bubble bubble--them"><span class="bubble__who">{who_line}</span>{body}</div></div>"#,
@@ -765,7 +774,7 @@ fn decisions(shared: &Shared, c: &Contact, view: &View) -> anyhow::Result<(u64, 
         let incoming = h.kind == "message_in";
         let own = if incoming { h.to.as_str() } else { h.from.as_str() };
         if !h.text.is_empty() {
-            let body = format!("<p>{}</p>", linked(&h.text));
+            let body = format!("{}<p>{}</p>", failed_mark(h.failed), linked(&h.text));
             out.push_str(&if incoming {
                 their_bubble(&text::they_wrote(&who), &body, &initial)
             } else {

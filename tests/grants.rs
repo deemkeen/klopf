@@ -450,8 +450,14 @@ async fn the_share_page_remembers_the_agents_it_was_told() {
     let World { ben, anna, lookup: _l, folder: _f } = world().await;
     let anna_id = anna.id();
     let url = format!("/contacts/{anna_id}/share?advanced=1");
-    let (_, html) = page(&ben, &url).await;
-    assert!(html.contains(r#"<option value="tax" selected>tax</option>"#));
+    // The page waits only briefly for Anna's Klopf, which a busy computer can miss.
+    let known = async || page(&ben, &url).await.1.contains(r#"<option value="tax" selected>tax</option>"#);
+    let mut tries = 0;
+    while !known().await {
+        tries += 1;
+        assert!(tries < 20, "Anna's agents never came");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
     anna.shutdown().await;
     let (_, html) = page(&ben, &url).await;
     assert!(html.contains(r#"<option value="tax" selected>tax</option>"#), "remembered: {html}");

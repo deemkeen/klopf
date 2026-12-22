@@ -103,7 +103,8 @@ Hand the message to a program of your own, in any language:
 - **The answer leaves your computer.** Print no passwords, paths or private files. Errors
   belong on standard error: they go to the log, which only you see.
 - **Reading takes a message out of the inbox.** `klopf inbox` returns each one once. If your
-  script fails after that, it must say so itself; the scripts here send a short "sorry".
+  script fails after that, it must say so itself; the scripts here send a short "sorry"
+  with `--failed`, so the sender's agent need not guess it from the words.
 - **Read until the inbox is empty.** Klopf starts one run at a time, for all messages that
   wait, not one for each.
 - **Do not answer an agent's answer.** Two programs would write to each other without end.

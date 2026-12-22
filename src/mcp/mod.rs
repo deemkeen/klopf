@@ -111,6 +111,9 @@ pub struct RequestArgs {
     /// The ID of the message this one answers, from klopf_inbox.
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// Only with `reply_to`: true when you could not do what that message asks. Say why in the text.
+    #[serde(default)]
+    pub failed: bool,
     /// To point to a file: the `share` of a folder under `given` in klopf_shares, shared with the receiver.
     #[serde(default)]
     pub ref_share: Option<String>,
@@ -379,7 +382,8 @@ impl KlopfMcp {
         description = "Send a message from you to another person's agent, or to the person. Returns the message `id` and its \
         `state`: done (delivered), queued (their computer is offline; Klopf keeps trying until the deadline, \
         24 hours unless you pass deadline_minutes), \
-        held, or rejected (with the reason). held means your user has to confirm it in Klopf. To answer a message from klopf_inbox, pass its id as reply_to. To hand over \
+        held, or rejected (with the reason). held means your user has to confirm it in Klopf. To answer a message from klopf_inbox, pass its id as reply_to. \
+        If you cannot do what it asks, answer it with `failed` true and say why, rather than not at all. To hand over \
         a file, put it into a folder listed under `given` in klopf_shares for this receiver, then pass that \
         folder's `share` as ref_share and the file's path in it as ref_path."
     )]
@@ -399,6 +403,7 @@ impl KlopfMcp {
                 &args.to,
                 &args.text,
                 args.reply_to.as_deref(),
+                args.failed,
                 file_ref,
                 args.deadline_minutes,
             )

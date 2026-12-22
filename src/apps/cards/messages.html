@@ -103,7 +103,7 @@ function fresh(r) {
   $("title").textContent = "New messages";
   show($("people"), r.messages.length > 0);
   $("people").replaceChildren(...r.messages.map(m =>
-    row(sign(m.from, "round"), m.from, [el("span", "", when(m.receivedAt)), el("span", "quote", m.text.length > 300 ? m.text.slice(0, 300) + "…" : m.text)],
+    row(sign(m.from, "round"), m.from, [el("span", "", when(m.receivedAt) + (m.failed ? ", did not work" : "")), el("span", "quote", m.text.length > 300 ? m.text.slice(0, 300) + "…" : m.text)],
       host.serverTools && (() => load(contact(m.from))))));
   if (r.messages.length) mark(r.messages.at(-1).id, () => { fresh({ messages: [] }); say("Marked as read."); });
   say(r.messages.length ? (r.more ? "There are more after these." : "") : "No new messages.");
@@ -146,6 +146,7 @@ function conversation(t) {
     if (m.file) li.append(...attached(m.file));
     const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state];
     const meta = el("p", "", `${m.to ? `To ${m.to}` : m.from}, ${when(m.at)}`);
+    if (m.failed) meta.append(" ", el("span", "pill", "Did not work"));
     if (m.unread) meta.append(" ", el("span", "pill", "New"));
     li.append(meta);
     if (state) li.append(el("p", m.state === "rejected" || m.state === "expired" ? "bad" : "wait", state));
