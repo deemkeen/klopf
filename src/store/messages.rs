@@ -75,11 +75,56 @@ pub struct Message {
     pub inbox_pos: Option<i64>,
     /// An answer whose sender says that what was asked did not work (SPEC-STATUS).
     pub failed: bool,
+    /// Going out: what the contact's Klopf last said became of it, and until when it holds.
+    /// Read it with [`Message::progress`].
+    #[serde(skip)]
+    pub progress: Option<String>,
+    #[serde(skip)]
+    pub progress_until: Option<String>,
 }
 
-pub(super) const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos, failed";
+/// What became of a message that started an agent, as the Klopf of that agent says
+/// (SPEC-STATUS). A claim: nothing follows from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progressed {
+    Working,
+    /// The run ended without an answer.
+    Finished,
+    /// The run failed, ran out of time or could not start.
+    Stopped,
+}
+
+impl Progressed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Progressed::Working => "working",
+            Progressed::Finished => "finished",
+            Progressed::Stopped => "stopped",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Progressed::Working, Progressed::Finished, Progressed::Stopped].into_iter().find(|p| p.as_str() == s)
+    }
+}
+
+impl Message {
+    /// Coming in: whether it waited for the person before it entered the inbox.
+    pub fn was_held(&self) -> bool {
+        self.direction.is_in() && self.done_at.as_deref() != Some(self.created_at.as_str())
+    }
+
+    /// What became of it, unless that ran out of time or an answer came.
+    pub fn progress(&self) -> Option<Progressed> {
+        let state = Progressed::parse(self.progress.as_deref()?)?;
+        let over = state == Progressed::Working && self.progress_until.as_deref().is_none_or(|u| u <= now().as_str());
+        (!over).then_some(state)
+    }
+}
+
+pub(super) const COLUMNS: &str = "seq, id, direction, contact, from_agent, to_agent, text, reply_to, state, deadline, next_try_at, created_at, done_at, tries, error, ref_label, ref_path, inbox_pos, failed, progress, progress_until";
 /// The number of columns in [`COLUMNS`]: the index of a column added after them.
-const N_COLUMNS: usize = 19;
+const N_COLUMNS: usize = 21;
 
 pub(super) fn from_row(r: &Row) -> rusqlite::Result<Message> {
     let direction: String = r.get(2)?;
@@ -103,6 +148,8 @@ pub(super) fn from_row(r: &Row) -> rusqlite::Result<Message> {
         ref_path: r.get(16)?,
         inbox_pos: r.get(17)?,
         failed: r.get::<_, i64>(18)? != 0,
+        progress: r.get(19)?,
+        progress_until: r.get(20)?,
     })
 }
 
@@ -422,6 +469,44 @@ impl Store {
 
     // ---------- incoming ----------
 
+    /// Keeps what the contact says became of our message `id` to it, if it was sent there and no
+    /// answer came. `queued` counts too: its result may have got lost on the way. Returns whether
+    /// the state is a new one.
+    pub fn set_progress(&self, contact: &str, id: &str, state: Progressed, until: Option<&str>) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let found: Option<Message> = tx
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM messages AS m WHERE direction = 'out' AND contact = ?1 AND id = ?2
+                     AND state IN ('done', 'queued')
+                     AND NOT EXISTS (SELECT 1 FROM messages AS a WHERE a.thread = m.thread AND a.direction = 'in'
+                                     AND a.contact = m.contact AND a.reply_to = m.id)"
+                ),
+                params![contact, id],
+                from_row,
+            )
+            .optional()?;
+        let Some(m) = found else { return Ok(false) };
+        tx.execute(
+            "UPDATE messages SET progress = ?2, progress_until = ?3 WHERE seq = ?1",
+            params![m.seq, state.as_str(), until],
+        )?;
+        tx.commit()?;
+        Ok(m.progress() != Some(state))
+    }
+
+    /// Whether one of our agents answered the contact's message `id`, or its answer is on the way.
+    pub fn answer_sent(&self, contact: &str, id: &str) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages AS a JOIN messages AS m ON a.thread = m.thread
+                            WHERE m.direction = 'in' AND m.contact = ?1 AND m.id = ?2 AND a.direction = 'out'
+                            AND a.contact = m.contact AND a.reply_to = m.id)",
+            params![contact, id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Stores an incoming request once per pair of contact and `id`, and records the
     /// outcome under the pair, in one transaction.
     #[allow(clippy::too_many_arguments)]
@@ -496,6 +581,14 @@ impl Store {
         )?;
         let seq = tx.last_insert_rowid();
         set_thread(&tx, seq)?;
+        // An answer ends what was said of the message it answers.
+        if let Some(asked) = reply_to {
+            tx.execute(
+                "UPDATE messages SET progress = NULL, progress_until = NULL
+                 WHERE direction = 'out' AND contact = ?1 AND id = ?2",
+                params![contact, asked],
+            )?;
+        }
         tx.execute(
             "INSERT INTO seen_requests (contact, request_id, outcome, created_at) VALUES (?1, ?2, 'done', ?3)",
             params![contact, id, now],

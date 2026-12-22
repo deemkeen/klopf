@@ -27,8 +27,10 @@ pub mod feature {
     pub const PERSON: &str = "person";
     /// A new name or device label, sent to the contacts by itself: `card`.
     pub const CARD: &str = "card";
+    /// What became of a message that started an agent: `progress` (SPEC-STATUS).
+    pub const PROGRESS: &str = "progress";
     /// What this build speaks.
-    pub const ALL: &[&str] = &[GRANTS, PIN, PERSON, CARD];
+    pub const ALL: &[&str] = &[GRANTS, PIN, PERSON, CARD, PROGRESS];
 }
 
 /// The `software` field of our `hello`.

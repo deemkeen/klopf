@@ -96,6 +96,7 @@ impl OnMessageForm {
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
             triggers: Some(TriggersUpdate { own, contacts: self.triggers.clone() }),
             run_minutes: Some(minutes),
+            tell_progress: None,
         })
     }
 }

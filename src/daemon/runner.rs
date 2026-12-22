@@ -30,7 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::{
     Shared, messages,
     notices::{self, Cause},
-    scripts,
+    progress, scripts,
 };
 use crate::store::{Level, RunReason, RunResult};
 
@@ -55,11 +55,13 @@ pub struct Timing {
     pub wait: Duration,
     /// The length of one of the "minutes" of the time limit.
     pub minute: Duration,
+    /// How long a run lasts before the sender hears that it works (SPEC-STATUS).
+    pub tell: Duration,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Timing { wait: Duration::from_secs(2), minute: Duration::from_secs(60) }
+        Timing { wait: Duration::from_secs(2), minute: Duration::from_secs(60), tell: Duration::from_secs(3) }
     }
 }
 
@@ -157,7 +159,15 @@ async fn run_once(shared: &Shared, name: &str, reason: RunReason, started_by: &s
     // Never the daemon's own folder: a command without one does not start.
     let cwd = on.cwd.as_deref().filter(|c| !c.is_empty());
     let limit = shared.runner.timing.minute * on.run_minutes;
+    // A script is started for each message, and tells of each.
+    let told = match scripts::is_script(shared, name, &on.command) {
+        true => None,
+        false => progress::Told::of_command(shared, &agent, limit)?,
+    };
     let (result, code) = execute(shared, name, &on.command, cwd, new, limit).await;
+    if let Some(told) = told {
+        told.end(result)?;
+    }
     tracing::info!(agent = name, result = result.as_str(), "run ended");
     shared.store.finish_run(seq, result, code)?;
     shared.bump();
@@ -386,6 +396,10 @@ async fn answer_messages(
         let left = until.saturating_duration_since(tokio::time::Instant::now());
         let input = Some(m.text.clone().into_bytes());
         let command = [script.to_owned()];
+        let told = progress::Told::of_script(shared, &a, &m, left).unwrap_or_else(|e| {
+            tracing::error!(agent, "telling of a message: {e:#}");
+            None
+        });
         let (result, code, printed) = start(shared, agent, &command, cwd, new, left, log, input).await;
         if shared.endpoint.is_closed() {
             return (RunResult::Failed, None);
@@ -401,6 +415,10 @@ async fn answer_messages(
                 note(&format!("message {}: the answer was not sent. {why}", m.id));
                 outcome = (RunResult::Failed, code);
             }
+        }
+        // It got an answer, unless that could not be sent.
+        if let Some(Err(e)) = told.map(|t| t.end(RunResult::Failed)) {
+            tracing::error!(agent, "telling of a message: {e:#}");
         }
         if result == RunResult::NotStarted {
             break;

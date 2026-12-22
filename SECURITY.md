@@ -56,6 +56,11 @@ Only the newest release gets security fixes.
   readable by the user only. The copies of the database from before an update,
   `klopf.sqlite.v<version>.bak`, are as private as the database, and still hold what you
   deleted since.
+- **A contact can hear how a run gets on.** Whoever may start an agent's command hears that it
+  works, that it ended or that it stopped early, and so that your computer is on and how long
+  a run takes. Never why. It is off for commands from before this version, and `tellProgress`
+  turns it off for the others. Klopf says nothing to a contact while one of the two switches
+  that hold messages is on, and nothing of a message you passed on.
 - **A contact's agent writes text your agent reads.** Messages from a linked contact can
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but
   it cannot judge its content. Give an agent that answers messages only the tools and

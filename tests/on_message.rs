@@ -69,7 +69,7 @@ async fn an_agent_does_nothing_until_its_person_says_otherwise() {
     assert_eq!(
         shape,
         json!({ "level": "nothing", "command": [], "cwd": null, "triggers": { "own": true, "contacts": [] },
-                "runMinutes": 15, "paused": false, "lastRun": null })
+                "runMinutes": 15, "tellProgress": false, "paused": false, "lastRun": null })
     );
     let client = klopf::client::Client::new(ben.dir.path(), ben.http_port()).unwrap();
     assert!(client.ensure_agent("selfmade").await.unwrap());
@@ -153,7 +153,8 @@ async fn the_command_is_checked_before_it_is_stored() {
     assert_eq!(
         a["onMessage"],
         json!({ "level": "command", "command": ["claude", "-p", "New Klopf messages."], "cwd": cwd,
-                "triggers": { "own": false, "contacts": [ben_id] }, "runMinutes": 30, "paused": false, "lastRun": null })
+                "triggers": { "own": false, "contacts": [ben_id] }, "runMinutes": 30, "tellProgress": true,
+                "paused": false, "lastRun": null })
     );
     // Another level keeps the command; changing one part keeps the others.
     let (status, a) = put(&anna, "review", json!({ "level": "notify" })).await;

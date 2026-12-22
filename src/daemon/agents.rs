@@ -381,11 +381,15 @@ pub struct OnMessageUpdate {
     pub triggers: Option<TriggersUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_minutes: Option<i64>,
+    /// "Tell the sender when this agent works on their message". Left out, it stays as it is,
+    /// and is on with an agent's first command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tell_progress: Option<bool>,
 }
 
 impl OnMessageUpdate {
     pub fn level(level: Level) -> Self {
-        OnMessageUpdate { level, command: None, cwd: None, triggers: None, run_minutes: None }
+        OnMessageUpdate { level, command: None, cwd: None, triggers: None, run_minutes: None, tell_progress: None }
     }
 }
 
@@ -506,8 +510,11 @@ fn checked(
     current: &OnMessage,
     update: &OnMessageUpdate,
 ) -> anyhow::Result<Result<Option<CommandBlock>, OnMessageError>> {
-    let touches_block =
-        update.command.is_some() || update.cwd.is_some() || update.triggers.is_some() || update.run_minutes.is_some();
+    let touches_block = update.command.is_some()
+        || update.cwd.is_some()
+        || update.triggers.is_some()
+        || update.run_minutes.is_some()
+        || update.tell_progress.is_some();
     // What is left out stays as it is. For a new agent that is the default: the home
     // directory, own agents, 15 minutes.
     let mut block = CommandBlock {
@@ -515,6 +522,10 @@ fn checked(
         cwd: current.cwd.clone().unwrap_or_default(),
         triggers: current.triggers.clone(),
         run_minutes: current.run_minutes,
+        // On for what is set up from now on, off for a command from before (SPEC-STATUS).
+        tell_progress: update
+            .tell_progress
+            .unwrap_or(current.tell_progress || current.command.is_empty() && update.command.is_some()),
     };
     if let Some(command) = &update.command {
         let command = program_trimmed(command);

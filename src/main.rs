@@ -813,6 +813,7 @@ impl OnMessageArgs {
                 cwd: self.cwd,
                 triggers,
                 run_minutes: self.minutes,
+                tell_progress: None,
             });
         }
         if self.notify {

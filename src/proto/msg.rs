@@ -57,6 +57,9 @@ pub enum Msg {
     /// with the card of the one who answers.
     #[serde(rename = "card")]
     Card(CardUpdate),
+    /// What became of a message of the receiver's (SPEC-STATUS).
+    #[serde(rename = "progress")]
+    Progress(Progress),
 }
 
 impl Msg {
@@ -81,6 +84,7 @@ impl Msg {
             Msg::PinReply(_) => "pin.reply",
             Msg::PinConfirm(_) => "pin.confirm",
             Msg::Card(_) => "card",
+            Msg::Progress(_) => "progress",
         }
     }
 }
@@ -486,6 +490,17 @@ impl StatusMsg {
     }
 }
 
+/// `progress`: what became of the message `id`, which the receiver sent. Answered by `result`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Progress {
+    pub id: String,
+    /// `working`, `finished` or `stopped`. Any other changes nothing.
+    pub state: String,
+    /// With `working`: how long it holds at most. A length, because two clocks may differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+}
+
 /// The grantor tells the grantee of a new or changed grant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GrantOffer {
@@ -693,9 +708,9 @@ mod tests {
     #[test]
     fn hello_lists_the_stage_2_features() {
         let v: Value = serde_json::from_slice(&encode(&Msg::Hello(Hello::request()))).unwrap();
-        assert_eq!(v["features"], serde_json::json!(["grants", "pin", "person", "card"]));
+        assert_eq!(v["features"], serde_json::json!(["grants", "pin", "person", "card", "progress"]));
         let Msg::Hello(h) = decode(&encode(&Msg::Hello(Hello::response()))).unwrap() else { panic!() };
-        assert_eq!(h.known_features(), ["grants", "pin", "person", "card"]);
+        assert_eq!(h.known_features(), ["grants", "pin", "person", "card", "progress"]);
     }
 
     #[test]

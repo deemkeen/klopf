@@ -49,7 +49,7 @@ pub use grants::{
 };
 pub use invites::{InviteState, invite_key};
 pub use klopf::{KlopfMessage, kind as klopf_kind};
-pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Stored, Unread};
+pub use messages::{ActivityFilter, ActivityRow, Direction, Message, OutState, Progressed, Stored, Unread};
 pub use pins::{InviteNotice, MAX_TRIES as PIN_MAX_TRIES, OpenPin, Reserve};
 pub use runs::{ChangedBy, CommandEvent, OWN, Run, RunReason, RunResult};
 pub use task_rows::{TaskRow, TaskState, WaitingCall};
@@ -700,10 +700,18 @@ const SCHEMA_V24: &str = r#"
 ALTER TABLE messages ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
 "#;
 
+/// Version 25: what became of an outgoing message, as the contact's Klopf says, and the agent's
+/// switch to say so to others (SPEC-STATUS). Off for agents that exist.
+const SCHEMA_V25: &str = r#"
+ALTER TABLE messages ADD COLUMN progress TEXT;
+ALTER TABLE messages ADD COLUMN progress_until TEXT;
+ALTER TABLE agents ADD COLUMN tell_progress INTEGER NOT NULL DEFAULT 0;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10,
     SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-    SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24,
+    SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, SCHEMA_V23, SCHEMA_V24, SCHEMA_V25,
 ];
 
 /// Refuses a database of a newer Klopf, before anything is changed in it.

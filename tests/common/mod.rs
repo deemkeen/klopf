@@ -68,6 +68,7 @@ pub fn test_timing() -> klopf::daemon::runner::Timing {
     klopf::daemon::runner::Timing {
         wait: std::time::Duration::from_millis(300),
         minute: std::time::Duration::from_secs(1),
+        tell: std::time::Duration::from_millis(300),
     }
 }
 

@@ -25,6 +25,7 @@ pub mod on_message;
 pub mod peer;
 pub mod picture;
 pub mod pin;
+pub mod progress;
 mod responder;
 pub mod runner;
 pub mod running;
@@ -111,6 +112,10 @@ pub struct Shared {
     /// Counts locks of contacts, so that a running call of a contact just locked ends.
     pub(crate) lock_seq: tokio::sync::watch::Sender<u64>,
     rate: messages::RateLimiter,
+    /// The same for `progress`, counted apart (SPEC-STATUS).
+    progress_rate: messages::RateLimiter,
+    /// What contacts shall hear of their messages, until it is sent.
+    progress: progress::Outbox,
     /// The features each device listed in its last `hello`, in either direction.
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
     /// The time of the last `grants.list` per contact.
@@ -419,6 +424,8 @@ impl Daemon {
             inbox_seq: tokio::sync::watch::Sender::new(0),
             lock_seq: tokio::sync::watch::Sender::new(0),
             rate: Default::default(),
+            progress_rate: Default::default(),
+            progress: Default::default(),
             peer_features: Default::default(),
             known_agents: Default::default(),
             pulls: Default::default(),

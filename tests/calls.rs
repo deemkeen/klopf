@@ -205,12 +205,15 @@ async fn the_time_limit_ends_the_program_and_what_it_started() {
     assert_eq!((a.ok, a.error.as_deref()), (false, Some("timeout")));
     assert!(started.elapsed() < Duration::from_secs(10));
     let child = std::fs::read_to_string(calls::work_dir(d.shared(), AGENT).join("child")).unwrap();
-    let alive = std::process::Command::new("/bin/kill")
-        .args(["-0", child.trim()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(!alive.success(), "the program it started ended too");
+    // Ended at once, but it has its number until the system has cleared it away.
+    let gone = || {
+        let kill = std::process::Command::new("/bin/kill")
+            .args(["-0", child.trim()])
+            .stderr(std::process::Stdio::null())
+            .status();
+        !kill.unwrap().success()
+    };
+    assert!(eventually(5, gone).await, "the program it started ended too");
 }
 
 #[tokio::test]

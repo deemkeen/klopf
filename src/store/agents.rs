@@ -111,6 +111,9 @@ pub struct OnMessage {
     pub cwd: Option<String>,
     pub triggers: Triggers,
     pub run_minutes: u32,
+    /// "Tell the sender when this agent works on their message" (SPEC-STATUS).
+    #[serde(default)]
+    pub tell_progress: bool,
     /// The brake stopped the command until the person resumes it.
     pub paused: bool,
     /// The newest run.
@@ -125,6 +128,7 @@ impl Default for OnMessage {
             cwd: None,
             triggers: Triggers::default(),
             run_minutes: DEFAULT_RUN_MINUTES,
+            tell_progress: false,
             paused: false,
             last_run: None,
         }
@@ -148,6 +152,7 @@ pub struct CommandBlock {
     pub cwd: String,
     pub triggers: Triggers,
     pub run_minutes: u32,
+    pub tell_progress: bool,
 }
 
 impl Agent {
@@ -174,7 +179,7 @@ impl Store {
         let row = self
             .conn()
             .query_row(
-                "SELECT name, description, created_at, on_message, command, cwd, triggers, run_minutes, paused_at
+                "SELECT name, description, created_at, on_message, command, cwd, triggers, run_minutes, paused_at, tell_progress
                  FROM agents WHERE name = ?1",
                 [name],
                 |r| {
@@ -186,6 +191,7 @@ impl Store {
                         cwd: r.get(5)?,
                         triggers: triggers.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
                         run_minutes: r.get::<_, i64>(7)?.clamp(1, i64::from(u32::MAX)) as u32,
+                        tell_progress: r.get::<_, i64>(9)? != 0,
                         paused: r.get::<_, Option<String>>(8)?.is_some(),
                         last_run: None,
                     };
@@ -216,13 +222,14 @@ impl Store {
         let n = tx.execute("UPDATE agents SET on_message = ?2 WHERE name = ?1", params![name, level.as_str()])?;
         if let Some(b) = block {
             tx.execute(
-                "UPDATE agents SET command = ?2, cwd = ?3, triggers = ?4, run_minutes = ?5 WHERE name = ?1",
+                "UPDATE agents SET command = ?2, cwd = ?3, triggers = ?4, run_minutes = ?5, tell_progress = ?6 WHERE name = ?1",
                 params![
                     name,
                     serde_json::to_string(&b.command)?,
                     b.cwd,
                     serde_json::to_string(&b.triggers)?,
-                    b.run_minutes
+                    b.run_minutes,
+                    b.tell_progress
                 ],
             )?;
         }
@@ -391,6 +398,7 @@ mod tests {
             cwd: "/tmp".into(),
             triggers: Triggers { own: false, contacts: vec!["3f9a".into()] },
             run_minutes: 30,
+            tell_progress: true,
         };
         assert!(s.set_on_message("review", Level::Command, Some(&block)).unwrap());
         let on = s.agent("review").unwrap().unwrap().on_message;
@@ -417,6 +425,7 @@ mod tests {
             cwd: String::new(),
             triggers: Triggers::default(),
             run_minutes: 15,
+            tell_progress: true,
         };
         assert!(s.set_on_message("review", Level::Command, Some(&block)).is_err());
         assert_eq!(s.agent("review").unwrap().unwrap().on_message, OnMessage::default(), "nothing was stored");

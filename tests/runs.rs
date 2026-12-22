@@ -190,8 +190,11 @@ async fn output_goes_to_the_log_cut_at_one_mib() {
 async fn five_messages_in_a_second_give_one_start() {
     let lookup = MemoryLookup::new();
     let ben = start(&lookup).await;
-    let anna =
-        start_timed(&lookup, runner::Timing { wait: Duration::from_secs(2), minute: Duration::from_secs(1) }).await;
+    let anna = start_timed(
+        &lookup,
+        runner::Timing { wait: Duration::from_secs(2), minute: Duration::from_secs(1), ..runner::Timing::default() },
+    )
+    .await;
     prepare(&ben, &anna).await;
     let work = tempfile::tempdir().unwrap();
     command(&anna, "echo \"$KLOPF_NEW\" > new.txt", work.path(), 1).await;

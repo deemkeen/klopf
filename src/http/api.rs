@@ -764,6 +764,10 @@ pub struct OutgoingView {
     /// Only there when true: an answer that says that what was asked did not work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// What became of it, as the contact's Klopf says: `working`, `finished` or `stopped`. Only
+    /// there while one of them holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<String>,
 }
 
 pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingView> {
@@ -791,6 +795,7 @@ pub fn outgoing_view(shared: &Shared, m: &Message) -> anyhow::Result<OutgoingVie
         error: m.error.clone(),
         reason,
         failed: m.failed,
+        progress: m.progress().map(|p| p.as_str().to_owned()),
     })
 }
 

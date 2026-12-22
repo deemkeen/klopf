@@ -202,6 +202,7 @@ pub fn put_in_use(
         cwd: None,
         triggers: Some(triggers.clone()),
         run_minutes: None,
+        tell_progress: None,
     };
     if let Err(e) = agents::set_on_message(shared, &a.name, &update, ChangedBy::Page)? {
         return Ok(Err(e.to_string()));

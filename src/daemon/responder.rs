@@ -14,7 +14,7 @@ use iroh::{
 use super::{
     Shared, agents, asks, cards,
     documents::{self, Reply},
-    grants, linking, messages, pin,
+    grants, linking, messages, pin, progress,
 };
 use crate::proto::{
     frame::{FrameError, read_frame, write_frame},
@@ -128,6 +128,7 @@ async fn handle_stream(shared: Arc<Shared>, remote: EndpointId, mut send: SendSt
         Ok(Msg::PinConfirm(confirm)) => pin::handle_confirm(&shared, remote, confirm),
         Ok(Msg::GrantAsk(ask)) => asks::handle_ask(&shared, remote, ask),
         Ok(Msg::Card(update)) => cards::handle_card(&shared, remote, update),
+        Ok(Msg::Progress(p)) => progress::handle_progress(&shared, remote, p),
         // Answers are never requests.
         Ok(
             Msg::Error(_)

@@ -51,7 +51,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// Outcomes are kept this long; a retry after that would be stored again.
 pub const SEEN_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 pub const RETRY_CAP: Duration = Duration::from_secs(300);
-const SEND_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const SEND_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 1, 2, 4 seconds and so on, capped at 5 minutes.
 pub fn backoff(tries: u32) -> Duration {
@@ -77,6 +77,12 @@ impl RateLimiter {
         }
         window.push_back(now);
         Ok(())
+    }
+
+    /// How many were counted in the last minute.
+    pub(crate) fn counted(&self, contact: &str) -> usize {
+        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(contact).map_or(0, |w| w.iter().filter(|t| t.elapsed() < RATE_WINDOW).count())
     }
 }
 

@@ -52,6 +52,11 @@ klopf_api http://127.0.0.1:7557/api/messages/01M96JK2NAPF8Z43FZDX08E019
 user's OK in Klopf. For rejected, `error` is the code
 (`not_found`, `too_large`, `unknown_contact`, …) and `reason` the sentence for a person.
 
+`progress` can stand beside `done` when your message started an agent there: `working`,
+`finished` (the run ended and no answer came) or `stopped` (the run broke off). It goes when
+the answer is there, and `working` also by itself. It is what the other Klopf says, without a
+reason, and it is not always there: nothing follows from its absence.
+
 `POST /messages` with `{"from": "tax", "to": "ben/books", "text": "…", "replyTo": null}`
 sends, like `klopf send`. `"to": "ben"`, the contact alone, writes to Ben in person, in the
 conversation in Klopf; Ben's Klopf refuses it with `not_found` unless Ben checked you with a
@@ -184,7 +189,7 @@ All of these are **your user's**.
 | --- | --- |
 | `GET /agents` | Own agents with `visibleTo`: device IDs, or `["*"]` for everyone, and `onMessage` (below), with `paused` and `lastRun` |
 | `POST /agents` with `{"name": "books", "description": "…"}` | Adds one, hidden. Its `onMessage` level is `nothing` unless the body carries `onMessage`, the same object as for the next call; that part is **your user's** |
-| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers` and `runMinutes`, what is left out stays as it is. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf answers their messages itself. **Your user's** |
+| `PUT /agents/{name}/on-message` | What happens when a message arrives: nothing, a notice, or a command. Of `command`, `cwd`, `triggers`, `runMinutes` and `tellProgress`, what is left out stays as it is. 409 for Klopf's own agents (`tasks`, `diagnose`, task agents): Klopf answers their messages itself. **Your user's** |
 | `POST /agents/{name}/on-message/resume` | Ends the pause after the limit's number of starts in an hour. 409 if the command is not paused. **Your user's** |
 | `POST /conversations/{id}/continue` | The conversation of message `id`, any of its messages, may start the command again, for as many messages as the limit says; `klopf continue`. Returns `limit`, the messages the conversation may now hold. 404 if there is no such message. **Your user's** |
 | `GET /runs?agent=<name>&limit=<n>` | The runs of an agent's command, newest first, 50 unless `limit` says otherwise, at most 500: `reason` (`message`, `again`, `startup`), `startedBy` (a device ID), `newCount`, `startedAt`, `endedAt`, `exitCode` and `result` (`ok`, `failed`, `timeout`, `not_started`). **Your user's** |
@@ -199,11 +204,14 @@ The body of `PUT /agents/{name}/on-message`; only `level` is required:
               "--allowedTools", "mcp__klopf"],
   "cwd": "/Users/anna/code/project",
   "triggers": { "own": true, "contacts": ["3f9a2c1e"] },
-  "runMinutes": 15 }
+  "runMinutes": 15, "tellProgress": true }
 ```
 
 `level` is `nothing`, `notify` or `command`. `command` is the program and its arguments; no
-shell reads it. `cwd` is a full path, `runMinutes` 1 to 120. A contact in `triggers` must be
+shell reads it. `cwd` is a full path, `runMinutes` 1 to 120. With `tellProgress` the
+sender of a message that started the command hears that it is worked on, that the run ended or
+that it broke off, never why; it is on with an agent's first command and off for commands from
+before this setting existed. A contact in `triggers` must be
 linked and verified with a PIN; `own` (the person's other agents) is kept but has no effect
 yet. A `command` that is only `scripts/<agent>` in the data directory is a script your user
 wrote, or let their AI program write, in the portal: Klopf starts it once for each message and

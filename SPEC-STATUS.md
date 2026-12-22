@@ -1,6 +1,6 @@
 # What became of my message: build spec
 
-Dec 22, 2026 · decided by the author the same day; milestone 1 is built
+Dec 22, 2026 · decided by the author the same day; milestones 1 and 2 are built
 
 Whoever writes to a contact's agent learns today that the message was delivered. After that
 there is silence until an answer comes, or none does. Anna cannot tell whether Ben's
@@ -87,6 +87,8 @@ work". Her agent sees the mark too and need not guess it from the words.
   agents get them" or "Ask me before anything is sent to Anna". The first would give away when
   Ben passed the message on. With the second, Ben wants to see everything that goes out.
 - The agent's switch is off (below), or the contact is locked.
+- The message waited for the person and was passed on, also when the switch is off by now.
+- The message is an agent's answer. It asks nothing, and a script leaves it alone too.
 - The message is a note to the person, or a call to `tasks`, `diagnose` or a task's agent.
   Calls have answers of their own.
 - The agent fetches its messages itself, as a running Claude Code does. Klopf then knows only
@@ -181,7 +183,8 @@ milestone 2, in a version of their own:
 | `messages` | `failed` | The mark of an answer, in both directions. 0 for all that exist |
 | `agents` | `tell_progress` | The switch. 0 for agents that exist |
 
-An expired `working` counts as null when it is read. Nothing has to clean up.
+An expired `working` counts as null when it is read. Nothing has to clean up. A page that is
+open does not hear of it by itself; milestone 3 has to look again at that time.
 
 ## Every surface
 
@@ -240,7 +243,9 @@ With two test daemons (`start_pair`) and short times for the runner:
    (point 6 under "Decided"). Tried by hand with two Klopfs, also against 0.11.1, which shows
    the text alone. Of the acceptance test, 10 and 11 are held by tests; "`working` ends" comes
    with milestone 2.
-2. The frame, its columns, and the sending side from the runner, over the API.
+2. The frame, its columns, and the sending side from the runner, over the API. Built on
+   `message-status` on Dec 22, 2026, as `src/daemon/progress.rs`, with `tellProgress` in the API
+   and tests 1 to 9 in `tests/progress.rs`. Database version 25.
 3. The pages, the switch, `klopf_status` in both MCP servers and the documents.
 
 ## Known limits

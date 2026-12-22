@@ -94,7 +94,7 @@ No level acts while a waiting inbox call of that agent is open. The message goes
 4. **A time limit.** After the set minutes the daemon ends the process.
 5. **Nothing gets lost.** If the command fails or does not start, the messages stay in the inbox. When the daemon starts and such messages wait, it starts the command once.
 6. **Output goes to a file.** Standard output and error go to `runs/<agent>.log` in the data directory, cut at 1 MiB. Nothing of it goes to the sender.
-7. **Errors stay local.** A command that cannot be started shows on the Agents page as "The command could not be started." The sender learns nothing.
+7. **Errors stay local.** A command that cannot be started shows on the Agents page as "The command could not be started." The sender learns nothing. Since 22 December 2026 the sender can hear that the run stopped early, never why, if the agent's switch for it is on (SPEC-STATUS).
 
 ### Brakes
 
