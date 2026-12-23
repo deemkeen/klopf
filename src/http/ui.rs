@@ -34,7 +34,7 @@ use crate::{
     },
     proto::link::{address_link, address_text, parse_device_id, parse_target},
     proto::msg::AgentInfo,
-    store::{ALL, ActivityFilter, Agent, Contact, ContactState, LinkedVia, Message},
+    store::{ALL, ActivityFilter, Agent, Contact, ContactState, LinkedVia, Message, Progressed},
 };
 
 pub(super) type Fields = Form<HashMap<String, String>>;
@@ -1784,6 +1784,7 @@ pub(super) fn agents_page(shared: &Shared, view: AgentsView) -> anyhow::Result<P
                     "new",
                     &view.typed_on_message.clone().unwrap_or_else(|| run_ui::OnMessageForm {
                         minutes: crate::store::DEFAULT_RUN_MINUTES.to_string(),
+                        tell_progress: true,
                         ..Default::default()
                     }),
                     &linked,
@@ -2037,7 +2038,13 @@ impl MessageWords {
         Ok(match m.state.as_str() {
             "held" => (text::WAITING_FOR_YOUR_OK.into(), "waiting", None),
             "queued" => (text::waiting_offline(&self.name(&m.contact)), "waiting", None),
-            "done" => (text::DELIVERED.into(), "done", None),
+            "done" => match m.progress() {
+                Some(p) => {
+                    let class = if p == Progressed::Stopped { "bad" } else { "waiting" };
+                    (text::progressed(&m.to_agent, p), class, None)
+                }
+                None => (text::DELIVERED.into(), "done", None),
+            },
             "expired" => (text::GAVE_UP_AT_DEADLINE.into(), "bad", None),
             _ => {
                 let code = m.error.clone().unwrap_or_default();

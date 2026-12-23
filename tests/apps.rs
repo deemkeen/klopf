@@ -10,7 +10,11 @@ use std::{
 
 use common::*;
 use iroh::address_lookup::memory::MemoryLookup;
-use klopf::{client::local_http_client, daemon::agents, store::ALL};
+use klopf::{
+    client::local_http_client,
+    daemon::agents,
+    store::{ALL, Progressed},
+};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -416,6 +420,12 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     assert_eq!(w.at_ben(), ["Hello Ben"]);
     let status = w.tool("klopf_status", json!({ "id": sent["id"] })).await.unwrap();
     assert_eq!((status["state"].as_str(), status["text"].as_str()), (Some("done"), Some("Hello Ben")), "{status}");
+    assert_eq!((status.get("progress"), status.get("note")), (None, None), "{status}");
+    let (store, id) = (&w.anna.shared().store, sent["id"].as_str().unwrap());
+    assert!(store.set_progress(&w.ben.id().to_string(), id, Progressed::Stopped, None).unwrap());
+    let status = w.tool("klopf_status", json!({ "id": id })).await.unwrap();
+    assert_eq!((&status["state"], &status["progress"]), (&json!("done"), &json!("stopped")), "{status}");
+    assert_eq!(status["note"], klopf::http::text::agent_progressed(Progressed::Stopped), "{status}");
     // The address by ID reaches the same agent.
     let by_id = w.tool("klopf_request", json!({ "to": to_id, "text": "By ID" })).await.unwrap();
     assert_eq!((by_id["state"].as_str(), by_id["to"].as_str()), (Some("done"), Some("ben/books")), "{by_id}");

@@ -28,7 +28,7 @@ use klopf::{
         link::{address_text, parse_target},
         msg::now,
     },
-    store::{ALL, ContactState, GrantDirection, GrantState},
+    store::{ALL, ContactState, GrantDirection, GrantState, Progressed},
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -471,6 +471,12 @@ async fn cards_in_the_chat() {
                 "news" => write("The sums are ready.", None).await,
                 "new id" => json!(anna.shared().store.inbox("claude-app", 0, 100).unwrap().pop().unwrap().id),
                 "my id" => json!(last().unwrap().id),
+                "works" | "stops" => {
+                    let state = if what == "works" { Progressed::Working } else { Progressed::Stopped };
+                    let until = klopf::daemon::linking::after(Duration::from_secs(60));
+                    let (store, ben) = (&anna.shared().store, ben.id().to_string());
+                    json!(store.set_progress(&ben, &last().unwrap().id, state, Some(&until)).unwrap())
+                }
                 "file" => json!(last().unwrap().ref_path),
                 "unread" => json!(anna.shared().store.unread().unwrap()),
                 "last" => json!({ "replyTo": last().unwrap().reply_to.is_some() }),

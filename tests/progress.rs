@@ -177,9 +177,107 @@ async fn working_ends_by_itself() {
     let holds = (until.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
     assert!((60..=121).contains(&holds), "what is left of 60 seconds, and a minute: {holds}");
     assert_eq!(m.progress(), Some(Progressed::Working));
+
+    // A page that is open looks again when it ends, though nothing else changes.
+    let soon = klopf::daemon::linking::after(Duration::from_secs(2));
+    store.set_progress(&m.contact, &id, Progressed::Working, Some(&soon)).unwrap();
+    assert_eq!(store.next_progress_end(&now()).unwrap(), Some(soon));
     let past = klopf::daemon::linking::before(Duration::from_secs(1));
     store.set_progress(&m.contact, &id, Progressed::Working, Some(&past)).unwrap();
     assert_eq!(store.outgoing(&id).unwrap().unwrap().progress(), None);
+}
+
+/// An open page hears of the end of `working` by itself.
+#[tokio::test]
+async fn an_open_page_looks_again_when_working_ends() {
+    let w = world().await;
+    let id = w.ask("hello");
+    assert!(eventually(10, || w.ben.shared().store.outgoing(&id).unwrap().unwrap().state == "done").await);
+    let conn = w.as_anna().await;
+    tell(&conn, &id, "working", Some(3)).await;
+    assert_eq!(w.state(&id), Some(Progressed::Working));
+    let rev = w.ben.shared().rev();
+    assert!(eventually(10, || w.state(&id).is_none()).await);
+    assert!(eventually(5, || w.ben.shared().rev() > rev).await, "the page is not told");
+}
+
+/// The sentence stands in place of "Delivered": in Activity, on the message's page and under
+/// the person's own note. An answer brings "Delivered" back.
+#[tokio::test]
+async fn the_pages_say_it() {
+    let w = world().await;
+    let (ben, anna) = (w.ben.shared(), w.anna.id().to_string());
+    let asked = w.ask("open invoices?");
+    // A person writes to a contact they checked.
+    ben.store.set_verified(&anna, &now()).unwrap();
+    agents::fetch(ben, w.anna.id()).await.unwrap();
+    let token = ben.token().to_owned();
+    let fields = [("token", token.as_str()), ("text", "Are you there?"), ("to", "review")];
+    assert_eq!(post_form(&w.ben, &format!("/contacts/{anna}/note"), &fields).await.0, StatusCode::OK);
+    let mine = || w.anna.shared().store.inbox("review", 0, 9).unwrap().into_iter().find(|m| m.text == "Are you there?");
+    assert!(eventually(10, || mine().is_some()).await);
+    let note = mine().unwrap().id;
+    let seq = ben.store.outgoing(&asked).unwrap().unwrap().seq;
+    assert!(eventually(10, || ben.store.outgoing(&note).unwrap().unwrap().state == "done").await);
+
+    let conn = w.as_anna().await;
+    for (state, says, class) in [
+        ("working", "review is working on it.", "waiting"),
+        ("finished", "review has finished. No answer has come.", "waiting"),
+        ("stopped", "review stopped before it was done.", "bad"),
+    ] {
+        tell(&conn, &asked, state, Some(60)).await;
+        tell(&conn, &note, state, Some(60)).await;
+        let label = format!(r#"<span class="state {class}">{says}</span>"#);
+        for path in ["/activity".to_owned(), format!("/activity/{seq}")] {
+            let (_, html) = page(&w.ben, &path).await;
+            assert!(html.contains(&label), "{path}: {html}");
+        }
+        let (_, html) = page(&w.ben, &format!("/contacts/{anna}")).await;
+        assert!(html.contains(&format!(r#"<p class="note-state">{says}</p>"#)), "{html}");
+    }
+
+    answer(&w.anna, &asked);
+    assert!(eventually(10, || w.state(&asked).is_none()).await);
+    let (_, html) = page(&w.ben, &format!("/activity/{seq}")).await;
+    assert!(html.contains(r#"<span class="state done">Delivered</span>"#), "{html}");
+}
+
+/// The switch on the agent's page: on for a first command, and as it was left after that.
+#[tokio::test]
+async fn the_switch_on_the_agents_page() {
+    let w = world().await;
+    let token = api_token(&w.anna);
+    let form = async || {
+        let (_, html) = page(&w.anna, "/agents").await;
+        html.split(r#"id="on-message-review""#).nth(1).unwrap().split("</form>").next().unwrap().to_owned()
+    };
+    let on = r#"name="tell-progress" value="1" checked"#;
+    let tells = || w.anna.shared().store.agent("review").unwrap().unwrap().on_message.tell_progress;
+    let html = form().await;
+    assert!(
+        html.contains(on) && html.contains(text::TELL_PROGRESS) && html.contains(text::TELL_PROGRESS_HINT),
+        "{html}"
+    );
+    assert!(!tells(), "the page only says what a first command gets");
+
+    let save = async |tell: bool| {
+        let mut fields = vec![("token", token.as_str()), ("level", "command"), ("command", "/usr/bin/true")];
+        if tell {
+            fields.push(("tell-progress", "1"));
+        }
+        let (_, html) = post_form(&w.anna, "/agents/review/on-message", &fields).await;
+        assert!(html.contains(text::SAVED), "{html}");
+        assert_eq!(tells(), tell);
+        assert_eq!(form().await.contains(on), tell);
+    };
+    save(false).await;
+    save(true).await;
+    save(false).await;
+
+    // The form for a new agent has it too.
+    let (_, html) = page(&w.anna, "/agents").await;
+    assert!(html.contains("tell-hint-new"), "{html}");
 }
 
 /// A script that answers at once says nothing before. One that takes longer says that it works.

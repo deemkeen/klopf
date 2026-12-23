@@ -602,6 +602,17 @@ server or `klopf inbox`. Only contacts you verified with a PIN and ticked under
 nothing gives a notice that says why. `--from` names every contact who may start it: the
 list replaces the current one, so name the others again to keep them.
 
+**What the sender hears.** With "Tell the sender when this agent works on their message", in the
+same form, the sender reads in place of "Delivered" what became of a message that started the
+command: "books is working on it." after three seconds, and if no answer came, "books has
+finished. No answer has come." or "books stopped before it was done." Never why. An answer
+to the message (`--reply-to`) ends it, and "is working on it" ends by itself when the run's time
+is over. The switch is on for a command you set up from now on and off for one from before;
+the CLI has no option for it. Klopf says nothing to a contact who may not start the command,
+while "Show me messages from Anna before my agents get them" or "Ask me before anything is
+sent to Anna" is on, and of a message you passed on. Both computers need a Klopf that knows
+it. For agents it is `progress` (`working`, `finished`, `stopped`) in `klopf_status` and `klopf request <id>`.
+
 One limit brakes a command that starts too often, 60 unless you change it, from 1 to
 1,000, under Advanced in Agents or with `klopf settings --limit <n>`. No agent can change it.
 After that many starts in an hour the command pauses until you resume it, in Klopf's

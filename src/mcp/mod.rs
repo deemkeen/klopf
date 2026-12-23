@@ -29,11 +29,11 @@ use crate::{
     client::{Client, ClientError},
     daemon::messages::contact_handle,
     http::{
-        api::MAX_WAIT,
+        api::{MAX_WAIT, OutgoingView},
         files::{FetchBody, FetchView, ListBody, RequestView},
         text,
     },
-    store::{ContactState, valid_agent_name},
+    store::{ContactState, Progressed, valid_agent_name},
 };
 
 /// The sentence the spec requires in the description of `klopf_inbox`.
@@ -234,6 +234,12 @@ struct FetchOut {
 }
 
 /// The sentence an agent sees with a state (SPEC-STAGE2, "MCP tools").
+/// The note of a message: what its state means, or what became of it at the other side.
+pub(crate) fn message_note(m: &OutgoingView) -> Option<String> {
+    let said = m.progress.as_deref().and_then(Progressed::parse);
+    state_note(&m.state, m.reason.as_deref()).or_else(|| said.map(|p| text::agent_progressed(p).to_owned()))
+}
+
 pub(crate) fn state_note(state: &str, reason: Option<&str>) -> Option<String> {
     match state {
         "held" => Some(text::AGENT_HELD.into()),
@@ -576,7 +582,9 @@ impl KlopfMcp {
         A message or an ask is \
         held, queued, done, rejected or expired. held means your user has to confirm it in Klopf. done for an \
         ask means it arrived, not that the other person agreed. A fetch is working, needs_approval, done (with \
-        the local `path`), rejected or expired. `note` says what a state means.")]
+        the local `path`), rejected or expired. A message that is done can have `progress`, the other side's claim \
+        about its agent: working means wait, finished and stopped mean that no answer has to come. \
+        `note` says what a state means.")]
     async fn klopf_status(&self, Parameters(args): Parameters<StatusArgs>) -> Result<CallToolResult, McpError> {
         let client = match self.client().await {
             Ok(c) => c,
@@ -595,7 +603,7 @@ impl KlopfMcp {
             Ok(RequestView::Message(m)) => {
                 let mut value = serde_json::to_value(&m).unwrap_or_default();
                 value["kind"] = "message".into();
-                if let Some(note) = state_note(&m.state, m.reason.as_deref()) {
+                if let Some(note) = message_note(&m) {
                     value["note"] = note.into();
                 }
                 Ok(json(&value))

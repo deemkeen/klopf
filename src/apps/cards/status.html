@@ -36,6 +36,11 @@ blockquote { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-m); ba
 /*base.js*/
 const LOOKS = { done: ["done", "good"], failed: ["no", "bad"], rejected: ["no", "bad"], expired: ["no", "bad"] };
 const MESSAGE = { done: "Delivered", held: "Waits for your OK", queued: "On its way", rejected: "Not delivered", expired: "Not delivered" };
+const PROGRESS = {
+  working: [a => `${a} is working on it.`, ["clock", "warn"]],
+  finished: [a => `${a} has finished. No answer has come.`, ["clock", "warn"]],
+  stopped: [a => `${a} stopped before it was done.`, ["no", "bad"]],
+};
 const TOOL = { done: "Done", failed: "It did not work", held: "Waits for your OK", queued: "On its way", waiting: "No result yet",
   answer_held: "The result waits for an OK" };
 
@@ -53,7 +58,9 @@ function put(v) {
     head(TOOL[v.state] ?? v.state, `${v.tool} on ${v.on}`, LOOKS[v.state]);
     clip($("out"), $("all"), (v.output ?? "").trimEnd());
   } else {
-    head(MESSAGE[v.state] ?? v.state, `To ${v.to}, ${when(v.createdAt)}`, LOOKS[v.state]);
+    // What the other side says became of it, in place of "Delivered".
+    const [title, look] = PROGRESS[v.progress] ?? [];
+    head(title?.(v.to.split("/").pop()) ?? MESSAGE[v.state] ?? v.state, `To ${v.to}, ${when(v.createdAt)}`, look ?? LOOKS[v.state]);
     $("words").textContent = v.text ?? "";
     show($("words"), !!v.text);
     $("with").textContent = v.file ? `With the file ${v.file}` : "";

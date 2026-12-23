@@ -140,6 +140,7 @@ pub(super) fn history(shared: &Shared, c: &Contact, since: &str, to: Option<&str
             let card = file.map(|(label, path)| file_card(file_name(path), &text::in_your_folder(label)));
             let state = match m.state.as_str() {
                 "queued" => Some(text::NOTE_ON_THE_WAY.to_owned()),
+                "done" => m.progress().map(|p| text::progressed(&m.to_agent, p)),
                 "expired" => Some(text::note_expired(&who)),
                 "rejected" => {
                     let code = m.error.as_deref().unwrap_or_default();

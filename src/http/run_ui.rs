@@ -43,6 +43,8 @@ pub(super) struct OnMessageForm {
     pub cwd: String,
     /// Device IDs of the contacts ticked under "Started by".
     pub triggers: Vec<String>,
+    /// "Tell the sender when this agent works on their message".
+    pub tell_progress: bool,
     pub minutes: String,
 }
 
@@ -54,6 +56,8 @@ impl OnMessageForm {
             command: on.command.join("\n"),
             cwd: on.cwd.clone().unwrap_or_default(),
             triggers: on.triggers.contacts.clone(),
+            // Without a command yet it is on, as it will be with the first one.
+            tell_progress: on.tell_progress || on.command.is_empty(),
             minutes: on.run_minutes.to_string(),
         }
     }
@@ -70,7 +74,14 @@ impl OnMessageForm {
         triggers.sort();
         // Browsers send the lines of a text area with CRLF.
         let command = get("command").replace("\r\n", "\n");
-        OnMessageForm { level, command, cwd: get("cwd"), triggers, minutes: get("minutes") }
+        OnMessageForm {
+            level,
+            command,
+            cwd: get("cwd"),
+            triggers,
+            tell_progress: f.contains_key("tell-progress"),
+            minutes: get("minutes"),
+        }
     }
 
     /// The update to store. Only "Run a command" changes the command block: the other levels
@@ -96,7 +107,7 @@ impl OnMessageForm {
             cwd: (!cwd.is_empty()).then(|| cwd.to_owned()),
             triggers: Some(TriggersUpdate { own, contacts: self.triggers.clone() }),
             run_minutes: Some(minutes),
-            tell_progress: None,
+            tell_progress: Some(self.tell_progress),
         })
     }
 }
@@ -154,6 +165,8 @@ pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact], scrip
 <input id="cwd-{key}" name="cwd" value="{cwd}" placeholder="{home}" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="cwd-hint-{key}">
 <p class="hint" id="cwd-hint-{key}">{cwd_hint}</p>
 <fieldset class="started-by"><legend>{started_title}</legend>{started_by}</fieldset>
+<label class="check"><input type="checkbox" name="tell-progress" value="1"{tell} aria-describedby="tell-hint-{key}"> {tell_label}</label>
+<p class="hint" id="tell-hint-{key}">{tell_hint}</p>
 <label for="minutes-{key}">{minutes_label}</label>
 <input id="minutes-{key}" name="minutes" type="number" min="1" max="120" value="{minutes}" class="minutes">
 </div>"#,
@@ -170,6 +183,9 @@ pub(super) fn fields(key: &str, typed: &OnMessageForm, linked: &[Contact], scrip
         home = esc(&home),
         cwd_hint = esc(text::CWD_HINT),
         started_title = esc(text::STARTED_BY),
+        tell = if typed.tell_progress { " checked" } else { "" },
+        tell_label = esc(text::TELL_PROGRESS),
+        tell_hint = esc(text::TELL_PROGRESS_HINT),
         minutes_label = esc(text::RUN_MINUTES_FIELD),
         minutes = esc(&typed.minutes),
     )

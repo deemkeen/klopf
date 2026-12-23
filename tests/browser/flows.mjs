@@ -571,6 +571,14 @@ const flows = {
     await reads('To ben/books');
     await reads('Thanks');
     await fits('a message that arrived');
+    // Ben's agent works on it, and the card looks by itself how it ends.
+    await hand('works');
+    await open('klopf_status', { id: await hand('my id') });
+    await reads('books is working on it.');
+    await fits('a message that is worked on');
+    await hand('stops');
+    await reads('books stopped before it was done.');
+    await fits('a run that stopped');
     await open('klopf_status', { id: 'nothing' });
     await reads('There is no message with that ID');
 

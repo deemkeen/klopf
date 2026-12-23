@@ -1,6 +1,8 @@
 //! Every English string of the web UI and the API, in one place so a translation can follow.
 //! Functions take values that may come from another device; callers escape the result.
 
+use crate::store::Progressed;
+
 // ---------- top bar ----------
 
 pub const BRAND: &str = "Klopf";
@@ -1295,6 +1297,20 @@ pub fn refusal_reason(code: &str) -> String {
 /// What an agent sees with a state that is not final (SPEC-STAGE2, "MCP tools").
 pub const AGENT_HELD: &str = "Your user has to confirm this in Klopf.";
 pub const AGENT_WORKING: &str = "The other computer has not answered yet. Ask again with klopf_status.";
+/// The same beside `progress`. It is what the other side says.
+pub fn agent_progressed(state: Progressed) -> &'static str {
+    match state {
+        Progressed::Working => {
+            "The other computer says that its agent is working on it. The answer comes to your inbox."
+        }
+        Progressed::Finished => {
+            "The other computer says that its agent has finished without an answer. None has to come."
+        }
+        Progressed::Stopped => {
+            "The other computer says that its agent stopped before it was done. No answer has to come."
+        }
+    }
+}
 pub const AGENT_NEEDS_APPROVAL: &str = "The other person has to allow this file. Ask again with klopf_status.";
 
 pub fn waiting_for_ok(name: &str) -> String {
@@ -1346,6 +1362,14 @@ pub const CONVERSATION: &str = "Conversation";
 pub const THIS_MESSAGE: &str = "This message";
 /// The mark of an answer whose sender could not do what was asked (SPEC-STATUS).
 pub const DID_NOT_WORK: &str = "Did not work";
+/// In place of "Delivered": what the contact's Klopf says became of a message to its agent.
+pub fn progressed(agent: &str, state: Progressed) -> String {
+    match state {
+        Progressed::Working => format!("{agent} is working on it."),
+        Progressed::Finished => format!("{agent} has finished. No answer has come."),
+        Progressed::Stopped => format!("{agent} stopped before it was done."),
+    }
+}
 pub fn conversation_title(own_agent: &str, remote: &str) -> String {
     format!("{own_agent} and {remote}")
 }
@@ -2397,6 +2421,9 @@ pub const CWD_HINT: &str = "The full path of a folder. Empty means your home fol
 pub const STARTED_BY: &str = "Started by";
 pub const VERIFY_FIRST: &str = "Verify first";
 pub const NO_CONTACT_CAN_START: &str = "Link with someone and verify them with a PIN. Then they can start the command.";
+pub const TELL_PROGRESS: &str = "Tell the sender when this agent works on their message";
+pub const TELL_PROGRESS_HINT: &str =
+    "They see that it works, that it has finished or that it stopped early. Never why.";
 pub const RUN_MINUTES_FIELD: &str = "End a run after this many minutes";
 pub const LAST_RUNS: &str = "Last runs";
 pub const NO_RUNS: &str = "The command has not run yet.";

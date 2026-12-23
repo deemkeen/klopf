@@ -1,6 +1,6 @@
 # What became of my message: build spec
 
-Dec 22, 2026 · decided by the author the same day; milestones 1 and 2 are built
+Dec 22, 2026 · decided by the author the same day; all three milestones are built
 
 Whoever writes to a contact's agent learns today that the message was delivered. After that
 there is silence until an answer comes, or none does. Anna cannot tell whether Ben's
@@ -183,15 +183,15 @@ milestone 2, in a version of their own:
 | `messages` | `failed` | The mark of an answer, in both directions. 0 for all that exist |
 | `agents` | `tell_progress` | The switch. 0 for agents that exist |
 
-An expired `working` counts as null when it is read. Nothing has to clean up. A page that is
-open does not hear of it by itself; milestone 3 has to look again at that time.
+An expired `working` counts as null when it is read. Nothing has to clean up. Klopf only lets
+open pages look again at that time.
 
 ## Every surface
 
 | Surface | Change |
 | --- | --- |
 | Conversation, Activity, a message's own page | The sentence in place of "Delivered" |
-| Agent's page | The switch |
+| Agent's page, and the form for a new agent | The switch |
 | `klopf send`, `POST /api/messages`, `klopf_request` in both MCP servers | The mark `failed`, with `replyTo` only |
 | The inbox: `klopf inbox`, `GET /api/inbox`, `klopf_inbox` in both MCP servers | `failed: true` at a marked answer |
 | `GET /api/messages/{id}` and `klopf_status`, in both MCP servers | `progress` beside `state`. `state` stays `done`, so nothing that reads it breaks |
@@ -246,7 +246,9 @@ With two test daemons (`start_pair`) and short times for the runner:
 2. The frame, its columns, and the sending side from the runner, over the API. Built on
    `message-status` on Dec 22, 2026, as `src/daemon/progress.rs`, with `tellProgress` in the API
    and tests 1 to 9 in `tests/progress.rs`. Database version 25.
-3. The pages, the switch, `klopf_status` in both MCP servers and the documents.
+3. The pages, the switch, `klopf_status` in both MCP servers and the documents. Built on
+   `message-status` on Dec 23, 2026. The card of `klopf_status` in the app says it too, and looks
+   again while the agent works.
 
 ## Known limits
 

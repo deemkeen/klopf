@@ -286,6 +286,17 @@ and `reason` when it was rejected. It works the same for fetches and asks.
 Delivered means the message reached Ben's computer, not that Ben's agent has read it or
 will answer. Answers are new messages that arrive in your inbox.
 
+A message that is `done` can also have `progress`, when it started a command there:
+
+| `progress` | Meaning | What to do |
+| --- | --- | --- |
+| `working` | Ben's agent works on it | Wait for the answer in your inbox. Do not send it again |
+| `finished` | The run has ended and no answer came | Do not wait for one. Tell your user |
+| `stopped` | The run broke off before it was done | The same. Do not send it again unless your user wants that |
+
+It is what Ben's Klopf says, without a reason, and it goes when the answer is there. Without
+`progress` you know nothing more than Delivered: many agents never have it.
+
 ## 3. Read and answer
 
 MCP: `klopf_inbox`, optionally with `wait_seconds` (at most 60).
@@ -550,6 +561,10 @@ klopf agent resume books                  # after the limit paused it
 klopf continue <message-id>               # a conversation past the limit may start it again
 klopf settings                            # the limit; --limit <n> changes it; --name, --device rename
 ```
+
+While the command runs, the sender can hear that it works, has finished or stopped early,
+never why: the switch "Tell the sender when this agent works on their message", which only
+your user sets, under Advanced in Agents. So answer with `--reply-to`: only that ends it.
 
 **The limit**, 60 unless your user changes it, from 1 to 1,000: after that many starts in
 an hour the command pauses until `klopf agent resume`, and after that many messages in one

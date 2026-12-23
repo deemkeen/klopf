@@ -58,8 +58,8 @@ Only the newest release gets security fixes.
   deleted since.
 - **A contact can hear how a run gets on.** Whoever may start an agent's command hears that it
   works, that it ended or that it stopped early, and so that your computer is on and how long
-  a run takes. Never why. It is off for commands from before this version, and `tellProgress`
-  turns it off for the others. Klopf says nothing to a contact while one of the two switches
+  a run takes. Never why. It is off for commands from before this version, and "Tell the sender
+  when this agent works on their message" on the agent's page turns it off for the others. Klopf says nothing to a contact while one of the two switches
   that hold messages is on, and nothing of a message you passed on.
 - **A contact's agent writes text your agent reads.** Messages from a linked contact can
   try to steer your agent (prompt injection). Klopf marks where a message comes from, but

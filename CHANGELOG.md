@@ -12,9 +12,10 @@ The database moves to version 25; an older Klopf does not open it.
   at the answer, and its agent gets `failed: true` and need not guess it from the words. The "That did not work" Klopf
   sends for a script that failed has the mark too. A contact with an older Klopf sees the text alone.
 - **What became of a message.** When a message starts an agent's command on the other computer, that Klopf now says
-  whether it is worked on, has ended without an answer or stopped early, never why. The API shows it as `progress`
-  beside `state`; the pages follow. It is on for commands you set up from now on and off for the others
-  (`tellProgress`). While a contact's messages wait for your OK, the contact hears nothing of it.
+  whether it is worked on, has ended without an answer or stopped early, never why. "books is working on it." stands
+  in place of "Delivered" in the conversation and in Activity; `klopf_status`, `klopf request` and the API have it as
+  `progress` beside `state`. The switch **Tell the sender when this agent works on their message**, under Advanced in
+  Agents, is on for commands you set up from now on and off for the others. While a contact's messages wait for your OK, the contact hears nothing of it.
 - **A copy before the database changes.** When a new version changes `klopf.sqlite`, Klopf first copies it to
   `klopf.sqlite.v<version>.bak` beside it and keeps the two newest copies. Without a copy it changes nothing. The
   reference says how to go back.

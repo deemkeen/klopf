@@ -149,7 +149,7 @@ async function save(name, { mimeType, data }) {
   r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
 }
 
-const WAITS = ["held", "queued", "waiting", "answer_held"];
+const waits = v => ["held", "queued", "waiting", "answer_held"].includes(v.state) || v.progress === "working";
 // What waits is looked after this often, and for as long as a call can still run.
 const EVERY = 5000, LONGEST = 16 * 60000;
 /// Gives `put` a status, and each later one while it waits. Returns what ends that.
@@ -164,12 +164,12 @@ function follow(first, put) {
         const n = await tool("klopf_status", { id });
         if (over) return;
         put(n);
-        if (WAITS.includes(n.state)) later(id);
+        if (waits(n)) later(id);
       } catch { later(id); }
     }, EVERY);
   };
   put(first);
-  if (WAITS.includes(first.state) && host.serverTools) later(first.id);
+  if (waits(first) && host.serverTools) later(first.id);
   return () => { over = true; clearTimeout(timer); };
 }
 

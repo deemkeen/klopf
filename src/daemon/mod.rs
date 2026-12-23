@@ -116,6 +116,8 @@ pub struct Shared {
     progress_rate: messages::RateLimiter,
     /// What contacts shall hear of their messages, until it is sent.
     progress: progress::Outbox,
+    /// A contact said that it works on one of our messages.
+    progress_heard: tokio::sync::Notify,
     /// The features each device listed in its last `hello`, in either direction.
     peer_features: Mutex<HashMap<EndpointId, Vec<&'static str>>>,
     /// The time of the last `grants.list` per contact.
@@ -426,6 +428,7 @@ impl Daemon {
             rate: Default::default(),
             progress_rate: Default::default(),
             progress: Default::default(),
+            progress_heard: Default::default(),
             peer_features: Default::default(),
             known_agents: Default::default(),
             pulls: Default::default(),
@@ -461,6 +464,7 @@ impl Daemon {
         spawn_online_watch(shared.clone());
         linking::spawn_knocker(shared.clone());
         messages::spawn_outbox(shared.clone());
+        progress::spawn_ends(shared.clone());
         fetches::spawn_fetcher(shared.clone());
         acks::spawn_ack_sender(shared.clone());
         cards::spawn_card_sender(shared.clone());

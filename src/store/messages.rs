@@ -496,6 +496,16 @@ impl Store {
         Ok(m.progress() != Some(state))
     }
 
+    /// When the first `working` after `since` ends by itself.
+    pub fn next_progress_end(&self, since: &str) -> Result<Option<String>> {
+        Ok(self.conn().query_row(
+            "SELECT MIN(progress_until) FROM messages
+             WHERE direction = 'out' AND progress = 'working' AND progress_until > ?1",
+            [since],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Whether one of our agents answered the contact's message `id`, or its answer is on the way.
     pub fn answer_sent(&self, contact: &str, id: &str) -> Result<bool> {
         Ok(self.conn().query_row(

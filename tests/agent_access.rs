@@ -7,7 +7,12 @@ use std::{process::Stdio, time::Duration};
 
 use common::*;
 use iroh::address_lookup::memory::MemoryLookup;
-use klopf::{daemon::agents, mcp::UNTRUSTED_WARNING, store::ALL};
+use klopf::{
+    daemon::agents,
+    http::text,
+    mcp::UNTRUSTED_WARNING,
+    store::{ALL, Progressed},
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -351,7 +356,17 @@ async fn two_agents_exchange_a_message_and_a_reply_over_mcp() {
         .unwrap();
     assert_eq!(sent["state"], "done", "{sent}");
     let id = sent["id"].as_str().unwrap().to_owned();
-    assert_eq!(tax.tool("klopf_status", json!({ "id": id })).await.unwrap()["state"], "done");
+    let st = tax.tool("klopf_status", json!({ "id": id })).await.unwrap();
+    assert_eq!((&st["state"], st.get("progress"), st.get("note")), (&json!("done"), None, None), "{st}");
+    // What Ben's Klopf says of his agent stands beside the state.
+    let until = klopf::daemon::linking::after(Duration::from_secs(60));
+    for state in [Progressed::Finished, Progressed::Working] {
+        let store = &anna.shared().store;
+        assert!(store.set_progress(&ben.id().to_string(), &id, state, Some(&until)).unwrap());
+        let st = tax.tool("klopf_status", json!({ "id": id })).await.unwrap();
+        assert_eq!((&st["state"], &st["progress"]), (&json!("done"), &json!(state.as_str())), "{st}");
+        assert_eq!(st["note"], text::agent_progressed(state), "{st}");
+    }
 
     // Ben's agent reads and replies.
     let mut books = Mcp::start(&ben, "books").await;

@@ -25,7 +25,7 @@ use crate::{
     proto::{
         feature,
         link::parse_device_id,
-        msg::{ErrorCode, ErrorMsg, Msg, Progress, ResultMsg},
+        msg::{ErrorCode, ErrorMsg, Msg, Progress, ResultMsg, now},
     },
     store::{Agent, ContactState, PERSON, Progressed, RunResult},
 };
@@ -288,6 +288,34 @@ pub fn heard(shared: &Shared, contact: &str) -> usize {
     shared.progress_rate.counted(contact)
 }
 
+/// Lets open pages look again when a `working` ends by itself: nothing else changes then.
+pub(super) fn spawn_ends(shared: Arc<Shared>) {
+    tokio::spawn(async move {
+        let mut since = now();
+        loop {
+            let next = shared.store.next_progress_end(&since).unwrap_or_else(|e| {
+                tracing::error!("when a state ends: {e:#}");
+                None
+            });
+            if next.as_ref().is_some_and(|until| *until <= now()) {
+                since = now();
+                shared.bump();
+                continue;
+            }
+            // Looks again after a minute at most: the clock goes on while the computer sleeps.
+            let left = next.and_then(|u| chrono::DateTime::parse_from_rfc3339(&u).ok()).map(|u| {
+                let left = u.signed_duration_since(chrono::Utc::now()).to_std().unwrap_or_default();
+                left.clamp(Duration::from_millis(50), Duration::from_secs(60))
+            });
+            tokio::select! {
+                _ = tokio::time::sleep(left.unwrap_or_default()), if left.is_some() => {}
+                _ = shared.progress_heard.notified() => {}
+                _ = shared.endpoint.closed() => return,
+            }
+        }
+    });
+}
+
 /// `progress` from another device: kept at the message it is about, if this device sent that
 /// message to it and has no answer yet. The answer is the same whether it was or not.
 pub fn handle_progress(shared: &Shared, remote: EndpointId, p: Progress) -> Msg {
@@ -311,6 +339,7 @@ pub fn handle_progress(shared: &Shared, remote: EndpointId, p: Progress) -> Msg 
             if shared.store.set_progress(&contact, &p.id, state, until.as_deref())? {
                 shared.bump();
             }
+            shared.progress_heard.notify_one();
         }
         Ok(Msg::Result(ResultMsg::done(&p.id)))
     };
