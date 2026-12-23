@@ -585,6 +585,19 @@ const flows = {
     // A message Claude sent shows its conversation, and one that is refused says why.
     await open('klopf_request', { to: 'ben/books', text: 'From the chat' });
     await reads('From the chat');
+    // The conversation looks by itself what becomes of it, until the answer is there.
+    const newest = (what, css, words) => until(what, ($, css, words) => {
+      const mine = [...$('#talk').querySelectorAll('.mine')].at(-1);
+      return mine.textContent.includes('From the chat') && (mine.querySelector(css)?.textContent ?? '') === words;
+    }, css, words);
+    await hand('works');
+    await newest('the work', '.wait', 'books is working on it.');
+    await fits('a conversation that is worked on');
+    await hand('stops');
+    await newest('the end of the work', '.bad', 'books stopped before it was done.');
+    await fits('a conversation with a run that stopped');
+    await hand('answer');
+    await newest('the answer alone', '.wait, .bad', '');
     await open('klopf_request', { to: 'ben/books', text: 'From a plain chat' }, { bare: true });
     await reads('Delivered.');
     await open('klopf_conversation', { contact: 'dora' });

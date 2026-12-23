@@ -611,7 +611,8 @@ is over. The switch is on for a command you set up from now on and off for one f
 the CLI has no option for it. Klopf says nothing to a contact who may not start the command,
 while "Show me messages from Anna before my agents get them" or "Ask me before anything is
 sent to Anna" is on, and of a message you passed on. Both computers need a Klopf that knows
-it. For agents it is `progress` (`working`, `finished`, `stopped`) in `klopf_status` and `klopf request <id>`.
+it. For agents it is `progress` (`working`, `finished`, `stopped`) in `klopf_status`, in the app's
+`klopf_conversation` and in `klopf request <id>`. The app's cards show the same sentences.
 
 One limit brakes a command that starts too often, 60 unless you change it, from 1 to
 1,000, under Advanced in Agents or with `klopf settings --limit <n>`. No agent can change it.
@@ -694,7 +695,7 @@ not held: Klopf reads them itself, and the toolbox and the task's approvals deci
 
 ## Two MCP servers
 
-Klopf has two, for two kinds of programs. Five tools have the same name in both and do not take, return
+Klopf has two, for two kinds of programs. Six tools have the same name in both and do not take, return
 or mark the same.
 
 | | For agents on this computer | For apps from outside |
@@ -746,9 +747,9 @@ its hash.
   `klopf_contacts`, `klopf_inbox` (which marks nothing as read),
   `klopf_seen` (which does), `klopf_conversation` (the last 50 messages with one contact), `klopf_request` and
   `klopf_status` for messages, `klopf_folders`, `klopf_list` and
-  `klopf_read` for files, `klopf_tools`, `klopf_look` and `klopf_run` for the tools on a contact's computer, and `klopf_file_part`, `klopf_upload` and
-  `klopf_request_attached`, which only a card uses. It cannot approve or release anything, share a folder of yours, propose tools or tasks, or
-  change a setting.
+  `klopf_read` for files, `klopf_tools`, `klopf_look` and `klopf_run` for the tools on a contact's computer, `klopf_profile` for your name and picture,
+  and `klopf_file_part`, `klopf_upload`, `klopf_request_attached`, `klopf_picture` and `klopf_set_picture`, which only a card uses. It cannot approve or release anything, share a folder of yours, propose tools or tasks, or
+  change a setting; only you change your picture, on its card.
 - **Cards:** an app that knows MCP Apps (`io.modelcontextprotocol/ui`), such as Claude, shows contacts, messages, tools, folders,
   files and where a message or a tool stands as small pages in the chat. Every tool that the model sees has one. On them you can
   write, mark messages as read, run a tool, look through a folder, save a file of up to 10 MiB through the app, and

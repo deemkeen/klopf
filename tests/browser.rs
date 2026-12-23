@@ -438,7 +438,7 @@ async fn cards_in_the_chat() {
         assert!(eventually(10, here).await, "the share arrived");
 
         let write = async |text: &str, reply_to: Option<String>| {
-            let m = json!({ "from": "books", "to": "anna/claude-app", "text": text, "reply_to": reply_to });
+            let m = json!({ "from": "books", "to": "anna/claude-app", "text": text, "replyTo": reply_to });
             let (status, m) = api(&ben, Method::POST, "/messages", Some(m)).await;
             assert!(status.is_success(), "{m}");
             json!(true)

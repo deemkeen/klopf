@@ -215,7 +215,9 @@ Claude shows small pages of Klopf's in the chat, in the desktop app and on the p
 - **Contacts:** "Show me my Klopf contacts." Tap one to see your conversation and to write.
 - **Messages:** "Anything new from Ben?" and "Show my conversation with Ben." **Send** sends as `claude-app`, with "Ask me
   before it sends" only after your click in Klopf. New messages appear by
-  themselves while you can see the card; after an hour of quiet use **Refresh**.
+  themselves while you can see the card; after an hour of quiet use **Refresh**. Below a message of yours the card can say
+  what became of it: "books is working on it.", "books has finished. No answer has come." or "books stopped before it was
+  done." It says so only if Ben's Klopf tells you, and an answer ends it.
 - **Attach a file,** below the field: a photo, a PDF, an Office file or a text of up to 10 MiB from your phone or computer. It
   goes out when you click **Send**, shared with Ben like the text files above. Code and archives cannot go this way. Ben's
   Klopf takes the file only if Ben accepts its type from you. Ben or Ben's agent gets it, or Ben's Klopf at once with "Get files from

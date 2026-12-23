@@ -36,11 +36,6 @@ blockquote { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--r-m); ba
 /*base.js*/
 const LOOKS = { done: ["done", "good"], failed: ["no", "bad"], rejected: ["no", "bad"], expired: ["no", "bad"] };
 const MESSAGE = { done: "Delivered", held: "Waits for your OK", queued: "On its way", rejected: "Not delivered", expired: "Not delivered" };
-const PROGRESS = {
-  working: [a => `${a} is working on it.`, ["clock", "warn"]],
-  finished: [a => `${a} has finished. No answer has come.`, ["clock", "warn"]],
-  stopped: [a => `${a} stopped before it was done.`, ["no", "bad"]],
-};
 const TOOL = { done: "Done", failed: "It did not work", held: "Waits for your OK", queued: "On its way", waiting: "No result yet",
   answer_held: "The result waits for an OK" };
 

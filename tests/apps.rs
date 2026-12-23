@@ -426,6 +426,17 @@ async fn it_knows_the_ticked_contacts_and_its_own_messages_only() {
     let status = w.tool("klopf_status", json!({ "id": id })).await.unwrap();
     assert_eq!((&status["state"], &status["progress"]), (&json!("done"), &json!("stopped")), "{status}");
     assert_eq!(status["note"], klopf::http::text::agent_progressed(Progressed::Stopped), "{status}");
+    // The conversation has it too, and a card that asks again hears that it changed.
+    let talk =
+        async |rev: &Value| w.tool("klopf_conversation", json!({ "contact": "ben", "unless_rev": rev })).await.unwrap();
+    let v = talk(&Value::Null).await;
+    assert_eq!((&v["messages"][0]["state"], &v["messages"][0]["progress"]), (&json!("done"), &json!("stopped")), "{v}");
+    assert_eq!(talk(&v["rev"]).await["unchanged"], true);
+    // `working` is gone once its time is over.
+    let over = klopf::daemon::linking::after(Duration::ZERO);
+    store.set_progress(&w.ben.id().to_string(), id, Progressed::Working, Some(&over)).unwrap();
+    let v = talk(&v["rev"]).await;
+    assert_eq!((&v["messages"][0]["state"], v["messages"][0].get("progress")), (&json!("done"), None), "{v}");
     // The address by ID reaches the same agent.
     let by_id = w.tool("klopf_request", json!({ "to": to_id, "text": "By ID" })).await.unwrap();
     assert_eq!((by_id["state"].as_str(), by_id["to"].as_str()), (Some("done"), Some("ben/books")), "{by_id}");

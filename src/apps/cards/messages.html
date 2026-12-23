@@ -144,12 +144,13 @@ function conversation(t) {
     const li = el("li", m.to ? "mine" : "");
     li.append(el("div", "body", m.text));
     if (m.file) li.append(...attached(m.file));
-    const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state];
+    const state = { held: "Waits in Klopf on your computer", queued: m.reason, rejected: m.reason, expired: m.reason }[m.state]
+      ?? PROGRESS[m.progress]?.[0](m.to.split("/").pop());
     const meta = el("p", "", `${m.to ? `To ${m.to}` : m.from}, ${when(m.at)}`);
     if (m.failed) meta.append(" ", el("span", "pill", "Did not work"));
     if (m.unread) meta.append(" ", el("span", "pill", "New"));
     li.append(meta);
-    if (state) li.append(el("p", m.state === "rejected" || m.state === "expired" ? "bad" : "wait", state));
+    if (state) li.append(el("p", ["rejected", "expired"].includes(m.state) || m.progress === "stopped" ? "bad" : "wait", state));
     return li;
   }));
   const can = tools && t.writeTo.length > 0;

@@ -195,6 +195,7 @@ open pages look again at that time.
 | `klopf send`, `POST /api/messages`, `klopf_request` in both MCP servers | The mark `failed`, with `replyTo` only |
 | The inbox: `klopf inbox`, `GET /api/inbox`, `klopf_inbox` in both MCP servers | `failed: true` at a marked answer |
 | `GET /api/messages/{id}` and `klopf_status`, in both MCP servers | `progress` beside `state`. `state` stays `done`, so nothing that reads it breaks |
+| `klopf_conversation` of the app, and its card | `progress` at each message of one's own, and the same sentence below it |
 | The tools' descriptions | One sentence: `working` means wait, `finished` and `stopped` mean that no answer has to come. It is the other side's claim |
 | `docs/reference.md`, the skill, `http-api.md`, `SECURITY.md` | In the same commit |
 
@@ -248,7 +249,7 @@ With two test daemons (`start_pair`) and short times for the runner:
    and tests 1 to 9 in `tests/progress.rs`. Database version 25.
 3. The pages, the switch, `klopf_status` in both MCP servers and the documents. Built on
    `message-status` on Dec 23, 2026. The card of `klopf_status` in the app says it too, and looks
-   again while the agent works.
+   again while the agent works. So does the conversation card.
 
 ## Known limits
 

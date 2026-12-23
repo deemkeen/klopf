@@ -25,7 +25,7 @@ Only the newest release gets security fixes.
   The API also needs the token in `api-token` in the data directory, and both check the
   `Host` header.
 - Apps from outside, such as the Claude app, have a listener of their own, closed until you open it with
-  `klopf app reach`. It serves fifteen MCP tools at `/mcp` and nothing else, never the web UI or the
+  `klopf app reach`. It serves eighteen MCP tools at `/mcp` and nothing else, never the web UI or the
   API. It asks for the app's key with every call and does not check the account, because the
   other end is your tunnel or proxy. Klopf stores the SHA-256 of a key only, never logs it, and refuses a
   call that has a key in its address. An app sees only the contacts you chose for it. With them it

@@ -149,6 +149,12 @@ async function save(name, { mimeType, data }) {
   r.isError ? say("It was not saved. You can try again.", true) : say("Handed to your app to save.");
 }
 
+// What the other side says became of a delivered message, by the name of its agent.
+const PROGRESS = {
+  working: [a => `${a} is working on it.`, ["clock", "warn"]],
+  finished: [a => `${a} has finished. No answer has come.`, ["clock", "warn"]],
+  stopped: [a => `${a} stopped before it was done.`, ["no", "bad"]],
+};
 const waits = v => ["held", "queued", "waiting", "answer_held"].includes(v.state) || v.progress === "working";
 // What waits is looked after this often, and for as long as a call can still run.
 const EVERY = 5000, LONGEST = 16 * 60000;
